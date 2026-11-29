@@ -187,4 +187,4 @@ Contributions are welcome! Please note the strict security requirements — any 
 
 ## 📄 License
 
-[MIT](LICENSE) — Copyright (c) 2026 Jerry0022
+[MIT](LICENSE) — Copyright (c) 2026 JerryT2T
