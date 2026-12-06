@@ -194,7 +194,7 @@ h3.hd { display: flex; align-items: center; justify-content: space-between; gap:
 .btn:disabled { cursor: progress; }
 .dsk-only { display: none; }
 @media (hover: hover) and (pointer: fine) and (min-width: 900px) { .dsk-only { display: inline-flex; align-items: center; } }
-.card { padding: 14px 16px; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh1); margin-bottom: 12px; }
+.card { padding: 14px 16px; }
 h3 { margin: 0 0 2px; font-size: 14px; font-weight: 500; }
 .say { margin: 4px 0 8px; color: var(--fd-t2); font-size: 12.5px; }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 16px; margin-top: 10px; }

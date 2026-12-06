@@ -144,7 +144,7 @@ class FinanceStatusChip extends HTMLElement {
   border-radius: 20px;
   background: var(--chip-bg);
   border: 1px solid var(--chip-bd);
-  font-family: 'Segoe UI', system-ui, sans-serif;
+  font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, Roboto, system-ui, sans-serif));
   font-size: 12px;
   color: var(--chip-tx2);
   cursor: default;

@@ -235,7 +235,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .dots li.on { background: var(--fd-a300); }
 .dots li.cur { background: var(--fd-a700); }
 main { flex: 1; width: 100%; max-width: 680px; box-sizing: border-box; margin: 0 auto; padding: 8px 14px 96px; }
-.card { padding: 16px; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh1); }
+.card { margin: 0; padding: 16px; }
 .card + .card { margin-top: 12px; }
 h2 { margin: 0 0 4px; font-size: 19px; font-weight: 500; outline: none; }
 h2.sub { font-size: 15px; }

@@ -245,7 +245,7 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .pips i { flex: 1; height: 4px; border-radius: 2px; background: var(--fd-sunk); }
 .pips i.on { background: var(--fd-a500); }
 .stage { position: relative; touch-action: pan-y; }
-.card { padding: 18px 16px 12px; border-radius: 20px; background: var(--fd-card); box-shadow: var(--fd-sh2); transition: transform .25s ease, opacity .25s ease; user-select: none; }
+.card { margin: 0; padding: 18px 16px 12px; border-radius: 20px; box-shadow: var(--fd-sh2); transition: transform .25s ease, opacity .25s ease; user-select: none; }
 .card.leave { opacity: 0; transform: translateX(-60px) rotate(-3deg); }
 .card.enter { animation: enter .3s ease; }
 @keyframes enter { from { opacity: 0; transform: translateY(14px) scale(.98); } to { opacity: 1; transform: none; } }

@@ -413,7 +413,7 @@ const CSS = `
 :host { display: block; min-width: 0; }
 .root { color: var(--fd-t1); font-size: 13px; line-height: 1.4; min-width: 0; container: settings / inline-size; }
 button { font: inherit; color: inherit; cursor: pointer; }
-.card { box-sizing: border-box; min-width: 0; padding: 14px; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh1); border: 0; }
+.card { box-sizing: border-box; margin: 0; padding: 14px; }
 .card + .card { margin-top: 12px; }
 h3 { margin: 0 0 2px; font-size: 16px; font-weight: 500; }
 h4 { margin: 18px 0 2px; font-size: 14px; font-weight: 500; }
@@ -508,7 +508,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible, a:focus-visibl
 .f > label { display: flex; flex-direction: column; gap: 4px; }
 .f input[type=text], .f input[type=password], .f input[type=number], .flds input { flex: none; }
 @container (min-width: 520px) { .flds { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@container (min-width: 700px) {
+@container (min-width: 760px) {
   .acc { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
   .acc .seg { margin-top: 0; justify-content: flex-end; }
 }

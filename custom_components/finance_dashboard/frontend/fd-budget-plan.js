@@ -239,7 +239,6 @@ class FdBudgetPlan extends HTMLElement {
 .root, .cols > * { min-width: 0; }
 .root { overflow-wrap: anywhere; }
 .root { container: bp / inline-size; color: var(--fd-t1); font-size: 13px; line-height: 1.4; }
-.card { margin: 0 0 12px; padding: 12px 14px; border: 0; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh1); }
 .h { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; margin: 0 0 8px; font-size: 14px; font-weight: 500; }
 .h .sub { font-size: var(--fd-fs-cap); font-weight: 400; color: var(--fd-t2); }
 .muted { color: var(--fd-t2); }

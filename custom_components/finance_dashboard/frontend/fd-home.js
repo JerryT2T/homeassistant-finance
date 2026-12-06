@@ -80,14 +80,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .seg .wide { display: none; }
 .layout { display: block; }
 .side { display: none; }
-.main { min-width: 0; touch-action: pan-y; min-height: 40vh; padding-bottom: 88px; }
+.main { min-width: 0; touch-action: pan-y; min-height: 40vh; padding-bottom: calc(var(--fd-nav-h) + 32px); }
 .main.slide-l { animation: slidel .2s ease-out; }
 .main.slide-r { animation: slider .2s ease-out; }
 /* The slide-in would push the page sideways at its peak: clip only while it runs. */
 .layout:has(> .main.slide-l), .layout:has(> .main.slide-r) { overflow-x: clip; }
 @keyframes slidel { from { opacity: 0; transform: translateX(24px); } }
 @keyframes slider { from { opacity: 0; transform: translateX(-24px); } }
-.card { margin: 0 0 12px; padding: 12px 14px; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh1); min-width: 0; }
 .h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; font-size: 14px; font-weight: 500; }
 .h > span { min-width: 0; }
 .h .sub { flex: none; font-size: 12px; font-weight: 400; color: var(--fd-t2); }
@@ -260,7 +259,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .toggle button[aria-checked="true"] { background: var(--pc); color: #fff; }
 .toggle button[aria-checked="true"] > i { background: #fff; color: var(--pc); }
 .toggle [data-tip]::after { top: auto; bottom: calc(100% + 10px); }
-.live { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); z-index: 40; max-width: calc(100vw - 24px); padding: 8px 14px; border-radius: var(--fd-r-pill); background: var(--fd-card); border: 1px solid var(--fd-line); box-shadow: var(--fd-sh2); }
+.live { position: fixed; left: 50%; bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--fd-nav-h) + 16px); transform: translateX(-50%); z-index: 40; max-width: calc(100vw - 24px); padding: 8px 14px; border-radius: var(--fd-r-pill); background: var(--fd-card); border: 1px solid var(--fd-line); box-shadow: var(--fd-sh2); }
 .scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: rgba(0,0,0,.4); }
 .sheet { box-sizing: border-box; width: min(480px, 100%); max-height: 90dvh; overflow: auto; padding: 16px; border-radius: 18px 18px 0 0; background: var(--fd-card); box-shadow: var(--fd-sh2); }
 .sheet label, .lbl { display: block; margin: 12px 0 4px; font-size: 12px; color: var(--fd-t2); }
@@ -366,7 +365,7 @@ input:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a500); o
 }
 @container home (min-width: 760px) {
   .layout { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: 16px; align-items: start; }
-  .side { display: block; min-width: 0; padding-bottom: 88px; }
+  .side { display: block; min-width: 0; padding-bottom: calc(var(--fd-nav-h) + 32px); }
   .scrim { align-items: center; }
   .sheet { border-radius: 18px; }
   .fresh .t { display: inline; }
