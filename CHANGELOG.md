@@ -2,6 +2,11 @@
 
 All notable changes to the Finance will be documented in this file.
 
+## [0.43.1] — 2026-12-06
+
+### Changed
+- Each colour carries one meaning across the panel, and the household view is neutral instead of tinted
+
 ## [0.43.0] — 2026-12-06
 
 ### Changed
