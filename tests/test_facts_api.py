@@ -201,3 +201,28 @@ async def test_transactions_carry_owner_fields_for_the_chip():
         assert {"ledger_id", "owner", "owner_source", "owner_confidence"} <= row.keys()
         assert row["owner"] in ("shared", "", "Anna", "Max") or isinstance(row["owner"], str)
     assert all(isinstance(r["owner_confidence"], int) for r in rows)
+
+
+@pytest.mark.asyncio
+async def test_transactions_category_filter_and_merchant_key():
+    """#159: the categoriser asks for every "other" booking and learns rules under its merchant key."""
+    from custom_components.finance_dashboard.merchants import merchant_key
+
+    view = api_data.FinanceDashboardTransactionsView
+    m = _Manager()
+    for i, tx in enumerate(m._txs):
+        tx["category"] = "groceries" if i % 2 else "other"
+    m._txs[0].pop("category")  # no category yet counts as "other"
+
+    resp = await _call(view, _request(True, {"category": "other", "limit": "500"}), m)
+    assert resp.data["total"] == 5
+    assert {t["category"] for t in resp.data["transactions"]} == {"other"}
+
+    resp = await _call(view, _request(True, {"category": "groceries"}), m)
+    assert resp.data["total"] == 5
+
+    rows = (await _call(view, _request(True, {"limit": "500"}), m)).data["transactions"]
+    by_date = {tx["bookingDate"]: tx for tx in m._txs}
+    for row in rows:
+        assert row["merchant"] == merchant_key(by_date[row["date"]])
+    assert m.live_calls == 0

@@ -19,9 +19,11 @@ from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 
 from ..const import DOMAIN
+from ..contract_filter import fold
 from ..counted import amount_of, is_income_line, movement_reasons
 from ..household_summary import owner_fields
 from ..labels import booking_key
+from ..merchants import merchant_key
 from ..tx_dates import effective_date_str
 from ._helpers import _get_manager, visible_account_ids
 
@@ -173,16 +175,24 @@ class FinanceDashboardSettingsView(HomeAssistantView):
 
 
 def _tx_matches(txn: dict, needle: str) -> bool:
-    haystack = " ".join(
-        str(txn.get(k) or "")
-        for k in (
-            "remittanceInformationUnstructured",
-            "creditorName",
-            "debtorName",
-            "_account_name",
+    """Every word of the query appears in the booking's text (#161).
+
+    Both sides go through ``contract_filter.fold`` (lower case, umlauts as
+    ae/oe/ue/ss, accents dropped), so "mueller" finds "Müller" here exactly
+    as it does in the contract search.
+    """
+    haystack = fold(
+        " ".join(
+            str(txn.get(k) or "")
+            for k in (
+                "remittanceInformationUnstructured",
+                "creditorName",
+                "debtorName",
+                "_account_name",
+            )
         )
-    ).lower()
-    return needle in haystack
+    )
+    return all(word in haystack for word in fold(needle).split())
 
 
 def _int_param(request: web.Request, name: str, default: int, lo: int, hi: int) -> int:
@@ -246,7 +256,8 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
     category summaries - no individual transaction data.
 
     Admin query params (all optional, server-side): ``q`` free text,
-    ``account`` account key, ``from`` / ``to`` booking date (YYYY-MM-DD,
+    ``account`` account key, ``category`` exact category (e.g. ``other``),
+    ``from`` / ``to`` booking date (YYYY-MM-DD,
     inclusive), ``limit`` (default 50, max 500), ``offset``.
     """
 
@@ -277,6 +288,8 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
 
         q = (request.query.get("q") or "").strip().lower()
         account = (request.query.get("account") or "").strip()
+        # exact category, e.g. "other" for the drag-and-drop categoriser (#159)
+        category = (request.query.get("category") or "").strip()
         date_from = (request.query.get("from") or "").strip()
         date_to = (request.query.get("to") or "").strip()
         limit = _int_param(request, "limit", DEFAULT_PAGE_LIMIT, 1, MAX_PAGE_LIMIT)
@@ -286,6 +299,8 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
         filtered = []
         for txn in rows:
             if account and txn.get("_account_key") != account:
+                continue
+            if category and (txn.get("category") or "other") != category:
                 continue
             day = effective_date_str(txn)
             if date_from and day < date_from:
@@ -316,6 +331,8 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
                 "account_name": txn.get("_account_name", ""),
                 "account_key": txn.get("_account_key", ""),
                 "ledger_id": booking_key(txn) or "",
+                # the key a merchant rule is learned under (questions/answer, reach "merchant")
+                "merchant": merchant_key(txn),
                 **owner_fields(clf, txn),
             }
             # Contract link, inherited category and labels (#113)
