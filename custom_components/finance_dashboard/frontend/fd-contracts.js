@@ -545,7 +545,7 @@ button.ct { min-height: var(--fd-touch); }
 .opts { display: flex; flex-wrap: wrap; gap: 6px; }
 .hint { margin-top: 10px; padding: 8px 10px; border-radius: 10px; background: var(--fd-sunk); color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-.err { margin-top: 8px; color: var(--fd-over); font-size: 12px; }
+.err { margin-top: 8px; color: var(--fd-danger); font-size: 12px; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 /* phones (#153): search alone on row one, Filter + sort share row two; the chip rows
    scroll sideways in one line instead of wrapping into two or three */

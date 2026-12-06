@@ -205,7 +205,7 @@ h2 { margin: 0 0 4px; font-size: 19px; font-weight: 500; outline: none; }
 .foot { position: sticky; bottom: 0; background: color-mix(in srgb, var(--fd-page) 92%, transparent); border-top: 1px solid var(--fd-line); padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px)); backdrop-filter: blur(6px); }
 .foot > div { max-width: 680px; margin: 0 auto; display: flex; align-items: center; gap: 8px; }
 .foot .sp { flex: 1; }
-.err { color: var(--fd-over); font-size: 12.5px; margin: 8px 0 0; min-height: 0; }
+.err { color: var(--fd-danger); font-size: 12.5px; margin: 8px 0 0; min-height: 0; }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .row { display: flex; align-items: center; gap: 10px; min-height: var(--fd-touch); padding: 8px 0; flex-wrap: wrap; }
 .row + .row { border-top: 1px solid var(--fd-line); }

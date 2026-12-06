@@ -36,7 +36,8 @@
 
 const DOMAIN = "finance_dashboard";
 const SKIP_CATS = { has: (k) => k === "transfers" || String(k).startsWith("income") };
-const PERSON_COLORS = ["var(--fd-person-a)", "var(--fd-person-b)", "#ef6c00", "#5e35b1", "#6d4c41"];
+// Person colours come from the shared palette (identity only, #180): no status orange, no desktop purple.
+const PERSON_COLORS = (window._fd && window._fd.MEMBER_COLORS) || ["var(--fd-person-a)", "var(--fd-person-b)"];
 
 /*FB-START*/
 const FB = {

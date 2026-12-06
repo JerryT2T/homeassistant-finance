@@ -27,9 +27,8 @@
  */
 
 const OWNER_SHARED = "__shared__";
-const PERSON_COLORS = [
-  "var(--fd-person-a)", "var(--fd-person-b)", "#5d4037", "#455a64", "#9e9d24",
-];
+// Person colours come from the shared palette (identity only, #180).
+const PERSON_COLORS = (window._fd && window._fd.MEMBER_COLORS) || ["var(--fd-person-a)", "var(--fd-person-b)"];
 const SKIP_CATS = { has: (k) => k === "transfers" || String(k).startsWith("income") };
 
 /** Plan gate (GET plan_wizard/gate), shared and cached for 60 s; null when unknown or not allowed. */
