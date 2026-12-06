@@ -70,7 +70,7 @@ button.chip:hover { border-color: var(--fd-a500); }
 .rem .sw[aria-checked="true"] { background: var(--fd-a700); border-color: var(--fd-a700); }
 .rem .sw[aria-checked="true"]::after { transform: translateX(20px); background: var(--fd-on-accent); }
 .rem .sw:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
-.msg { margin-top: 8px; color: var(--fd-err, #b3261e); font-size: 12px; }
+.msg { margin-top: 8px; color: var(--fd-danger, #b3261e); font-size: 12px; }
 .x { position: absolute; top: 4px; right: 4px; min-width: 40px; min-height: 40px; border: 0; background: transparent; color: var(--fd-t2); font-size: 18px; }
 .scrim { position: fixed; inset: 0; z-index: 59; background: transparent; }
 @media (max-width: 599px) {

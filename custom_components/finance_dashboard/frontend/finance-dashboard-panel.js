@@ -172,7 +172,7 @@ ${SHARED_CSS}
 .toast.show { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
 .toast.success { border-left-color: var(--fd-ok); }
 .toast.warn { border-left-color: var(--fd-attn); }
-.toast.error { border-left-color: var(--fd-over); }
+.toast.error { border-left-color: var(--fd-danger); }
 </style>
 <div class="fd">
   <div id="viewHome"><fd-home><ha-menu-button id="menu" slot="menu" hidden></ha-menu-button></fd-home></div>

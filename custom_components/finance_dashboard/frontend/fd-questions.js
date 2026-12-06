@@ -240,7 +240,7 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .prog .row { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--fd-t2); }
 .prog .row b { color: var(--fd-t1); font-weight: 500; white-space: nowrap; }
 .meter { height: 8px; margin-top: 8px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); overflow: hidden; }
-.meter > i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--fd-a300), var(--fd-gold)); transition: width .5s ease; }
+.meter > i { display: block; height: 100%; border-radius: inherit; background: var(--fd-a500); transition: width .5s ease; }
 .pips { display: flex; gap: 4px; margin-top: 6px; }
 .pips i { flex: 1; height: 4px; border-radius: 2px; background: var(--fd-sunk); }
 .pips i.on { background: var(--fd-a500); }
