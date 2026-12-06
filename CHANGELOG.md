@@ -2,6 +2,11 @@
 
 All notable changes to the Finance will be documented in this file.
 
+## [0.43.2] — 2026-12-06
+
+### Changed
+- Status colours follow the Home Assistant theme, cards share one definition, the panel uses shared breakpoints, and tooltips stay inside the screen
+
 ## [0.43.1] — 2026-12-06
 
 ### Changed
