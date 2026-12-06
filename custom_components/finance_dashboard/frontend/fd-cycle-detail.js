@@ -183,7 +183,6 @@ const CSS = `
 .root { container: cd / inline-size; color: var(--fd-t1); font-size: 13px; line-height: 1.4; min-width: 0; overflow-wrap: anywhere; }
 button { font: inherit; color: inherit; cursor: pointer; }
 button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
-.card { margin: 0 0 12px; padding: 12px 14px; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh1); min-width: 0; }
 .head { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .head h3 { margin: 0; font-size: 15px; font-weight: 500; }
 .sub, .lab { color: var(--fd-t2); font-size: var(--fd-fs-cap); }

@@ -95,7 +95,6 @@ const CSS = `
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
-.card { margin: 0 0 12px; padding: 12px 14px; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh1); min-width: 0; }
 .muted { color: var(--fd-t2); font-size: 12px; }
 .empty { padding: 24px 12px; text-align: center; color: var(--fd-t2); }
 .empty .btn { margin-top: 10px; }
@@ -113,7 +112,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .row .a { grid-column: 2; grid-row: 1; flex: none; text-align: right; white-space: nowrap; font-weight: 500; font-variant-numeric: tabular-nums; }
 .row .a.in { color: var(--fd-ok); }
 .chip { display: inline-flex; padding: 0 8px; border-radius: var(--fd-r-pill); font-size: 12px; font-weight: 500; background: var(--fd-sunk); color: var(--fd-t2); white-space: nowrap; }
-@container tx (min-width: 720px) {
+@container tx (min-width: 760px) {
   .row { grid-template-columns: minmax(0, 1fr) minmax(0, 200px) auto; align-items: start; gap: 12px; }
   .row.noac { grid-template-columns: minmax(0, 1fr) auto; }
   .row .m { display: contents; }
@@ -140,7 +139,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .row .lb:empty { display: none; }
 .scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: rgba(0,0,0,.4); }
 .dlg { box-sizing: border-box; width: min(480px, 100%); max-height: 90dvh; overflow: auto; padding: 16px; border-radius: 18px 18px 0 0; background: var(--fd-card); box-shadow: var(--fd-sh2); }
-@media (min-width: 600px) { .scrim { align-items: center; } .dlg { border-radius: 18px; } }
+@media (min-width: 520px) { .scrim { align-items: center; } .dlg { border-radius: 18px; } }
 .dlg h3 { margin: 0 0 2px; font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
 .dlg .sec { margin: 12px 0 4px; font-size: 12px; color: var(--fd-t2); }
 .pick { display: flex; flex-wrap: wrap; gap: 6px; }

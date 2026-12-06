@@ -208,7 +208,7 @@ tr.duplicate td, tr.overlap td { color: var(--fd-t3); }
 .row + .row { border-top: 1px solid var(--fd-line); }
 .row .who { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; }
 .row .who span { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
-@media (max-width: 480px) { .col-party-hide { display: none; } }
+@media (max-width: 519px) { .col-party-hide { display: none; } }
 `;
 
 class FdHistoryImport extends HTMLElement {

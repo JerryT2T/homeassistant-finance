@@ -190,7 +190,6 @@ const CSS = `
 .root { overflow-wrap: anywhere; container: bench / inline-size; color: var(--fd-t1); font-size: 13px; line-height: 1.4; }
 button, a { font: inherit; }
 h3 { margin: 0 0 4px; font-size: 15px; font-weight: 500; }
-.card { margin: 0 0 12px; padding: 12px 14px; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh1); }
 .muted { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .msg { padding: 28px 12px; text-align: center; color: var(--fd-t2); }
 .btn { margin-top: 12px; }

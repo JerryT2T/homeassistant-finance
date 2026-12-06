@@ -160,8 +160,17 @@ the same `?v=<VERSION>` query for cache-busting.
 - Long merchant labels (Als Nächstes, upcoming) wrap with `overflow-wrap: anywhere`, clamped to two lines; the
   `vorgemerkt` tag sits inline after the date.
 - Names in the pill, pot rows and account rows truncate with an ellipsis; the full name is in the tooltip.
-- Touch targets ≥ 44 px; tooltips via `data-tip` (never `title`); every action has a touch path.
-- Panel padding: 24 px desktop, 8 px below 600 px.
+- Touch targets ≥ 44 px; tooltips via `data-tip` (never `title`), shown only on devices that hover and kept inside the
+  viewport (`clampTip` in fd-shared-styles sets `--fd-tip-dx`); every action has a touch path.
+- Panel padding: 24 px desktop, 8 px below 520 px. Breakpoints come from the list in fd-shared-styles
+  (520 / 640 / 760 / 900 container, 1024 viewport for desktop-only analysis), nothing in between.
+- One `.card` in SHARED_CSS, reading `--ha-card-background/-border-radius/-box-shadow/-border-width/-border-color`
+  when a theme sets them; components only override spacing. The legacy `--bg/--sf/--tx/--r/--sp-*/--fs-*` aliases
+  are gone: use the `--fd-*` tokens.
+- `--fd-nav-h` (Start's bottom pill) drives the toast offset and Start's bottom padding; the panel sets it to 0 on
+  subpages (`:host([sub])`).
+- Colours follow the role table in fd-shared-styles (#180); status hues come from HA's `--success-color` /
+  `--warning-color` / `--error-color` where HA has one, mixed towards the text colour for contrast.
 
 ## Security
 
