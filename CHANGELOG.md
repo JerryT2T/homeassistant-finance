@@ -2,6 +2,16 @@
 
 All notable changes to the Finance will be documented in this file.
 
+## [0.41.2] — 2026-12-06
+
+### Fixed
+- The booking search folds umlauts and accents, so "Müller" is found by "muller" and vice versa
+
+## [0.41.1] — 2026-12-06
+
+### Changed
+- Test fixtures use a far-future bank consent expiry, so the suite no longer fails once a hard-coded date has passed
+
 ## [0.41.0] — 2026-11-08
 
 ### Added
