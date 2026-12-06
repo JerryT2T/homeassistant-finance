@@ -2,6 +2,12 @@
 
 All notable changes to the Finance will be documented in this file.
 
+## [0.41.4] — 2026-12-06
+
+### Fixed
+- Categorize: dragging a booking onto a category now stores a real merchant rule instead of a one-off assignment
+- Categorize: bank-provided text is escaped before it is shown
+
 ## [0.41.3] — 2026-12-06
 
 ### Fixed
