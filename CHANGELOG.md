@@ -2,6 +2,11 @@
 
 All notable changes to the Finance will be documented in this file.
 
+## [0.41.3] — 2026-12-06
+
+### Fixed
+- Contracts: the counter, filter badge, reset link and chip row share one definition of an active filter; every chip count applies the other active filters, a status row "Alle" chip was added, search stays stable and member views are scoped.
+
 ## [0.41.2] — 2026-12-06
 
 ### Fixed
