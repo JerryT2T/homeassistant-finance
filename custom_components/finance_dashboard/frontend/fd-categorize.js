@@ -1,177 +1,283 @@
 /**
- * Finance — Drag & Drop Transaction Categorizer
+ * Finance — Drag & Drop categoriser (admin only, #159).
  *
- * Admin-only Lovelace card for re-categorizing transactions.
- * Drag transactions into category buckets. System learns new
- * keyword patterns from user corrections.
+ * Lists every booking still in "Sonstiges", grouped by merchant, and lets an
+ * admin drop a merchant on a category (or pick one from the list on touch and
+ * keyboard). The answer goes through the same endpoint as the questions flow
+ * and is stored as a merchant rule: it re-categorises the merchant's bookings
+ * now and in future.
  *
- * Usage (admin dashboards only):
- *   type: custom:fd-categorize
+ *   GET  finance_dashboard/transactions?category=other&limit=500
+ *        {transactions:[{merchant, creditor, debtor, description, amount, date,
+ *          transfer_chain_id?, counted}], total}
+ *   POST finance_dashboard/questions/answer {id: merchant, category, reach: "merchant"}
+ *        -> {answered_total, week_answered, point_awarded} | {error}
  *
- * PRIVACY: This card only renders for HA admin users.
- * Individual transaction data is shown — never expose on
- * public/non-admin dashboards.
+ * All bank text is escaped (escHtml); every string goes through tr().
+ *
+ * Usage (admin dashboards only):  type: custom:fd-categorize
+ * PRIVACY: renders individual bookings, admin only; non-admins get a notice.
  */
+
+const DOMAIN = "finance_dashboard";
+const LIMIT = 500; // the API's page maximum
+
+// Fallback texts until locales/*.json carry the cz.* keys.
+const FB = {
+  de: {
+    "cz.title": "Buchungen kategorisieren",
+    "cz.say": "Ziehe einen Händler auf eine Kategorie oder wähle sie aus der Liste. Das gilt als Regel für alle Buchungen dieses Händlers, auch künftige.",
+    "cz.loading": "Lade Buchungen…",
+    "cz.error": "Buchungen konnten nicht geladen werden.",
+    "cz.retry": "Erneut versuchen",
+    "cz.admin": "Nur Administratoren können Buchungen kategorisieren.",
+    "cz.none": "Alle Buchungen sind kategorisiert.",
+    "cz.more": "Es gibt noch $n weitere Buchungen in „Sonstiges“. Lade neu, wenn du diese zugeordnet hast.",
+    "cz.bookings": "$n Buchungen",
+    "cz.booking_one": "1 Buchung",
+    "cz.unknown": "Unbekannt",
+    "cz.pick": "Kategorie wählen",
+    "cz.pick_for": "Kategorie für $merchant",
+    "cz.drop": "Hierher ziehen",
+    "cz.no_key": "Für diese Buchung lässt sich keine Händlerregel anlegen. Ordne sie unter „Fragen“ zu.",
+    "cz.saving": "Speichere $merchant…",
+    "cz.saved": "$merchant → $category gespeichert",
+    "cz.failed": "$merchant konnte nicht gespeichert werden: $reason",
+    "cz.rules": "In dieser Sitzung gespeicherte Regeln",
+    "cz.rules_none": "Noch keine.",
+  },
+  en: {
+    "cz.title": "Categorise bookings",
+    "cz.say": "Drag a merchant onto a category or pick one from the list. It is saved as a rule for every booking of this merchant, future ones included.",
+    "cz.loading": "Loading bookings…",
+    "cz.error": "Bookings could not be loaded.",
+    "cz.retry": "Try again",
+    "cz.admin": "Only administrators can categorise bookings.",
+    "cz.none": "Every booking is categorised.",
+    "cz.more": "$n more bookings are in “Other”. Reload once you have sorted these.",
+    "cz.bookings": "$n bookings",
+    "cz.booking_one": "1 booking",
+    "cz.unknown": "Unknown",
+    "cz.pick": "Choose category",
+    "cz.pick_for": "Category for $merchant",
+    "cz.drop": "Drop here",
+    "cz.no_key": "No merchant rule can be made for this booking. Sort it under “Questions”.",
+    "cz.saving": "Saving $merchant…",
+    "cz.saved": "$merchant → $category saved",
+    "cz.failed": "$merchant could not be saved: $reason",
+    "cz.rules": "Rules saved in this session",
+    "cz.rules_none": "None yet.",
+  },
+};
+
+function tr(key, vars = {}) {
+  let s = window._fd.tSync(key, vars);
+  if (s !== key) return s;
+  const raw = ((window._fd._hass && window._fd._hass.language) || navigator.language || "en").toLowerCase();
+  s = FB[raw.startsWith("de") ? "de" : "en"][key] || key;
+  for (const [k, v] of Object.entries(vars)) s = s.replace(new RegExp(`\\$${k}`, "g"), String(v));
+  return s;
+}
+
+const CSS = `
+.fdc { padding: 16px; font-size: 13px; color: var(--primary-text-color); }
+.fdc-info { color: var(--secondary-text-color); font-size: 12px; margin: 0 0 14px; padding: 10px; background: var(--primary-background-color); border-radius: 8px; }
+.fdc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 560px) { .fdc-grid { grid-template-columns: 1fr; } }
+.fdc-txns { max-height: 480px; overflow-y: auto; }
+.fdc-cats { display: flex; flex-direction: column; gap: 6px; }
+.fdc-txn { padding: 10px 12px; background: var(--primary-background-color); border: 1px solid var(--divider-color); border-radius: 8px; margin-bottom: 6px; }
+.fdc-txn[draggable="true"] { cursor: grab; }
+.fdc-txn[draggable="true"]:active { cursor: grabbing; }
+.fdc-txn.busy { opacity: .55; }
+.fdc-txn .top { display: flex; justify-content: space-between; gap: 8px; }
+.fdc-txn .name { font-weight: 500; overflow-wrap: anywhere; }
+.fdc-txn .amt { font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.fdc-txn .meta { font-size: 12px; color: var(--secondary-text-color); margin: 2px 0 6px; overflow-wrap: anywhere; }
+.fdc-txn select { width: 100%; min-height: 40px; padding: 0 8px; border: 1px solid var(--divider-color); border-radius: 8px; background: var(--card-background-color); color: var(--primary-text-color); font: inherit; }
+.fdc-cat { padding: 10px 12px; border: 2px dashed var(--divider-color); border-radius: 10px; min-height: 44px; box-sizing: border-box; transition: border-color .2s, background .2s; }
+.fdc-cat.over { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 8%, transparent); }
+.fdc-cat .cat-label { font-weight: 600; font-size: 12px; display: flex; align-items: center; gap: 6px; }
+.fdc-cat .cat-dot { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.fdc-cat .cat-count { font-size: 12px; color: var(--secondary-text-color); }
+.fdc-status { min-height: 18px; margin: 10px 0 0; font-size: 12px; }
+.fdc-status.err { color: var(--error-color, #db4437); }
+.fdc-learned { margin-top: 12px; padding: 12px; background: var(--primary-background-color); border-radius: 8px; }
+.fdc-learned h4 { margin: 0 0 6px; font-size: 12px; }
+.fdc-rule { font-size: 12px; color: var(--secondary-text-color); padding: 2px 0; }
+.fdc-none { color: var(--secondary-text-color); font-size: 12px; text-align: center; padding: 20px; }
+.fdc-btn { min-height: 40px; margin-top: 8px; padding: 0 16px; border: 0; border-radius: 999px; background: var(--primary-color); color: var(--text-primary-color, #fff); font: inherit; cursor: pointer; }
+`;
 
 class FdCategorize extends HTMLElement {
   set hass(hass) {
+    const first = !this._hass;
     this._hass = hass;
-    if (!this._rendered) { this._render(); this._rendered = true; }
-    this._load();
+    if (first) { this._render(); this._load(); }
   }
 
   setConfig(config) { this._config = config || {}; }
 
+  _e(s) { return window._fd.escHtml(s == null ? "" : String(s)); }
+
   _render() {
-    this.innerHTML = `
-<ha-card header="Transaktionen kategorisieren">
-<style>
-  .fdc { padding: 16px; font-size: 13px; }
-  .fdc-info { color: var(--secondary-text-color); font-size: 12px; margin-bottom: 14px;
-    padding: 10px; background: var(--primary-background-color); border-radius: 8px; }
-  .fdc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  .fdc-txns { max-height: 400px; overflow-y: auto; }
-  .fdc-cats { display: flex; flex-direction: column; gap: 6px; }
-
-  .fdc-txn { padding: 10px 12px; background: var(--primary-background-color);
-    border: 1px solid var(--divider-color); border-radius: 8px;
-    cursor: grab; transition: transform 0.15s, box-shadow 0.15s; margin-bottom: 6px; }
-  .fdc-txn:active { cursor: grabbing; transform: scale(1.02);
-    box-shadow: 0 4px 12px rgba(0,0,0,0.3); }
-  .fdc-txn .name { font-weight: 500; margin-bottom: 2px; }
-  .fdc-txn .meta { font-size: 11px; color: var(--secondary-text-color); }
-  .fdc-txn .amt { font-weight: 600; float: right; }
-  .fdc-txn .amt.neg { color: var(--primary-text-color); }
-  .fdc-txn .amt.pos { color: var(--accent-color, #4ecca3); }
-
-  .fdc-cat { padding: 12px; border: 2px dashed var(--divider-color);
-    border-radius: 10px; min-height: 60px; transition: border-color 0.2s, background 0.2s; }
-  .fdc-cat.over { border-color: var(--accent-color, #4ecca3);
-    background: rgba(78,204,163,0.05); }
-  .fdc-cat .cat-label { font-weight: 600; font-size: 12px; text-transform: uppercase;
-    letter-spacing: 0.5px; margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
-  .fdc-cat .cat-dot { width: 8px; height: 8px; border-radius: 2px; }
-  .fdc-cat .cat-count { font-size: 11px; color: var(--secondary-text-color); }
-
-  .fdc-learned { margin-top: 14px; padding: 12px; background: var(--primary-background-color);
-    border-radius: 8px; }
-  .fdc-learned h4 { font-size: 12px; color: var(--accent-color); margin-bottom: 6px; }
-  .fdc-rule { font-size: 11px; color: var(--secondary-text-color); padding: 2px 0; }
-  .fdc-none { color: var(--secondary-text-color); font-size: 12px; text-align: center; padding: 20px; }
-</style>
+    this.innerHTML = `<ha-card header="${this._e(tr("cz.title"))}"><style>${CSS}</style>
 <div class="fdc" id="fdc">
-  <div class="fdc-info">
-    Ziehe Transaktionen in die passende Kategorie. Das System lernt neue Zuordnungsregeln automatisch.
-    <strong>Nur f&uuml;r Admins sichtbar.</strong>
-  </div>
-  <div class="fdc-grid">
-    <div class="fdc-txns" id="txnList"></div>
-    <div class="fdc-cats" id="catList"></div>
-  </div>
+  <p class="fdc-info">${this._e(tr("cz.say"))}</p>
+  <div id="body"><div class="fdc-none" role="status">${this._e(tr("cz.loading"))}</div></div>
+  <p class="fdc-status" id="status" role="status" aria-live="polite"></p>
   <div class="fdc-learned" id="learned"></div>
-</div>
-</ha-card>`;
+</div></ha-card>`;
+    this._rules = this._rules || [];
+    this._renderRules();
+    if (!this._wired) { this._wired = true; this._wire(); }
   }
 
   async _load() {
     if (!this._hass) return;
+    const body = this.querySelector("#body");
     try {
-      const data = await this._hass.callApi("GET", "finance_dashboard/transactions");
-      if (data.privacy === "aggregate_only") {
-        this.querySelector("#fdc").innerHTML =
-          '<div class="fdc-none">Admin-Zugang erforderlich.</div>';
+      await window._fd.t("cz.title");
+      const data = await this._hass.callApi("GET", `${DOMAIN}/transactions?category=other&limit=${LIMIT}`);
+      if (!data || data.privacy === "aggregate_only") {
+        body.innerHTML = `<div class="fdc-none">${this._e(tr("cz.admin"))}</div>`;
         return;
       }
-      this._renderTransactions(data.transactions || []);
-    } catch { /* not configured */ }
-  }
-
-  _renderTransactions(txns) {
-    const eur = (v) => new Intl.NumberFormat("de-DE",{style:"currency",currency:"EUR"}).format(v);
-    const cats = ["housing_cold","housing_warm","groceries","mobility","health","leisure","media","finance","cash","bank_fees","p2p","income_work","income_state","income_capital","income_refund","income_private","other"];
-    // catColors comes from window._fd.CAT_COLORS (set by fd-shared-styles.js)
-    const catColors = window._fd.CAT_COLORS;
-
-    // Filter to "other" or uncategorized transactions
-    const uncategorized = txns.filter(t => t.category === "other" || !t.category).slice(0, 20);
-
-    const txnList = this.querySelector("#txnList");
-    if (uncategorized.length === 0) {
-      txnList.innerHTML = '<div class="fdc-none">Alle Transaktionen sind kategorisiert.</div>';
-    } else {
-      txnList.innerHTML = uncategorized.map((t, i) => {
-        const amt = parseFloat(t.amount);
-        return `<div class="fdc-txn" draggable="true" data-idx="${i}"
-          data-creditor="${(t.creditor||t.description||'').replace(/"/g,'')}"
-          data-amount="${t.amount}">
-          <span class="amt ${amt>=0?'pos':'neg'}">${eur(amt)}</span>
-          <div class="name">${t.creditor || t.description || 'Unbekannt'}</div>
-          <div class="meta">${t.date} &middot; ${t.category || 'unkategorisiert'}</div>
-        </div>`;
-      }).join("");
-
-      // Add drag events
-      txnList.querySelectorAll(".fdc-txn").forEach(el => {
-        el.addEventListener("dragstart", (e) => {
-          e.dataTransfer.setData("text/plain", JSON.stringify({
-            creditor: el.dataset.creditor,
-            amount: el.dataset.amount,
-          }));
-        });
-      });
+      this._groups = this._group(data.transactions || []);
+      this._rest = Math.max(0, Number(data.total || 0) - (data.transactions || []).length);
+      this._renderBody();
+    } catch (err) {
+      console.warn("fd-categorize: load failed", err);
+      body.innerHTML = `<div class="fdc-none" role="alert">${this._e(tr("cz.error"))}<br><button type="button" class="fdc-btn" data-act="retry">${this._e(tr("cz.retry"))}</button></div>`;
     }
-
-    // Category drop targets
-    const catList = this.querySelector("#catList");
-    catList.innerHTML = cats.map(c =>
-      `<div class="fdc-cat" data-cat="${c}">
-        <div class="cat-label"><div class="cat-dot" style="background:${catColors[c]}"></div>${c}</div>
-        <div class="cat-count">Hierher ziehen</div>
-      </div>`
-    ).join("");
-
-    catList.querySelectorAll(".fdc-cat").forEach(el => {
-      el.addEventListener("dragover", (e) => { e.preventDefault(); el.classList.add("over"); });
-      el.addEventListener("dragleave", () => el.classList.remove("over"));
-      el.addEventListener("drop", (e) => {
-        e.preventDefault();
-        el.classList.remove("over");
-        try {
-          const data = JSON.parse(e.dataTransfer.getData("text/plain"));
-          this._assignCategory(data.creditor, el.dataset.cat);
-          el.querySelector(".cat-count").textContent = `${data.creditor} zugeordnet`;
-        } catch {}
-      });
-    });
-
-    this._renderLearnedRules();
   }
 
-  async _assignCategory(creditor, category) {
-    // The backend categorizer learns from this assignment
-    // For now, we call a service to update rules
-    if (this._hass) {
-      await this._hass.callService("finance_dashboard", "categorize_transactions", {});
+  /** One entry per merchant key (what a rule is learned under); movements between own accounts left out. */
+  _group(txns) {
+    const by = new Map();
+    for (const t of txns) {
+      if (t.transfer_chain_id || t.counted === false) continue;
+      const name = t.creditor || t.debtor || t.description || "";
+      const key = t.merchant || `nokey:${name}`;
+      const g = by.get(key) || { key, merchant: t.merchant || "", name, count: 0, total: 0, last: "" };
+      g.count += 1;
+      g.total += Number(t.amount) || 0;
+      if (!g.last || String(t.date) > g.last) g.last = String(t.date || "");
+      by.set(key, g);
     }
-    this._addLearnedRule(creditor, category);
+    return [...by.values()].sort((a, b) => Math.abs(b.total) - Math.abs(a.total));
   }
 
-  _addLearnedRule(creditor, category) {
-    if (!this._learnedRules) this._learnedRules = [];
-    this._learnedRules.push({ creditor, category, time: new Date().toLocaleTimeString("de-DE") });
-    this._renderLearnedRules();
+  _cats() {
+    return Object.keys(window._fd.CAT_LABELS || {}).filter((c) => c !== "other" && c !== "transfers");
   }
 
-  _renderLearnedRules() {
-    const el = this.querySelector("#learned");
-    if (!this._learnedRules || this._learnedRules.length === 0) {
-      el.innerHTML = '<h4>Gelernte Regeln</h4><div class="fdc-rule">Noch keine Zuordnungen in dieser Session.</div>';
+  _renderBody() {
+    const body = this.querySelector("#body");
+    const groups = this._groups || [];
+    if (!groups.length) {
+      body.innerHTML = `<div class="fdc-none">${this._e(tr("cz.none"))}</div>`;
       return;
     }
-    el.innerHTML = `<h4>Gelernte Regeln (${this._learnedRules.length})</h4>` +
-      this._learnedRules.map(r =>
-        `<div class="fdc-rule">${r.time}: "${r.creditor}" &rarr; ${r.category}</div>`
-      ).join("");
+    const eur = (v) => new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(v);
+    const cats = this._cats();
+    const opts = `<option value="">${this._e(tr("cz.pick"))}</option>${cats.map((c) => `<option value="${this._e(c)}">${this._e(window._fd.catLabel(c))}</option>`).join("")}`;
+    const items = groups.map((g, i) => {
+      const name = g.name || tr("cz.unknown");
+      const count = g.count === 1 ? tr("cz.booking_one") : tr("cz.bookings", { n: g.count });
+      const ok = !!g.merchant;
+      return `<div class="fdc-txn${g.busy ? " busy" : ""}" data-i="${i}" draggable="${ok && !g.busy}">
+  <div class="top"><span class="name">${this._e(name)}</span><span class="amt">${this._e(eur(g.total))}</span></div>
+  <div class="meta">${this._e(count)}${g.last ? ` · ${this._e(g.last)}` : ""}</div>
+  ${ok ? `<select data-pick="${i}" aria-label="${this._e(tr("cz.pick_for", { merchant: name }))}"${g.busy ? " disabled" : ""}>${opts}</select>`
+    : `<div class="meta">${this._e(tr("cz.no_key"))}</div>`}
+</div>`;
+    }).join("");
+    const colors = window._fd.CAT_COLORS || {};
+    const targets = cats.map((c) => `<div class="fdc-cat" data-cat="${this._e(c)}">
+  <div class="cat-label"><span class="cat-dot" style="background:${this._e(colors[c] || "var(--divider-color)")}"></span>${this._e(window._fd.catLabel(c))}</div>
+  <div class="cat-count">${this._e(tr("cz.drop"))}</div></div>`).join("");
+    body.innerHTML = `<div class="fdc-grid"><div class="fdc-txns">${items}${this._rest ? `<p class="fdc-none">${this._e(tr("cz.more", { n: this._rest }))}</p>` : ""}</div>
+<div class="fdc-cats" aria-hidden="true">${targets}</div></div>`;
+  }
+
+  _wire() {
+    this.addEventListener("click", (ev) => {
+      if (ev.target.closest('[data-act="retry"]')) { this._render(); this._load(); }
+    });
+    this.addEventListener("change", (ev) => {
+      const sel = ev.target.closest("select[data-pick]");
+      if (sel && sel.value) this._assign(Number(sel.dataset.pick), sel.value);
+    });
+    this.addEventListener("dragstart", (ev) => {
+      const card = ev.target.closest && ev.target.closest(".fdc-txn[data-i]");
+      if (card) ev.dataTransfer.setData("text/plain", card.dataset.i);
+    });
+    this.addEventListener("dragover", (ev) => {
+      const cat = ev.target.closest && ev.target.closest(".fdc-cat");
+      if (cat) { ev.preventDefault(); cat.classList.add("over"); }
+    });
+    this.addEventListener("dragleave", (ev) => {
+      const cat = ev.target.closest && ev.target.closest(".fdc-cat");
+      if (cat && !cat.contains(ev.relatedTarget)) cat.classList.remove("over");
+    });
+    this.addEventListener("drop", (ev) => {
+      const cat = ev.target.closest && ev.target.closest(".fdc-cat");
+      if (!cat) return;
+      ev.preventDefault();
+      cat.classList.remove("over");
+      const i = Number(ev.dataTransfer.getData("text/plain"));
+      if (Number.isInteger(i)) this._assign(i, cat.dataset.cat);
+    });
+  }
+
+  _status(text, error = false) {
+    const el = this.querySelector("#status");
+    if (!el) return;
+    el.textContent = text;
+    el.classList.toggle("err", error);
+    el.setAttribute("role", error ? "alert" : "status");
+  }
+
+  _reason(err) {
+    const code = err && err.body && err.body.error;
+    const map = { unavailable: "questions.err_unavailable", admin_required: "questions.err_admin" };
+    const key = map[code] || "questions.err";
+    const text = tr(key);
+    return text !== key ? text : String(code || (err && err.message) || "");
+  }
+
+  /** Store the answer as a merchant rule (same endpoint as the questions flow). */
+  async _assign(i, category) {
+    const g = (this._groups || [])[i];
+    if (!g || g.busy || !g.merchant || !category) return;
+    const name = g.name || tr("cz.unknown");
+    const label = window._fd.catLabel(category);
+    g.busy = true;
+    this._renderBody();
+    this._status(tr("cz.saving", { merchant: name }));
+    try {
+      await this._hass.callApi("POST", `${DOMAIN}/questions/answer`, { id: g.merchant, category, reach: "merchant" });
+      this._groups = this._groups.filter((x) => x !== g);
+      this._rules.unshift({ name, label });
+      this._status(tr("cz.saved", { merchant: name, category: label }));
+      this.dispatchEvent(new CustomEvent("fd-categorized", { bubbles: true, composed: true, detail: { category } }));
+    } catch (err) {
+      g.busy = false;
+      this._status(tr("cz.failed", { merchant: name, reason: this._reason(err) }), true);
+    }
+    this._renderBody();
+    this._renderRules();
+    this.querySelector("select[data-pick]")?.focus();
+  }
+
+  _renderRules() {
+    const el = this.querySelector("#learned");
+    if (!el) return;
+    const rules = this._rules || [];
+    el.innerHTML = `<h4>${this._e(tr("cz.rules"))}</h4>${rules.length
+      ? rules.map((r) => `<div class="fdc-rule">${this._e(r.name)} → ${this._e(r.label)}</div>`).join("")
+      : `<div class="fdc-rule">${this._e(tr("cz.rules_none"))}</div>`}`;
   }
 
   static getStubConfig() { return {}; }
