@@ -20,6 +20,7 @@
  *   person  display name of the viewer's person (attribute or property), heading only
  *   cycle   "current" (default) | "previous"
  *   layout  see above (attribute)
+ *   nostrip (attribute) leave out the head + strip card, e.g. when the host's hero shows the same figures
  *   data    (setter) any set re-reads everything, like the old fd-household-cycle
  *   reload() public
  *
@@ -49,6 +50,8 @@ const FB = {
     "cd.cycle.previous": "Letzter Zyklus",
     "cd.title.household": "Haushalt",
     "cd.title.person": "Deine Zahlen",
+    "cd.scope.person": "Alle deine Konten",
+    "cd.scope.household": "Alle Konten des Haushalts",
     "cd.vs_prev": "$delta zum Vorzyklus",
     "cd.no_prev": "kein Vergleichszyklus",
     "cd.same": "wie im Vorzyklus",
@@ -105,6 +108,8 @@ const FB = {
     "cd.cycle.previous": "Last cycle",
     "cd.title.household": "Household",
     "cd.title.person": "Your figures",
+    "cd.scope.person": "All your accounts",
+    "cd.scope.household": "All household accounts",
     "cd.vs_prev": "$delta vs. previous cycle",
     "cd.no_prev": "no comparison cycle",
     "cd.same": "same as previous cycle",
@@ -190,6 +195,13 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .cell .val { margin: 2px 0; font-size: clamp(13px, 4.7cqw, 24px); font-weight: 500; line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .cell .val.ok { color: var(--fd-ok); }
 .cell .dl { color: var(--fd-t2); font-size: var(--fd-fs-cap); line-height: 1.3; overflow-wrap: anywhere; }
+/* Strip layout (phones, under the Start hero): a list, not a second row of tiles. */
+:host([layout="strip"]) .strip { grid-template-columns: minmax(0, 1fr); gap: 0; }
+:host([layout="strip"]) .cell { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0 12px; padding: 8px 0; border-radius: 0; background: transparent; }
+:host([layout="strip"]) .cell + .cell { border-top: 1px solid var(--fd-line); }
+:host([layout="strip"]) .cell .lab { font-size: var(--fd-fs-body, 14px); color: var(--fd-t1); }
+:host([layout="strip"]) .cell .val { grid-row: 1 / span 2; grid-column: 2; margin: 0; font-size: 16px; text-align: right; }
+:host([layout="strip"]) .cell .dl { grid-column: 1; }
 .quiet { margin: 8px 0 0; color: var(--fd-t2); font-size: 12px; }
 .link { display: inline-flex; align-items: center; min-height: var(--fd-touch); padding: 0 4px; border: 0; background: transparent; color: var(--fd-a700); font-weight: 500; }
 .dtag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-desktop-bg); color: var(--fd-desktop); white-space: nowrap; }
@@ -225,7 +237,7 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 `;
 
 class FdCycleDetail extends HTMLElement {
-  static get observedAttributes() { return ["view", "person", "cycle"]; }
+  static get observedAttributes() { return ["view", "person", "cycle", "nostrip"]; }
 
   constructor() {
     super();
@@ -260,6 +272,7 @@ class FdCycleDetail extends HTMLElement {
     if (name === "view") this.view = val;
     else if (name === "person") this.person = val;
     else if (name === "cycle") this.cycle = val;
+    else if (name === "nostrip" && this._built) this._render();
   }
 
   /** The panel pushes new data on every refresh; re-read then. */
@@ -349,7 +362,7 @@ class FdCycleDetail extends HTMLElement {
 
     const head = `<div class="head">
   <div><h3>${e(titleTxt)}</h3>
-    <div class="sub">${e(tr("cd.cycle"))} ${e(range)}${isCur && c.day ? ` · ${e(tr("cd.day", { current: c.day, total: c.days }))}` : ""}</div></div>
+    <div class="sub">${e(tr(isPerson ? "cd.scope.person" : "cd.scope.household"))} · ${e(tr("cd.cycle"))} ${e(range)}${isCur && c.day ? ` · ${e(tr("cd.day", { current: c.day, total: c.days }))}` : ""}</div></div>
   <div class="seg" role="radiogroup" aria-label="${e(tr("cd.cycle"))}">
     <button role="radio" data-cycle="current" aria-checked="${this._cycle === "current"}">${e(tr("cd.cycle.current"))}</button>
     <button role="radio" data-cycle="previous" aria-checked="${this._cycle === "previous"}">${e(tr("cd.cycle.previous"))}</button>
@@ -370,7 +383,9 @@ class FdCycleDetail extends HTMLElement {
 </div>
 ${empty ? `<p class="quiet">${e(tr("cd.empty"))} <button class="link" data-act="freshness">${e(tr("cd.empty.action"))}</button></p>` : ""}`;
 
-    return `<section class="card">${head}${strip}</section>${empty ? "" : this._analysis(s)}`;
+    // nostrip: the host already shows these figures for the same scope (Start hero).
+    const top = this.hasAttribute("nostrip") ? "" : `<section class="card">${head}${strip}</section>`;
+    return `${top}${empty ? "" : this._analysis(s)}`;
   }
 
   /** Desktop-only analysis (hidden by CSS on mobile). */
