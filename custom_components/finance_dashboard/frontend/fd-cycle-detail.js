@@ -180,7 +180,7 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .card { margin: 0 0 12px; padding: 12px 14px; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh1); min-width: 0; }
 .head { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .head h3 { margin: 0; font-size: 15px; font-weight: 500; }
-.sub, .lab { color: var(--fd-t2); font-size: 11.5px; }
+.sub, .lab { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .seg { display: inline-flex; max-width: 100%; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); overflow: hidden; }
 .seg button { min-height: 36px; padding: 0 12px; border: 0; background: transparent; white-space: nowrap; }
 .seg button:hover:not([aria-checked="true"]) { background: var(--fd-sunk); }
@@ -189,13 +189,11 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .cell { min-width: 0; padding: 8px 10px; border-radius: 10px; background: var(--fd-sunk); }
 .cell .val { margin: 2px 0; font-size: clamp(13px, 4.7cqw, 24px); font-weight: 500; line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .cell .val.ok { color: var(--fd-ok); }
-.cell .dl { color: var(--fd-t2); font-size: 11px; line-height: 1.3; overflow-wrap: anywhere; }
+.cell .dl { color: var(--fd-t2); font-size: var(--fd-fs-cap); line-height: 1.3; overflow-wrap: anywhere; }
 .quiet { margin: 8px 0 0; color: var(--fd-t2); font-size: 12px; }
 .link { display: inline-flex; align-items: center; min-height: var(--fd-touch); padding: 0 4px; border: 0; background: transparent; color: var(--fd-a700); font-weight: 500; }
-.btn { min-height: var(--fd-touch); padding: 0 16px; border: 1px solid transparent; border-radius: var(--fd-r-pill); background: var(--fd-a700); color: #fff; font-weight: 500; }
-.btn.ghost { background: transparent; color: var(--fd-a700); border-color: var(--fd-a100); }
-.dtag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--fd-r-pill); font-size: 10.5px; font-weight: 500; background: var(--fd-desktop-bg); color: var(--fd-desktop); white-space: nowrap; }
-.dtag::before { content: "\\25C6"; font-size: 8px; }
+.dtag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-desktop-bg); color: var(--fd-desktop); white-space: nowrap; }
+.dtag::before { content: "\\25C6"; font-size: var(--fd-fs-cap); }
 .dsk { display: none; }
 @media (min-width: 1024px) { :host(:not([layout="strip"])) .dsk { display: block; } }
 :host([layout="full"]) .dsk { display: block; }
@@ -210,7 +208,7 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .own { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 8px 0 8px 12px; border-left: 4px solid var(--c); margin-top: 6px; }
 .own .nm { flex: 1 1 120px; min-width: 0; font-weight: 500; }
 .own .big { font-variant-numeric: tabular-nums; font-weight: 500; }
-.own .sm { flex: 1 1 100%; color: var(--fd-t2); font-size: 11.5px; display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.own .sm { flex: 1 1 100%; color: var(--fd-t2); font-size: var(--fd-fs-cap); display: flex; flex-wrap: wrap; gap: 2px 12px; }
 .act { display: flex; align-items: center; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; margin-top: 8px; padding: 6px 12px; border-radius: 10px; background: var(--fd-near-bg); }
 .cat { padding: 8px 0; }
 .cat + .cat { border-top: 1px solid var(--fd-line); }
@@ -223,7 +221,7 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .st-ok { --c: var(--fd-ok); }
 .st-near { --c: var(--fd-near); }
 .st-over { --c: var(--fd-over); }
-.chip { display: inline-flex; padding: 0 8px; border-radius: var(--fd-r-pill); font-size: 10.5px; font-weight: 500; background: var(--fd-sunk); color: var(--c, var(--fd-t2)); }
+.chip { display: inline-flex; padding: 0 8px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-sunk); color: var(--c, var(--fd-t2)); }
 `;
 
 class FdCycleDetail extends HTMLElement {

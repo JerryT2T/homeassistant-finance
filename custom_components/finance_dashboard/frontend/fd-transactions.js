@@ -99,9 +99,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .muted { color: var(--fd-t2); font-size: 12px; }
 .empty { padding: 24px 12px; text-align: center; color: var(--fd-t2); }
 .empty .btn { margin-top: 10px; }
-.btn { display: inline-flex; align-items: center; justify-content: center; min-height: var(--fd-touch); padding: 0 16px; border: 1px solid transparent; border-radius: var(--fd-r-pill); background: var(--fd-a700); color: #fff; font-weight: 500; }
-.btn.ghost { background: transparent; color: var(--fd-a700); border-color: var(--fd-a100); }
-.btn:disabled { opacity: .5; cursor: default; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
 .filters input, .filters select { box-sizing: border-box; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); max-width: 100%; }
 .filters input { flex: 2 1 220px; min-width: 0; }
@@ -126,7 +123,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   .row.noac .a { grid-column: 2; }
   .row .lb { grid-column: 1 / -1; grid-row: 2; }
 }
-.day { margin: 14px 0 2px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--fd-t3); }
+.day { margin: 14px 0 2px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--fd-t2); }
 .day:first-child { margin-top: 0; }
 .day + .row { border-top: 0; }
 .row.pend .p { font-style: italic; }

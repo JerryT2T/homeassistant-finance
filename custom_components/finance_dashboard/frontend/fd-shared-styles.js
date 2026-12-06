@@ -248,8 +248,26 @@ export const SHARED_CSS = `
   --fd-sh1: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
   --fd-sh2: 0 8px 24px rgba(16,24,40,.16);
   --fd-touch: 44px;
+  /* Text on an accent fill follows the theme (a light --primary-color gets dark text). */
+  --fd-on-accent: var(--text-primary-color, #fff);
+  /* Type scale (#181): caption is the floor, nothing smaller. */
+  --fd-fs-cap: 12px;
+  --fd-fs-body: 13px;
+  --fd-fs-sub: 14px;
+  --fd-fs-title: 16px;
+  --fd-fs-hero: 30px;
+  /* Radius scale (#154). */
+  --fd-r-sm: 8px;
+  --fd-r-md: 10px;
+  --fd-r-lg: 14px;
+  /* Motion (#152): one set of durations and one easing. */
+  --fd-dur-fast: .12s;
+  --fd-dur: .2s;
+  --fd-dur-slow: .3s;
+  --fd-ease: cubic-bezier(.2, 0, 0, 1);
   display: block;
-  font-family: 'Segoe UI', system-ui, sans-serif;
+  /* The Home Assistant font, so the panel matches the rest of HA (#154). */
+  font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, Roboto, system-ui, sans-serif));
   color: var(--tx);
 }
 .pos { color: var(--fd-ok); }
@@ -281,7 +299,32 @@ textarea:focus-visible,
 [role="button"]:focus-visible {
   outline: 2px solid var(--ac);
   outline-offset: 2px;
-  border-radius: var(--r-sm);
+  /* no border-radius here: the outline follows the element's own shape, so pills,
+     chips and switches keep their form while focused (#153) */
+}
+/* Buttons (#153): the one definition; a component only adds what differs. */
+.btn {
+  box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: var(--fd-touch); padding: 0 16px; border: 1px solid transparent; border-radius: var(--fd-r-pill);
+  background: var(--fd-a700); color: var(--fd-on-accent); font: inherit; font-weight: 500;
+  text-decoration: none; cursor: pointer;
+  transition: background-color var(--fd-dur-fast) var(--fd-ease), border-color var(--fd-dur-fast) var(--fd-ease), transform var(--fd-dur-fast) var(--fd-ease);
+}
+.btn.ghost { background: transparent; color: var(--fd-a700); border-color: var(--fd-a100); }
+.btn.text { background: transparent; color: var(--fd-t2); padding: 0 12px; }
+.btn.danger { background: transparent; color: var(--fd-over); border-color: var(--fd-over-bg); }
+.btn.sm { min-height: 36px; padding: 0 12px; font-size: var(--fd-fs-cap); }
+.btn:disabled { opacity: .5; cursor: default; }
+@media (hover: hover) {
+  .btn:not(:disabled):hover { background: color-mix(in srgb, var(--fd-a700) 86%, var(--fd-t1)); }
+  .btn.ghost:not(:disabled):hover, .btn.text:not(:disabled):hover, .btn.danger:not(:disabled):hover {
+    background: color-mix(in srgb, currentColor 8%, transparent);
+  }
+}
+.btn:not(:disabled):active { transform: scale(.98); }
+@media (prefers-reduced-motion: reduce) {
+  .btn { transition: none; }
+  .btn:not(:disabled):active { transform: none; }
 }
 /* Suppress the legacy :focus ring when :focus-visible is supported to avoid
    a doubled outline on mouse clicks. */

@@ -2,6 +2,11 @@
 
 All notable changes to the Finance will be documented in this file.
 
+## [0.41.5] — 2026-12-06
+
+### Changed
+- One shared button definition across the panel, focus rings that show where the focus really is, and a 12px minimum type size
+
 ## [0.41.4] — 2026-12-06
 
 ### Fixed

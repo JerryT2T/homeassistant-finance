@@ -44,6 +44,8 @@ const CSS = `
 button { font: inherit; color: inherit; cursor: pointer; }
 .back { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--fd-touch); height: var(--fd-touch); margin-left: -8px; padding: 0; border: 0; border-radius: var(--fd-r-pill); background: transparent; color: var(--fd-t1); }
 .back:hover { background: var(--fd-sunk); }
+/* the button sits 8px into the gutter: draw its ring inside so no parent clips it (#153) */
+.back:focus-visible { outline-offset: -2px; }
 .back svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .ttl { position: relative; flex: 1 1 0; min-width: 0; }
 .ttl h1 { margin: 0; font-size: 18px; font-weight: 500; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

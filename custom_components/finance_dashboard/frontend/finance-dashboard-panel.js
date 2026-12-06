@@ -157,7 +157,7 @@ ${SHARED_CSS}
 #viewSub { min-width: 0; }
 .subbody { min-width: 0; }
 /* Store link: a quiet footer for desktop pointers only - a phone never sees it. */
-.foot { display: none; margin-top: 48px; text-align: right; font-size: 11px; color: var(--fd-t2); opacity: .45; }
+.foot { display: none; margin-top: 48px; text-align: right; font-size: var(--fd-fs-cap); color: var(--fd-t2); opacity: .45; }
 .foot:hover, .foot:focus-within { opacity: 1; }
 .foot a { color: inherit; text-decoration: none; }
 .foot a:hover { color: var(--fd-a700); text-decoration: underline; }

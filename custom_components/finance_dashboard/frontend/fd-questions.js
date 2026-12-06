@@ -270,7 +270,7 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .cat:disabled { opacity: .6; cursor: default; }
 .cat .ic { font-size: 22px; width: 28px; text-align: center; }
 .cat .dot { width: 8px; height: 28px; border-radius: 4px; flex: none; }
-.cat kbd { margin-left: auto; display: none; min-width: 20px; padding: 1px 6px; border: 1px solid var(--fd-line); border-radius: 6px; background: var(--fd-card); color: var(--fd-t2); font: 11px/16px inherit; text-align: center; opacity: 0; transition: opacity .15s .4s; }
+.cat kbd { margin-left: auto; display: none; min-width: 20px; padding: 1px 6px; border: 1px solid var(--fd-line); border-radius: 6px; background: var(--fd-card); color: var(--fd-t2); font-size: var(--fd-fs-cap); line-height: 16px; text-align: center; opacity: 0; transition: opacity .15s .4s; }
 @media (hover: hover) { .cat kbd { display: inline-block; } .cat:hover kbd, .cat:focus-visible kbd { opacity: 1; } }
 .picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-top: 8px; }
 .picker .cat { min-height: 48px; font-size: 14px; padding: 0 12px; }
@@ -283,16 +283,16 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .bk .cat[aria-pressed=true] { background: var(--fd-a100); border-color: var(--fd-a500); }
 .rfq { width: 100%; box-sizing: border-box; min-height: var(--fd-touch); margin-top: 8px; padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 12px; background: var(--fd-card); color: var(--fd-t1); font: inherit; font-size: 14px; }
 .rfq:focus { outline: 2px solid var(--fd-a500); outline-offset: 1px; }
-.rfmore { margin: 8px 0 0; color: var(--fd-t3); font-size: 12px; }
+.rfmore { margin: 8px 0 0; color: var(--fd-t2); font-size: 12px; }
 .seg button[aria-pressed=true] { background: var(--fd-a100); border-color: var(--fd-a500); font-weight: 500; }
 .seg .pd { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
-.foot { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; gap: 8px; color: var(--fd-t3); font-size: 12px; }
+.foot { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; gap: 8px; color: var(--fd-t2); font-size: 12px; }
 .msg { margin: 12px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--fd-over-bg); font-size: 13px; }
 .center { text-align: center; padding: 36px 16px; border-radius: 20px; background: var(--fd-card); box-shadow: var(--fd-sh1); }
 .center h3 { margin: 12px 0 6px; font-size: 20px; font-weight: 500; }
 .center p { margin: 0 auto 16px; max-width: 34ch; color: var(--fd-t2); }
 .big { font-size: 56px; line-height: 1; color: var(--fd-ok); }
-.primary { min-height: var(--fd-touch); padding: 0 22px; border: 0; border-radius: var(--fd-r-pill); background: var(--fd-a700); color: #fff; font-weight: 500; }
+.primary { min-height: var(--fd-touch); padding: 0 22px; border: 0; border-radius: var(--fd-r-pill); background: var(--fd-a700); color: var(--fd-on-accent); font-weight: 500; }
 .primary:hover { background: var(--fd-a900); }
 .desk { display: none; margin-top: 10px; text-align: center; }
 @media (hover: hover) and (min-width: 900px) { .desk { display: block; } }
@@ -308,9 +308,9 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .hrow { display: flex; align-items: center; gap: 8px; padding: 9px 0; border-bottom: 1px solid var(--fd-line); font-size: 13.5px; }
 .hrow:last-child { border-bottom: 0; }
 .hrow .m { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.hrow .m small { display: block; color: var(--fd-t2); font-size: 11.5px; }
+.hrow .m small { display: block; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .hrow .ch { flex: none; padding: 1px 10px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); font-size: 12px; font-weight: 500; white-space: nowrap; }
-.hrow .src { flex: none; min-width: 26px; padding: 1px 6px; border-radius: 6px; font-size: 11px; text-align: center; color: var(--fd-t2); border: 1px solid var(--fd-line); }
+.hrow .src { flex: none; min-width: 26px; padding: 1px 6px; border-radius: 6px; font-size: var(--fd-fs-cap); text-align: center; color: var(--fd-t2); border: 1px solid var(--fd-line); }
 .hrow .src.ai { color: var(--fd-a700); border-color: var(--fd-a300); }
 .hsay { margin: 0 0 8px; color: var(--fd-t2); font-size: 12.5px; }
 .hlist details summary { min-height: var(--fd-touch); display: flex; align-items: center; color: var(--fd-a700); font-weight: 500; cursor: pointer; }

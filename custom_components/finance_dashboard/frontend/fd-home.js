@@ -62,7 +62,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .ask .qt { display: none; }
 .ask .ring { display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; box-sizing: border-box; padding: 3px; border-radius: 50%; background: conic-gradient(var(--fd-gold) 0 var(--p, 0%), var(--fd-sunk) 0); }
 .ask .ring span { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 50%; font-size: 15px; background: var(--fd-card); color: var(--fd-gold); }
-.ask b { position: absolute; top: 0; right: 0; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; font-size: 12px; line-height: 18px; text-align: center; background: var(--fd-a700); color: #fff; }
+.ask b { position: absolute; top: 0; right: 0; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; font-size: 12px; line-height: 18px; text-align: center; background: var(--fd-a700); color: var(--fd-on-accent); }
 .gear svg { width: 22px; height: 22px; fill: var(--fd-t2); }
 .gear:hover svg { fill: var(--fd-a700); }
 .tr [data-tip]::after { left: auto; right: 0; transform: none; }
@@ -73,7 +73,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .alert + .alert { margin-top: 6px; }
 .seg { display: flex; gap: 2px; margin: 0 0 12px; border-bottom: 1px solid var(--fd-line); }
 .seg button { flex: 1 1 0; min-width: 0; min-height: var(--fd-touch); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; padding: 4px 2px; border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px; background: transparent; color: var(--fd-t2); font-size: 14px; line-height: 1.2; }
-.seg button small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--fd-t3); }
+.seg button small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--fd-t2); }
 .seg button[aria-selected="true"] { color: var(--fd-a900); font-weight: 500; border-bottom-color: var(--fd-a500); }
 .seg button[aria-selected="true"] small { color: var(--fd-t2); font-weight: 400; }
 .seg .wide { display: none; }
@@ -176,7 +176,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .yc { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; padding: 2px 0; border: 0; border-radius: 8px; background: transparent; color: var(--fd-t2); }
 .yc:hover, .yc.on { background: var(--fd-sunk); }
 .yc:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 1px; }
-.yc em { height: 14px; font-style: normal; font-size: 11px; line-height: 14px; color: var(--c, var(--fd-t2)); font-weight: 700; }
+.yc em { height: 14px; font-style: normal; font-size: var(--fd-fs-cap); line-height: 14px; color: var(--c, var(--fd-t2)); font-weight: 700; }
 .yc.st-ok { --c: var(--fd-ok); } .yc.st-near { --c: var(--fd-near); } .yc.st-over { --c: var(--fd-over); }
 .yc .col { position: relative; display: flex; align-items: flex-end; width: 100%; max-width: 26px; height: 120px; border-radius: 6px 6px 3px 3px; background: var(--fd-sunk); }
 .yc .col i { display: block; width: 100%; border-radius: 6px 6px 3px 3px; background: var(--c, var(--fd-a500)); }
@@ -185,7 +185,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .yc.future .col { background: transparent; border: 1px dashed var(--fd-t3); }
 .yc.nohist .col { background: repeating-linear-gradient(135deg, var(--fd-sunk) 0 5px, transparent 5px 10px); opacity: .7; }
 .yc.future small, .yc.nohist small { color: var(--fd-t3); }
-.yc small { font-size: 11px; max-width: 100%; overflow: hidden; text-overflow: clip; white-space: nowrap; }
+.yc small { font-size: var(--fd-fs-cap); max-width: 100%; overflow: hidden; text-overflow: clip; white-space: nowrap; }
 .yc.le[data-tip]::after { left: 0; transform: none; }
 .yc.re[data-tip]::after { left: auto; right: 0; transform: none; }
 .ydet { min-height: 18px; margin-top: 8px; }
@@ -219,7 +219,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .bmt i { display: block; background: var(--fd-sunk); border-radius: 5px; }
 .bmt i.mid { background: var(--fd-a100); }
 .bmt b { position: absolute; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; border: 3px solid var(--fd-card); box-shadow: var(--fd-sh1); }
-.bml { display: grid; grid-template-columns: 1fr 1fr 1fr; font-size: 11px; color: var(--fd-t3); text-align: center; }
+.bml { display: grid; grid-template-columns: 1fr 1fr 1fr; font-size: var(--fd-fs-cap); color: var(--fd-t2); text-align: center; }
 .more2 { display: block; margin-top: 10px; color: var(--fd-a700); font-size: 12.5px; }
 .hintchip { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: var(--fd-touch); margin: 0 0 12px; padding: 0 14px; border: 1px solid var(--fd-attn); border-radius: var(--fd-r-pill); background: color-mix(in srgb, var(--fd-attn) 14%, var(--fd-card)); color: var(--fd-t1); font-size: 12.5px; font-weight: 500; }
 .hintchip i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--fd-attn); }
@@ -238,13 +238,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .entry > span { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .dtag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--fd-r-pill); font-size: 12px; font-weight: 500; background: var(--fd-desktop-bg); color: var(--fd-desktop); white-space: nowrap; }
 .dtag::before { content: "\\25C6"; font-size: 12px; line-height: 1; }
-.btn { min-height: var(--fd-touch); padding: 0 16px; border: 1px solid transparent; border-radius: var(--fd-r-pill); background: var(--fd-a700); color: #fff; font-weight: 500; }
-.btn.ghost { background: transparent; color: var(--fd-a700); border-color: var(--fd-a100); }
-.btn.sm { min-height: 36px; padding: 0 12px; font-size: 12px; }
-.btn.danger { background: transparent; color: var(--fd-over); border-color: var(--fd-over-bg); }
-.btn.dsk { background: var(--fd-a700); color: #fff; }
+.btn.dsk { background: var(--fd-a700); color: var(--fd-on-accent); }
 .btn.dsk.ghost { background: transparent; color: var(--fd-a700); border: 1px solid var(--fd-a100); }
-.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btn:disabled { cursor: not-allowed; }
 .setup h3 { margin: 0 0 6px; font-size: 16px; font-weight: 600; }
 .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .msg { padding: 32px 12px; text-align: center; color: var(--fd-t2); }
@@ -336,7 +332,7 @@ input:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a500); o
 .moreset[open] > summary::after { transform: rotate(90deg); }
 .moreset > summary:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .more-in { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; align-items: start; }
-.lday { margin: 14px 0 4px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--fd-t3); }
+.lday { margin: 14px 0 4px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--fd-t2); }
 .lday:first-child { margin-top: 0; }
 .lcard { margin: 0 0 4px; padding: 2px 14px; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh1); }
 .lrow { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 0; }
@@ -375,7 +371,7 @@ input:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a500); o
   .top > .seg { margin: 0; padding: 4px; gap: 4px; border: 0; border-radius: var(--fd-r-pill); background: var(--fd-sunk); width: max-content; }
   .top > .seg button { flex: none; flex-direction: row; min-height: 36px; padding: 0 16px; margin: 0; border: 0; border-radius: var(--fd-r-pill); font-size: 13px; }
   .top > .seg button small { display: none; }
-  .top > .seg button[aria-selected="true"] { background: var(--fd-a700); color: #fff; }
+  .top > .seg button[aria-selected="true"] { background: var(--fd-a700); color: var(--fd-on-accent); }
   .fresh { background: var(--cbg, var(--fd-sunk)); color: var(--cfg, var(--fd-t2)); min-height: 36px; }
   .fresh i { background: transparent; color: inherit; }
   .fresh .t, .fresh .tm { color: inherit; }
