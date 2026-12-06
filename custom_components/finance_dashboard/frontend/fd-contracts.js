@@ -112,6 +112,21 @@ const FB = {
     "ct.price_down": "Preis $pct %",
     "ct.price_change": "Preisänderung: von $previous auf $last",
     "ct.special": "Sonderkündigung möglich",
+    "ct.f.cancelled": "Gekündigt zum",
+    "ct.f.cancelled_hint": "Der letzte Vertragstag, falls du schon gekündigt hast. Dann kommen keine Kündigungs-Erinnerungen mehr, und nach diesem Tag gilt der Vertrag als beendet.",
+    "ct.cancelled": "Gekündigt zum $date",
+    "ct.paid_after_cancel": "Zahlung nach Kündigung",
+    "ct.paid_after_cancel_tip": "Nach dem $date kam noch eine Zahlung. Prüf, ob die Kündigung angekommen ist.",
+    "ct.next_label": "Nächste Zahlung",
+    "ct.details": "Details",
+    "ct.close": "Schließen",
+    "ct.delete_confirm_yes": "Ja, löschen",
+    "ct.delete_confirm_hint": "Das lässt sich nicht rückgängig machen.",
+    "ct.review.banner": "$n Vorschläge prüfen",
+    "ct.review.banner_one": "1 Vorschlag prüfen",
+    "ct.review.hidden": "„$name“ ausgeblendet.",
+    "ct.review.undo": "Rückgängig",
+    "ct.review.restored": "Wieder in der Prüfliste",
     "ct.missing": "Zahlung steht aus",
     "ct.ended": "Nicht mehr aktiv",
     "ct.next": "Nächste Zahlung $date",
@@ -266,6 +281,21 @@ const FB = {
     "ct.price_down": "Price $pct %",
     "ct.price_change": "Price change: from $previous to $last",
     "ct.special": "Special termination possible",
+    "ct.f.cancelled": "Cancelled as of",
+    "ct.f.cancelled_hint": "The contract's last day if you have already cancelled. Notice reminders stop, and after this day the contract counts as ended.",
+    "ct.cancelled": "Cancelled as of $date",
+    "ct.paid_after_cancel": "Payment after cancellation",
+    "ct.paid_after_cancel_tip": "A payment arrived after $date. Check that the cancellation went through.",
+    "ct.next_label": "Next payment",
+    "ct.details": "Details",
+    "ct.close": "Close",
+    "ct.delete_confirm_yes": "Yes, delete",
+    "ct.delete_confirm_hint": "This cannot be undone.",
+    "ct.review.banner": "Review $n suggestions",
+    "ct.review.banner_one": "Review 1 suggestion",
+    "ct.review.hidden": "“$name” hidden.",
+    "ct.review.undo": "Undo",
+    "ct.review.restored": "Back in the review list",
     "ct.missing": "Payment is due",
     "ct.ended": "No longer active",
     "ct.next": "Next payment $date",
@@ -427,6 +457,14 @@ button.ct { min-height: var(--fd-touch); }
 .ct .nm span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ct .amt { flex: none; text-align: right; }
 .ct .amt b { display: block; font-weight: 500; }
+.ct .l1 .chev { flex: none; margin-left: -2px; color: var(--fd-t3); font-size: 18px; line-height: 1; }
+.l2.sb { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 8px 0 0; }
+.l2.sb:empty { display: none; }
+.note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin: 0 0 12px; padding: 10px 14px; border-radius: var(--fd-r-card); background: var(--fd-a50); color: var(--fd-a900); font-size: var(--fd-fs-cap); }
+.banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: var(--fd-touch); margin: 0 0 12px; padding: 0 14px; border: 0; border-radius: var(--fd-r-card); background: color-mix(in srgb, var(--fd-attn) 18%, var(--fd-card)); color: color-mix(in srgb, var(--fd-attn) 55%, var(--fd-t1)); font-weight: 500; text-align: left; }
+@media (hover: hover) { .banner:hover { background: color-mix(in srgb, var(--fd-attn) 26%, var(--fd-card)); } }
+.cfm { display: grid; gap: 4px; margin: 12px 0 0; padding: 12px; border-radius: 12px; background: var(--fd-sunk); }
+.cfm .acts { margin-top: 4px; }
 .ct .l2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 4px; }
 .ct .l3 { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; margin-top: 4px; }
 .ct.ended { opacity: .6; }
@@ -654,7 +692,7 @@ class FdContracts extends HTMLElement {
     sh.innerHTML = `<style>${window._fd.SHARED_CSS}${CSS}</style><div class="root">${head}
 <div id="s-state"></div>
 <div class="cols" hidden><div class="main">
-  <div id="s-tot"></div>
+  <div id="s-banner"></div><div id="s-tot"></div>
   <section class="card" aria-label="${e(tr("ct.title"))}">
     <div class="fb" role="search">
       <input type="search" id="f-q" maxlength="100" autocomplete="off" placeholder="${e(ph)}" aria-label="${e(tr("ct.search.label"))}">
@@ -1100,13 +1138,12 @@ class FdContracts extends HTMLElement {
     const e = window._fd.escHtml;
     const pool = this._pool();
     const res = this._cf().apply(pool, this._f, this._ctx());
+    const oneKind = res.items.length > 1 && new Set(res.items.map((c) => this._kindOf(c))).size === 1;
     const list = res.items.length
-      ? res.items.map((c) => this._row(c)).join("")
+      ? res.items.map((c) => this._row(c, oneKind)).join("")
       : pool.length ? this._noMatchHtml() : `<p class="muted">${e(tr("ct.empty"))}</p>`;
-    this._put("s-tot", res.totals.count || !this._isAdmin ? `<section class="card">
-    ${res.totals.count ? this._totalsHtml(res.totals, res.items) : ""}
-    ${this._isAdmin ? "" : `<p class="muted" style="margin:8px 0 0">${e(tr("ct.member_note"))}</p>`}
-  </section>` : "");
+    this._put("s-banner", this._bannerHtml());
+    this._put("s-tot", res.totals.count ? `<section class="card">${this._totalsHtml(res.totals, res.items)}</section>` : "");
     this._put("s-ai", this._aiHtml());
     this._put("s-chips", `${this._kindFilterHtml()}${this._statusFilterHtml()}${this._activeChipsHtml()}${this._countHtml(res)}`);
     this._put("s-list", list);
@@ -1138,6 +1175,18 @@ class FdContracts extends HTMLElement {
     return parts.join(`<div class="tsep"></div>`) + excl;
   }
 
+  /** Top of the page (#158): the member note, or "N Vorschläge prüfen" while candidates wait,
+   *  plus the undo line after "Kein Vertrag". */
+  _bannerHtml() {
+    const e = window._fd.escHtml;
+    if (!this._isAdmin) return `<p class="note" role="note">${e(tr("ct.member_note"))}</p>`;
+    const n = (this._candidates || []).length;
+    const undo = this._undo ? `<div class="note" role="status"><span>${e(tr("ct.review.hidden", { name: this._undo.name }))}</span>
+  <button type="button" class="lnk" data-act="undo-review">${e(tr("ct.review.undo"))}</button></div>` : "";
+    if (!n) return undo;
+    return `${undo}<button type="button" class="banner" data-act="goreview"><span>${e(tr(n === 1 ? "ct.review.banner_one" : "ct.review.banner", { n }))}</span><span aria-hidden="true">›</span></button>`;
+  }
+
   _reviewHtml() {
     const cands = this._isAdmin ? this._candidates || [] : [];
     if (!cands.length) return "";
@@ -1162,9 +1211,37 @@ class FdContracts extends HTMLElement {
     this._render();
     try {
       const upd = await this._hass.callApi("PUT", `${DOMAIN}/contracts/${encodeURIComponent(id)}`, { review: answer });
+      const cand = (this._candidates || []).find((c) => c.id === id);
       this._candidates = (this._candidates || []).filter((c) => c.id !== id);
       if (upd && !upd.dismissed && !upd.candidate) this._items = [...(this._items || []), upd];
-      this._toast(tr(answer === "contract" ? "ct.review.done_yes" : "ct.review.done_no"));
+      if (answer === "contract") this._toast(tr("ct.review.done_yes"));
+      // "Kein Vertrag" can be taken back for a few seconds (#158): the answer is reset to "not asked".
+      else this._offerUndo(id, cand ? cand.display_name || cand.creditor : "");
+    } catch (e) {
+      this._toast(tr("ct.review.failed"), "error");
+    } finally {
+      this._reviewing = null;
+      this._render();
+    }
+  }
+
+  _offerUndo(id, name) {
+    clearTimeout(this._undoTimer);
+    this._undo = { id, name };
+    this._undoTimer = setTimeout(() => { this._undo = null; this._render(); }, 8000);
+  }
+
+  async _undoReview() {
+    const u = this._undo;
+    if (!u || this._reviewing) return;
+    clearTimeout(this._undoTimer);
+    this._undo = null;
+    this._reviewing = u.id;
+    try {
+      const upd = await this._hass.callApi("PUT", `${DOMAIN}/contracts/${encodeURIComponent(u.id)}`, { review: null });
+      if (upd && upd.id && upd.candidate) this._candidates = [...(this._candidates || []).filter((c) => c.id !== u.id), upd];
+      else if (upd && upd.id && !upd.dismissed) this._items = [...(this._items || []).filter((c) => c.id !== u.id), upd];
+      this._toast(tr("ct.review.restored"), "success");
     } catch (e) {
       this._toast(tr("ct.review.failed"), "error");
     } finally {
@@ -1185,43 +1262,67 @@ class FdContracts extends HTMLElement {
     return `<svg class="spark" viewBox="0 0 100 26" preserveAspectRatio="none" role="img" aria-label="${window._fd.escHtml(tr("ct.payments"))}">${bars}</svg>`;
   }
 
-  _row(c) {
+  /** Every badge of a row with its urgency (lower = more urgent). The row shows the two most
+   *  urgent ones, the detail sheet all of them (#158). */
+  _badges(c) {
     const e = window._fd.escHtml;
+    const out = [];
+    const add = (prio, html) => out.push({ prio, html });
     const ended = c.status === "ended";
-    const badges = [`<span class="badge">${e(tr(`ct.kind.${this._kindOf(c)}`))}</span>`];
-    if (c.source === "manual") badges.push(`<span class="badge info">${e(tr("ct.manual"))}</span>`);
-    if (ended) badges.push(`<span class="badge">${e(tr("ct.ended"))}</span>`);
-    else if (c.status === "missing") badges.push(`<span class="badge attn">${e(tr("ct.missing"))}</span>`);
-    const notice = !ended && !NO_NOTICE.has(this._kindOf(c));
+    const cx = c.cancelled;
+    if (cx && cx.paid_after) {
+      const tip = tr("ct.paid_after_cancel_tip", { date: this._date(cx.end) });
+      add(0, `<span class="badge attn" data-tip="${e(tip)}" aria-label="${e(tip)}">${e(tr("ct.paid_after_cancel"))}</span>`);
+    }
+    if (ended) add(4, `<span class="badge">${e(tr("ct.ended"))}</span>`);
+    else if (c.status === "missing") add(2, `<span class="badge attn">${e(tr("ct.missing"))}</span>`);
+    if (cx) add(4, `<span class="badge">${e(tr("ct.cancelled", { date: this._date(cx.end) }))}</span>`);
+    const notice = !ended && !cx && !NO_NOTICE.has(this._kindOf(c));
     if (notice && c.notice_due_soon) {
       const n = c.days_until_deadline;
       const left = n <= 0 ? tr("ct.days_today") : n === 1 ? tr("ct.days_one") : tr("ct.days_left", { n });
       // colour by urgency (#165): a week or less is urgent, the rest of the 30-day window a warning
-      badges.push(`<span class="badge ${n <= 7 ? "urgent" : "warn"}">${e(tr("ct.notice_by", { date: this._date(c.next_deadline) }))} · ${e(left)}</span>`);
+      add(n <= 7 ? 1 : 3, `<span class="badge ${n <= 7 ? "urgent" : "warn"}">${e(tr("ct.notice_by", { date: this._date(c.next_deadline) }))} · ${e(left)}</span>`);
     } else if (notice && c.next_deadline) {
-      badges.push(`<span class="badge">${e(tr("ct.next_deadline"))}: ${e(this._date(c.next_deadline, true))}</span>`);
+      add(7, `<span class="badge">${e(tr("ct.next_deadline"))}: ${e(this._date(c.next_deadline, true))}</span>`);
     }
     const pc = c.price_change;
     if (pc && pc.change_pct != null) {
       const pct = (pc.change_pct > 0 ? "+" : "") + String(pc.change_pct).replace(".", ",");
       const tip = tr("ct.price_change", { previous: this._m(Math.abs(pc.previous), 2), last: this._m(Math.abs(pc.last), 2) });
-      badges.push(`<span class="badge info" data-tip="${e(tip)}" aria-label="${e(tip)}">${pc.increase ? "▲ " : "▼ "}${e(pct.replace(/^\+/, "+") + " %")}</span>`);
+      add(pc.increase ? 5 : 8, `<span class="badge info" data-tip="${e(tip)}" aria-label="${e(tip)}">${pc.increase ? "▲ " : "▼ "}${e(pct + " %")}</span>`);
     }
-    if (!ended && c.pauses_recent > 0) badges.push(`<span class="badge">${e(tr("ct.paused", { n: c.pauses_recent }))}</span>`);
-    if (c.special_termination_available) badges.push(`<span class="badge ok">${e(tr("ct.special"))}</span>`);
+    if (c.special_termination_available) add(6, `<span class="badge ok">${e(tr("ct.special"))}</span>`);
+    if (!ended && c.pauses_recent > 0) add(8, `<span class="badge">${e(tr("ct.paused", { n: c.pauses_recent }))}</span>`);
+    add(9, `<span class="badge" data-k="kind">${e(tr(`ct.kind.${this._kindOf(c)}`))}</span>`);
+    if (c.source === "manual") add(10, `<span class="badge info">${e(tr("ct.manual"))}</span>`);
     // Auto labels are not stored on the contract; the price / special-termination ones already have badges above.
-    const own = (c.labels || []).map((id) => window._fd.labelChip(id, this._labels, "own"));
-    if (own.length) badges.push(...own);
-    const interval = tr(`ct.interval.${c.interval}`);
+    for (const id of c.labels || []) add(11, window._fd.labelChip(id, this._labels, "own"));
+    return out.sort((a, b) => a.prio - b.prio);
+  }
+
+  /** Sub line of a row and of the member detail: rhythm · next payment · owner. */
+  _subLine(c) {
+    const ended = c.status === "ended";
     const next = c.next_expected ? tr("ct.next", { date: this._date(c.next_expected) }) : tr("ct.next_open");
-    const sub = [interval, ended ? "" : next, this._ownerLabel(c.owner)].filter(Boolean).join(" · ");
-    const inner = `<div class="l1"><span class="nm"><i aria-hidden="true">${this._catIcon(c.category)}</i><span>${e(c.display_name || c.creditor)}</span></span>
-  <span class="amt"><b>${e(tr("ct.per_month", { amount: this._m(c.monthly_equivalent, 2) }))}</b><span class="muted">${e(tr("ct.per_year", { amount: this._m(c.annual_cost) }))}</span></span></div>
-<div class="l2">${badges.join("")}</div>
-<div class="l3"><span class="muted">${e(sub)}</span>${this._spark(c)}</div>`;
-    return this._isAdmin && c.contract
-      ? `<button type="button" class="ct${ended ? " ended" : ""}" data-edit="${e(c.id)}" aria-label="${e(tr("ct.edit") + ": " + (c.display_name || c.creditor))}">${inner}</button>`
-      : `<div class="ct${ended ? " ended" : ""}">${inner}</div>`;
+    return [tr(`ct.interval.${c.interval}`), ended ? "" : next, this._ownerLabel(c.owner)].filter(Boolean).join(" · ");
+  }
+
+  _row(c, oneKind) {
+    const e = window._fd.escHtml;
+    const ended = c.status === "ended";
+    // the kind badge says nothing when every listed row has the same kind (#158)
+    const shown = this._badges(c).filter((b) => !(oneKind && b.prio === 9)).slice(0, 2);
+    const name = c.display_name || c.creditor;
+    const edit = this._isAdmin && c.contract;
+    const inner = `<div class="l1"><span class="nm"><i aria-hidden="true">${this._catIcon(c.category)}</i><span>${e(name)}</span></span>
+  <span class="amt"><b>${e(tr("ct.per_month", { amount: this._m(c.monthly_equivalent, 2) }))}</b><span class="muted">${e(tr("ct.per_year", { amount: this._m(c.annual_cost) }))}</span></span><span class="chev" aria-hidden="true">›</span></div>
+${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : ""}
+<div class="l3"><span class="muted">${e(this._subLine(c))}</span>${this._spark(c)}</div>`;
+    const cls = `ct${ended ? " ended" : ""}`;
+    return edit
+      ? `<button type="button" class="${cls}" data-edit="${e(c.id)}" aria-label="${e(tr("ct.edit") + ": " + name)}">${inner}</button>`
+      : `<button type="button" class="${cls}" data-view="${e(c.id)}" aria-label="${e(tr("ct.details") + ": " + name)}">${inner}</button>`;
   }
 
   _reservesHtml() {
@@ -1282,6 +1383,7 @@ class FdContracts extends HTMLElement {
     const k = c.contract;
     this._add = null;
     this._fs = null;
+    this._view = null;
     this._sheet = {
       id, c, error: "", saving: false, touched: new Set(),
       d: {
@@ -1296,6 +1398,7 @@ class FdContracts extends HTMLElement {
         usage_based: !!(c.settlement && c.settlement.usage_based),
         settlements: [...((k.stored || {}).settlements || [])],
         display_name: (k.stored || {}).display_name || "",
+        cancelled_to: (c.cancelled && c.cancelled.end) || "",
         category: c.category || "other",
         interval: c.interval,
       },
@@ -1306,6 +1409,8 @@ class FdContracts extends HTMLElement {
 
   _closeSheet() {
     const back = this._sheet ? this._sheet.id : null;
+    const backView = this._view;
+    this._view = null;
     this._sheet = null;
     this._add = null;
     const hadConsent = !!this._consent;
@@ -1319,6 +1424,7 @@ class FdContracts extends HTMLElement {
     }
     // keyboard users land back on the row they opened
     if (back) setTimeout(() => [...this.shadowRoot.querySelectorAll("[data-edit]")].find((b) => b.dataset.edit === back)?.focus(), 0);
+    if (backView) setTimeout(() => [...this.shadowRoot.querySelectorAll("[data-view]")].find((b) => b.dataset.view === backView)?.focus(), 0);
     const el = this.shadowRoot.getElementById("sheet");
     if (el) el.innerHTML = "";
   }
@@ -1434,7 +1540,7 @@ class FdContracts extends HTMLElement {
   async _deleteManual() {
     const s = this._sheet;
     if (!s || s.saving) return;
-    if (!window.confirm(tr("ct.delete_confirm", { name: s.c.display_name || s.c.creditor }))) return;
+    s.confirmDelete = false;
     s.saving = true;
     this._paintSheet();
     try {
@@ -1480,6 +1586,11 @@ class FdContracts extends HTMLElement {
       if (host) this._paintAdd(host);
       return;
     }
+    if (this._view) {
+      const host = this.shadowRoot.getElementById("sheet");
+      if (host) this._paintView(host);
+      return;
+    }
     const s = this._sheet;
     const el = this.shadowRoot.getElementById("sheet");
     if (!s || !el) return;
@@ -1492,6 +1603,7 @@ class FdContracts extends HTMLElement {
     this._putSheet(el, "aria-label", tr("ct.edit"), `
   <h3>${e(s.c.display_name || s.c.creditor)}</h3>
   <p class="muted" style="margin:0">${e(this._catLabel(s.c.category))} · ${e(tr(`ct.interval.${s.c.interval}`))}${manual ? ` · ${e(tr("ct.manual"))}` : ""}</p>
+  <div class="l2 sb">${this._badges(s.c).filter((b) => b.prio !== 9).map((b) => b.html).join("")}</div>
   <label for="f-name">${e(tr("ct.f.name"))}</label><input id="f-name" type="text" maxlength="80" autocomplete="off" data-f="display_name" value="${e(d.display_name)}" placeholder="${e(s.c.display_name_detected || s.c.creditor || "")}">
   <label for="f-cat">${e(tr("ct.f.category"))}</label><select id="f-cat" data-f="category">${this._categoryOptions(d.category).map((k) => `<option value="${e(k)}"${k === d.category ? " selected" : ""}>${e(this._catLabel(k))}</option>`).join("")}</select>
   <div class="lbl" id="ivh">${e(tr("ct.f.interval"))}</div>
@@ -1511,6 +1623,8 @@ class FdContracts extends HTMLElement {
     <div class="opts" role="radiogroup">${["days", "weeks", "months"].map((u) => opt("notice_unit", u, tr("ct.unit." + u), d.notice_unit)).join("")}</div></div>
   <div class="lbl">${e(tr("ct.f.reference"))}</div>
   <div class="opts" role="radiogroup">${["end_of_term", "end_of_month"].map((u) => opt("notice_reference", u, tr("ct.ref." + u), d.notice_reference)).join("")}</div>` : `<div class="hint">${e(tr("ct.kind.no_notice"))}</div>`}
+  ${notice ? `<label for="f-cxl">${e(tr("ct.f.cancelled"))}</label><input id="f-cxl" type="date" data-f="cancelled_to" min="2000-01-01" value="${e(d.cancelled_to)}" aria-describedby="f-cxl-h">
+  <div class="hint" id="f-cxl-h">${e(tr("ct.f.cancelled_hint"))}</div>` : ""}
   <div class="lbl">${e(tr("ct.f.owner"))}</div>
   <div class="opts" role="radiogroup">${this._owners(s).map((o) => opt("owner", o, this._ownerLabel(o), d.owner)).join("")}</div>
   ${notice ? `<div class="rw" style="margin-top:8px"><span><b>${e(tr("ct.f.special"))}</b>${s.c.contract.special_termination_prefilled ? `<span class="muted">${e(tr("ct.special_prefilled"))}</span>` : ""}</span>
@@ -1521,9 +1635,40 @@ class FdContracts extends HTMLElement {
   <div class="lbl" id="lbh">${e(tr("lb.title"))}</div>
   <div class="opts" role="group" aria-labelledby="lbh">${(this._labels || []).filter((l) => l.kind !== "auto").map((l) => `<button type="button" role="checkbox" aria-checked="${d.labels.includes(l.id)}" data-lbl="${e(l.id)}">${e(window._fd.labelName(l.id, this._labels))}</button>`).join("") || `<span class="muted">${e(tr("lb.none"))}</span>`}</div>
   <div class="err" id="sheeterr" role="alert">${e(s.error)}</div>
+  ${s.confirmDelete ? `<div class="cfm" role="alertdialog" aria-labelledby="cfm-h" aria-describedby="cfm-d"><b id="cfm-h">${e(tr("ct.delete_confirm", { name: s.c.display_name || s.c.creditor }))}</b>
+    <span class="muted" id="cfm-d">${e(tr("ct.delete_confirm_hint"))}</span>
+    <div class="acts"><button type="button" class="btn ghost" data-act="delete-no">${e(tr("ct.cancel"))}</button><button type="button" class="btn danger" data-act="delete-yes" ${s.saving ? "disabled" : ""}>${e(tr("ct.delete_confirm_yes"))}</button></div></div>` : ""}
   <div class="acts">${manual ? `<button type="button" class="btn ghost" data-act="delete" ${s.saving ? "disabled" : ""}>${e(tr("ct.delete"))}</button>` : ""}<button type="button" class="btn ghost" data-act="reset">${e(tr("ct.reset"))}</button>
     <button type="button" class="btn ghost" data-act="cancel">${e(tr("ct.cancel"))}</button>
     <button type="button" class="btn" data-act="save" ${s.saving ? "disabled" : ""}>${e(tr(s.saving ? "ct.saving" : "ct.save"))}</button></div>`);
+  }
+
+  /** Read-only detail for members (#158): what the row shortens, nothing to edit. */
+  _openView(id) {
+    if (!(this._items || []).some((x) => x.id === id)) return;
+    this._sheet = null;
+    this._add = null;
+    this._fs = null;
+    this._view = id;
+    this._paintSheet();
+    this.shadowRoot.querySelector("#sheet .sheet")?.focus();
+  }
+
+  _paintView(host) {
+    const c = (this._items || []).find((x) => x.id === this._view);
+    if (!c) return;
+    const e = window._fd.escHtml;
+    const row = (k, v) => (v ? `<div class="rw"><span class="muted">${e(k)}</span><span>${e(v)}</span></div>` : "");
+    this._putSheet(host, "aria-labelledby", "vw-h", `
+  <h3 id="vw-h">${e(c.display_name || c.creditor)}</h3>
+  <p class="muted" style="margin:0">${e(this._catLabel(c.category))} · ${e(tr(`ct.kind.${this._kindOf(c)}`))}</p>
+  <div class="l2 sb">${this._badges(c).filter((b) => b.prio !== 9).map((b) => b.html).join("")}</div>
+  ${row(tr("ct.total_month"), this._m(c.monthly_equivalent, 2))}
+  ${row(tr("ct.total_year"), this._m(c.annual_cost))}
+  ${row(tr("ct.f.interval"), tr(`ct.interval.${c.interval}`))}
+  ${c.status === "ended" ? "" : row(tr("ct.next_label"), c.next_expected ? this._date(c.next_expected) : tr("ct.next_open"))}
+  ${row(tr("ct.f.owner"), this._ownerLabel(c.owner))}
+  <div class="acts"><button type="button" class="btn" data-act="cancel">${e(tr("ct.close"))}</button></div>`);
   }
 
   _settlementHtml(s) {
@@ -1716,6 +1861,8 @@ class FdContracts extends HTMLElement {
       const before = f === "start" ? (k.start || s.c.first_seen || null) : k[f];
       if (s.touched.has(f) && !same(next[f], before)) body[f] = next[f];
     }
+    const cxl = d.cancelled_to || null;
+    if (cxl !== ((s.c.cancelled && s.c.cancelled.end) || null)) body.cancelled_to = cxl;
     const name = String(d.display_name || "").trim();
     if (name !== ((k.stored || {}).display_name || "")) body.display_name = name || null;
     if (d.category !== (s.c.category || "other")) body.category = d.category;
@@ -1799,6 +1946,7 @@ class FdContracts extends HTMLElement {
       if (!t) return;
       const s = this._sheet;
       if (t.dataset.edit) return this._openSheet(t.dataset.edit);
+      if (t.dataset.view) return this._openView(t.dataset.view);
       if (t.dataset.sav) return this._toggleSavings(t.dataset.sav);
       if (t.dataset.review) return this._review(t.dataset.id, t.dataset.review);
       if (t.dataset.kind) return t.dataset.kind === "all" ? this._setSpec({ kinds: [] }) : this._toggleIn("kinds", t.dataset.kind);
@@ -1860,6 +2008,7 @@ class FdContracts extends HTMLElement {
       switch (t.dataset.act) {
         case "retry": this.load(); break;
         case "fsheet": this._openFilterSheet(); break;
+        case "undo-review": this._undoReview(); break;
         case "goreview": {
           const h = this.shadowRoot.getElementById("rv-h");
           if (h) { h.scrollIntoView({ behavior: "smooth", block: "start" }); h.focus({ preventScroll: true }); }
@@ -1886,7 +2035,9 @@ class FdContracts extends HTMLElement {
         case "add": this._openAdd(); break;
         case "add-save": this._saveAdd(); break;
         case "add-back": if (this._add) { this._add.step = "pick"; this._add.error = ""; this._paintSheet(); this.shadowRoot.querySelector("#sheet button")?.focus(); } break;
-        case "delete": this._deleteManual(); break;
+        case "delete": if (s) { s.confirmDelete = true; this._paintSheet(); this.shadowRoot.querySelector('[data-act="delete-no"]')?.focus(); } break;
+        case "delete-yes": this._deleteManual(); break;
+        case "delete-no": if (s) { s.confirmDelete = false; this._paintSheet(); this.shadowRoot.querySelector('[data-act="delete"]')?.focus(); } break;
         case "reset": {
           if (!s) break;
           // null = back to the kind's default; the sheet shows those values right away.
@@ -1928,7 +2079,7 @@ class FdContracts extends HTMLElement {
     });
     sh.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" && ev.target.id === "ai-q") { ev.preventDefault(); this._aiAsk(); }
-      if (ev.key === "Escape" && (this._sheet || this._add || this._fs || this._consent)) { ev.stopPropagation(); this._closeSheet(); }
+      if (ev.key === "Escape" && (this._sheet || this._add || this._fs || this._consent || this._view)) { ev.stopPropagation(); this._closeSheet(); }
       if (ev.key === "Enter" && ev.target.id === "f-bq") ev.preventDefault();
     });
   }
