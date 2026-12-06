@@ -443,7 +443,7 @@ class FakeClient:
                  "balanceAmount": {"amount": "5.00", "currency": "EUR"}}]
 
 
-def _sub(sub_id, uids, valid_until="2026-12-01T00:00:00+00:00", name="Bank"):
+def _sub(sub_id, uids, valid_until="2099-12-01T00:00:00+00:00", name="Bank"):
     return SimpleNamespace(
         subentry_id=sub_id,
         subentry_type="bank",
@@ -692,11 +692,11 @@ async def test_legacy_session_migrates_to_one_bank_subentry(monkeypatch):
     accounts = [_account("u1", "DE111", "DKB")]
     mgr = _manager([], accounts, FakeClient())
     mgr._credential_manager.async_get_session.return_value = {
-        "session_id": "legacy-s", "valid_until": "2026-12-01T00:00:00+00:00"}
+        "session_id": "legacy-s", "valid_until": "2099-12-01T00:00:00+00:00"}
     new_id = await mgr.async_migrate_legacy_session()
     assert new_id == "NEWID"
     mgr._credential_manager.async_store_bank_session.assert_awaited_once_with(
-        "NEWID", "legacy-s", "2026-12-01T00:00:00+00:00")
+        "NEWID", "legacy-s", "2099-12-01T00:00:00+00:00")
     entry, sub = mgr._hass.config_entries.async_add_subentry.call_args.args
     assert sub.subentry_type == "bank" and sub.data["aspsp_name"] == "DKB"
     assert sub.data["accounts"] == [{"uid": "u1", "identity_key": account_key(accounts[0])}]
