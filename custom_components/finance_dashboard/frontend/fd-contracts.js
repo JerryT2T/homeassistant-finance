@@ -405,7 +405,6 @@ const CSS = `
 .root { container: contracts / inline-size; position: relative; color: var(--fd-t1); font-size: 13px; line-height: 1.4; }
 button { font: inherit; color: inherit; cursor: pointer; }
 h3 { margin: 0 0 4px; font-size: 15px; font-weight: 500; }
-.card { margin: 0 0 12px; padding: 12px 14px; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh1); }
 .muted { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .root, .cols > div { min-width: 0; }
 .ct .l3 > * { min-width: 0; }

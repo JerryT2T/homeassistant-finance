@@ -184,36 +184,6 @@ export const SHARED_CSS = `
 .lc-auto { background: transparent; color: var(--fd-t2); border-color: var(--fd-line); }
 .lcs { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 :host {
-  /* Legacy names now alias the design tokens (--fd-*), so every component
-     that still uses them follows the new design. Status never red. */
-  --bg: var(--fd-page);
-  --sf: var(--fd-card);
-  --sf2: var(--fd-sunk);
-  --bd: var(--fd-line);
-  --tx: var(--fd-t1);
-  --tx2: var(--fd-t2);
-  --ac: var(--fd-a700);
-  --dg: var(--fd-over);
-  --wn: var(--fd-near);
-  --bl: #3b82f6;
-  --pp: #8b5cf6;
-  --r: 14px;
-  --r-sm: 4px;
-  --r-md: 8px;
-  --sh-sm: 0 4px 12px rgba(0,0,0,0.3);
-  --sh-md: 0 8px 24px rgba(0,0,0,0.4);
-  --sh-lg: 0 20px 60px rgba(0,0,0,0.5);
-  --fs-sm: 11px;
-  --fs-md: 13px;
-  --fs-lg: 18px;
-  --fs-xl: 24px;
-  --lh-tight: 1;
-  --lh-normal: 1.2;
-  --sp-xs: 6px;
-  --sp-sm: 8px;
-  --sp-md: 12px;
-  --sp-lg: 18px;
-  --sp-xl: 24px;
   /* Design system (round 5). Surfaces, text and accent map onto the HA theme
      variables so light/dark themes keep working; statuses, persons and the
      desktop marker are fixed hues with theme-mixed backgrounds.
@@ -249,13 +219,16 @@ export const SHARED_CSS = `
   --fd-a300: color-mix(in srgb, var(--fd-a500) 60%, var(--fd-card));
   --fd-a100: color-mix(in srgb, var(--fd-a500) 28%, var(--fd-card));
   --fd-a50: color-mix(in srgb, var(--fd-a500) 12%, var(--fd-card));
-  --fd-ok: #2e7d32;
-  --fd-near: #689f38;
-  --fd-over: #e65100;
+  /* Status hues (#154): HA's theme colour where HA has one, each mixed a quarter
+     towards the text colour, so the hue darkens on light themes and lightens on dark
+     ones and stays readable as text on the card in both. */
+  --fd-ok: color-mix(in srgb, var(--success-color, #43a047) 75%, var(--fd-t1));
+  --fd-near: color-mix(in srgb, #7cb342 75%, var(--fd-t1));
+  --fd-over: color-mix(in srgb, #ef6c00 80%, var(--fd-t1));
   --fd-ok-bg: color-mix(in srgb, var(--fd-ok) 16%, var(--fd-card));
   --fd-near-bg: color-mix(in srgb, var(--fd-near) 16%, var(--fd-card));
   --fd-over-bg: color-mix(in srgb, var(--fd-over) 16%, var(--fd-card));
-  --fd-attn: #ffa000;
+  --fd-attn: var(--warning-color, #ffa000);
   --fd-danger: var(--error-color, #db4437);
   --fd-gold: #f9a825;
   --fd-person-a: #00897b;
@@ -267,6 +240,22 @@ export const SHARED_CSS = `
   --fd-desktop: #7e57c2;
   --fd-desktop-bg: color-mix(in srgb, var(--fd-desktop) 14%, var(--fd-card));
   --fd-r-card: 14px;
+  /* One card (#154): the panel's .card follows a theme's ha-card settings when it sets them. */
+  --fd-card-bg: var(--ha-card-background, var(--fd-card));
+  --fd-card-r: var(--ha-card-border-radius, var(--fd-r-card));
+  --fd-card-sh: var(--ha-card-box-shadow, var(--fd-sh1));
+  --fd-card-bw: var(--ha-card-border-width, 1px);
+  --fd-card-bc: var(--ha-card-border-color, var(--fd-line));
+  /* Bottom navigation pill on Start (#154): its height drives the toast offset and the
+     page's bottom padding. The panel sets it to 0 on subpages (no pill there). */
+  --fd-nav-h: 56px;
+  /* Breakpoints (#154) - custom properties cannot drive a query, so this is the list
+     every @container / @media in the fd-* components uses, nothing in between:
+       < 520px   phone: one column, bottom sheets       (max-width: 519px / min-width: 520px)
+       640px     the Start hero and budget tiles go two-up
+       760px     two columns: side column, centred dialogs, desktop cards
+       900px     Start "Jahr" grid
+       1024px    viewport: desktop-only analysis (purple marker) */
   --fd-r-pill: 999px;
   --fd-sh1: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
   --fd-sh2: 0 8px 24px rgba(16,24,40,.16);
@@ -291,19 +280,20 @@ export const SHARED_CSS = `
   display: block;
   /* The Home Assistant font, so the panel matches the rest of HA (#154). */
   font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, Roboto, system-ui, sans-serif));
-  color: var(--tx);
+  color: var(--fd-t1);
 }
 .pos { color: var(--fd-ok); }
 .neg { color: var(--fd-over); }
-.neu { color: var(--tx2); }
+.neu { color: var(--fd-t2); }
+/* The one card (#154). Components only override spacing where they differ. */
 .card {
-  background: var(--sf);
-  border: 1px solid var(--bd);
-  border-radius: var(--r);
+  min-width: 0; margin: 0 0 12px; padding: 12px 14px;
+  border: var(--fd-card-bw) solid var(--fd-card-bc); border-radius: var(--fd-card-r);
+  background: var(--fd-card-bg); box-shadow: var(--fd-card-sh);
 }
 .card-h {
   padding: 14px 18px;
-  border-bottom: 1px solid var(--bd);
+  border-bottom: 1px solid var(--fd-line);
   font-size: 14px;
   font-weight: 600;
   display: flex;
@@ -320,7 +310,7 @@ input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
 [role="button"]:focus-visible {
-  outline: 2px solid var(--ac);
+  outline: 2px solid var(--fd-a700);
   outline-offset: 2px;
   /* no border-radius here: the outline follows the element's own shape, so pills,
      chips and switches keep their form while focused (#153) */
@@ -359,12 +349,17 @@ a:focus:not(:focus-visible),
 /* Scrollbars: styled once, from tokens. */
 * { scrollbar-width: thin; scrollbar-color: var(--fd-a100) transparent; }
 /* App-styled tooltip (never the native title attribute). data-tip = label
-   tier (short delay), data-tip-info = info tier (longer delay). Shown on
-   hover and keyboard focus; touch users get the same text as aria-label. */
+   tier (short delay), data-tip-info = info tier (longer delay). Only on devices
+   that hover (#154): shown on hover and keyboard focus there; touch users get the
+   same text as aria-label and never a hidden box that could widen the page.
+   --fd-tip-dx is set by clampTips() so the box stays inside the viewport. */
 [data-tip], [data-tip-info] { position: relative; }
+@media (hover: none) {
+  [data-tip]::after, [data-tip-info]::after { content: none; display: none; }
+}
 [data-tip]::after, [data-tip-info]::after {
   content: attr(data-tip) attr(data-tip-info);
-  position: absolute; left: 50%; top: calc(100% + 6px); transform: translateX(-50%);
+  position: absolute; left: 50%; top: calc(100% + 6px); transform: translateX(calc(-50% + var(--fd-tip-dx, 0px)));
   z-index: 30; width: max-content; max-width: 240px; padding: 5px 9px;
   border-radius: 8px; font-size: 12px; font-weight: 400; line-height: 1.3;
   white-space: normal; text-align: left; pointer-events: none;
@@ -380,9 +375,9 @@ a:focus:not(:focus-visible),
 @media (hover: hover) {
   [data-tip]:hover::after { opacity: 1; visibility: visible; transition-delay: .5s; }
   [data-tip-info]:hover::after { opacity: 1; visibility: visible; transition-delay: 1.5s; }
-}
-[data-tip]:focus-visible::after, [data-tip-info]:focus-visible::after {
-  opacity: 1; visibility: visible; transition-delay: .5s;
+  [data-tip]:focus-visible::after, [data-tip-info]:focus-visible::after {
+    opacity: 1; visibility: visible; transition-delay: .5s;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -546,6 +541,37 @@ function fmtDate(iso, withTime = false) {
   return withTime
     ? d.toLocaleString(lang, { dateStyle: "short", timeStyle: "short" })
     : d.toLocaleDateString(lang);
+}
+
+/**
+ * Keep a CSS tooltip (data-tip / data-tip-info ::after) inside the viewport (#154):
+ * on hover or focus, measure the box and shift it with --fd-tip-dx. One listener
+ * pair on the document reaches every shadow root through composedPath().
+ */
+function clampTip(el) {
+  const cs = getComputedStyle(el, "::after");
+  if (!cs || cs.content === "none") return;
+  const px = (v) => parseFloat(v) || 0;
+  const w = px(cs.width) + px(cs.paddingLeft) + px(cs.paddingRight) + px(cs.borderLeftWidth) + px(cs.borderRightWidth);
+  if (!w) return;
+  const r = el.getBoundingClientRect();
+  const vw = document.documentElement.clientWidth || window.innerWidth;
+  const left = r.left + r.width / 2 - w / 2;
+  const m = 8;
+  const dx = left < m ? m - left : left + w > vw - m ? vw - m - (left + w) : 0;
+  el.style.setProperty("--fd-tip-dx", `${Math.round(dx)}px`);
+}
+function _tipTarget(ev) {
+  for (const n of ev.composedPath ? ev.composedPath() : []) {
+    if (n instanceof Element && (n.hasAttribute("data-tip") || n.hasAttribute("data-tip-info"))) return n;
+  }
+  return null;
+}
+if (!window.__fdTipClamp && typeof document !== "undefined") {
+  window.__fdTipClamp = true;
+  for (const type of ["pointerover", "focusin"]) {
+    document.addEventListener(type, (ev) => { const el = _tipTarget(ev); if (el) clampTip(el); }, true);
+  }
 }
 
 /**

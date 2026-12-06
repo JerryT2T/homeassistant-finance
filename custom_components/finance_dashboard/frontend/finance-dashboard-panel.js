@@ -145,13 +145,14 @@ class FinanceDashboardPanel extends HTMLElement {
 ${SHARED_CSS}
 :host {
   display: block;
-  font-family: 'Segoe UI', system-ui, sans-serif;
   background: var(--fd-page);
   color: var(--fd-t1);
   min-height: 100vh;
 }
 .fd { box-sizing: border-box; max-width: 1200px; min-width: 0; margin: 0 auto; padding: 16px 24px 24px; }
-@media (max-width: 600px) { .fd { padding: 4px 8px 16px; } }
+@media (max-width: 519px) { .fd { padding: 4px 8px 16px; } }
+/* Subpages have no bottom pill: the toast sits at the bottom edge there (#154). */
+:host([sub]) { --fd-nav-h: 0px; }
 [hidden] { display: none !important; }
 #menu { display: block; color: var(--fd-t1); }
 #viewSub { min-width: 0; }
@@ -163,7 +164,7 @@ ${SHARED_CSS}
 .foot a:hover { color: var(--fd-a700); text-decoration: underline; }
 @media (hover: hover) and (pointer: fine) and (min-width: 900px) { .foot { display: block; } }
 /* Toast host: one for the whole panel, above the bottom pill. */
-.toast { position: fixed; left: 50%; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 72px); z-index: 70;
+.toast { position: fixed; left: 50%; bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--fd-nav-h) + 16px); z-index: 70;
   box-sizing: border-box; max-width: min(480px, calc(100vw - 24px)); padding: 10px 16px;
   border: 1px solid var(--fd-line); border-left: 4px solid var(--fd-a500); border-radius: 12px;
   background: var(--fd-card); color: var(--fd-t1); box-shadow: var(--fd-sh2); font-size: 13px;
@@ -252,6 +253,7 @@ ${SHARED_CSS}
     this._sub = target;
     sh.getElementById("viewHome").hidden = true;
     host.hidden = false;
+    this.toggleAttribute("sub", true);
     if (push) {
       try { history.pushState({ fdSub: target }, "", `${location.pathname}${location.search}#sub=${target}`); }
       catch (_) { /* sandboxed iframe: the in-page back button still works */ }
@@ -272,6 +274,7 @@ ${SHARED_CSS}
     const host = sh.getElementById("viewSub");
     host.innerHTML = "";
     host.hidden = true;
+    this.toggleAttribute("sub", false);
     sh.getElementById("viewHome").hidden = false;
     sh.querySelector("fd-home")?.reload?.();
   }
