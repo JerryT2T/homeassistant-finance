@@ -278,7 +278,7 @@ def _manager(client, raw=None):
         title="DKB",
         data={
             "aspsp_name": "DKB",
-            "valid_until": "2026-12-01T00:00:00+00:00",
+            "valid_until": "2099-12-01T00:00:00+00:00",
             "accounts": [{"uid": "u1", "identity_key": "iban:DE00"}],
         },
     )
@@ -296,7 +296,7 @@ def _manager(client, raw=None):
     cred = AsyncMock()
     cred.async_get_bank_session.return_value = {
         "session_id": "s",
-        "valid_until": "2026-12-01T00:00:00+00:00",
+        "valid_until": "2099-12-01T00:00:00+00:00",
     }
     backups: dict[str, FakeEncryptedStore] = {}
 
@@ -351,7 +351,7 @@ async def test_first_attended_fetch_asks_for_full_history_and_steps_down():
     assert len(window) == 1 and window[0]["meta"]["account_key"] == "iban:DE00"
 
     # Done for this session; a re-link (new consent) opens the history again.
-    assert not mgr._needs_backfill("iban:DE00", "2026-12-01T00:00:00+00:00")
+    assert not mgr._needs_backfill("iban:DE00", "2099-12-01T00:00:00+00:00")
     assert mgr._needs_backfill("iban:DE00", "2027-06-01T00:00:00+00:00")
     assert mgr._fetch_date_from("iban:DE00", None) > "2026-01-01"  # incremental next
 
