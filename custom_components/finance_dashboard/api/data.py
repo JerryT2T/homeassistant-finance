@@ -284,7 +284,7 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
                 }
             )
 
-        q = (request.query.get("q") or "").strip()
+        q = (request.query.get("q") or "").strip().lower()
         account = (request.query.get("account") or "").strip()
         date_from = (request.query.get("from") or "").strip()
         date_to = (request.query.get("to") or "").strip()
