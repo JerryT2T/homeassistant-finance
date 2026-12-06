@@ -19,6 +19,7 @@ from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 
 from ..const import DOMAIN
+from ..contract_filter import fold
 from ..counted import amount_of, is_income_line, movement_reasons
 from ..household_summary import owner_fields
 from ..labels import booking_key
@@ -173,16 +174,24 @@ class FinanceDashboardSettingsView(HomeAssistantView):
 
 
 def _tx_matches(txn: dict, needle: str) -> bool:
-    haystack = " ".join(
-        str(txn.get(k) or "")
-        for k in (
-            "remittanceInformationUnstructured",
-            "creditorName",
-            "debtorName",
-            "_account_name",
+    """Every word of the query appears in the booking's text (#161).
+
+    Both sides go through ``contract_filter.fold`` (lower case, umlauts as
+    ae/oe/ue/ss, accents dropped), so "mueller" finds "Müller" here exactly
+    as it does in the contract search.
+    """
+    haystack = fold(
+        " ".join(
+            str(txn.get(k) or "")
+            for k in (
+                "remittanceInformationUnstructured",
+                "creditorName",
+                "debtorName",
+                "_account_name",
+            )
         )
-    ).lower()
-    return needle in haystack
+    )
+    return all(word in haystack for word in fold(needle).split())
 
 
 def _int_param(request: web.Request, name: str, default: int, lo: int, hi: int) -> int:
@@ -275,7 +284,7 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
                 }
             )
 
-        q = (request.query.get("q") or "").strip().lower()
+        q = (request.query.get("q") or "").strip()
         account = (request.query.get("account") or "").strip()
         date_from = (request.query.get("from") or "").strip()
         date_to = (request.query.get("to") or "").strip()
