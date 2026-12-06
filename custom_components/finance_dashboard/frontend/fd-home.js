@@ -310,13 +310,19 @@ input:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a500); o
 .hero .hbig { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .hero .big { font-size: 32px; font-weight: 700; line-height: 1.1; color: var(--fd-t1); }
 .vpill { display: inline-flex; align-items: center; padding: 3px 12px; border-radius: var(--fd-r-pill); font-size: 12px; font-weight: 600; background: var(--cbg); color: var(--cfg); white-space: nowrap; }
-.hbar { position: relative; height: 10px; margin: 32px 0 28px; border-radius: 5px; background: var(--fd-sunk); }
+.hgap { font-size: var(--fd-fs-cap); color: var(--fd-t2); white-space: nowrap; }
+.hchart { display: flex; align-items: center; gap: 8px; margin: 32px 0 30px; }
+.hchart > .ax { flex: none; font-size: var(--fd-fs-cap); color: var(--fd-t2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hbar { position: relative; flex: 1; min-width: 0; height: 10px; border-radius: 5px; background: var(--fd-sunk); }
 .hbar > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 5px; background: var(--bar, var(--fd-a500)); }
-.hbar > .tm { position: absolute; top: -6px; bottom: -6px; width: 2px; margin-left: -1px; background: var(--fd-t1); }
-.hbar > .tg { position: absolute; top: -8px; bottom: -8px; width: 0; border-left: 2px dashed var(--fd-t2); }
-.hbar .lbl { position: absolute; margin: 0; font-size: 12px; color: var(--fd-t2); white-space: nowrap; }
-.hbar .lt { top: -26px; left: clamp(52px, var(--x), calc(100% - 52px)); transform: translateX(-50%); }
-.hbar .lb { bottom: -24px; left: clamp(44px, var(--x), calc(100% - 44px)); transform: translateX(-50%); }
+.hbar > .tg { position: absolute; top: -8px; bottom: -8px; width: 0; margin-left: -1px; border-left: 2px dashed var(--fd-t1); }
+.hbar .lbl { position: absolute; margin: 0; font-size: var(--fd-fs-cap); color: var(--fd-t1); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Labels sit at the line but never leave the bar: anchored left early in the cycle, right late. */
+.hbar .lt { top: -26px; left: var(--x); }
+.hbar .lb { bottom: -26px; left: var(--x); }
+.hbar .al { transform: translateX(-1px); } .hbar .ac { transform: translateX(-50%); } .hbar .ar { transform: translateX(calc(-100% + 1px)); }
+.kscope { margin: 0 0 6px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
+.kside { min-width: 0; }
 .hrule { margin: 8px 0 0; font-size: 12px; color: var(--fd-t2); }
 .kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .kpi { min-width: 0; padding: 8px 10px; border-radius: 10px; background: var(--fd-sunk); }
@@ -742,6 +748,11 @@ class FdHome extends HTMLElement {
       this._cdKey = key;
     }
     this._cd.setAttribute("layout", this._wide ? "full" : "strip");
+    // Person view without pots or plan: the hero's tiles ARE this cycle's income and
+    // spending, so the strip would repeat them; on phones nothing else is left to show.
+    const same = this._heroIsCycleScope(d);
+    this._cd.toggleAttribute("nostrip", same);
+    if (same && !this._wide) { this._cd.remove(); return; }
     if (this._cd.parentNode !== slot) slot.appendChild(this._cd);
   }
 
@@ -1149,45 +1160,78 @@ class FdHome extends HTMLElement {
       + (this._wide ? "" : `<div id="cdslot"></div>`);
   }
 
-  /** The cycle's verdict: free money, pill, labelled bar (today + Soll) and three KPI tiles. */
+  /**
+   * The cycle's verdict: free money until the cycle ends, pill + distance to the
+   * target line, a labelled bar and ONE tile row whose scope is named.
+   * Bar: fill = spent / budget; the dashed line is today's target (budget × day/days),
+   * so the line doubles as the today marker; axis labelled 0 … budget.
+   * The headline is budget − spent for every source (pots included), so number,
+   * bar and tiles read the same figures. (The pots' carry-based balance stays the
+   * "today" figure on the Heute tab.)
+   */
   _hero(d) {
     const sr = this._spielraum(d);
     if (sr.kind === "loading" || sr.kind === "none") return this._srEmpty(sr);
     const hh = d.view === "household";
     const cy = d.cycle || {};
     const soll = this._soll(d);
+    const free = sr.budget - sr.spent;
+    const target = sr.budget * soll;
+    const gap = target - sr.spent;
     const frac = sr.budget > 0 ? Math.min(1, Math.max(0, sr.spent / sr.budget)) : 0;
-    const isOver = sr.status === "over" || sr.remaining < 0;
+    const isOver = sr.status === "over" || free < 0;
     const vkey = isOver ? "over" : sr.status === "knapp" ? "knapp" : "good";
     const bar = isOver ? "var(--fd-over)" : hh ? "var(--fd-household)" : "var(--fd-a500)";
     const end = cy.end ? this._day(cy.end) : "";
     const cap = this._t(hh ? "home.hero.cap_household" : "home.hero.cap", { date: this._e(end) });
     const infoLbl = this._flipped ? this._t("home.cycle.back") : this._t("home.cycle.info");
     const rule = this._flipped ? `<p class="hrule">${this._t(`home.cycle.rule.${cy.rule || "calendar_fallback"}`, { name: this._e(cy.anchor || "") })}</p>` : "";
-    const left = Math.max(0, sr.remaining) / this._daysLeft(d);
+    const left = Math.max(0, free) / this._daysLeft(d);
     const money = (v) => this._m(v, false);
     const tile = (label, val) => `<div class="kpi"><span>${this._e(label)}</span><b>${val}</b></div>`;
     let tiles;
-    if (hh) {
+    if (hh && sr.kind === "pots") {
+      // Household pots: the shared pots, then each person's own pots (sr.spent is their sum).
       const ps = (d.persons || []).slice(0, 2);
-      tiles = tile(this._t("home.hero.kpi_shared"), money(sr.spent))
+      const shared = (d.pots || []).reduce((a, p) => a + (p.spent || 0), 0);
+      tiles = tile(this._t("home.hero.kpi_shared"), money(shared))
         + ps.map((p) => tile(this._t("home.hero.kpi_own", { name: p.display_name || p.name }), money(p.spent))).join("")
-        + (ps.length < 2 ? tile(this._t("home.cycle.per_day"), money(left)) : "");
+        + (ps.length < 2 ? tile(this._t("home.hero.kpi_per_day"), money(left)) : "");
     } else {
-      tiles = tile(this._t(sr.kind === "pots" ? "home.cycle.budget" : "home.cycle.income"), money(sr.budget))
+      tiles = tile(this._t(sr.kind === "own" && sr.source === "history" ? "home.cycle.income" : "home.cycle.budget"), money(sr.budget))
         + tile(this._t("home.hero.kpi_spent"), money(sr.spent))
         + tile(this._t("home.hero.kpi_per_day"), money(left));
     }
     const x = `${(soll * 100).toFixed(1)}%`;
+    // Label anchor: start-aligned early in the cycle, end-aligned late, centred between.
+    const anc = soll < 0.3 ? "al" : soll > 0.7 ? "ar" : "ac";
     const day = this._t("home.hero.today", { n: cy.day, total: cy.days });
+    const gapTxt = sr.budget > 0 && !(sr.kind === "own" && sr.noIncome)
+      ? `<span class="hgap">${Math.abs(gap) < 0.5 ? this._t("home.hero.on_target") : this._t(gap > 0 ? "home.hero.under" : "home.hero.over", { amount: money(Math.abs(gap)) })}</span>` : "";
+    const aria = `${cap}: ${money(free)}. ${this._t("home.hero.kpi_spent")} ${money(sr.spent)} / ${money(sr.budget)}. ${day}, ${this._t("home.hero.target")} ${money(target)}.`;
+    const chart = sr.budget > 0 ? `<div class="hchart" role="img" aria-label="${this._e(aria)}"><span class="ax" aria-hidden="true">${money(0)}</span>
+        <div class="hbar" style="--bar:${bar};--x:${x}" aria-hidden="true"><i style="width:${(frac * 100).toFixed(1)}%"></i>
+        <b class="tg" style="left:${x}"></b><span class="lbl lt ${anc}">${this._e(day)}</span><span class="lbl lb ${anc}">${this._t("home.hero.target")}: ${money(target)}</span></div>
+        <span class="ax" aria-hidden="true">${money(sr.budget)}</span></div>` : "";
     return `<section class="card hero ${this._cls(isOver ? "over" : sr.status)}"><div class="hero-in"><div>
       <div class="hcap"><span>${cap}</span><button class="info" data-act="flip" data-tip="${this._e(infoLbl)}" aria-label="${this._e(infoLbl)}" aria-pressed="${this._flipped}">${this._flipped ? "×" : "ⓘ"}</button></div>${rule}
-      <div class="hbig"><span class="big">${money(sr.remaining)}</span><span class="vpill">${this._t("home.cycle.verdict." + vkey)}</span></div>
-      ${sr.budget > 0 ? `<div class="hbar" style="--bar:${bar};--x:${x}" role="img" aria-label="${this._e(cap)}: ${money(sr.remaining)}"><i style="width:${(frac * 100).toFixed(1)}%"></i>
-        <b class="tm" style="left:${x}" aria-hidden="true"></b><b class="tg" style="left:${x}" aria-hidden="true"></b>
-        <span class="lbl lt">${this._e(day)}</span><span class="lbl lb">${this._t("home.hero.target")}</span></div>` : ""}
-      ${this._srNote(sr)}</div>
-      <div class="kpis">${tiles}</div></div></section>`;
+      <div class="hbig"><span class="big">${money(free)}</span><span class="vpill">${this._t("home.cycle.verdict." + vkey)}</span>${gapTxt}</div>
+      ${chart}${sr.kind === "own" && sr.noIncome ? this._srNote(sr) : ""}</div>
+      <div class="kside"><div class="kscope">${this._e(this._heroScope(d, sr))}</div><div class="kpis">${tiles}</div></div></div></section>`;
+  }
+
+  /** Names what the hero's tiles count, so they never pass for the cycle-detail figures. */
+  _heroScope(d, sr) {
+    const hh = d.view === "household";
+    if (sr.kind === "pots") return this._t(hh ? "home.hero.scope_pots_hh" : "home.hero.scope_pots");
+    if (sr.source === "plan") return this._t("home.hero.scope_plan");
+    return this._t(hh ? "home.hero.scope_accounts_hh" : "home.hero.scope_accounts");
+  }
+
+  /** True when fd-cycle-detail's strip would repeat the hero's tiles (same scope, same figures). */
+  _heroIsCycleScope(d) {
+    const sr = this._spielraum(d);
+    return d.view === "person" && sr.kind === "own" && sr.source === "history";
   }
 
   /** Recent bookings by day (admin only: the API sends no rows to anyone else). */
