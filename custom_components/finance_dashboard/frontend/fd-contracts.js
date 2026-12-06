@@ -431,7 +431,9 @@ button.ct { min-height: var(--fd-touch); }
 .ct .l3 { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; margin-top: 4px; }
 .ct.ended { opacity: .6; }
 .badge { display: inline-flex; align-items: center; padding: 1px 9px; border-radius: var(--fd-r-pill); font-size: 11.5px; font-weight: 500; white-space: nowrap; background: var(--fd-sunk); color: var(--fd-t2); }
-.badge.due { background: var(--fd-near-bg); color: color-mix(in srgb, var(--fd-near) 72%, var(--fd-t1)); }
+/* urgency (#165): urgent = a notice deadline within a week; warn = within 30 days; attn = a payment or reserve is missing */
+.badge.urgent { background: var(--fd-over-bg); color: color-mix(in srgb, var(--fd-over) 72%, var(--fd-t1)); }
+.badge.warn, .badge.attn { background: color-mix(in srgb, var(--fd-attn) 18%, var(--fd-card)); color: color-mix(in srgb, var(--fd-attn) 55%, var(--fd-t1)); }
 .badge.ok { background: var(--fd-ok-bg); color: color-mix(in srgb, var(--fd-ok) 72%, var(--fd-t1)); }
 .badge.info { background: var(--fd-a50); color: var(--fd-a900); }
 .spark { flex: none; width: 96px; height: 26px; }
@@ -450,7 +452,7 @@ button.ct { min-height: var(--fd-touch); }
 .cov + .cov { border-top: 1px solid var(--fd-line); }
 .cov .bar { position: relative; height: 10px; margin: 8px 0 4px; border-radius: 5px; background: var(--fd-sunk); overflow: hidden; }
 .cov .bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 5px; background: var(--fd-ok); }
-.cov.short .bar i { background: var(--fd-near); }
+.cov.short .bar i { background: var(--fd-attn); }
 .cov .l1 { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .btn { min-height: var(--fd-touch); padding: 0 16px; border: 1px solid transparent; border-radius: var(--fd-r-pill); background: var(--fd-a700); color: #fff; font-weight: 500; }
 .rv { padding: 10px 0; }
@@ -467,6 +469,15 @@ button.ct { min-height: var(--fd-touch); }
 .cnt { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--fd-a700); color: #fff; font-size: 11.5px; }
 .lnk { padding: 0; border: 0; background: transparent; color: var(--fd-a700); text-decoration: underline; font-size: inherit; min-height: 32px; }
 .fcount { margin: 4px 0 6px; }
+[hidden] { display: none !important; }
+.afl { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px; }
+.afc { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 36px; padding: 0 6px 0 12px; border: 1px solid var(--fd-a500); border-radius: var(--fd-r-pill); background: var(--fd-a50); color: var(--fd-a900); font-size: 12.5px; }
+.afc span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.afc i { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; font-style: normal; font-size: 11px; }
+.afc:hover i { background: color-mix(in srgb, var(--fd-a500) 22%, transparent); }
+.money { position: relative; display: block; }
+.money input { padding-right: 28px !important; }
+.money span { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--fd-t2); pointer-events: none; }
 .ai { display: flex; align-items: center; gap: 10px; margin: 0 0 6px; min-height: var(--fd-touch); }
 .ailbl { font-size: 12.5px; }
 .aiq { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -474,10 +485,15 @@ button.ct { min-height: var(--fd-touch); }
 .aihint { margin: 4px 0 6px; }
 .plist { margin: 4px 0 4px; padding-left: 18px; }
 .nrow2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.nrow2 input { box-sizing: border-box; width: 100%; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
 .tot > div.hl { outline: 2px solid var(--fd-a500); }
 .btn.ghost { background: transparent; color: var(--fd-a700); border-color: var(--fd-a100); }
 .btn:disabled { opacity: .5; cursor: default; }
-.scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: rgba(0,0,0,.4); }
+.scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: rgba(0,0,0,.4); animation: ct-fade .2s ease-out; }
+.scrim > .sheet { animation: ct-rise .2s ease-out; }
+@keyframes ct-fade { from { opacity: 0; } }
+@keyframes ct-rise { from { transform: translateY(16px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .scrim, .scrim > .sheet { animation: none; } }
 .sheet:focus { outline: none; }
 .sheet { width: min(480px, 100%); max-height: 90dvh; overflow: auto; padding: 16px; border-radius: 18px 18px 0 0; background: var(--fd-card); box-shadow: var(--fd-sh2); }
 .sheet label, .sheet .lbl { display: block; margin: 12px 0 4px; font-size: 12px; color: var(--fd-t2); }
@@ -531,12 +547,24 @@ class FdContracts extends HTMLElement {
   async load() {
     if (!this._hass) return;
     await window._fd.t("ct.title");
-    // the pure filter logic is its own file; same cache-busting query as this module
-    try { await import(new URL("fd-contract-filter.js" + new URL(import.meta.url).search, import.meta.url).href); }
-    catch (e) { console.error("fd-contracts: filter module failed to load", e); }
-    if (!this._f) { this._f = this._cf().defaultSpec(); this._restoreSpec(); }
     this._err = false;
+    this._items = null;
     this._render();
+    // The pure filter logic is its own file; same cache-busting query as this module.
+    // A failed import is cached per URL, so a retry asks with a fresh query (#150).
+    if (!this._cf()) {
+      const u = new URL("fd-contract-filter.js" + new URL(import.meta.url).search, import.meta.url);
+      if (this._loadTry) u.searchParams.set("retry", String(this._loadTry));
+      this._loadTry = (this._loadTry || 0) + 1;
+      try { await import(u.href); }
+      catch (e) { console.error("fd-contracts: filter module failed to load", e); }
+    }
+    if (!this._cf()) {
+      // without the filter logic there is no list: show the error state with a retry, never "loading" forever
+      this._err = true;
+      return this._render();
+    }
+    if (!this._f) { this._f = this._cf().defaultSpec(); this._restoreSpec(); this._syncToolbar(true); }
     try {
       const r = await this._hass.callApi("GET", `${DOMAIN}/contracts`);
       this._labels = await window._fd.getLabels(this._hass);
@@ -600,25 +628,86 @@ class FdContracts extends HTMLElement {
   _ownerLabel(o) { return o === "shared" ? tr("ct.owner.shared") : o || ""; }
 
   // ---- render -----------------------------------------------------------
+  // The shell (styles, header, toolbar with the search field) is built once (#151);
+  // a render only refills the slots whose markup changed, so typing, hover and
+  // focus survive every filter change and the stylesheet is parsed once.
+  _shell() {
+    const sh = this.shadowRoot;
+    if (sh.querySelector(".root")) return;
+    const e = window._fd.escHtml;
+    const head = this.hasAttribute("embedded") ? "" : `<fd-subpage-header title="${e(tr("ct.title"))}"></fd-subpage-header>`;
+    // members get no payment purposes (aggregate view), so the field only promises names (#160)
+    const ph = tr(this._isAdmin ? "ct.search.ph" : "ct.search.ph_member");
+    const sortOpt = (v) => `<option value="${v}">${e(tr(`ct.sort.${v}`))}</option>`;
+    sh.innerHTML = `<style>${window._fd.SHARED_CSS}${CSS}</style><div class="root">${head}
+<div id="s-state"></div>
+<div class="cols" hidden><div class="main">
+  <div id="s-tot"></div>
+  <section class="card" aria-label="${e(tr("ct.title"))}">
+    <div class="fb" role="search">
+      <input type="search" id="f-q" maxlength="100" autocomplete="off" placeholder="${e(ph)}" aria-label="${e(tr("ct.search.label"))}">
+      <button type="button" class="fbtn" id="f-open" data-act="fsheet" aria-haspopup="dialog">${e(tr("ct.filter.open"))}<span class="cnt" hidden></span></button>
+      <select id="f-sort" aria-label="${e(tr("ct.sort.label"))}">${sortOpt("deadline")}${sortOpt("amount")}</select>
+    </div>
+    <div id="s-ai"></div><div id="s-chips"></div><div id="s-list"></div><div id="s-add"></div>
+  </section>
+  <div id="s-review"></div>
+</div><div id="s-side"></div></div>
+<div id="sheet"></div></div>`;
+    this._slots = {};
+    if (!this._wired) { this._wired = true; this._wire(); }
+  }
+
+  /** Fill one slot; unchanged markup is left alone (keeps hover, focus and running transitions). */
+  _put(id, html) {
+    if (this._slots[id] === html) return;
+    this._slots[id] = html;
+    const el = this.shadowRoot.getElementById(id);
+    if (el) el.innerHTML = html;
+  }
+
+  /** Toolbar state from the spec. The search text is only written on `force` (restore, reset,
+   *  removing the search chip) – never while typing, so a trailing space survives (#150). */
+  _syncToolbar(force = false) {
+    const sh = this.shadowRoot;
+    if (!this._f || !sh.getElementById("f-q")) return;
+    if (force) sh.getElementById("f-q").value = this._f.q;
+    sh.getElementById("f-sort").value = this._f.sort;
+    const n = this._active().length;
+    const cnt = sh.querySelector("#f-open .cnt");
+    cnt.hidden = !n;
+    cnt.textContent = n ? String(n) : "";
+    if (n) cnt.setAttribute("aria-label", tr("ct.filter.active", { n })); else cnt.removeAttribute("aria-label");
+  }
+
   _render() {
+    this._shell();
     const sh = this.shadowRoot;
     const e = window._fd.escHtml;
-    let body;
-    if (this._err) body = `<div class="msg">${e(tr("ct.error"))}<br><button class="btn" data-act="retry">${e(tr("ct.retry"))}</button></div>`;
-    else if (!this._items) body = `<div class="msg">${e(tr("ct.loading"))}</div>`;
-    else body = this._main();
-    const head = this.hasAttribute("embedded") ? "" : `<fd-subpage-header title="${e(tr("ct.title"))}"></fd-subpage-header>`;
     // A re-render (e.g. reserves arriving late) must not drop the keyboard focus (QA #117).
     const keep = this._focusAfter || this._focusSel();
     this._focusAfter = null;
-    const top = sh.querySelector(".sheet")?.scrollTop || 0;
-    sh.innerHTML = `<style>${window._fd.SHARED_CSS}${CSS}</style><div class="root">${head}<div class="cols">${body}</div><div id="sheet"></div></div>`;
-    if (this._sheet || this._add || this._fs || this._consent) this._paintSheet();
-    const sc = sh.querySelector(".sheet");
-    if (sc) sc.scrollTop = top;
-    if (keep) sh.querySelector(keep)?.focus();
+    const state = sh.getElementById("s-state");
+    const cols = sh.querySelector(".cols");
+    if (this._err || !this._items) {
+      state.innerHTML = this._err
+        ? `<div class="msg" role="alert">${e(tr("ct.error"))}<br><button class="btn" data-act="retry">${e(tr("ct.retry"))}</button></div>`
+        : `<div class="msg" role="status">${e(tr("ct.loading"))}</div>`;
+      state.hidden = false;
+      cols.hidden = true;
+    } else {
+      state.innerHTML = "";
+      state.hidden = true;
+      cols.hidden = false;
+      this._main();
+      this._syncToolbar();
+    }
+    if (this._fs) this._paintSheet(); // the filter sheet shows the live count
+    if (keep) {
+      const el = sh.querySelector(keep);
+      if (el && sh.activeElement !== el) el.focus();
+    }
     this._keepFocusInSheet();
-    if (!this._wired) { this._wired = true; this._wire(); }
   }
 
   /** Selector of the focused control (its id or its data-* attributes), to find it again after a repaint. */
@@ -670,9 +759,53 @@ class FdContracts extends HTMLElement {
     this._setSpec({ [field]: cur.includes(value) ? cur.filter((v) => v !== value) : [...cur, value] });
   }
 
-  _filterCount() {
+  /** Every active filter, one entry per removable value: the one definition behind the
+   *  counter, the Filter badge, the reset link and the chip row (#149, #155). */
+  _active() {
     const f = this._f;
-    return f.categories.length + f.labels.length + f.owners.length + (f.amount_min != null || f.amount_max != null ? 1 : 0);
+    if (!f) return [];
+    const out = [];
+    if (f.q) out.push({ key: "q", label: tr("ct.af.q", { v: f.q }) });
+    for (const k of f.kinds) out.push({ key: `kind:${k}`, label: `${tr("ct.fld.kinds")}: ${tr(`ct.kind.${k}`)}`, chip: true });
+    for (const s of f.statuses) out.push({ key: `status:${s}`, label: `${tr("ct.fld.statuses")}: ${tr(`ct.status.${s}`)}`, chip: true });
+    for (const c of f.categories) out.push({ key: `cat:${c}`, label: `${tr("ct.f.category")}: ${this._catLabel(c)}` });
+    for (const l of f.labels) out.push({ key: `lbl:${l}`, label: `${tr("ct.fld.labels")}: ${window._fd.labelName(l, this._labels)}` });
+    for (const o of f.owners) out.push({ key: `own:${o}`, label: `${tr("ct.f.owner")}: ${this._ownerName(o)}` });
+    if (f.amount_min != null || f.amount_max != null) {
+      const lo = f.amount_min, hi = f.amount_max;
+      const key = lo != null && hi != null ? "ct.af.range" : lo != null ? "ct.af.min" : "ct.af.max";
+      out.push({ key: "range", label: tr(key, { min: this._m(lo), max: this._m(hi) }) });
+    }
+    return out;
+  }
+
+  /** The spec without one active filter (see _active keys). */
+  _without(key) {
+    const f = this._f;
+    const [kind, ...rest] = key.split(":");
+    const v = rest.join(":");
+    const drop = (field) => ({ [field]: f[field].filter((x) => x !== v) });
+    if (kind === "q") return { q: "" };
+    if (kind === "range") return { amount_min: null, amount_max: null };
+    return drop({ kind: "kinds", status: "statuses", cat: "categories", lbl: "labels", own: "owners" }[kind]);
+  }
+
+  _removeFilter(key) {
+    if (key === "range" && this._fs) this._fs = { min: "", max: "", rangeErr: false };
+    this._setSpec(this._without(key));
+    if (key === "q") this._syncToolbar(true);
+  }
+
+  /** Rows a spec would show (same pool and context as the list). */
+  _countWith(partial) {
+    return this._cf().apply(this._pool(), { ...this._f, ...partial }, this._ctx()).items.length;
+  }
+
+  /** The set "n of m" counts against: the default view, plus the candidates once "Zu prüfen" is picked. */
+  _reachable() {
+    const cf = this._cf();
+    const statuses = this._f.statuses.length ? [...new Set(["active", "overdue", "ended", ...this._f.statuses])] : [];
+    return cf.apply(this._pool(), { ...cf.defaultSpec(), statuses }, this._ctx()).items.length;
   }
 
   _chip(attr, value, label, n, pressed) {
@@ -680,35 +813,59 @@ class FdContracts extends HTMLElement {
     return `<button type="button" data-${attr}="${e(value)}" aria-pressed="${pressed}">${e(label)}${n == null ? "" : ` · ${n}`}</button>`;
   }
 
+  // Chip counts: the pool filtered by every other dimension, so a chip never promises rows it cannot show (#149).
   _kindFilterHtml() {
-    const count = (k) => this._items.filter((c) => this._kindOf(c) === k).length;
-    const kinds = KINDS.filter((k) => count(k) || this._f.kinds.includes(k));
+    const present = (k) => (this._items || []).some((c) => this._kindOf(c) === k);
+    const kinds = KINDS.filter((k) => present(k) || this._f.kinds.includes(k));
     if (kinds.length < 2 && !this._f.kinds.length) return "";
     const e = window._fd.escHtml;
-    return `<div class="kf" role="group" aria-label="${e(tr("ct.kind.filter"))}">${this._chip("kind", "all", tr("ct.kind.all"), this._items.length, !this._f.kinds.length)}${kinds.map((k) => this._chip("kind", k, tr(`ct.kind.${k}`), count(k), this._f.kinds.includes(k))).join("")}</div>`;
+    return `<div class="kf" role="group" aria-label="${e(tr("ct.kind.filter"))}">${this._chip("kind", "all", tr("ct.kind.all"), this._countWith({ kinds: [] }), !this._f.kinds.length)}${kinds.map((k) => this._chip("kind", k, tr(`ct.kind.${k}`), this._countWith({ kinds: [k] }), this._f.kinds.includes(k))).join("")}</div>`;
   }
 
   _statusFilterHtml() {
     const cf = this._cf();
     const pool = this._pool();
-    const count = (s) => pool.filter((c) => cf.statusOf(c) === s).length;
-    const shown = cf.STATUSES.filter((s) => count(s) || this._f.statuses.includes(s));
+    const shown = cf.STATUSES.filter((s) => pool.some((c) => cf.statusOf(c) === s) || this._f.statuses.includes(s));
     if (shown.length < 2 && !this._f.statuses.length) return "";
     const e = window._fd.escHtml;
-    return `<div class="kf" role="group" aria-label="${e(tr("ct.status.filter"))}">${shown.map((s) => this._chip("status", s, tr(`ct.status.${s}`), count(s), this._f.statuses.includes(s))).join("")}</div>`;
+    // "Alle" = the default: active, overdue and ended – the candidates have their own chip
+    return `<div class="kf" role="group" aria-label="${e(tr("ct.status.filter"))}">${this._chip("status", "all", tr("ct.status.all"), this._countWith({ statuses: [] }), !this._f.statuses.length)}${shown.map((s) => this._chip("status", s, tr(`ct.status.${s}`), this._countWith({ statuses: [s] }), this._f.statuses.includes(s))).join("")}</div>`;
   }
 
-  _toolbarHtml(res) {
+  /** Removable chips for the filters that are not visible as a pressed chip above (#155). */
+  _activeChipsHtml() {
     const e = window._fd.escHtml;
-    const f = this._f;
-    const n = this._filterCount();
-    const sortOpt = (v) => `<option value="${v}"${f.sort === v ? " selected" : ""}>${e(tr(`ct.sort.${v}`))}</option>`;
-    return `<div class="fb" role="search">
-  <input type="search" id="f-q" maxlength="100" autocomplete="off" value="${e(f.q)}" placeholder="${e(tr("ct.search.ph"))}" aria-label="${e(tr("ct.search.label"))}">
-  <button type="button" class="fbtn" id="f-open" data-act="fsheet" aria-haspopup="dialog">${e(tr("ct.filter.open"))}${n ? `<span class="cnt" aria-label="${e(tr("ct.filter.active", { n }))}">${n}</span>` : ""}</button>
-  <select id="f-sort" aria-label="${e(tr("ct.sort.label"))}">${sortOpt("deadline")}${sortOpt("amount")}</select>
-</div>${this._aiHtml()}${this._kindFilterHtml()}${this._statusFilterHtml()}
-<p class="muted fcount" role="status" aria-live="polite">${e(tr("ct.filter.count", { n: res.items.length, total: this._pool().length }))}${this._cf().isDefault(f) ? "" : ` <button type="button" class="lnk" data-act="freset">${e(tr("ct.filter.reset"))}</button>`}</p>`;
+    const list = this._active().filter((a) => !a.chip);
+    if (!list.length) return "";
+    return `<div class="afl" role="group" aria-label="${e(tr("ct.af.title"))}">${list.map((a) => `<button type="button" class="afc" data-rm="${e(a.key)}" aria-label="${e(tr("ct.af.remove", { filter: a.label }))}"><span>${e(a.label)}</span><i aria-hidden="true">✕</i></button>`).join("")}</div>`;
+  }
+
+  _countHtml(res) {
+    const e = window._fd.escHtml;
+    const filtered = this._active().length > 0;
+    const cands = this._isAdmin ? (this._candidates || []).length : 0;
+    let h;
+    if (!filtered) {
+      h = e(tr(res.items.length === 1 ? "ct.filter.count_one" : "ct.filter.count_all", { n: res.items.length }));
+      if (cands) h += ` · <button type="button" class="lnk" data-act="goreview">${e(tr("ct.filter.review", { n: cands }))}</button>`;
+    } else {
+      h = `${e(tr("ct.filter.count", { n: res.items.length, total: this._reachable() }))} <button type="button" class="lnk" data-act="freset">${e(tr("ct.filter.reset_all"))}</button>`;
+    }
+    return `<p class="muted fcount" role="status" aria-live="polite">${h}</p>`;
+  }
+
+  /** No rows: name the filter whose removal brings back the most rows, with a one-tap removal (#155). */
+  _noMatchHtml() {
+    const e = window._fd.escHtml;
+    let best = null;
+    for (const a of this._active()) {
+      const n = this._countWith(this._without(a.key));
+      if (n > 0 && (!best || n > best.n)) best = { ...a, n };
+    }
+    if (!best) return `<p class="muted">${e(tr("ct.no_match"))} <button type="button" class="lnk" data-act="freset">${e(tr("ct.filter.reset_all"))}</button></p>`;
+    return `<p class="muted">${e(tr("ct.no_match"))} ${e(tr(best.n === 1 ? "ct.no_match_one" : "ct.no_match_cause", { filter: best.label, n: best.n }))}</p>
+  <div class="rvb"><button type="button" class="btn ghost" data-rm="${e(best.key)}">${e(tr("ct.af.remove", { filter: best.label }))}</button>
+  <button type="button" class="btn ghost" data-act="freset">${e(tr("ct.filter.reset_all"))}</button></div>`;
   }
 
   // ---- optional AI search (#118, purpose contract_query) --------------------
@@ -841,7 +998,7 @@ class FdContracts extends HTMLElement {
     const meta = c.meta || { pros: [], risks: [] };
     const list = (keys) => `<ul class="plist">${(keys || []).slice(0, 3).map((k) => `<li>${e(tr(k))}</li>`).join("")}</ul>`;
     const admin = this._isAdmin;
-    host.innerHTML = `<div class="scrim" data-act="scrim"><div class="sheet" role="dialog" aria-modal="true" aria-label="${e(tr("ct.ai.consent.title"))}" tabindex="-1">
+    this._putSheet(host, "aria-label", tr("ct.ai.consent.title"), `
   <h3>${e(tr("ct.ai.consent.title"))}</h3>
   <p class="muted" style="margin:0">${e(tr("ct.ai.consent.mode"))}</p>
   <p>${e(tr("ct.ai.consent.sends"))}</p>
@@ -851,8 +1008,23 @@ class FdContracts extends HTMLElement {
   ${admin ? "" : `<div class="hint">${e(tr("ct.ai.consent.admin"))}</div>`}
   ${c.error ? `<div class="err" role="alert">${e(c.error)}</div>` : ""}
   <div class="acts"><button type="button" class="btn ghost" data-act="cancel">${e(tr("ct.cancel"))}</button>
-  ${admin ? `<button type="button" class="btn" data-act="consent-yes" ${c.busy ? "disabled" : ""}>${e(tr("ct.ai.consent.yes"))}</button>` : ""}</div>
-</div></div>`;
+  ${admin ? `<button type="button" class="btn" data-act="consent-yes" ${c.busy ? "disabled" : ""}>${e(tr("ct.ai.consent.yes"))}</button>` : ""}</div>`);
+  }
+
+  /** Mount or refill the one sheet. The scrim and dialog nodes stay across repaints (#151),
+   *  so only a fresh open plays the enter transition. */
+  _putSheet(host, ariaAttr, ariaValue, inner) {
+    let scrim = host.querySelector(":scope > .scrim");
+    if (!scrim) {
+      // the enter animation runs once per node; refills keep the node, so it never replays
+      host.innerHTML = `<div class="scrim" data-act="scrim"><div class="sheet" role="dialog" aria-modal="true" tabindex="-1"></div></div>`;
+      scrim = host.firstElementChild;
+    }
+    const sheet = scrim.firstElementChild;
+    sheet.removeAttribute("aria-label");
+    sheet.removeAttribute("aria-labelledby");
+    sheet.setAttribute(ariaAttr, ariaValue);
+    sheet.innerHTML = inner;
   }
 
   // ---- filter sheet -----------------------------------------------------------
@@ -879,26 +1051,27 @@ class FdContracts extends HTMLElement {
     const ids = [...new Set([...pool.flatMap((c) => c.labels || []), ...f.labels])];
     const owners = [];
     if (this._me) owners.push("me");
-    if ((this._persons || []).some((p) => p && p !== this._me)) owners.push("partner");
+    // members only receive shared contracts and their own: a "Partner" chip could never match (#160)
+    if (this._isAdmin && (this._persons || []).some((p) => p && p !== this._me)) owners.push("partner");
     owners.push("shared");
     for (const o of f.owners) if (!owners.includes(o)) owners.push(o);
     const res = this._cf().apply(pool, f, this._ctx());
     const fs = this._fs;
-    host.innerHTML = `<div class="scrim" data-act="scrim"><div class="sheet" role="dialog" aria-modal="true" aria-label="${e(tr("ct.filter.title"))}" tabindex="-1">
+    const money = (id, fa, v, ph, label) => `<span class="money"><input type="number" inputmode="decimal" min="0" step="1" id="${id}" data-fa="${fa}" value="${e(String(v))}" placeholder="${e(ph)}" aria-label="${e(label)}"><span aria-hidden="true">€</span></span>`;
+    this._putSheet(host, "aria-label", tr("ct.filter.title"), `
   <h3>${e(tr("ct.filter.title"))}</h3>
   ${cats.length ? `<div class="lbl" id="fl-cat">${e(tr("ct.f.category"))}</div><div class="kf" role="group" aria-labelledby="fl-cat">${cats.map((c) => press("fcat", c, this._catLabel(c), f.categories.includes(c))).join("")}</div>` : ""}
   ${ids.length ? `<div class="lbl" id="fl-lbl">${e(tr("ct.fld.labels"))}</div><div class="kf" role="group" aria-labelledby="fl-lbl">${ids.map((i) => press("flbl", i, window._fd.labelName(i, this._labels), f.labels.includes(i))).join("")}</div>` : ""}
-  <div class="lbl" id="fl-own">${e(tr("ct.fld.owners"))}</div><div class="kf" role="group" aria-labelledby="fl-own">${owners.map((o) => press("fown", o, this._ownerName(o), f.owners.includes(o))).join("")}</div>
+  <div class="lbl" id="fl-own">${e(tr("ct.f.owner"))}</div><div class="kf" role="group" aria-labelledby="fl-own">${owners.map((o) => press("fown", o, this._ownerName(o), f.owners.includes(o))).join("")}</div>
   <div class="lbl" id="fl-amt">${e(tr("ct.f.range"))}</div>
   <div class="nrow2" role="group" aria-labelledby="fl-amt">
-    <input type="number" inputmode="decimal" min="0" step="1" id="fa-min" data-fa="min" value="${e(String(fs.min))}" placeholder="${e(tr("ct.f.from"))}" aria-label="${e(tr("ct.fld.amount_min"))}">
-    <input type="number" inputmode="decimal" min="0" step="1" id="fa-max" data-fa="max" value="${e(String(fs.max))}" placeholder="${e(tr("ct.f.to"))}" aria-label="${e(tr("ct.fld.amount_max"))}">
+    ${money("fa-min", "min", fs.min, tr("ct.f.from"), tr("ct.fld.amount_min"))}
+    ${money("fa-max", "max", fs.max, tr("ct.f.to"), tr("ct.fld.amount_max"))}
   </div>
   ${fs.rangeErr ? `<div class="err" role="alert">${e(tr("ct.f.range_err"))}</div>` : ""}
-  <p class="muted fcount" role="status" aria-live="polite">${e(tr("ct.filter.count", { n: res.items.length, total: pool.length }))}</p>
-  <div class="acts"><button type="button" class="btn ghost" data-act="freset">${e(tr("ct.filter.reset"))}</button>
-  <button type="button" class="btn" data-act="cancel">${e(tr("ct.filter.done"))}</button></div>
-</div></div>`;
+  <p class="muted fcount" role="status" aria-live="polite">${e(this._active().length ? tr("ct.filter.count", { n: res.items.length, total: this._reachable() }) : tr(res.items.length === 1 ? "ct.filter.count_one" : "ct.filter.count_all", { n: res.items.length }))}</p>
+  <div class="acts"><button type="button" class="btn ghost" data-act="freset">${e(tr("ct.filter.reset_all"))}</button>
+  <button type="button" class="btn" data-act="cancel">${e(tr("ct.filter.done"))}</button></div>`);
   }
 
   _setRange() {
@@ -910,44 +1083,47 @@ class FdContracts extends HTMLElement {
     this._render();
   }
 
+  /** Refill the slots of the shell; slots whose markup did not change stay untouched. */
   _main() {
     const e = window._fd.escHtml;
     const pool = this._pool();
     const res = this._cf().apply(pool, this._f, this._ctx());
     const list = res.items.length
       ? res.items.map((c) => this._row(c)).join("")
-      : pool.length
-        ? `<p class="muted">${e(tr("ct.no_match"))} <button type="button" class="lnk" data-act="freset">${e(tr("ct.filter.reset"))}</button></p>`
-        : `<p class="muted">${e(tr("ct.empty"))}</p>`;
-    return `<div>
-  ${res.totals.count || !this._isAdmin ? `<section class="card">
-    ${res.totals.count ? this._totalsHtml(res.totals) : ""}
+      : pool.length ? this._noMatchHtml() : `<p class="muted">${e(tr("ct.empty"))}</p>`;
+    this._put("s-tot", res.totals.count || !this._isAdmin ? `<section class="card">
+    ${res.totals.count ? this._totalsHtml(res.totals, res.items) : ""}
     ${this._isAdmin ? "" : `<p class="muted" style="margin:8px 0 0">${e(tr("ct.member_note"))}</p>`}
-  </section>` : ""}
-  <section class="card" aria-label="${e(tr("ct.title"))}">${this._toolbarHtml(res)}${list}
-    ${this._isAdmin ? `<div class="acts" style="margin-top:8px"><button type="button" class="btn ghost" data-act="add">${e(tr("ct.add.open"))}</button></div>` : ""}</section>
-  ${this._reviewHtml()}
-</div>
-<div>${this._reservesHtml()}</div>`;
+  </section>` : "");
+    this._put("s-ai", this._aiHtml());
+    this._put("s-chips", `${this._kindFilterHtml()}${this._statusFilterHtml()}${this._activeChipsHtml()}${this._countHtml(res)}`);
+    this._put("s-list", list);
+    this._put("s-add", this._isAdmin ? `<div class="acts" style="margin-top:8px"><button type="button" class="btn ghost" data-act="add">${e(tr("ct.add.open"))}</button></div>` : "");
+    this._put("s-review", this._reviewHtml());
+    this._put("s-side", this._reservesHtml());
   }
 
   // The totals of the filtered set (contract_filter.totals): fixed = contracts + subscriptions,
-  // regular = regular + irregular spending.
-  _totalsHtml(t) {
+  // regular = regular + irregular spending. Without a status filter ended contracts stay
+  // listed but are not summed – the note says so (#149).
+  _totalsHtml(t, shown) {
     const e = window._fd.escHtml;
     const hl = this._f.aggregate;
-    const filtered = !this._cf().isDefault(this._f);
+    const filtered = this._active().length > 0;
+    const cf = this._cf();
+    const endedOut = this._f.statuses.length ? 0 : (shown || []).filter((c) => cf.statusOf(c) === "ended").length;
+    const excl = endedOut ? `<p class="muted" style="margin:4px 0 0">${e(tr(endedOut === 1 ? "ct.total_excl_ended_one" : "ct.total_excl_ended", { n: endedOut }))}</p>` : "";
     const block = (g, label, note) => `${label ? `<h3 class="tl">${e(label)}</h3>` : ""}<div class="tot"><div${hl === "month" ? ' class="hl"' : ""}><span>${e(tr("ct.total_month"))}</span><b>${e(this._m(g.monthly))}</b></div>
       <div${hl === "year" ? ' class="hl"' : ""}><span>${e(tr("ct.total_year"))}</span><b>${e(this._m(g.yearly))}</b></div></div>
       <p class="muted" style="margin:8px 0 0">${e(note)}</p>`;
     if (filtered && !(t.fixed.count && t.regular.count)) {
-      return block(t, "", tr("ct.total_note_filtered", { n: t.count }));
+      return block(t, "", tr("ct.total_note_filtered", { n: t.count })) + excl;
     }
-    if (!t.regular.count) return block(t.fixed, "", tr("ct.total_note", { n: t.fixed.count }));
+    if (!t.regular.count) return block(t.fixed, "", tr("ct.total_note", { n: t.fixed.count })) + excl;
     const parts = [];
     if (t.fixed.count) parts.push(block(t.fixed, tr("ct.total_fixed"), filtered ? tr("ct.total_note_filtered", { n: t.fixed.count }) : tr("ct.total_note", { n: t.fixed.count })));
     parts.push(block(t.regular, tr("ct.total_regular"), filtered ? tr("ct.total_note_filtered", { n: t.regular.count }) : tr("ct.total_regular_note", { n: t.regular.count })));
-    return parts.join(`<div class="tsep"></div>`);
+    return parts.join(`<div class="tsep"></div>`) + excl;
   }
 
   _reviewHtml() {
@@ -964,7 +1140,7 @@ class FdContracts extends HTMLElement {
 <div class="rvb"><button type="button" class="btn" data-review="contract" data-id="${e(c.id)}"${busy}>${e(tr("ct.review.yes"))}</button>
   <button type="button" class="btn ghost" data-review="not_contract" data-id="${e(c.id)}"${busy}>${e(tr("ct.review.no"))}</button></div></div>`;
     }).join("");
-    return `<section class="card" aria-label="${e(tr("ct.review.title"))}"><h3>${e(tr("ct.review.title"))}</h3>
+    return `<section class="card" aria-label="${e(tr("ct.review.title"))}"><h3 id="rv-h" tabindex="-1">${e(tr("ct.review.title"))}</h3>
   <p class="muted" style="margin:0 0 8px">${e(tr("ct.review.say"))}</p>${rows}</section>`;
   }
 
@@ -1003,12 +1179,13 @@ class FdContracts extends HTMLElement {
     const badges = [`<span class="badge">${e(tr(`ct.kind.${this._kindOf(c)}`))}</span>`];
     if (c.source === "manual") badges.push(`<span class="badge info">${e(tr("ct.manual"))}</span>`);
     if (ended) badges.push(`<span class="badge">${e(tr("ct.ended"))}</span>`);
-    else if (c.status === "missing") badges.push(`<span class="badge due">${e(tr("ct.missing"))}</span>`);
+    else if (c.status === "missing") badges.push(`<span class="badge attn">${e(tr("ct.missing"))}</span>`);
     const notice = !ended && !NO_NOTICE.has(this._kindOf(c));
     if (notice && c.notice_due_soon) {
       const n = c.days_until_deadline;
       const left = n <= 0 ? tr("ct.days_today") : n === 1 ? tr("ct.days_one") : tr("ct.days_left", { n });
-      badges.push(`<span class="badge due">${e(tr("ct.notice_by", { date: this._date(c.next_deadline) }))} · ${e(left)}</span>`);
+      // colour by urgency (#165): a week or less is urgent, the rest of the 30-day window a warning
+      badges.push(`<span class="badge ${n <= 7 ? "urgent" : "warn"}">${e(tr("ct.notice_by", { date: this._date(c.next_deadline) }))} · ${e(left)}</span>`);
     } else if (notice && c.next_deadline) {
       badges.push(`<span class="badge">${e(tr("ct.next_deadline"))}: ${e(this._date(c.next_deadline, true))}</span>`);
     }
@@ -1027,7 +1204,7 @@ class FdContracts extends HTMLElement {
     const next = c.next_expected ? tr("ct.next", { date: this._date(c.next_expected) }) : tr("ct.next_open");
     const sub = [interval, ended ? "" : next, this._ownerLabel(c.owner)].filter(Boolean).join(" · ");
     const inner = `<div class="l1"><span class="nm"><i aria-hidden="true">${this._catIcon(c.category)}</i><span>${e(c.display_name || c.creditor)}</span></span>
-  <span class="amt"><b>${e(tr("ct.per_year", { amount: this._m(c.annual_cost) }))}</b><span class="muted">${e(tr("ct.per_month", { amount: this._m(c.monthly_equivalent, 2) }))}</span></span></div>
+  <span class="amt"><b>${e(tr("ct.per_month", { amount: this._m(c.monthly_equivalent, 2) }))}</b><span class="muted">${e(tr("ct.per_year", { amount: this._m(c.annual_cost) }))}</span></span></div>
 <div class="l2">${badges.join("")}</div>
 <div class="l3"><span class="muted">${e(sub)}</span>${this._spark(c)}</div>`;
     return this._isAdmin && c.contract
@@ -1058,7 +1235,7 @@ class FdContracts extends HTMLElement {
         const unknown = a.status === "unknown";
         const pct = unknown || !a.virtual_total ? 0 : Math.min(100, Math.max(0, (a.real_balance / a.virtual_total) * 100));
         const badge = unknown ? `<span class="badge">${e(tr("rs.unknown"))}</span>`
-          : short ? `<span class="badge due">${e(tr("rs.shortfall", { amount: this._m(a.top_up, 2) }))}</span>`
+          : short ? `<span class="badge attn">${e(tr("rs.shortfall", { amount: this._m(a.top_up, 2) }))}</span>`
             : `<span class="badge ok">${e(tr("rs.covered"))}</span>`;
         return `<div class="cov${short ? " short" : ""}"><div class="l1"><b>${e(a.name)}</b>${badge}</div>
           <div class="bar" role="img" aria-label="${Math.round(pct)} %"><i style="width:${pct}%"></i></div>
@@ -1070,7 +1247,7 @@ class FdContracts extends HTMLElement {
     if (this._accounts.length) {
       h += `<section class="card"><h3>${e(tr("rs.accounts"))}</h3><p class="muted" style="margin:0 0 4px">${e(tr("rs.accounts_hint"))}</p>`;
       h += this._accounts.map((a) => `<div class="rw"><span><b>${e(a.name)}</b><span class="muted">${e(a.institution)}</span></span>
-        <span class="hit"><button type="button" class="sw" role="switch" aria-checked="${a.savings}" data-sav="${e(a.key)}" aria-label="${e(tr("rs.savings") + ": " + a.name)}" data-tip="${e(tr("rs.savings"))}"></button></span></div>`).join("");
+        <span class="hit" data-tip="${e(tr("rs.savings"))}"><button type="button" class="sw" role="switch" aria-checked="${a.savings}" data-sav="${e(a.key)}" aria-label="${e(tr("rs.savings") + ": " + a.name)}"></button></span></div>`).join("");
       h += `</section>`;
     }
     return h;
@@ -1205,7 +1382,7 @@ class FdContracts extends HTMLElement {
   <div class="acts"><button type="button" class="btn ghost" data-act="add-back">${e(tr("ct.add.back"))}</button>
     <button type="button" class="btn" data-act="add-save" ${a.saving ? "disabled" : ""}>${e(tr(a.saving ? "ct.saving" : "ct.add.save"))}</button></div>`;
     }
-    el.innerHTML = `<div class="scrim" data-act="scrim"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="addh" tabindex="-1">${inner}</div></div>`;
+    this._putSheet(el, "aria-labelledby", "addh", inner);
   }
 
   async _saveAdd() {
@@ -1300,7 +1477,7 @@ class FdContracts extends HTMLElement {
     const notice = !NO_NOTICE.has(d.kind);
     const manual = s.c.source === "manual";
     const opt =(grp, val, label, cur) => `<button type="button" role="radio" aria-checked="${cur === val}" data-grp="${grp}" data-val="${e(val)}">${e(label)}</button>`;
-    el.innerHTML = `<div class="scrim" data-act="scrim"><div class="sheet" role="dialog" aria-modal="true" aria-label="${e(tr("ct.edit"))}" tabindex="-1">
+    this._putSheet(el, "aria-label", tr("ct.edit"), `
   <h3>${e(s.c.display_name || s.c.creditor)}</h3>
   <p class="muted" style="margin:0">${e(this._catLabel(s.c.category))} · ${e(tr(`ct.interval.${s.c.interval}`))}${manual ? ` · ${e(tr("ct.manual"))}` : ""}</p>
   <label for="f-name">${e(tr("ct.f.name"))}</label><input id="f-name" type="text" maxlength="80" autocomplete="off" data-f="display_name" value="${e(d.display_name)}" placeholder="${e(s.c.display_name_detected || s.c.creditor || "")}">
@@ -1334,8 +1511,7 @@ class FdContracts extends HTMLElement {
   <div class="err" id="sheeterr" role="alert">${e(s.error)}</div>
   <div class="acts">${manual ? `<button type="button" class="btn ghost" data-act="delete" ${s.saving ? "disabled" : ""}>${e(tr("ct.delete"))}</button>` : ""}<button type="button" class="btn ghost" data-act="reset">${e(tr("ct.reset"))}</button>
     <button type="button" class="btn ghost" data-act="cancel">${e(tr("ct.cancel"))}</button>
-    <button type="button" class="btn" data-act="save" ${s.saving ? "disabled" : ""}>${e(tr(s.saving ? "ct.saving" : "ct.save"))}</button></div>
-</div></div>`;
+    <button type="button" class="btn" data-act="save" ${s.saving ? "disabled" : ""}>${e(tr(s.saving ? "ct.saving" : "ct.save"))}</button></div>`);
   }
 
   _settlementHtml(s) {
@@ -1481,6 +1657,7 @@ class FdContracts extends HTMLElement {
         const keep = { d: s.d, touched: s.touched, reset: s.reset, q: s.q, hits: s.hits };
         this._openSheet(s.id);
         Object.assign(this._sheet, keep);
+        this._paintSheet();
         const next = {
           assign: "#f-bq", unassign: "#f-bq", merge: "#f-merge", unmerge: "#f-merge",
           split: '[data-st="unsplit"]', unsplit: '[data-st="split"]',
@@ -1592,9 +1769,11 @@ class FdContracts extends HTMLElement {
     }
   }
 
-  _caretEnd(sel) {
-    const el = this.shadowRoot.querySelector(sel);
-    if (el && el.setSelectionRange) el.setSelectionRange(el.value.length, el.value.length);
+  /** Typing filters as you go. The field keeps the raw text (a trailing space survives); only
+   *  the spec gets the normalised copy, and the field is never rewritten while typing (#150). */
+  _searchTyped(raw) {
+    clearTimeout(this._qTimer);
+    this._qTimer = setTimeout(() => this._setSpec({ q: raw }), 200);
   }
 
   _toast(message, type) {
@@ -1611,7 +1790,12 @@ class FdContracts extends HTMLElement {
       if (t.dataset.sav) return this._toggleSavings(t.dataset.sav);
       if (t.dataset.review) return this._review(t.dataset.id, t.dataset.review);
       if (t.dataset.kind) return t.dataset.kind === "all" ? this._setSpec({ kinds: [] }) : this._toggleIn("kinds", t.dataset.kind);
-      if (t.dataset.status) return this._toggleIn("statuses", t.dataset.status);
+      if (t.dataset.status) return t.dataset.status === "all" ? this._setSpec({ statuses: [] }) : this._toggleIn("statuses", t.dataset.status);
+      if (t.dataset.rm) {
+        // the chip vanishes: keep the keyboard on the filter row (the next chip or the search field)
+        this._focusAfter = "#f-q";
+        return this._removeFilter(t.dataset.rm);
+      }
       if (t.dataset.fcat) return this._toggleIn("categories", t.dataset.fcat);
       if (t.dataset.flbl) return this._toggleIn("labels", t.dataset.flbl);
       if (t.dataset.fown) return this._toggleIn("owners", t.dataset.fown);
@@ -1664,6 +1848,11 @@ class FdContracts extends HTMLElement {
       switch (t.dataset.act) {
         case "retry": this.load(); break;
         case "fsheet": this._openFilterSheet(); break;
+        case "goreview": {
+          const h = this.shadowRoot.getElementById("rv-h");
+          if (h) { h.scrollIntoView({ behavior: "smooth", block: "start" }); h.focus({ preventScroll: true }); }
+          break;
+        }
         case "freset": {
           const keepSort = this._f.sort;
           this._aiMsg = null;
@@ -1671,6 +1860,7 @@ class FdContracts extends HTMLElement {
           this._f = this._cf().defaultSpec();
           this._f.sort = keepSort;
           this._saveSpec();
+          this._syncToolbar(true);
           this._render();
           break;
         }
@@ -1699,12 +1889,9 @@ class FdContracts extends HTMLElement {
     });
     sh.addEventListener("input", (ev) => {
       if (ev.target.id === "f-q") {
-        // typing filters as you go; the repaint is debounced and keeps the caret
-        this._f.q = ev.target.value;
+        // IME / dead keys: compositionend runs the same debounce (#150)
         if (ev.isComposing) return;
-        clearTimeout(this._qTimer);
-        this._qTimer = setTimeout(() => { this._f = this._cf().validateSpec(this._f).spec; this._saveSpec(); this._focusAfter = "#f-q"; this._render(); this._caretEnd("#f-q"); }, 200);
-        return;
+        return this._searchTyped(ev.target.value);
       }
       if (ev.target.id === "ai-q") { this._aiText = ev.target.value; return; }
       if (ev.target.dataset && ev.target.dataset.fa && this._fs) { this._fs[ev.target.dataset.fa] = ev.target.value; return; }
@@ -1719,6 +1906,9 @@ class FdContracts extends HTMLElement {
         const prev = this.shadowRoot.getElementById("planprev");
         if (prev && f === "plan_fixed_amount") prev.textContent = this._previewText(this._sheet);
       }
+    });
+    sh.addEventListener("compositionend", (ev) => {
+      if (ev.target.id === "f-q") this._searchTyped(ev.target.value);
     });
     sh.addEventListener("change", (ev) => {
       if (ev.target.id === "f-sort") this._setSpec({ sort: ev.target.value });

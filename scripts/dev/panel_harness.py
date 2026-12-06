@@ -54,6 +54,13 @@ def api(method: str, path: str, query: dict[str, list[str]]):
         return demo.generate_demo_benchmark()
     if path == "assignments" and method == "GET":
         return _demo_assignments()
+    if path == "contracts" and method == "GET":
+        return _demo_contracts(admin=q.get("admin", "1") == "1")
+    if path == "reserves" and method == "GET":
+        return _demo_reserves()
+    if path == "balances" and method == "GET":
+        return {"a": {"account_key": "demo-joint", "custom_name": "Gemeinschaftskonto",
+                      "institution": "Demo Bank", "iban_masked": "****0003", "savings": True}}
     if method != "GET":
         return {"ok": True}
     return {}
@@ -82,6 +89,63 @@ def _demo_assignments() -> dict:
          "card_owners": {"1111": "Anna", "2222": "Ben"}},
     ]
     return {"persons": persons, "ha_users": users, "accounts": accounts, "plan_persons": ["Anna", "Ben"]}
+
+
+def _demo_contracts(*, admin: bool) -> dict:
+    """Verträge: invented series covering every kind, status and deadline urgency (no real data)."""
+    from datetime import date, timedelta
+
+    today = date.today()
+
+    def c(cid, name, monthly, *, kind="contract", status="active", owner="shared", category="media",
+          deadline_in=None, candidate=False, labels=None, interval="monthly"):
+        per_year = {"monthly": 12, "quarterly": 4, "yearly": 1}[interval]
+        dl = today + timedelta(days=deadline_in) if deadline_in is not None else None
+        item = {
+            "id": cid, "creditor": name, "display_name": name, "interval": interval, "status": status,
+            "category": category, "kind": kind, "owner": owner, "annual_cost": round(monthly * 12, 2),
+            "annual_total": round(monthly * 12, 2), "monthly_equivalent": monthly,
+            "next_expected": (today + timedelta(days=12)).isoformat(), "last_seen": today.isoformat(),
+            "pending_since": None, "next_deadline": dl.isoformat() if dl else None, "effective_end": None,
+            "days_until_deadline": deadline_in, "notice_due_soon": deadline_in is not None and 0 <= deadline_in <= 30,
+            "special_termination_available": False, "labels": labels or [], "source": "detected",
+            "candidate": candidate, "confidence": {"reasons": ["regular_amount"]} if candidate else None,
+        }
+        if admin:
+            item["amounts"] = [-round(monthly * 12 / per_year, 2)] * 4
+            item["remittance"] = [f"Kundennr {cid}"]
+            item["contract"] = {"start": "2024-01-01", "min_term_months": 12, "renewal_months": 12,
+                                "notice_value": 1, "notice_unit": "months", "notice_reference": "end_of_term",
+                                "special_termination": False, "stored": {}}
+        return item
+
+    items = [
+        c("c1", "Alpha Mobilfunk", 19.99, category="telecom", deadline_in=1, owner="Anna"),
+        c("c2", "Beta Streaming", 12.99, kind="subscription", deadline_in=20),
+        c("c3", "Gamma Fitness", 39.0, category="leisure", deadline_in=90, owner="Ben"),
+        c("c4", "Delta Versicherung", 8.5, category="finance", interval="yearly", deadline_in=150),
+        c("c5", "Epsilon Musik", 10.99, kind="subscription", status="missing"),
+        c("c6", "Zeta Zeitung", 24.9, kind="subscription", status="ended"),
+        c("c7", "Eta Supermarkt", 310.0, kind="regular", category="groceries"),
+        c("c8", "Theta Cloud", 2.99, kind="subscription", candidate=True),
+        c("c9", "Iota Verein", 5.0, candidate=True, category="leisure", owner="Anna"),
+    ]
+    me = "Anna"
+    if not admin:
+        items = [i for i in items if i["owner"] in ("shared", me)]
+    persons = ["Anna", "Ben"] if admin else [me]
+    return {"contracts": items, "totals": {}, "viewer": {"me": me, "persons": persons}}
+
+
+def _demo_reserves() -> dict:
+    return {
+        "reserves": {"items": [{"creditor": "Delta Versicherung", "display_name": "Delta Versicherung",
+                                "interval": "yearly", "monthly_reserve": 8.5, "next_due": None}],
+                     "by_owner": {"shared": 8.5}, "total_monthly": 8.5},
+        "coverage": {"accounts": [{"account_key": "demo-joint", "name": "Gemeinschaftskonto",
+                                   "status": "shortfall", "virtual_total": 400, "real_balance": 200,
+                                   "top_up": 200, "savings": True}], "unassigned_pots": 0},
+    }
 
 
 class Handler(BaseHTTPRequestHandler):

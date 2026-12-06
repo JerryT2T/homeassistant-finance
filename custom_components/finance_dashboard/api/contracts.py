@@ -37,9 +37,16 @@ from ._helpers import _get_manager
 
 
 def _viewer(manager, request: web.Request) -> dict:
-    """Who is asking and who lives here: resolves the owner filters "me" and "partner" (#118)."""
+    """Who is asking and who lives here: resolves the owner filters "me" and "partner" (#118).
+
+    Only an admin learns the household's person names. A member receives only
+    shared contracts and their own, so "partner" could never match anyway:
+    they get just themselves (#160).
+    """
     resolve = getattr(manager, "resolve_person", None)
     me = resolve(request.get("hass_user")) if resolve else None
+    if not _is_admin(request):
+        return {"me": me, "persons": [me] if me else []}
     persons = [str(p.get("name")) for p in getattr(manager, "persons", None) or [] if p.get("name")]
     return {"me": me, "persons": persons}
 
