@@ -115,7 +115,7 @@ class FdBudgetPlan extends HTMLElement {
       const when = g.ready_from ? window._fd.fmtDate(g.ready_from) : "";
       return `<span class="muted" role="status">${when ? T("home.plan.gate", "Haushaltsplan ab ca. $date möglich", "Household plan possible from about $date", { date: when }) : T("home.plan.gate_nodata", "Haushaltsplan möglich, sobald 3 volle Monate Buchungen da sind", "Household plan possible once 3 full months of bookings are in")}</span>`;
     }
-    return `<button type="button" data-act="planwizard" style="min-height:var(--fd-touch);padding:0 16px;border:0;border-radius:var(--fd-r-pill);background:var(--fd-a700);color:#fff;font:inherit;font-weight:500;cursor:pointer">${T("hh.plan.cta", "Haushaltsplan erstellen", "Create household plan")}</button>`;
+    return `<button type="button" data-act="planwizard" style="min-height:var(--fd-touch);padding:0 16px;border:0;border-radius:var(--fd-r-pill);background:var(--fd-a700);color:var(--fd-on-accent);font:inherit;font-weight:500;cursor:pointer">${T("hh.plan.cta", "Haushaltsplan erstellen", "Create household plan")}</button>`;
   }
 
   /** Reload all plan data. Safe to call repeatedly; overlapping calls are dropped. */
@@ -242,28 +242,28 @@ class FdBudgetPlan extends HTMLElement {
 .root { container: bp / inline-size; color: var(--fd-t1); font-size: 13px; line-height: 1.4; }
 .card { margin: 0 0 12px; padding: 12px 14px; border: 0; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh1); }
 .h { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; margin: 0 0 8px; font-size: 14px; font-weight: 500; }
-.h .sub { font-size: 11.5px; font-weight: 400; color: var(--fd-t2); }
+.h .sub { font-size: var(--fd-fs-cap); font-weight: 400; color: var(--fd-t2); }
 .muted { color: var(--fd-t2); }
 .st-ok { --c: var(--fd-ok); --cbg: var(--fd-ok-bg); --cfg: color-mix(in srgb, var(--fd-ok) 72%, var(--fd-t1)); }
 .st-near { --c: var(--fd-near); --cbg: var(--fd-near-bg); --cfg: color-mix(in srgb, var(--fd-near) 72%, var(--fd-t1)); }
 .st-over { --c: var(--fd-over); --cbg: var(--fd-over-bg); --cfg: color-mix(in srgb, var(--fd-over) 72%, var(--fd-t1)); }
-.chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 9px; border-radius: var(--fd-r-pill); font-size: 11.5px; font-weight: 500; white-space: nowrap; background: var(--cbg); color: var(--cfg); }
-.tag { display: inline-block; margin-left: 6px; padding: 0 7px; border: 1px dashed var(--fd-t3); border-radius: var(--fd-r-pill); font-size: 10.5px; color: var(--fd-t2); white-space: nowrap; }
+.chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 9px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; white-space: nowrap; background: var(--cbg); color: var(--cfg); }
+.tag { display: inline-block; margin-left: 6px; padding: 0 7px; border: 1px dashed var(--fd-t3); border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); color: var(--fd-t2); white-space: nowrap; }
 .tag.fix { border-style: solid; border-color: var(--fd-line); background: var(--fd-sunk); }
-.dtag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--fd-r-pill); font-size: 10.5px; font-weight: 500; background: var(--fd-desktop-bg); color: var(--fd-desktop); white-space: nowrap; }
-.dtag::before { content: "\\25C6"; font-size: 8px; }
+.dtag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-desktop-bg); color: var(--fd-desktop); white-space: nowrap; }
+.dtag::before { content: "\\25C6"; font-size: var(--fd-fs-cap); }
 .hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
 .big { font-size: 34px; font-weight: 500; line-height: 1.05; color: var(--cfg, var(--fd-t1)); }
 .cap { margin-top: 4px; font-size: 12.5px; color: var(--fd-t2); }
 .meter { position: relative; height: 12px; margin: 14px 0 4px; border-radius: 6px; background: var(--fd-sunk); }
 .meter > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 6px; background: var(--c); }
 .meter > b { position: absolute; top: -5px; width: 3px; height: 22px; margin-left: -1.5px; border-radius: 2px; background: var(--fd-t1); box-shadow: 0 0 0 2px var(--fd-card); }
-.scale { display: flex; justify-content: space-between; font-size: 11px; color: var(--fd-t2); }
+.scale { display: flex; justify-content: space-between; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
 .tile { padding: 8px 10px; border-radius: 10px; background: var(--fd-sunk); }
-.tile span.l { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11.5px; color: var(--fd-t2); }
+.tile span.l { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .tile b { display: block; margin-top: 2px; font-size: 17px; font-weight: 500; }
-.tile small { color: var(--fd-t2); font-size: 11px; }
+.tile small { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .orow { display: grid; grid-template-columns: 6px 1fr auto; align-items: center; column-gap: 10px; padding: 9px 0; }
 .orow + .orow { border-top: 1px solid var(--fd-line); }
 .orow > i { align-self: stretch; border-radius: 3px; background: var(--oc); }
@@ -284,7 +284,7 @@ class FdBudgetPlan extends HTMLElement {
 .ins { display: grid; grid-template-columns: 8px 1fr auto; gap: 4px 10px; align-items: start; padding: 8px 0; }
 .ins + .ins { border-top: 1px solid var(--fd-line); }
 .ins > i { width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; background: var(--c); }
-.ins .need { font-size: 11px; color: var(--cfg); white-space: nowrap; }
+.ins .need { font-size: var(--fd-fs-cap); color: var(--cfg); white-space: nowrap; }
 .prow { display: flex; justify-content: space-between; gap: 8px; padding: 7px 0; }
 .pos + .prow { border-top: 1px solid var(--fd-line); }
 .prow span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -296,11 +296,11 @@ class FdBudgetPlan extends HTMLElement {
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { padding: 7px 10px; text-align: right; white-space: nowrap; }
 th:first-child, td:first-child { text-align: left; white-space: normal; }
-thead th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--fd-t2); font-weight: 500; border-bottom: 1px solid var(--fd-line); }
+thead th { font-size: var(--fd-fs-cap); text-transform: uppercase; letter-spacing: .04em; color: var(--fd-t2); font-weight: 500; border-bottom: 1px solid var(--fd-line); }
 tbody tr + tr td { border-top: 1px solid var(--fd-line); }
 .sub td { font-weight: 500; background: var(--fd-sunk); }
 .scroll { overflow-x: auto; }
-.badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; padding: 1px 10px; border-radius: var(--fd-r-pill); font-weight: 500; }
+.badge { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fd-fs-cap); padding: 1px 10px; border-radius: var(--fd-r-pill); font-weight: 500; }
 .badge.ok { background: var(--fd-ok-bg); color: var(--fd-ok); }
 .badge.warn { background: var(--fd-near-bg); color: var(--fd-near); }
 .pockets { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
@@ -308,7 +308,7 @@ tbody tr + tr td { border-top: 1px solid var(--fd-line); }
 .pocket .who { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fd-t2); }
 .pocket .dot { width: 8px; height: 8px; border-radius: 50%; }
 .pocket .amt { margin-top: 2px; font-size: 20px; font-weight: 500; }
-.pocket .brk { margin-top: 4px; font-size: 11px; color: var(--fd-t2); line-height: 1.5; }
+.pocket .brk { margin-top: 4px; font-size: var(--fd-fs-cap); color: var(--fd-t2); line-height: 1.5; }
 .empty { padding: 4px 0; color: var(--fd-t2); line-height: 1.6; }
 .empty code { display: block; margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--fd-sunk); font-size: 12px; white-space: pre-wrap; word-break: break-word; color: var(--fd-t1); }
 @container bp (min-width: 640px) {
