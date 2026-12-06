@@ -50,7 +50,8 @@ Fields (all optional, `null` = prefilled default): `start`, `min_term_months`, `
 `notice_unit` (days/weeks/months), `notice_reference` (`end_of_term`/`end_of_month`), `owner`, `category`,
 `plan_position_id`, `special_termination` (null = derive), `plan_mode`, `plan_fixed_amount`, `review` (#130), `kind` (#111),
 `display_name` and `interval` (#117 A: the user's name and rhythm; yearly cost, next date, status and reserves follow the
-interval, the view keeps `display_name_detected` / `interval_detected`), `price_reviewed` (#117 G: date of the answered price step).
+interval, the view keeps `display_name_detected` / `interval_detected`), `price_reviewed` (#117 G: date of the answered price step),
+`cancelled_to` (#157: ISO date, the contract's last day after the user cancelled it; `null` = not cancelled).
 
 ## Review flow (#117)
 - **Full edit**: the sheet edits name, kind, category, labels, interval, plan mode / fixed amount, owner and terms; the
@@ -102,7 +103,11 @@ payload carries `kind`, `kind_suggested`, `kind_trait` and `contract.defaults` /
 `contracts.category_defaults` is kept for old callers.
 Start falls back to the first seen payment. Deadline = (term end, or month end of it) - notice; rolls to the next renewal if passed.
 Special termination prefill: last 3 payments, traits amount / booking day / gap; >=2 traits differing -> unchecked, else checked.
-`special_termination_available` = latest price change is an increase and the (stored or prefilled) flag is checked.
+`special_termination_available` = latest price change is an increase and the (stored or prefilled) flag is checked and the contract is not cancelled.
+Cancelled (#157): the view carries `cancelled = {end, paid_after}` (also in the member view). No deadline, no notice
+warning, `next_expected` is dropped once it lies after `end`; after `end` the status becomes `ended` unless a payment
+arrived after it (`paid_after`), which the page flags as "Zahlung nach Kündigung". `review: null` resets a "Kein Vertrag"
+answer (the page's undo, #158); merges dropped by that answer do not come back.
 
 ## Labels (#113, `labels.py`, `api/labels.py`)
 Labels are non-exclusive tags next to the one exclusive category. Catalogue: 15 starter labels (`energy`,
