@@ -2,6 +2,12 @@
 
 All notable changes to the Finance will be documented in this file.
 
+## [0.43.0] — 2026-12-06
+
+### Changed
+- The cycle hero shows the same figures in the number, the bar and the tiles: free money is budget minus spent until the cycle ends, and the bar carries one dashed line for today's target with its day and amount
+- Each tile row on Home and in the cycle detail names its scope (pots, plan budget or accounts); on phones the cycle detail shows a list instead of a second tile row
+
 ## [0.42.0] — 2026-12-06
 
 ### Added
