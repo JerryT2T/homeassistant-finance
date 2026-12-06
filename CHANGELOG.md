@@ -2,6 +2,14 @@
 
 All notable changes to the Finance will be documented in this file.
 
+## [0.42.0] — 2026-12-06
+
+### Added
+- A contract cancellation can be recorded, with its undo in the review
+
+### Changed
+- The contract rows are decluttered
+
 ## [0.41.5] — 2026-12-06
 
 ### Changed
