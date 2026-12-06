@@ -87,7 +87,7 @@ _FALLBACK_DEFAULTS = SUBSCRIPTION_DEFAULTS
 
 
 # Fields a bad stored value of must never cost the contract terms (QA #113, Codex #116).
-_ADD_ONS = ("labels", "settlements", "usage_based")
+_ADD_ONS = ("labels", "settlements", "usage_based", "cancelled_to")
 
 REVIEW_CONTRACT = "contract"
 REVIEW_NOT_CONTRACT = "not_contract"
@@ -146,6 +146,7 @@ class Contract:
     display_name: str | None = None  # the user's name for it (#117 A)
     interval: str | None = None  # None = the detected rhythm (#117 A)
     price_reviewed: str | None = None  # date of the price step the user answered (#117 G)
+    cancelled_to: str | None = None  # "gekündigt zum": the contract's last day (#157)
 
     _FIELDS = (
         "start",
@@ -168,6 +169,7 @@ class Contract:
         "display_name",
         "interval",
         "price_reviewed",
+        "cancelled_to",
     )
 
     def to_dict(self) -> dict[str, Any]:
@@ -271,6 +273,12 @@ def _validate(d: dict[str, Any]) -> None:
         except ValueError as err:
             raise ContractError("invalid_price_reviewed", "Must be YYYY-MM-DD") from err
         d["price_reviewed"] = str(d["price_reviewed"])
+    if d["cancelled_to"] is not None:
+        try:
+            date.fromisoformat(str(d["cancelled_to"]))
+        except ValueError as err:
+            raise ContractError("invalid_cancelled_to", "Must be YYYY-MM-DD") from err
+        d["cancelled_to"] = str(d["cancelled_to"])
     if d["plan_mode"] == PLAN_MODE_FIXED and d["plan_fixed_amount"] is None:
         raise ContractError("invalid_plan_fixed_amount", "Fixed mode needs an amount")
 
@@ -883,8 +891,26 @@ def _contract_view(s: dict[str, Any], c: Contract, today: date) -> dict[str, Any
             today,
         )
         days_left = (deadline - today).days
+    status = s["status"]
+    next_expected = s.get("next_expected")
+    cancelled = None
+    if c.cancelled_to:
+        # Cancelled (#157): no more notice deadlines; after the last day it is ended,
+        # unless money still went out after it - that is worth a look.
+        end = c.cancelled_to
+        paid_after = bool(s.get("last_seen")) and str(s["last_seen"]) > end
+        cancelled = {"end": end, "paid_after": paid_after}
+        deadline = effective = None
+        days_left = None
+        if next_expected and next_expected > end:
+            next_expected = None
+        if today.isoformat() > end and not paid_after:
+            status = STATUS_ENDED
     return {
         **s,
+        "status": status,
+        "next_expected": next_expected,
+        "cancelled": cancelled,
         "display_name": c.display_name or s.get("display_name") or s["creditor"],
         "display_name_detected": s.get("display_name") or s["creditor"],
         "category": category,
@@ -921,7 +947,7 @@ def _contract_view(s: dict[str, Any], c: Contract, today: date) -> dict[str, Any
         "days_until_deadline": days_left,
         "notice_due_soon": days_left is not None and 0 <= days_left <= NOTICE_EVENT_WINDOW_DAYS,
         "special_termination_available": bool(
-            has_notice and pc and pc["increase"] and special_checked
+            has_notice and pc and pc["increase"] and special_checked and not cancelled
         ),
         "monthly_equivalent": round(s["annual_cost"] / 12, 2),
     }
@@ -985,6 +1011,7 @@ def aggregate_view(item: dict[str, Any]) -> dict[str, Any]:
         **{k: item[k] for k in keep},
         "candidate": bool(item.get("candidate")),
         "confidence": item.get("confidence"),
+        "cancelled": item.get("cancelled"),  # #157: members see the end too
     }
 
 

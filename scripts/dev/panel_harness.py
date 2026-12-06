@@ -98,7 +98,8 @@ def _demo_contracts(*, admin: bool) -> dict:
     today = date.today()
 
     def c(cid, name, monthly, *, kind="contract", status="active", owner="shared", category="media",
-          deadline_in=None, candidate=False, labels=None, interval="monthly"):
+          deadline_in=None, candidate=False, labels=None, interval="monthly", cancelled_in=None,
+          paid_after=False):
         per_year = {"monthly": 12, "quarterly": 4, "yearly": 1}[interval]
         dl = today + timedelta(days=deadline_in) if deadline_in is not None else None
         item = {
@@ -110,6 +111,8 @@ def _demo_contracts(*, admin: bool) -> dict:
             "days_until_deadline": deadline_in, "notice_due_soon": deadline_in is not None and 0 <= deadline_in <= 30,
             "special_termination_available": False, "labels": labels or [], "source": "detected",
             "candidate": candidate, "confidence": {"reasons": ["regular_amount"]} if candidate else None,
+            "cancelled": None if cancelled_in is None else {
+                "end": (today + timedelta(days=cancelled_in)).isoformat(), "paid_after": paid_after},
         }
         if admin:
             item["amounts"] = [-round(monthly * 12 / per_year, 2)] * 4
@@ -129,6 +132,8 @@ def _demo_contracts(*, admin: bool) -> dict:
         c("c7", "Eta Supermarkt", 310.0, kind="regular", category="groceries"),
         c("c8", "Theta Cloud", 2.99, kind="subscription", candidate=True),
         c("c9", "Iota Verein", 5.0, candidate=True, category="leisure", owner="Anna"),
+        c("c10", "Kappa Magazin", 6.9, kind="subscription", cancelled_in=40),
+        c("c11", "Lambda Energie", 64.0, category="housing", cancelled_in=-20, paid_after=True),
     ]
     me = "Anna"
     if not admin:
