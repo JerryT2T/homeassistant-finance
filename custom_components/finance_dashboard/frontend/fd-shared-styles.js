@@ -143,9 +143,10 @@ export const CAT_ICONS = {
   other: "❓", transfers: "↔️",
 };
 
-/** Member color palette for household charts. */
+/** Person colours (#180): identity only (dots, avatars, owner bars), in this order everywhere.
+ *  Never a status hue, never the desktop purple, never the household neutral. */
 export const MEMBER_COLORS = [
-  "#3b82f6", "#8b5cf6", "#f97316", "#ec4899", "#06b6d4",
+  "var(--fd-person-a)", "var(--fd-person-b)", "var(--fd-person-c)", "var(--fd-person-d)",
 ];
 
 /** German month names (abbreviated). */
@@ -215,7 +216,26 @@ export const SHARED_CSS = `
   --sp-xl: 24px;
   /* Design system (round 5). Surfaces, text and accent map onto the HA theme
      variables so light/dark themes keep working; statuses, persons and the
-     desktop marker are fixed hues with theme-mixed backgrounds. */
+     desktop marker are fixed hues with theme-mixed backgrounds.
+
+     Colour roles (#180) - one meaning per hue, nothing else may borrow it:
+       role            token(s)                       used for                          never for
+       accent          --fd-a500/700/…, --primary     primary buttons, links, selection, status, warnings
+                                                      progress, focus ring, the person's
+                                                      own cycle bar
+       on-accent       --fd-on-accent                 text on an accent fill            -
+       ok / near       --fd-ok, --fd-near (+ -bg)     in budget / tight (status only)   decoration
+       over            --fd-over (+ -bg)              over budget, urgent deadline      buttons, identity, progress
+       attention       --fd-attn                      something waits for the user      progress, identity
+                                                      (open questions, stale data)
+       danger          --fd-danger                    destructive buttons (delete)      status
+       reward          --fd-gold                      the finished-questions star       progress bars
+       household       --fd-household (+ -bg)         the household view: neutral       status, buttons
+                                                      blue-grey for its toggle, bars
+                                                      and shared segments
+       person          --fd-person-a…d (MEMBER_COLORS) identity dots, avatars, owner bars status, buttons
+       desktop-only    --fd-desktop (+ -bg)           the "Nur am Desktop" chip and the a button or any fill
+                                                      dashed outline of desktop cards   that asks for a click */
   --fd-page: var(--primary-background-color, #f4f6f8);
   --fd-card: var(--card-background-color, #ffffff);
   --fd-sunk: color-mix(in srgb, var(--fd-t1) 6%, var(--fd-card));
@@ -236,9 +256,12 @@ export const SHARED_CSS = `
   --fd-near-bg: color-mix(in srgb, var(--fd-near) 16%, var(--fd-card));
   --fd-over-bg: color-mix(in srgb, var(--fd-over) 16%, var(--fd-card));
   --fd-attn: #ffa000;
+  --fd-danger: var(--error-color, #db4437);
   --fd-gold: #f9a825;
   --fd-person-a: #00897b;
   --fd-person-b: #c2185b;
+  --fd-person-c: #6d4c41;
+  --fd-person-d: #827717;
   --fd-household: #6f8894;
   --fd-household-bg: color-mix(in srgb, var(--fd-household) 18%, var(--fd-card));
   --fd-desktop: #7e57c2;
@@ -312,7 +335,7 @@ textarea:focus-visible,
 }
 .btn.ghost { background: transparent; color: var(--fd-a700); border-color: var(--fd-a100); }
 .btn.text { background: transparent; color: var(--fd-t2); padding: 0 12px; }
-.btn.danger { background: transparent; color: var(--fd-over); border-color: var(--fd-over-bg); }
+.btn.danger { background: transparent; color: var(--fd-danger); border-color: color-mix(in srgb, var(--fd-danger) 30%, var(--fd-card)); }
 .btn.sm { min-height: 36px; padding: 0 12px; font-size: var(--fd-fs-cap); }
 .btn:disabled { opacity: .5; cursor: default; }
 @media (hover: hover) {

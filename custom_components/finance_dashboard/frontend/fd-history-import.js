@@ -192,7 +192,7 @@ select { box-sizing: border-box; min-height: var(--fd-touch); padding: 0 10px; b
 .btn:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a700); outline-offset: 2px; }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
-.err { color: var(--fd-over); font-size: 12px; overflow-wrap: anywhere; }
+.err { color: var(--fd-danger); font-size: 12px; overflow-wrap: anywhere; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .chip { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-a50); color: var(--fd-a900); }
 .chip.warn { background: var(--fd-sunk); color: var(--fd-over); }

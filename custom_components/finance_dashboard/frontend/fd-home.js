@@ -35,7 +35,8 @@ const HORIZONS = ["today", "week", "cycle", "year"];
 const DISMISS_KEY = "fd_home_dismissed_suggestions";
 const SUGGEST_SKIP = { has: (k) => k === "other" || k === "transfers" || String(k).startsWith("income") };
 const CONTRACT_CATS = new Set(["housing_cold", "housing_warm", "media", "finance", "health"]);
-const PERSON_COLORS = ["var(--fd-person-a)", "var(--fd-person-b)", "var(--fd-desktop)", "var(--fd-a700)"];
+// Person colours come from the shared palette (identity only, #180).
+const PERSON_COLORS = (window._fd && window._fd.MEMBER_COLORS) || ["var(--fd-person-a)", "var(--fd-person-b)"];
 
 const CSS = `
 :host { display: block; }
@@ -60,8 +61,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ask { position: relative; width: var(--fd-touch); height: var(--fd-touch); }
 .ask .qt { display: none; }
-.ask .ring { display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; box-sizing: border-box; padding: 3px; border-radius: 50%; background: conic-gradient(var(--fd-gold) 0 var(--p, 0%), var(--fd-sunk) 0); }
-.ask .ring span { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 50%; font-size: 15px; background: var(--fd-card); color: var(--fd-gold); }
+.ask .ring { display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; box-sizing: border-box; padding: 3px; border-radius: 50%; background: conic-gradient(var(--fd-a500) 0 var(--p, 0%), var(--fd-sunk) 0); }
+.ask .ring span { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 50%; font-size: 15px; background: var(--fd-card); color: var(--fd-a700); }
 .ask b { position: absolute; top: 0; right: 0; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; font-size: 12px; line-height: 18px; text-align: center; background: var(--fd-a700); color: var(--fd-on-accent); }
 .gear svg { width: 22px; height: 22px; fill: var(--fd-t2); }
 .gear:hover svg { fill: var(--fd-a700); }
@@ -182,6 +183,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .yc .col i { display: block; width: 100%; border-radius: 6px 6px 3px 3px; background: var(--c, var(--fd-a500)); }
 .yc .tick { position: absolute; left: -3px; right: -3px; height: 0; border-top: 2px solid var(--fd-t1); pointer-events: none; }
 .yc.run .col i { background: repeating-linear-gradient(135deg, var(--fd-a500) 0 4px, var(--fd-a300) 4px 8px); }
+/* Household view: the running cycle is drawn in the household neutral, never a status-like hue (#180). */
+.ycyc.hh .yc.run .col i { background: repeating-linear-gradient(135deg, var(--fd-household) 0 4px, var(--fd-household-bg) 4px 8px); }
 .yc.future .col { background: transparent; border: 1px dashed var(--fd-t3); }
 .yc.nohist .col { background: repeating-linear-gradient(135deg, var(--fd-sunk) 0 5px, transparent 5px 10px); opacity: .7; }
 .yc.future small, .yc.nohist small { color: var(--fd-t3); }
@@ -267,7 +270,7 @@ input:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a500); o
 .opts { display: flex; flex-wrap: wrap; gap: 6px; }
 .opts button { min-height: var(--fd-touch); padding: 0 14px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: transparent; }
 .opts button[aria-pressed="true"], .opts button[aria-checked="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); font-weight: 500; }
-.err { margin-top: 8px; color: var(--fd-over); font-size: 12px; }
+.err { margin-top: 8px; color: var(--fd-danger); font-size: 12px; }
 .mg { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; }
 .mg + .mg { border-top: 1px solid var(--fd-line); }
 .mg > span { min-width: 0; display: flex; flex-direction: column; }
@@ -1301,7 +1304,7 @@ class FdHome extends HTMLElement {
     const y = d.year || {};
     const hh = d.view === "household";
     const blocks = [
-      this._yHero(y), this._settle(d), this._yCycles(y), this._yVs(y), this._yCats(y), this._yFixed(y),
+      this._yHero(y), this._settle(d), this._yCycles(y, hh), this._yVs(y), this._yCats(y), this._yFixed(y),
       this._ySplit(y, hh), this._yOutliers(y), this._yBench(y),
     ];
     const entry = (target, icon, title, sub) => `<button class="entry" data-act="nav" data-target="${target}"><i aria-hidden="true">${icon}</i><span><b>${this._t(title)}</b><small class="muted">${this._t(sub)}</small></span><span aria-hidden="true">›</span></button>`;
@@ -1333,7 +1336,7 @@ class FdHome extends HTMLElement {
   }
 
   /** Twelve cycle columns: bar = spent (status colour + glyph), tick = that cycle's budget. */
-  _yCycles(y) {
+  _yCycles(y, hh) {
     const cs = (y.cycles || []).filter(Boolean);
     if (!cs.length) return "";
     const mx = Math.max(1, ...cs.map((c) => Math.max(c.spent || 0, c.budget || 0)));
@@ -1359,7 +1362,7 @@ class FdHome extends HTMLElement {
       ? this._t(c.budget > 0 ? "home.year.cyc_with" : "home.year.cyc_without", { month: new Date(c.year, c.month - 1, 15).toLocaleDateString(this._lang(), { month: "long" }), spent: this._m(c.spent, false), budget: this._m(c.budget, false), status: c.current ? this._t("home.year.running") : (c.status === "good" || c.status === "knapp" || c.status === "over") ? this._t("home.status." + c.status) : "" })
       : this._t("home.year.cyc_pick");
     return `<section class="card yfull"><div class="h"><span>${this._t("home.year.cycles_title")}</span><span class="sub">${this._t("home.year.cycles_sub")}</span></div>
-      <div class="ycyc">${cols}</div><div class="ydet muted" aria-live="polite">${this._e(detail)}</div>
+      <div class="ycyc${hh ? " hh" : ""}">${cols}</div><div class="ydet muted" aria-live="polite">${this._e(detail)}</div>
       <div class="legend"><span><i class="s-ok"></i>${this._t("home.status.good")}</span><span><i class="s-near"></i>${this._t("home.status.knapp")}</span><span><i class="s-over"></i>${this._t("home.status.over")}</span><span><i class="l1"></i>${this._t("home.year.leg_budget")}</span><span><i class="s-fut"></i>${this._t("home.year.leg_future")}</span></div></section>`;
   }
 

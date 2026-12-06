@@ -475,7 +475,7 @@ summary { min-height: var(--fd-touch); display: flex; align-items: center; color
 .cons ul.pc { margin: 2px 0 8px; padding-left: 18px; font-size: 12.5px; color: var(--fd-t2); }
 .cons ul.pc li { margin: 2px 0; }
 .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 16px; }
-.err { margin-right: auto; color: var(--fd-over); font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
+.err { margin-right: auto; color: var(--fd-danger); font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
 .ok { color: var(--fd-ok); font-size: 12px; }
 .note { padding: 12px; border-radius: 10px; background: var(--fd-sunk); color: var(--fd-t2); font-size: 12.5px; margin: 8px 0; overflow-wrap: anywhere; }
 code { font-size: var(--fd-fs-cap); background: var(--fd-sunk); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
