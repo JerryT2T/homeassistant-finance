@@ -320,6 +320,34 @@ def test_list_totals_net_a_settlement_credit_and_skip_undated_rows():
     assert _list_totals(rows, rows, ACCOUNTS, allocations) == {"income": 0.0, "expenses": 0.0}
 
 
+def test_list_totals_net_over_the_whole_ledger_before_the_filter():
+    # The settlement credit is listed, its expense lies before the filter: the
+    # credit still lowers energy (as the summary counts it), it is no income.
+    from custom_components.finance_dashboard.api.data import _list_totals
+    from custom_components.finance_dashboard.household_summary import Classifier, figures
+    from custom_components.finance_dashboard.refund_matcher import ref_id
+
+    debit = tx("a1", -120, 3, "Stadtwerke", month=2, cat="housing_warm")
+    credit = tx("a1", 40, 20, "Stadtwerke", month=3, cat="income_refund")
+    txs = [debit, credit]
+    assert _list_totals(txs, [credit], ACCOUNTS) == {"income": 0.0, "expenses": -40.0}
+    march = figures(
+        net_counted(counted_transactions(txs, ACCOUNTS)),
+        (date(2026, 3, 1), date(2026, 3, 31)),
+        Classifier(None, None),
+    )
+    assert (march["income"], march["expenses"]) == (0.0, -40.0)
+
+    # A matched refund in March whose expense is in February nets into
+    # February: the March list shows neither, the February one the rest.
+    shoe = tx("a1", -60, 5, "Schuhhaus", month=2, cat="clothing")
+    back = tx("a1", 25, 9, "Retoure", month=3, cat="income_refund")
+    rows = [shoe, back]
+    allocations = {ref_id(back): {ref_id(shoe): 25.0}}
+    assert _list_totals(rows, [back], ACCOUNTS, allocations) == {"income": 0.0, "expenses": 0.0}
+    assert _list_totals(rows, [shoe], ACCOUNTS, allocations) == {"income": 0.0, "expenses": 35.0}
+
+
 def test_list_totals_equal_the_household_summary_over_its_cycle(frozen):
     from custom_components.finance_dashboard.api.data import _list_totals
 

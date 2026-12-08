@@ -407,6 +407,9 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
         )
 
 
+_ORIGIN = "_list_origin"  # id() of the ledger row a netted booking came from
+
+
 def _list_totals(
     rows: list[dict],
     filtered: list[dict],
@@ -415,15 +418,19 @@ def _list_totals(
 ) -> dict[str, float]:
     """Income and expenses of the listed rows by the one counting rule.
 
-    The same pipeline as every other total: ``counted_transactions`` over all
-    rows (movement, pending and undated rows out), cut to the listed ones, then
-    ``net_counted`` (a refund or settlement credit lowers its expense, it is
-    no income).
+    The same pipeline as every other total, in the same order as
+    ``household_summary.figures``: ``counted_transactions`` and ``net_counted``
+    over the whole ledger (a refund or settlement credit lowers its expense,
+    it is no income, even when that expense is outside the filter), and only
+    then cut to the listed rows. ``net_counted`` returns copies, so each
+    booking carries its origin through the netting.
     """
     keep = {id(t) for t in filtered}
-    counted = [t for t in counted_transactions(rows, accounts) if id(t) in keep]
+    tagged = [{**t, _ORIGIN: id(t)} for t in counted_transactions(rows, accounts)]
     income = expenses = 0.0
-    for txn in net_counted(counted, allocations):
+    for txn in net_counted(tagged, allocations):
+        if txn.get(_ORIGIN) not in keep:
+            continue
         if is_income_line(txn):
             income += amount_of(txn)
         else:
