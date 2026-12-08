@@ -28,6 +28,7 @@ from __future__ import annotations
 import calendar
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from itertools import pairwise
 from typing import Any
 
 from .budget_plan import BudgetPlan
@@ -41,7 +42,7 @@ from .counted import (
     net_counted,
     paypal_account_ids,
 )
-from .cycle import calendar_cycle, household_cycle, household_starts
+from .cycle import calendar_cycle, household_cycle, household_starts, typical_length
 from .ownership import resolve_owner_detail
 from .plan_match import best_position
 from .tx_dates import effective_day
@@ -156,18 +157,105 @@ def cycle_windows(
     return windows, "household_7_day", anchor
 
 
+MonthCycle = tuple[tuple[int, int], tuple[date, date], str | None]
+
+
+def _month_sequence(
+    transactions: list[dict[str, Any]], year: int, today: date | None
+) -> list[MonthCycle] | None:
+    """``[((month, year), window, anchor)]`` from the real cycle sequence, ascending.
+
+    Covers ``year - 1`` and ``year``. Before the first known salary the calendar
+    months stand in, the month holding that salary ending the day before it, so
+    no day is in two cycles. Every cycle goes by exactly one month
+    (:func:`month_of_window`); two cycles that go by the same month are merged
+    into one span, never dropped. ``None`` without any household start.
+    """
+    starts = sorted(household_starts(person_incomes(transactions)))
+    if not starts:
+        return None
+    lo, hi = date(year - 1, 1, 1), date(year, 12, 31)
+    first = starts[0][0]
+    # (start, end, anchor, end the month is judged by)
+    seq: list[tuple[date, date, str | None, date]] = []
+    cursor = lo
+    while cursor < first and cursor <= hi:
+        _s, month_end = calendar_cycle(cursor)
+        end = min(month_end, first - timedelta(days=1))
+        seq.append((cursor, end, None, end))
+        cursor = month_end + timedelta(days=1)
+    for (a, who), (b, _who) in pairwise(starts):
+        seq.append((a, b - timedelta(days=1), who, b - timedelta(days=1)))
+    last, who = starts[-1]
+    projected = last + timedelta(days=typical_length([s for s, _ in starts]) - 1)
+    # An overdue next salary stretches the open cycle (as ``household_cycle``
+    # does), but the month it goes by stays the one of its expected length.
+    end = max(projected, today) if today is not None else projected
+    seq.append((last, end, who, projected))
+
+    merged: dict[tuple[int, int], tuple[date, date, str | None]] = {}
+    for s, e, anchor, judged in seq:
+        if e < lo or s > hi:
+            continue
+        key = month_of_window((s, judged))
+        if key in merged:
+            ps, pe, pa = merged[key]
+            merged[key] = (min(ps, s), max(pe, e), pa or anchor)
+        else:
+            merged[key] = (s, e, anchor)
+    return sorted(
+        ((key, (s, e), anchor) for key, (s, e, anchor) in merged.items()),
+        key=lambda row: row[1][0],
+    )
+
+
+def windows_of_year(
+    transactions: list[dict[str, Any]],
+    year: int,
+    persons: list[dict[str, Any]] | None = None,
+    today: date | None = None,
+) -> dict[int, tuple[date, date]]:
+    """``{month: window}`` of ``year``, each cycle in exactly one month.
+
+    Built from the household's consecutive cycles, so no day is counted twice
+    and no cycle is lost when payday drifts across the 15th. A month no cycle
+    goes by (a skipped salary, the future) is absent. Without a known salary
+    the payday confirmed in the wizard, else the calendar month, stands in.
+    """
+    seq = _month_sequence(transactions, year, today)
+    if seq is not None:
+        return {m: w for (m, y), w, _a in seq if y == year}
+    out: dict[int, tuple[date, date]] = {}
+    for month in range(1, 13):
+        window = cycle_windows(transactions, date(year, month, MONTH_ANCHOR_DAY), persons)[0][0]
+        if window is not None and month_of_window(window) == (month, year):
+            out[month] = window
+    return out
+
+
 def window_of_month(
     transactions: list[dict[str, Any]],
     month: int,
     year: int,
     persons: list[dict[str, Any]] | None = None,
+    today: date | None = None,
 ) -> tuple[list[tuple[date, date] | None], str, str | None]:
-    """The cycle a month name stands for: the one holding the 15th.
+    """The cycle a month name stands for: the one :func:`windows_of_year` gives it.
 
     A salary on the 29th opens "next month's" cycle, one on the 1st its own, so
-    a month selection means the same period as the panel in both cases.
+    a month selection means the same period as the panel and the year view.
+    A month no cycle goes by falls back to the cycle holding its 15th.
     """
-    return cycle_windows(transactions, date(year, month, MONTH_ANCHOR_DAY), persons)
+    seq = _month_sequence(transactions, year, today)
+    keys = [key for key, _w, _a in seq or []]
+    if seq is None or (month, year) not in keys:
+        return cycle_windows(transactions, date(year, month, MONTH_ANCHOR_DAY), persons)
+    idx = keys.index((month, year))
+    windows: list[tuple[date, date] | None] = [
+        seq[idx - back][1] if idx - back >= 0 else None for back in (0, 1, 2)
+    ]
+    anchor = seq[idx][2]
+    return windows, "household_7_day" if anchor else "calendar_fallback", anchor
 
 
 def month_of_window(window: tuple[date, date]) -> tuple[int, int]:
@@ -362,11 +450,14 @@ def build_household_summary(  # noqa: PLR0914
     windows, rule, anchor = cycle_windows(txs, today, persons)
     clf = Classifier(plan, recurring, corrections, plan_persons(plan, accounts))
 
+    previous_available = len(windows) > 1 and windows[1] is not None
+    if cycle == "previous" and not previous_available:
+        # No cycle before the first known salary: answer with the current one,
+        # labelled as such, never the current figures under "previous".
+        cycle = "current"
     sel = 0 if cycle == "current" else 1
     window = windows[sel]
     comp_window = windows[sel + 1] if sel + 1 < len(windows) else None
-    if window is None:  # defensive: previous cycle unknown
-        window = windows[0]
     start, end = window  # type: ignore[misc]
     cur = figures(txs, window, clf)  # type: ignore[arg-type]
     prev = figures(txs, comp_window, clf) if comp_window else None
@@ -440,6 +531,7 @@ def build_household_summary(  # noqa: PLR0914
             "anchor": anchor,
             "previous_start": comp_window[0].isoformat() if comp_window else None,
             "previous_end": comp_window[1].isoformat() if comp_window else None,
+            "previous_available": previous_available,
         },
         "income": _r(cur["income"]),
         "expenses": _r(cur["expenses"]),

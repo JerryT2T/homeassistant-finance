@@ -4,9 +4,9 @@ Pure assembly from cached data -- no I/O, no clock, never a bank call.
 
 One counting rule: ``txs`` are the counted, refund-netted bookings
 (:mod:`counted`); every figure is :func:`household_summary.figures` inside a
-window from :func:`household_summary.window_of_month` (the cycle holding the
-15th of a month, so a cycle belongs to exactly one month and no month is
-written twice). Owners come from the one chain (``Classifier``); this module
+window from :func:`household_summary.windows_of_year` (the household's
+consecutive cycles, each going by exactly one month, so no day is counted
+twice and no cycle is lost). Owners come from the one chain (``Classifier``); this module
 filters nothing by itself except by owner.
 
 Scope and privacy:
@@ -38,9 +38,8 @@ from .household_summary import (
     OWNER_OPEN,
     Classifier,
     figures,
-    month_of_window,
     owner_fields,
-    window_of_month,
+    windows_of_year,
 )
 from .labels import booking_key
 from .pots import status_for
@@ -66,19 +65,17 @@ def month_windows(
     txs: list[dict[str, Any]],
     year: int,
     persons: list[dict[str, Any]] | None,
+    today: date | None = None,
 ) -> list[tuple[int, Window | None]]:
     """``[(month, window | None)]`` for the 12 months of ``year`` (A1).
 
-    The window is the cycle holding the 15th; it is dropped (``None``) when the
-    cycle rule cannot name a cycle that belongs to this month, so a cycle never
-    lands on a month it does not own.
+    The windows are the household's consecutive cycles
+    (:func:`household_summary.windows_of_year`): each lands on exactly one
+    month, no day is in two windows and none is lost. ``None`` when no cycle
+    goes by that month (the future, a skipped salary).
     """
-    out: list[tuple[int, Window | None]] = []
-    for month in range(1, 13):
-        window = window_of_month(txs, month, year, persons)[0][0]
-        ok = window is not None and month_of_window(window) == (month, year)
-        out.append((month, window if ok else None))
-    return out
+    windows = windows_of_year(txs, year, persons, today)
+    return [(month, windows.get(month)) for month in range(1, 13)]
 
 
 def account_earliest(
@@ -295,7 +292,7 @@ def build_year(  # noqa: PLR0912, PLR0914, PLR0915
     booked = [t for t in txs if t.get("_status", "booked") == "booked"]
     earliest = account_earliest(booked, ledger_earliest)
     first_booking = min((d for d in earliest.values() if d), default=None)
-    windows = month_windows(booked, year, persons)
+    windows = month_windows(booked, year, persons, today)
 
     cycles: list[dict[str, Any]] = []
     ytd: dict[str, float] = {}
@@ -362,7 +359,7 @@ def build_year(  # noqa: PLR0912, PLR0914, PLR0915
     prior_cats: dict[str, float] = defaultdict(float)
     if used:
         cur_month = used[-1][0]
-        prior = month_windows(booked, year - 1, persons)
+        prior = month_windows(booked, year - 1, persons, today)
         prior_used = [(m, w) for m, w in prior if m <= cur_month and w is not None]
         if len(prior_used) == cur_month and covers(earliest, prior_used[0][1][0]):
             cutoff = _same_day_last_year(today)
@@ -448,18 +445,21 @@ def actual_year(
 ) -> dict[str, Any]:
     """The household's real monthly averages of ``year`` for the benchmark (B1).
 
-    Counts the finished cycles of the year that lie inside the booking history
-    (``months_covered``), whole household, every owner. A year not yet over is
-    therefore extrapolated by averaging, and the caller says so.
+    Counts the finished cycles of the year that every counted account's
+    booking history covers (``months_covered``), whole household, every
+    owner. A year not yet over is therefore extrapolated by averaging, and the
+    caller says so.
     """
     year = year or today.year
     booked = [t for t in txs if t.get("_status", "booked") == "booked"]
-    first = min((d for d in account_earliest(booked, ledger_earliest).values() if d), default=None)
+    earliest = account_earliest(booked, ledger_earliest)
     income = 0.0
     cats: dict[str, float] = defaultdict(float)
     n = 0
-    for _month, window in month_windows(booked, year, persons):
-        if window is None or first is None or window[0] < first or window[1] >= today:
+    for _month, window in month_windows(booked, year, persons, today):
+        # Only cycles every counted account already reaches: a bank linked
+        # later must not pull the averages down with months it has no data for.
+        if window is None or window[1] >= today or not covers(earliest, window[0]):
             continue
         fig = figures(booked, window, clf)
         income += fig["income"]

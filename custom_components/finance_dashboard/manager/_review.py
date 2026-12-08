@@ -152,14 +152,14 @@ class ReviewMixin:
             today = dt_util.now().date()
             # One counting rule: the year's expenses are the sum of the cycle
             # figures over the year's cycle windows, as in the year view.
-            from ..household_summary import figures, plan_persons
+            from ..household_summary import figures
             from ..year_view import month_windows
 
             booked = [t for t in txs if t.get("_status", "booked") == "booked"]
             clf = self._classifier()
             year_expenses = sum(
                 figures(booked, window, clf)["expenses"]
-                for _m, window in month_windows(booked, today.year, plan_persons(self.budget_plan, self._accounts))
+                for _m, window in month_windows(booked, today.year, self.persons, today)
                 if window is not None and window[0] <= today
             )
             out["review"]["hint"] = rv.hint(payload, state, year_expenses)

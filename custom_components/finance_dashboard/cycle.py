@@ -167,7 +167,8 @@ def calendar_cycle(today: date) -> tuple[date, date]:
     return today.replace(day=1), today.replace(day=last)
 
 
-def _typical_length(starts: list[date]) -> int:
+def typical_length(starts: list[date]) -> int:
+    """Median days between consecutive starts (``DEFAULT_CYCLE_DAYS`` with one)."""
     gaps = [(b - a).days for a, b in zip(starts, starts[1:], strict=False)]
     return max(1, round(median(gaps))) if gaps else DEFAULT_CYCLE_DAYS
 
@@ -187,7 +188,7 @@ def _window(starts: list[date], today: date) -> tuple[date, date] | None:
     if future:
         end = future[0] - timedelta(days=1)
     else:
-        end = start + timedelta(days=_typical_length(starts) - 1)
+        end = start + timedelta(days=typical_length(starts) - 1)
     # The expected next salary is overdue: the cycle runs on until it lands.
     return start, max(end, today)
 

@@ -55,6 +55,7 @@ const FB = {
     "cd.scope.household": "Alle Konten des Haushalts",
     "cd.vs_prev": "$delta zum Vorzyklus",
     "cd.no_prev": "kein Vergleichszyklus",
+    "cd.no_prev_cycle": "Noch kein Vorzyklus bekannt",
     "cd.same": "wie im Vorzyklus",
     "cd.pending": "Gehalt erwartet am $date",
     "cd.pending_nodate": "Gehalt noch erwartet",
@@ -113,6 +114,7 @@ const FB = {
     "cd.scope.household": "All household accounts",
     "cd.vs_prev": "$delta vs. previous cycle",
     "cd.no_prev": "no comparison cycle",
+    "cd.no_prev_cycle": "No previous cycle known yet",
     "cd.same": "same as previous cycle",
     "cd.pending": "Salary expected on $date",
     "cd.pending_nodate": "Salary still expected",
@@ -190,6 +192,7 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .seg button { min-height: 36px; padding: 0 12px; border: 0; background: transparent; white-space: nowrap; }
 .seg button:hover:not([aria-checked="true"]) { background: var(--fd-sunk); }
 .seg button[aria-checked="true"] { background: var(--fd-a50); color: var(--fd-a900); font-weight: 500; }
+.seg button:disabled { opacity: .5; cursor: default; background: transparent; }
 .strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .cell { min-width: 0; padding: 8px 10px; border-radius: 10px; background: var(--fd-sunk); }
 .cell .val { margin: 2px 0; font-size: clamp(13px, 4.7cqw, 24px); font-weight: 500; line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -294,6 +297,8 @@ class FdCycleDetail extends HTMLElement {
         planGate(this._hass),
       ]);
       if (seq !== this._seq) return;
+      // No cycle before the first salary: the backend answers with the current one.
+      if (sum && sum.cycle && sum.cycle.selected === "current") this._cycle = "current";
       this._sum = sum;
       this._pva = pva;
       this._plan = plan;
@@ -357,6 +362,7 @@ class FdCycleDetail extends HTMLElement {
     const fmtD = (iso) => (iso ? new Date(iso + "T00:00:00").toLocaleDateString(lang, { day: "numeric", month: "numeric" }) : "");
     const range = c.start && c.end ? `${fmtD(c.start)} – ${fmtD(c.end)}` : "";
     const isCur = (c.selected || this._cycle) === "current";
+    const noPrev = c.previous_available === false;
     const isPerson = this._view === "person";
     const titleTxt = isPerson ? (this._person ? `${this._person}` : tr("cd.title.person")) : tr("cd.title.household");
 
@@ -365,7 +371,7 @@ class FdCycleDetail extends HTMLElement {
     <div class="sub">${e(tr(isPerson ? "cd.scope.person" : "cd.scope.household"))} · ${e(tr("cd.cycle"))} ${e(range)}${isCur && c.day ? ` · ${e(tr("cd.day", { current: c.day, total: c.days }))}` : ""}</div></div>
   <div class="seg" role="radiogroup" aria-label="${e(tr("cd.cycle"))}">
     <button role="radio" data-cycle="current" aria-checked="${this._cycle === "current"}">${e(tr("cd.cycle.current"))}</button>
-    <button role="radio" data-cycle="previous" aria-checked="${this._cycle === "previous"}">${e(tr("cd.cycle.previous"))}</button>
+    <button role="radio" data-cycle="previous" aria-checked="${this._cycle === "previous"}"${noPrev ? ` disabled title="${e(tr("cd.no_prev_cycle"))}"` : ""}>${e(tr("cd.cycle.previous"))}</button>
   </div>
 </div>`;
 

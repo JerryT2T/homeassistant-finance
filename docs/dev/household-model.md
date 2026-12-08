@@ -64,10 +64,15 @@ paid from a `{H}` account is owed to the household by that person; household spe
 ## Year, review and settlement
 
 The year view (`year_view.py`) and the review (`review.py`) add no counting of their own: every figure is
-`household_summary.figures` inside a cycle from `window_of_month` (the cycle holding the 15th of a month, one
-cycle per month), owners from `Classifier.classify_detail`. A cycle before the first booking is
+`household_summary.figures` inside a cycle from `windows_of_year`, owners from `Classifier.classify_detail`.
+The windows are the household's consecutive cycles: before the first known salary the calendar months
+stand in, the month holding that salary ending the day before it; each cycle goes by exactly one month
+(`month_of_window`: the first 15th inside it, else its middle), two cycles of the same month are merged,
+so no day is counted twice and no cycle is lost when payday drifts across the 15th. A cycle before the first booking is
 `before_history`, one after today `future`; the prior-year comparison needs every counted account to reach back
-to the prior-year window start, else the whole `vs_last_year` block and every `delta_prev` are omitted. In the
+to the prior-year window start, else the whole `vs_last_year` block and every `delta_prev` are omitted. The
+benchmark's actual side (`actual_year`) averages only finished cycles every counted account already
+reaches, so a bank linked later does not pull the monthly averages down. In the
 household view only the shared bucket carries categories and outliers; persons appear as totals. A plan
 position may be marked `suspended` (paused on purpose): the review's plan check then does not expect a booking.
 `settlement_balances` is shown per household cycle and in the review report.
@@ -76,8 +81,8 @@ position may be marked `suspended` (paused on purpose): the review's plan check 
 
 No view uses the calendar month; home, household summary, monthly summary (and with it the sensors
 and budget events) and plan vs actual use the income cycle from
-`household_summary.cycle_windows`. Asked for a month, they mean the cycle holding its 15th; the
-payload's `period` says which days that is.
+`household_summary.cycle_windows`. Asked for a month, they mean the cycle the year view gives that
+month (`window_of_month` over `windows_of_year`); the payload's `period` says which days that is.
 
 - **Person**: from one salary to the next. Candidates are credits in an income category that are
   no refund and no own-account transfer. Per payer, amounts that come back in another month form
