@@ -47,9 +47,9 @@ def tx(tid="", date="2026-03-01", amount="-10.00", who="Shop", ref="card", statu
 def test_scheduled_background_may_use_one_of_four():
     b = FetchBudget()
     assert b.decide("bank", attended=False, scheduled=True, now=NOW).allowed
-    b.record_attempt("bank", "acc", attended=False, now=NOW)
+    b.record_attempt("bank", "acc", attended=False, scheduled=True, now=NOW)
     again = b.decide("bank", attended=False, scheduled=True, now=NOW)
-    assert not again.allowed and again.reason == "budget_exhausted"
+    assert not again.allowed and again.reason == "scheduled_done"
     # a non-scheduled background caller may still use the other slots
     assert b.decide("bank", attended=False, scheduled=False, now=NOW).allowed
 
@@ -86,8 +86,73 @@ def test_429_blocks_only_that_bank_for_six_hours():
     assert b.decide("a", attended=False, now=NOW).reason == "blocked"
     assert b.decide("b", attended=False, now=NOW).allowed
     assert b.decide("a", attended=False, now=NOW + timedelta(hours=6, seconds=1)).allowed
-    # Retry-After wins
-    assert b.block("a", retry_after_seconds=120, now=NOW) - NOW == timedelta(seconds=120)
+    # Retry-After wins on a bank that is not blocked yet
+    assert b.block("c", retry_after_seconds=120, now=NOW) - NOW == timedelta(seconds=120)
+    assert b.decide("c", attended=False, now=NOW + timedelta(seconds=119)).reason == "blocked"
+    assert b.decide("c", attended=False, now=NOW + timedelta(seconds=121)).allowed
+
+
+def test_a_later_429_never_shortens_a_running_block():
+    # 06:30 scheduled 429 -> 12:30.  07:00 "Neu importieren" (attended, let
+    # through) gets another 429: its 15-minute pause must not reopen the bank
+    # to background calls at 07:15.
+    b = FetchBudget()
+    six_hours = b.block("b", now=NOW)
+    assert b.block("b", attended=True, now=NOW + timedelta(minutes=30)) == six_hours
+    assert b.blocked_until("b", NOW + timedelta(hours=1)) == NOW + timedelta(hours=6)
+    later = NOW + timedelta(hours=1, minutes=20)
+    assert b.decide("b", attended=False, now=later).reason == "blocked"
+    assert b.decide("b", attended=True, now=later).allowed  # attended still passes
+    # A short Retry-After does not cut it either...
+    assert b.block("b", retry_after_seconds=60, now=later) == six_hours
+    # ...but a longer deadline extends it.
+    longer = b.block("b", retry_after_seconds=12 * 3600, now=later)
+    assert longer == later + timedelta(hours=12)
+
+
+def test_attended_429_alone_pauses_background_for_fifteen_minutes():
+    b = FetchBudget()
+    until = b.block("b", attended=True, now=NOW)
+    assert until - NOW == timedelta(minutes=15)
+    assert b.decide("b", attended=False, now=NOW + timedelta(minutes=14)).reason == "blocked"
+    assert b.decide("b", attended=False, now=NOW + timedelta(minutes=16)).allowed
+    assert b.decide("b", attended=True, now=NOW).allowed
+    # An expired block is not kept: a new 429 sets a fresh deadline.
+    later = NOW + timedelta(hours=1)
+    assert b.block("b", attended=True, now=later) == later + timedelta(minutes=15)
+
+
+def test_scheduled_refresh_survives_an_earlier_manual_background_call():
+    # A button press at 00:30 must not cancel the 06:30 daily refresh: the
+    # scheduled share is its own, only the bank's whole limit stops it.
+    b = FetchBudget()
+    b.record_attempt("bank", "acc", attended=False, now=NOW - timedelta(hours=6))
+    assert b.decide("bank", attended=False, scheduled=True, now=NOW).allowed
+    b.record_attempt("bank", "acc", attended=False, scheduled=True, now=NOW)
+    assert b.used_today("bank", NOW) == 2 and b.scheduled_today("bank", NOW) == 1
+    assert b.decide("bank", attended=False, scheduled=True, now=NOW).reason == "scheduled_done"
+    # the next day starts fresh
+    assert b.decide(
+        "bank", attended=False, scheduled=True, now=NOW + timedelta(days=1)
+    ).allowed
+
+
+def test_scheduled_refresh_still_stops_at_the_banks_limit():
+    b = FetchBudget()
+    for _ in range(4):
+        b.record_attempt("bank", "acc", attended=False, now=NOW)
+    refused = b.decide("bank", attended=False, scheduled=True, now=NOW)
+    assert not refused.allowed and refused.reason == "budget_exhausted"
+
+
+def test_budget_load_tolerates_corrupt_state_and_counts_the_busiest_account():
+    b = FetchBudget()
+    b.load({"b": "garbage", "c": {"blocked_until": "not-a-date"}})
+    assert b.decide("c", attended=False, now=NOW).allowed
+    b.record_attempt("c", "acc1", attended=False, now=NOW)
+    b.record_attempt("c", "acc1", attended=False, now=NOW)
+    b.record_attempt("c", "acc2", attended=False, now=NOW)
+    assert b.used_today("c", NOW) == 2
 
 
 def test_budget_day_follows_local_time_not_utc():
@@ -224,8 +289,60 @@ async def test_background_calls_carry_no_psu_headers():
     client._generate_jwt = lambda: "jwt"
     await client.async_get_balances("uid")
     assert "Psu-Ip-Address" not in seen and "Psu-User-Agent" not in seen
+    await client.async_get_balances("uid", psu_ip="10.0.0.5", psu_ua="Mozilla/5.0 (Test)")
+    assert seen["Psu-Ip-Address"] == "10.0.0.5"
+    assert seen["Psu-User-Agent"] == "Mozilla/5.0 (Test)"  # the PSU's own UA, verbatim
+
+
+@pytest.mark.asyncio
+async def test_psu_user_agent_is_never_invented():
+    # A request without a User-Agent sends the IP alone: the integration has
+    # no UA of its own to put in the PSU's place.
+    sent = []
+
+    class Resp:
+        ok = True
+        status = 200
+
+        async def json(self):
+            return {"transactions": []}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    class Sess:
+        def request(self, method, url, headers=None, **kw):
+            sent.append(dict(headers))
+            return Resp()
+
+    client = EnableBankingClient.__new__(EnableBankingClient)
+    client._session = Sess()
+    client._generate_jwt = lambda: "jwt"
     await client.async_get_balances("uid", psu_ip="10.0.0.5")
-    assert seen["Psu-Ip-Address"] == "10.0.0.5" and "Psu-User-Agent" in seen
+    await client.async_get_transactions("uid", psu_ip="10.0.0.5")
+    await client.async_get_account_details("uid", psu_ip="10.0.0.5")
+    # A UA without an IP is no attended call either.
+    await client.async_get_balances("uid", psu_ua="Mozilla/5.0 (Test)")
+    assert len(sent) == 4
+    assert all("Psu-User-Agent" not in h for h in sent)
+    assert [h.get("Psu-Ip-Address") for h in sent] == ["10.0.0.5"] * 3 + [None]
+    assert not any("HomeAssistant" in str(v) for h in sent for v in h.values())
+    assert not hasattr(EnableBankingClient, "_PSU_UA")
+
+
+@pytest.mark.asyncio
+async def test_refresh_forwards_the_request_user_agent_only_when_attended():
+    client = FakeClient()
+    mgr = _manager([_sub("b1", ["u1"])], [_account("u1", "DE111")], client)
+    await mgr.async_refresh_transactions(psu_ip="10.0.0.9", psu_ua="Mozilla/5.0 (Test)")
+    assert client.ua_seen and set(client.ua_seen) == {"Mozilla/5.0 (Test)"}
+    client.ua_seen.clear()
+    # No IP means background: a UA alone is dropped, never sent.
+    await mgr.async_refresh_transactions(psu_ua="Mozilla/5.0 (Test)")
+    assert client.ua_seen and set(client.ua_seen) == {None}
 
 
 # ---------------------------------------------------------------------------
@@ -427,9 +544,12 @@ class FakeClient:
     def __init__(self, behaviour=None):
         self.behaviour = behaviour or {}
         self.tx_calls = []
+        self.ua_seen = []
 
-    async def async_get_transactions(self, uid, date_from, date_to, psu_ip=None, on_response=None):
+    async def async_get_transactions(self, uid, date_from, date_to, psu_ip=None, on_response=None,
+                                     *, psu_ua=None):
         self.tx_calls.append((uid, date_from, psu_ip))
+        self.ua_seen.append(psu_ua)
         action = self.behaviour.get(uid)
         if isinstance(action, Exception):
             raise action
@@ -438,7 +558,8 @@ class FakeClient:
             on_response("transactions", 200, body)
         return {"booked": [tx(f"{uid}-1", date="2026-03-01")], "pending": [], "truncated": False}
 
-    async def async_get_balances(self, uid, psu_ip=None, on_response=None):
+    async def async_get_balances(self, uid, psu_ip=None, on_response=None, psu_ua=None):
+        self.ua_seen.append(psu_ua)
         return [{"balanceType": "closingBooked",
                  "balanceAmount": {"amount": "5.00", "currency": "EUR"}}]
 
@@ -513,7 +634,7 @@ async def test_attended_refresh_fills_missing_iban_once_and_keeps_the_key():
             super().__init__()
             self.detail_calls = []
 
-        async def async_get_account_details(self, uid, psu_ip=None):
+        async def async_get_account_details(self, uid, psu_ip=None, psu_ua=None):
             self.detail_calls.append((uid, psu_ip))
             return {"account": {"iban": f"DE000000000000000000{uid[-1]}9", "name": "Giro"}}
 
@@ -533,13 +654,90 @@ async def test_attended_refresh_fills_missing_iban_once_and_keeps_the_key():
 @pytest.mark.asyncio
 async def test_background_refresh_never_asks_for_account_details():
     class DetailsClient(FakeClient):
-        async def async_get_account_details(self, uid, psu_ip=None):
+        async def async_get_account_details(self, uid, psu_ip=None, psu_ua=None):
             raise AssertionError("background call must not spend the bank cap")
 
     mgr = _manager([_sub("b1", ["u1"], name="DKB")], [], DetailsClient())
     mgr.async_adopt_subentry_accounts()
     await mgr.async_refresh_transactions(scheduled=True)
     assert "iban" not in mgr._accounts[0]
+
+
+class _DetailsClient(FakeClient):
+    """Answers /details like a card account: no IBAN, plus the holder's name."""
+
+    def __init__(self, fail=None):
+        super().__init__()
+        self.detail_calls = []
+        self.fail = fail
+
+    async def async_get_account_details(self, uid, psu_ip=None, psu_ua=None):
+        self.detail_calls.append((uid, psu_ip, psu_ua))
+        if self.fail:
+            raise self.fail
+        return {"account": {"iban": "", "name": "Visa Card", "currency": "EUR",
+                            "product": "CARD", "ownerName": "Holder Name"}}
+
+
+def _card(uid, **extra):
+    return {"id": uid, "identification": f"1234XXXX{uid}", "institution": "Bank",
+            "institution_id": "Bank", "account_type": "CARD", "name": "Karte",
+            "currency": "EUR", "person": "Anna", "custom_name": "Meine Karte", **extra}
+
+
+@pytest.mark.asyncio
+async def test_refresh_accounts_merges_details_and_keeps_the_account_key():
+    # Rebuilding the record from /details dropped key, identification and
+    # institution_id: an IBAN-less card got a new key and a second ledger.
+    stored = _card("u1", key="k-card")
+    unkeyed = _card("u2")
+    keys = [account_key(stored), account_key(unkeyed)]
+    client = _DetailsClient()
+    mgr = _manager([_sub("b1", ["u1", "u2"])], [stored, unkeyed], client)
+    await mgr.async_refresh_accounts()
+    assert [account_key(a) for a in mgr._accounts] == keys
+    for acc in mgr._accounts:
+        assert acc["identification"].startswith("1234XXXX")
+        assert acc["institution_id"] == "Bank" and acc["account_type"] == "CARD"
+        assert acc["person"] == "Anna" and acc["custom_name"] == "Meine Karte"
+        assert acc["name"] == "Visa Card" and acc["product"] == "CARD"
+        assert "ownerName" not in acc  # the holder's name is never stored
+        assert "iban" not in acc  # an empty IBAN from the bank changes nothing
+
+
+@pytest.mark.asyncio
+async def test_refresh_accounts_is_a_capped_background_call():
+    client = _DetailsClient()
+    mgr = _manager([_sub("b1", ["u1"])], [_card("u1", key="k")], client)
+    for _ in range(4):
+        await mgr.async_refresh_accounts()
+    # no request context: no PSU headers, and every call is counted
+    assert client.detail_calls == [("u1", None, None)] * 4
+    assert mgr.get_bank_status()[0]["budget_used_today"] == 4
+    await mgr.async_refresh_accounts()  # the bank's 4/day are spent
+    assert len(client.detail_calls) == 4
+    assert mgr._ledger._store._data["meta"]["bank_budget"]["b1"]["used"]
+
+
+@pytest.mark.asyncio
+async def test_refresh_accounts_429_blocks_the_bank():
+    client = _DetailsClient(fail=RateLimitExceeded("429"))
+    mgr = _manager([_sub("b1", ["u1"])], [_card("u1", key="k")], client)
+    await mgr.async_refresh_accounts()
+    status = mgr.get_bank_status()[0]
+    assert status["blocked_until"] is not None and status["last_error"] == "rate_limited"
+    assert mgr._accounts[0]["name"] == "Karte"  # the record is left as it was
+    await mgr.async_refresh_accounts()
+    assert len(client.detail_calls) == 1  # blocked: no second call
+
+
+@pytest.mark.asyncio
+async def test_refresh_accounts_skips_an_expired_consent():
+    client = _DetailsClient()
+    sub = _sub("b1", ["u1"], valid_until="2020-01-01T00:00:00+00:00")
+    mgr = _manager([sub], [_card("u1", key="k")], client)
+    await mgr.async_refresh_accounts()
+    assert client.detail_calls == []
 
 
 @pytest.mark.asyncio
@@ -556,10 +754,10 @@ async def test_fetch_window_never_ends_in_the_banks_future():
             self.windows = []
 
         async def async_get_transactions(self, uid, date_from, date_to, psu_ip=None,
-                                         on_response=None):
+                                         on_response=None, *, psu_ua=None):
             self.windows.append((date_from, date_to))
             return await super().async_get_transactions(uid, date_from, date_to, psu_ip,
-                                                        on_response)
+                                                        on_response, psu_ua=psu_ua)
 
     utc_now = datetime(2026, 10, 27, 23, 19, tzinfo=UTC)
     local_now = utc_now.astimezone(ZoneInfo("Europe/Berlin"))

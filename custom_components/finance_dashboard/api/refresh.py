@@ -17,6 +17,9 @@ from ._helpers import _get_manager
 
 _LOGGER = logging.getLogger(__name__)
 
+# Upper bound for a forwarded Psu-User-Agent; real browser UAs stay far below.
+_PSU_UA_MAX_LEN = 256
+
 
 class FinanceDashboardRefreshStatusView(HomeAssistantView):
     """Cache-only refresh status — safe for unbounded polling.
@@ -98,6 +101,9 @@ class FinanceDashboardRefreshTriggerView(HomeAssistantView):
         # in X-Forwarded-For, but we intentionally use only the direct value
         # to avoid header-injection spoofing.
         psu_ip: str | None = getattr(request, "remote", None)
+        # Psu-User-Agent is the PSU's own browser UA from this same request,
+        # never a value of ours; without one the header is simply omitted.
+        psu_ua = _psu_user_agent(request) if psu_ip else None
 
         # Short-circuit when already rate-limited so the UI can show a clear
         # message instead of waiting for an HTTP 429 round-trip.  This gate
@@ -115,7 +121,7 @@ class FinanceDashboardRefreshTriggerView(HomeAssistantView):
             )
 
         try:
-            await manager.async_refresh_transactions(psu_ip=psu_ip)
+            await manager.async_refresh_transactions(psu_ip=psu_ip, psu_ua=psu_ua)
         except Exception as exc:
             _LOGGER.exception("Refresh trigger failed")
             return self.json(
@@ -141,6 +147,22 @@ class FinanceDashboardRefreshTriggerView(HomeAssistantView):
 
         status = manager.get_refresh_status()
         return self.json({"ok": True, "status": status})
+
+
+def _psu_user_agent(request: web.Request) -> str | None:
+    """The request's User-Agent, fit for a header — or None, never a default."""
+    headers = getattr(request, "headers", None)
+    try:
+        value = headers.get("User-Agent") if headers is not None else None
+    except Exception:
+        return None
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    # Control characters (CR/LF above all) would split the header.
+    if not value or not value.isprintable():
+        return None
+    return value[:_PSU_UA_MAX_LEN]
 
 
 async def _is_explicit_import(request: web.Request) -> bool:

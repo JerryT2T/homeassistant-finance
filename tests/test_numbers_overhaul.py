@@ -121,7 +121,6 @@ def _manager(transactions, *, accounts=ACCOUNTS, plan=None, persons=None, recurr
     mgr._last_refresh = None
     mgr._last_refresh_stats = {}
     mgr._refresh_in_flight = False
-    mgr._rate_limited_until = None
     mgr._contract_categories = {}
     mgr._transfer_overrides = {}
     return mgr
@@ -145,6 +144,25 @@ def _totals_of_all_views(transactions, accounts=ACCOUNTS):
     home = mgr.get_home(person=None, view="household", horizon="cycle")
     plan = mgr.get_plan_vs_actual()
     return summary, household, home, plan
+
+
+def test_status_and_summary_survive_every_bank_being_blocked(frozen):
+    # A household with one bank that got a 429: the summary and the refresh
+    # status read ``None.isoformat()`` and every entity went unavailable for
+    # the whole back-off.
+    from custom_components.finance_dashboard.fetch_budget import FetchBudget
+
+    mgr = _manager(list(SALARIES))
+    mgr._balances = {}
+    mgr._budget = FetchBudget()
+    mgr._bank_info = {"b1": {"title": "Bank"}}
+    until = mgr._budget.block("b1")
+    assert mgr.rate_limited_until == until
+    assert mgr.get_refresh_status()["rate_limited_until"] == until.isoformat()
+    assert _summary(mgr)["rate_limited_until"] == until.isoformat()
+    # one bank still fetchable -> nothing is reported as blocked
+    mgr._bank_info["b2"] = {"title": "Other"}
+    assert mgr.get_refresh_status()["rate_limited_until"] is None
 
 
 # ---------------------------------------------------------------------------

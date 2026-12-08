@@ -60,6 +60,7 @@ def _request(body, is_admin=True):
     request.get.side_effect = lambda k, d=None: user if k == "hass_user" else d
     request.app = {"hass": MagicMock(data={})}
     request.remote = "10.0.0.5"
+    request.headers = {"User-Agent": "Mozilla/5.0 (Test)"}
     if isinstance(body, Exception):
         request.json = AsyncMock(side_effect=body)
     else:
@@ -111,7 +112,33 @@ async def test_post_refresh_with_explicit_trigger_calls_bank_attended():
         )
 
     assert response._data["ok"] is True
-    manager.async_refresh_transactions.assert_awaited_once_with(psu_ip="10.0.0.5")
+    # The PSU's own browser UA travels with its IP; nothing is invented.
+    manager.async_refresh_transactions.assert_awaited_once_with(
+        psu_ip="10.0.0.5", psu_ua="Mozilla/5.0 (Test)"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("headers", "expected"),
+    [
+        ({}, None),
+        ({"User-Agent": "   "}, None),
+        ({"User-Agent": "evil" + chr(13) + chr(10) + "X-Injected: 1"}, None),
+        ({"User-Agent": "M" * 400}, "M" * 256),
+    ],
+)
+async def test_post_refresh_never_invents_or_forwards_a_bad_user_agent(headers, expected):
+    from custom_components.finance_dashboard.api import FinanceDashboardRefreshTriggerView
+
+    manager = _manager()
+    request = _request({"trigger": "user_import"})
+    request.headers = headers
+    target = "custom_components.finance_dashboard.api.refresh._get_manager"
+    with patch(target, return_value=manager):
+        await _view(FinanceDashboardRefreshTriggerView).post(request)
+
+    manager.async_refresh_transactions.assert_awaited_once_with(psu_ip="10.0.0.5", psu_ua=expected)
 
 
 @pytest.mark.asyncio

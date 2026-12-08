@@ -84,6 +84,27 @@ from ._review import ReviewMixin
 _LOGGER = logging.getLogger(__name__)
 
 
+def _merge_account_details(account: dict[str, Any], details: dict[str, Any]) -> dict[str, Any]:
+    """The stored record with the bank's fresh metadata laid over it.
+
+    Only non-empty ``iban``, ``name``, ``currency`` and ``product`` are taken
+    from the bank; the holder's name (``ownerName``) is never stored.  The key
+    is pinned before anything changes, so a record that had none keeps the
+    identity it was known under.
+    """
+    merged = {**account, "key": account_key(account)}
+    for field in ("iban", "name", "currency", "product"):
+        value = details.get(field)
+        if value:
+            merged[field] = value
+    return merged
+
+
+def _iso_or_none(value: datetime | None) -> str | None:
+    """ISO string of a datetime, or None — never ``None.isoformat()``."""
+    return value.isoformat() if value else None
+
+
 def _refund_allocations(manager: Any) -> dict[str, dict[str, float]]:
     analysis = getattr(manager, "get_refund_analysis", None)  # a host without refunds has none
     return analysis()["allocations"] if analysis is not None else {}
@@ -142,7 +163,6 @@ class FinanceDashboardManager(
         self._transactions: list[dict[str, Any]] = []
         self._balances: dict[str, Any] = {}
         self._last_refresh: datetime | None = None
-        self._rate_limited_until: datetime | None = None
         self._transfer_override_store = Store(hass, 1, STORAGE_KEY_TRANSFER_OVERRIDES)
         self._transfer_overrides: dict[str, bool] = {}
         self._contract_categories: dict[str, str] = {}
@@ -193,9 +213,6 @@ class FinanceDashboardManager(
             untils = [budget.blocked_until(b) for b in bank_ids]
             if all(untils):
                 return max(untils)
-            return None
-        if self._rate_limited_until and dt_util.now() < self._rate_limited_until:
-            return self._rate_limited_until
         return None
 
     @property
@@ -438,39 +455,66 @@ class FinanceDashboardManager(
     # ------------------------------------------------------------------
 
     async def async_refresh_accounts(self) -> list[dict[str, Any]]:
-        """Refresh account list from Enable Banking."""
+        """Refresh account metadata (IBAN, name) from Enable Banking.
+
+        Reached only from the ``refresh_accounts`` service, which has no
+        request context: no PSU headers, so every call is *background* and
+        goes through the fetch budget like a background refresh — a blocked,
+        spent or expired bank is skipped, each account counts one call, and a
+        429 backs the bank off.
+
+        The bank's details are merged into the stored record, never rebuilt
+        from them: ``key``, ``identification``, ``institution_id`` and every
+        assignment survive, so the account key (entity identity) cannot move.
+        """
+        from ..enablebanking_client import RateLimitExceeded
+
         if self._demo_mode:
             return self._accounts
         client = await self._async_get_client()
         if not client:
             return []
 
-        refreshed = []
-        for account in self._accounts:
-            acc_id = account.get("id")
-            if not acc_id:
+        updates: dict[int, dict[str, Any]] = {}
+        for bank in await self._async_bank_targets():
+            bank_id = bank["bank_id"]
+            if self._consent_state(bank["valid_until"]) == "expired":
+                self._budget.record_error(bank_id, "consent_expired")
                 continue
-            try:
-                details = await client.async_get_account_details(acc_id)
-                acc_data = details.get("account", {})
-                acc_data["id"] = acc_id
-                # Preserve assignment info from config
-                acc_data["type"] = account.get("type", "personal")
-                acc_data["person"] = account.get("person", "")
-                acc_data["household_use"] = bool(account.get("household_use"))
-                acc_data["ha_users"] = account.get("ha_users", [])
-                if account.get("card_owners"):
-                    acc_data["card_owners"] = dict(account["card_owners"])
-                acc_data["custom_name"] = account.get("custom_name", "")
-                acc_data["savings"] = bool(account.get("savings"))
-                acc_data["institution"] = account.get("institution", "")
-                acc_data["logo"] = account.get("logo", "")
-                refreshed.append(acc_data)
-            except Exception:
-                _LOGGER.warning("Failed to refresh account %s", acc_id)
-                refreshed.append(account)
+            decision = self._budget.decide(bank_id, attended=False)
+            if not decision.allowed:
+                _LOGGER.info(
+                    "Account refresh of bank %s skipped (%s)", bank_id[:8], decision.reason
+                )
+                continue
+            for account in bank["accounts"]:
+                acc_id = account.get("id")
+                if not acc_id:
+                    continue
+                self._budget.record_attempt(bank_id, account_key(account), attended=False)
+                try:
+                    details = await client.async_get_account_details(acc_id)
+                except RateLimitExceeded as rle:
+                    until = self._budget.block(
+                        bank_id, retry_after_seconds=rle.retry_after_seconds, attended=False
+                    )
+                    self._budget.record_error(bank_id, "rate_limited")
+                    _LOGGER.warning(
+                        "Rate limit hit for bank %s — blocked until %s", bank_id[:8], until
+                    )
+                    break  # only THIS bank stops
+                except Exception as exc:
+                    _LOGGER.warning("Failed to refresh account %s", str(acc_id)[:8])
+                    self._budget.record_error(bank_id, type(exc).__name__)
+                    continue
+                updates[id(account)] = _merge_account_details(
+                    account, (details or {}).get("account") or {}
+                )
+                self._budget.record_success(bank_id)
 
-        self._accounts = refreshed
+        if updates:
+            self.async_set_accounts([updates.get(id(a), a) for a in self._accounts])
+        await self._persist_transactions()  # budget state survives a restart
         await self._credential_manager._audit_log("accounts_refreshed")
         return self._accounts
 
@@ -635,9 +679,7 @@ class FinanceDashboardManager(
             "fixed_costs": round(fixed_total, 2),
             "variable_costs": round(variable_total, 2),
             "last_refresh": (self._last_refresh.isoformat() if self._last_refresh else None),
-            "rate_limited_until": (
-                self._rate_limited_until.isoformat() if self.rate_limited_until else None
-            ),
+            "rate_limited_until": _iso_or_none(self.rate_limited_until),
             "last_refresh_stats": dict(self._last_refresh_stats),
             "is_refreshing": self._refresh_in_flight,
         }
@@ -731,9 +773,7 @@ class FinanceDashboardManager(
             "last_refresh": (self._last_refresh.isoformat() if self._last_refresh else None),
             "cache_age_seconds": cache_age_seconds,
             "cache_is_stale": cache_is_stale,
-            "rate_limited_until": (
-                self._rate_limited_until.isoformat() if self.rate_limited_until else None
-            ),
+            "rate_limited_until": _iso_or_none(self.rate_limited_until),
             "stats": dict(self._last_refresh_stats),
             "account_count": len(self._accounts),
             "transaction_count": len(self._transactions),

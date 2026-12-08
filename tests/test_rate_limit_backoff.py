@@ -50,7 +50,7 @@ class _FakeManager:
     def get_refresh_status(self):
         return {"rate_limited_until": self.rate_limited_until}
 
-    async def async_refresh_transactions(self, psu_ip=None):
+    async def async_refresh_transactions(self, psu_ip=None, psu_ua=None):
         self.calls.append(psu_ip)
         return []
 
@@ -124,7 +124,6 @@ def _status_manager(options=None):
     mgr._entry = _Entry(options)
     mgr._refresh_in_flight = False
     mgr._last_refresh = None
-    mgr._rate_limited_until = None
     mgr._last_refresh_stats = {}
     mgr._accounts = []
     mgr._transactions = []
