@@ -7,13 +7,14 @@ Provides:
 - BankStatusView      — per-bank consent / fetch budget / errors
 - SettingsView        — panel options (show_household)
 - TransactionsView    — admin: filtered + paged list; non-admin: aggregate summary
-- SummaryView         — monthly spending summary
+- SummaryView         — monthly spending summary (non-admin: aggregates only)
 - TransferChainsView  — transfer chain detection + confirmation
 """
 
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
@@ -21,11 +22,12 @@ from homeassistant.components.http import HomeAssistantView
 from ..const import DOMAIN
 from ..contract_filter import fold
 from ..counted import amount_of, is_income_line, movement_reasons
+from ..freshness import public_refresh_stats
 from ..household_summary import owner_fields
 from ..labels import booking_key
 from ..merchants import merchant_key
 from ..tx_dates import effective_date_str
-from ._helpers import _get_manager, visible_account_ids
+from ._helpers import _get_manager, is_admin, visible_account_ids
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -70,11 +72,6 @@ def _last_update(manager, key: str | None) -> str | None:
         return None
     stamps = [p.get("at") for p in series or [] if p.get("at")]
     return max(stamps) if stamps else None
-
-
-def _is_admin(request: web.Request) -> bool:
-    user = request.get("hass_user")
-    return bool(user and user.is_admin)
 
 
 class FinanceDashboardBalanceView(HomeAssistantView):
@@ -169,7 +166,7 @@ class FinanceDashboardSettingsView(HomeAssistantView):
             {
                 # Default on: existing installs keep the household features.
                 "show_household": bool(options.get("show_household", True)),
-                "is_admin": _is_admin(request),
+                "is_admin": is_admin(request),
             }
         )
 
@@ -273,7 +270,7 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
 
-        if not _is_admin(request):
+        if not is_admin(request):
             summary = await manager.async_get_monthly_summary()
             return self.json(
                 {
@@ -414,7 +411,7 @@ class FinanceDashboardTransferChainsView(HomeAssistantView):
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
 
-        if not _is_admin(request):
+        if not is_admin(request):
             return self.json(
                 {"error": "Admin access required"},
                 status_code=403,
@@ -431,7 +428,7 @@ class FinanceDashboardTransferChainsView(HomeAssistantView):
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
 
-        if not _is_admin(request):
+        if not is_admin(request):
             return self.json(
                 {"error": "Admin access required"},
                 status_code=403,
@@ -455,6 +452,23 @@ class FinanceDashboardTransferChainsView(HomeAssistantView):
         return self.json({"success": True, "chain_id": chain_id})
 
 
+# Summary keys that name people or counterparties: the recurring list (payee or
+# payer, e.g. an employer, with its average amount) and the per-person split.
+_PRIVATE_SUMMARY_KEYS = ("recurring", "household")
+
+
+def public_summary(summary: dict[str, Any]) -> dict[str, Any]:
+    """The monthly summary a non-admin may read: aggregates only.
+
+    Drops the recurring list and the per-person household split (the person
+    scoped split is ``/household``), and the free-text refresh errors.
+    """
+    out = {k: v for k, v in (summary or {}).items() if k not in _PRIVATE_SUMMARY_KEYS}
+    if "last_refresh_stats" in out:
+        out["last_refresh_stats"] = public_refresh_stats(out["last_refresh_stats"])
+    return out
+
+
 class FinanceDashboardSummaryView(HomeAssistantView):
     """API endpoint for monthly summary."""
 
@@ -471,4 +485,4 @@ class FinanceDashboardSummaryView(HomeAssistantView):
             return self.json({"error": "Not configured"}, status_code=404)
 
         summary = await manager.async_get_monthly_summary()
-        return self.json(summary)
+        return self.json(summary if is_admin(request) else public_summary(summary))

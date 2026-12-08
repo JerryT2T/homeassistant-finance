@@ -36,7 +36,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from ..const import DOMAIN, OWNER_SHARED
 from ..sheet_source import SheetSourceError, decode_upload, fetch_google_sheet
-from ._helpers import _get_manager, admin_denied
+from ._helpers import _get_manager, admin_denied, is_admin
 from .refunds import load_refund_inputs
 
 _LOGGER = logging.getLogger(__name__)
@@ -62,12 +62,6 @@ def _month_year(request: web.Request) -> tuple[int | None, int | None]:
     return (_parse("month", 1, 12), _parse("year", 1970, 2200))
 
 
-def _is_admin(request: web.Request) -> bool:
-    """Whether the calling user is a Home Assistant admin."""
-    user = request.get("hass_user")
-    return bool(user and user.is_admin)
-
-
 class FinanceDashboardBudgetPlanView(HomeAssistantView):
     """Income breakdown, cost ledger and resulting split."""
 
@@ -85,7 +79,7 @@ class FinanceDashboardBudgetPlanView(HomeAssistantView):
         month, year = _month_year(request)
         view = manager.get_budget_plan_view(month, year)
 
-        if not _is_admin(request):
+        if not is_admin(request):
             # Aggregates and shared positions only — individual positions are
             # another person's private spending.
             view = dict(view)
@@ -137,7 +131,7 @@ class FinanceDashboardPlanVsActualView(HomeAssistantView):
         await load_refund_inputs(hass)  # manual allocations + labels (#119)
         result = manager.get_plan_vs_actual(month, year)
 
-        if not _is_admin(request):
+        if not is_admin(request):
             result = dict(result)
             result.pop("positions", None)
             result["restricted"] = True
@@ -179,7 +173,7 @@ class FinanceDashboardPlanPositionView(HomeAssistantView):
     async def post(self, request: web.Request) -> web.Response:
         """Create or update a cost position (admin only)."""
         hass = request.app["hass"]
-        if not _is_admin(request):
+        if not is_admin(request):
             return self.json({"error": "Admin required"}, status_code=403)
         manager = _get_manager(hass)
         if not manager:
@@ -203,7 +197,7 @@ class FinanceDashboardPlanPositionView(HomeAssistantView):
     async def delete(self, request: web.Request) -> web.Response:
         """Delete a cost position by id (admin only)."""
         hass = request.app["hass"]
-        if not _is_admin(request):
+        if not is_admin(request):
             return self.json({"error": "Admin required"}, status_code=403)
         manager = _get_manager(hass)
         if not manager:
@@ -229,7 +223,7 @@ class FinanceDashboardPlanIncomeView(HomeAssistantView):
     async def post(self, request: web.Request) -> web.Response:
         """Create or update one person's income entry (admin only)."""
         hass = request.app["hass"]
-        if not _is_admin(request):
+        if not is_admin(request):
             return self.json({"error": "Admin required"}, status_code=403)
         manager = _get_manager(hass)
         if not manager:
@@ -266,7 +260,7 @@ class FinanceDashboardPlanImportView(HomeAssistantView):
         Without that check this endpoint would read any file on the host.
         """
         hass = request.app["hass"]
-        if not _is_admin(request):
+        if not is_admin(request):
             return self.json({"error": "Admin required"}, status_code=403)
         manager = _get_manager(hass)
         if not manager:
@@ -336,7 +330,7 @@ class FinanceDashboardPlanUploadView(HomeAssistantView):
         Body: ``{"content_base64": "..."}`` — the ``.xlsx`` file, at most 5 MB.
         """
         hass = request.app["hass"]
-        if not _is_admin(request):
+        if not is_admin(request):
             return self.json({"error": "Admin required"}, status_code=403)
         manager = _get_manager(hass)
         if not manager:
@@ -369,7 +363,7 @@ class FinanceDashboardPlanImportUrlView(HomeAssistantView):
         The sheet must be shared as "anyone with the link".
         """
         hass = request.app["hass"]
-        if not _is_admin(request):
+        if not is_admin(request):
             return self.json({"error": "Admin required"}, status_code=403)
         manager = _get_manager(hass)
         if not manager:

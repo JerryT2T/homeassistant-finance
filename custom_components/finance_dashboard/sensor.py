@@ -36,6 +36,7 @@ from .entity import (
     async_bank_layout,
     bank_device_info,
 )
+from .freshness import public_refresh_stats
 from .runtime import get_runtime
 
 _LOGGER = logging.getLogger(__name__)
@@ -450,6 +451,10 @@ class MonthlySummarySensor(FinanceMainEntity, SensorEntity):
     _attr_translation_key = "monthly_summary"
     _attr_device_class = SensorDeviceClass.MONETARY
     _attr_state_class = SensorStateClass.TOTAL
+    # State attributes are readable by every HA user and the recorder stores
+    # them in plain text, outside the Fernet boundary: aggregates only, and the
+    # per-category breakdown and refresh stats are not written to the database.
+    _unrecorded_attributes = frozenset({"categories", "last_refresh_stats"})
 
     def __init__(self, coordinator: FinanceDashboardCoordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator, entry)
@@ -466,7 +471,12 @@ class MonthlySummarySensor(FinanceMainEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Full summary plus refresh status (durable across page reloads)."""
+        """Summary aggregates plus refresh status (durable across page reloads).
+
+        No recurring list (payees and payers with their amounts) and no
+        per-person household split: those name people and go through the
+        person-scoped household API instead.
+        """
         if not self.coordinator.data:
             return {}
         summary = self.coordinator.data.get("summary", {})
@@ -480,11 +490,9 @@ class MonthlySummarySensor(FinanceMainEntity, SensorEntity):
             "year": summary.get("year", 0),
             "fixed_costs": summary.get("fixed_costs", 0),
             "variable_costs": summary.get("variable_costs", 0),
-            "household": summary.get("household"),
-            "recurring": summary.get("recurring", []),
             "last_refresh": summary.get("last_refresh"),
             "rate_limited_until": summary.get("rate_limited_until"),
-            "last_refresh_stats": status.get("stats", {}),
+            "last_refresh_stats": public_refresh_stats(status.get("stats")),
             "is_refreshing": status.get("is_refreshing", False),
             "cache_age_seconds": status.get("cache_age_seconds"),
             "cache_is_stale": status.get("cache_is_stale", False),

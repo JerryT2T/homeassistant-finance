@@ -248,3 +248,25 @@ def build_freshness(
         "derivation": check,
         "data_quality": data_quality or [],
     }
+
+
+# Refresh-stat fields that carry no name: the ``errors`` list holds free text
+# with account names, bank names and raw exception text, so only its length
+# leaves the panel's own status endpoint.
+_PUBLIC_STAT_KEYS = (
+    "outcome",
+    "accounts",
+    "transactions",
+    "new",
+    "duration_ms",
+    "started_at",
+    "finished_at",
+)
+
+
+def public_refresh_stats(stats: dict[str, Any] | None) -> dict[str, Any]:
+    """Refresh stats without the free-text errors (sensor attributes, diagnostics)."""
+    stats = stats or {}
+    out = {k: stats[k] for k in _PUBLIC_STAT_KEYS if k in stats}
+    out["error_count"] = len(stats.get("errors") or [])
+    return out

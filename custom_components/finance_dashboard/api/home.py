@@ -23,15 +23,10 @@ from homeassistant.components.http import HomeAssistantView
 from ..const import DOMAIN
 from ..home import HORIZONS, VIEWS
 from ..pots import CARRY_ACTIONS
-from ._helpers import _get_manager
+from ._helpers import _get_manager, is_admin
 from .refunds import load_refund_inputs
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def _is_admin(request: web.Request) -> bool:
-    user = request.get("hass_user")
-    return bool(user and user.is_admin)
 
 
 class FinanceDashboardHomeView(HomeAssistantView):
@@ -63,7 +58,7 @@ class FinanceDashboardHomeView(HomeAssistantView):
                 person = "Anna"  # demo has no HA-user mapping
             return self.json(
                 generate_demo_home(
-                    person=person, view=view, horizon=horizon, include_recent=_is_admin(request)
+                    person=person, view=view, horizon=horizon, include_recent=is_admin(request)
                 )
             )
 
@@ -75,7 +70,7 @@ class FinanceDashboardHomeView(HomeAssistantView):
         year_inputs = None
         if horizon == "year" and not (want_demo or getattr(manager, "demo_mode", False) is True):
             try:
-                year_inputs = await manager.async_year_inputs(is_admin=_is_admin(request))
+                year_inputs = await manager.async_year_inputs(is_admin=is_admin(request))
             except Exception:  # noqa: BLE001 - the year renders without the extras
                 _LOGGER.debug("Year inputs unavailable", exc_info=True)
         return self.json(
@@ -84,7 +79,7 @@ class FinanceDashboardHomeView(HomeAssistantView):
                 view=view,
                 horizon=horizon,
                 demo=want_demo,
-                include_recent=_is_admin(request),  # individual bookings: admin only
+                include_recent=is_admin(request),  # individual bookings: admin only
                 year_inputs=year_inputs,
             )
         )
@@ -98,7 +93,7 @@ class FinanceDashboardPotsView(HomeAssistantView):
     requires_auth = True
 
     def _allowed(self, request: web.Request, manager, owner: str) -> bool:
-        if _is_admin(request):
+        if is_admin(request):
             return True
         person = manager.resolve_person(request.get("hass_user"))
         return bool(person) and owner == person
@@ -178,7 +173,7 @@ class FinanceDashboardPotCarryView(HomeAssistantView):
         manager = _get_manager(request.app["hass"])
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
-        if not _is_admin(request):
+        if not is_admin(request):
             return self.json({"error": "Admin only"}, status_code=403)
         try:
             data = await request.json()

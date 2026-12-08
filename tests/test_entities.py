@@ -332,6 +332,75 @@ async def test_refresh_button_refuses_in_demo_mode():
     assert manager.refresh_calls == []
 
 
+
+class _FakeAuth:
+    def __init__(self, users):
+        self.users = users
+
+    async def async_get_user(self, user_id):
+        return self.users.get(user_id)
+
+
+def _pressed_by(button, user_id, users):
+    from types import SimpleNamespace
+
+    button.hass = SimpleNamespace(auth=_FakeAuth(users))
+    button._context = SimpleNamespace(user_id=user_id)
+
+
+@pytest.mark.asyncio
+async def test_refresh_button_refuses_a_non_admin():
+    """A non-admin press would spend the bank's daily budget the 06:30 run needs."""
+    from types import SimpleNamespace
+
+    from homeassistant.exceptions import HomeAssistantError
+
+    from custom_components.finance_dashboard.button import RefreshButton
+
+    manager = FakeManager()
+    coordinator = FakeCoordinator(manager)
+    button = RefreshButton(coordinator, FakeEntry(manager, coordinator))
+    _pressed_by(button, "kid", {"kid": SimpleNamespace(is_admin=False)})
+    with pytest.raises(HomeAssistantError, match="admin_required"):
+        await button.async_press()
+    assert manager.refresh_calls == []
+
+
+@pytest.mark.asyncio
+async def test_refresh_button_runs_for_an_admin_or_an_automation():
+    from types import SimpleNamespace
+
+    from custom_components.finance_dashboard.button import RefreshButton
+
+    manager = FakeManager()
+    coordinator = FakeCoordinator(manager)
+    button = RefreshButton(coordinator, FakeEntry(manager, coordinator))
+    _pressed_by(button, "adm", {"adm": SimpleNamespace(is_admin=True)})
+    await button.async_press()
+    _pressed_by(button, None, {})  # automation: no user in the context
+    await button.async_press()
+    assert len(manager.refresh_calls) == 2
+
+
+def test_monthly_summary_attributes_carry_no_names():
+    """Attributes reach every HA user and the recorder: aggregates only."""
+    c = _coord()
+    c.data["summary"] = {
+        "balance": 10,
+        "total_income": 3000,
+        "recurring": [{"creditor": "Arbeitgeber GmbH", "average_amount": 2500}],
+        "household": {"members": [{"person": "Anna", "net_income": 2500}]},
+    }
+    c.data["refresh_status"] = {
+        "stats": {"outcome": "partial", "accounts": 2, "errors": ["Anna Muster Giro: HTTP 403"]}
+    }
+    ent = sensor_mod.MonthlySummarySensor(c, FakeEntry(c.manager, c))
+    attrs = ent.extra_state_attributes
+    assert "recurring" not in attrs and "household" not in attrs
+    assert attrs["last_refresh_stats"] == {"outcome": "partial", "accounts": 2, "error_count": 1}
+    assert "Anna" not in repr(attrs) and "Arbeitgeber" not in repr(attrs)
+    assert {"categories", "last_refresh_stats"} <= ent._unrecorded_attributes
+
 def test_cache_only_platforms_do_not_parallelise():
     from custom_components.finance_dashboard import button, number, select
 

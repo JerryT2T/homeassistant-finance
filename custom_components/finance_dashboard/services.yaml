@@ -1,12 +1,12 @@
 refresh_accounts:
   name: Refresh Accounts
-  description: Refresh the list of linked bank accounts from Enable Banking.
+  description: Refresh the list of linked bank accounts from Enable Banking. Admin only.
 
 refresh_transactions:
   name: Refresh Transactions
   description: >-
     Fetch latest transactions for all linked accounts. Counts against Enable
-    Banking's limit of 4 calls per day per bank.
+    Banking's limit of 4 calls per day per bank. Admin only.
   fields:
     days:
       name: Days
@@ -82,16 +82,16 @@ get_monthly_summary:
       selector:
         number:
           min: 2020
-          max: 2030
+          max: 2100
           mode: box
 
 categorize_transactions:
   name: Categorize Transactions
-  description: Re-run auto-categorization on all cached transactions.
+  description: Re-run auto-categorization on all cached transactions. Admin only.
 
 set_budget_limit:
   name: Set Budget Limit
-  description: Set a monthly budget limit for a spending category.
+  description: Set a monthly budget limit for a spending category. Admin only.
   fields:
     category:
       name: Category
@@ -112,7 +112,7 @@ set_budget_limit:
 
 toggle_demo:
   name: Toggle Demo Mode
-  description: Toggle demo mode on/off. Generates realistic synthetic banking data for testing and demonstration.
+  description: Toggle demo mode on/off. Generates realistic synthetic banking data for testing and demonstration. Admin only.
 
 reprocess_data:
   name: Re-process bank data
@@ -120,7 +120,7 @@ reprocess_data:
 
 export_csv:
   name: Export CSV
-  description: Export transactions as a CSV file for local download.
+  description: Export transactions as a CSV file for local download. Admin only.
   fields:
     date_from:
       name: From Date

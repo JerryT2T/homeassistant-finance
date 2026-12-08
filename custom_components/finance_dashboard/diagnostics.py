@@ -20,6 +20,7 @@ from .const import (
     RAW_STORAGE_VERSION,
     VERSION,
 )
+from .freshness import public_refresh_stats
 from .runtime import get_manager
 
 TO_REDACT = {
@@ -34,6 +35,12 @@ TO_REDACT = {
     "person",
     "ha_users",
     "owner",
+    "ownerName",
+    "owner_name",
+    "display_name",
+    "card_owners",  # {last card digits: person name}
+    "identification",  # account or card number of an IBAN-less account
+    "benchmark_postcode",  # a location
     "uid",
     "id",
     "key",
@@ -97,7 +104,9 @@ def _collect(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
         "ledger_transactions": [len(ledger.transactions(k)) for k in keys],
         "balance_points": [len(manager.get_balance_history(k)) for k in keys],
         "banks": manager.get_bank_status(),
-        "last_refresh_stats": manager.last_refresh_stats,
+        # The errors are free text (account and bank names, exception text) that
+        # key redaction cannot reach: only their number is reported.
+        "last_refresh_stats": public_refresh_stats(manager.last_refresh_stats),
     }
     return data
 

@@ -17,16 +17,34 @@ Read this before adding or changing entities, services, events or HTTP endpoints
 
 `refresh_accounts`, `refresh_transactions` (both return refresh stats via
 `SupportsResponse.OPTIONAL`), `get_balance`, `get_monthly_summary`, `categorize_transactions`,
-`set_budget_limit`, `export_csv`, `toggle_demo`, `import_spreadsheet` (admin-only, path checked
-against `allowlist_external_dirs`), `get_transfer_plan`, `set_cost_position`,
-`delete_cost_position`, `reprocess_data` (admin-only; rebuilds the ledger from the raw archive, no
-bank call, returns rebuild stats). `refresh_transactions` updates balances + transactions +
-recurring in one round; `refresh_accounts` only re-reads account metadata (IBAN, name). Both are
-background calls (no request context) and count against the bank's daily budget.
+`set_budget_limit`, `export_csv`, `toggle_demo`, `import_spreadsheet` (path checked against
+`allowlist_external_dirs`), `get_transfer_plan`, `set_cost_position`, `delete_cost_position`,
+`reprocess_data` (rebuilds the ledger from the raw archive, no bank call, returns rebuild stats).
+`refresh_transactions` updates balances + transactions + recurring in one round;
+`refresh_accounts` only re-reads account metadata (IBAN, name). Both are background calls (no
+request context) and count against the bank's daily budget.
+
+Admin-only (like `POST /refresh`): `refresh_accounts`, `refresh_transactions`,
+`categorize_transactions`, `set_budget_limit`, `export_csv`, `toggle_demo`, `import_spreadsheet`,
+`reprocess_data` and the refresh button. A non-admin user gets `admin_required`; a call without a
+user (an automation or script, which only admins write) is allowed, as in Home Assistant's own
+admin services. One non-admin press would otherwise spend the budget the 06:30 run needs.
+
+Responses: `get_balance` and `get_monthly_summary` (`OPTIONAL`) return the cached data;
+`get_balance` carries `iban_masked` only, never the IBAN. `get_monthly_summary` for a non-admin
+user is aggregates only (no `recurring`, no `household`, refresh errors as `error_count`), like
+`GET /summary`. `export_csv` (`OPTIONAL`) returns `{path}`.
+
+The `monthly_summary` sensor's attributes are aggregates only: no recurring list, no per-person
+split, refresh errors as a count; `categories` and `last_refresh_stats` are not recorded.
 
 ## Events
 
-`fd_transaction_new`, `fd_balance_changed`, `fd_budget_exceeded`, `fd_recurring_detected`.
+`finance_dashboard_transaction_new`, `finance_dashboard_balance_changed`,
+`finance_dashboard_budget_exceeded`, `finance_dashboard_recurring_detected`.
+`transaction_new` carries amount, counterparty and account name, and the recorder stores events
+in plain text outside the Fernet boundary. To keep them out, add the event types to the recorder's
+`exclude: event_types`.
 
 ## HTTP endpoints (`api/`, all require HA auth)
 

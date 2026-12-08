@@ -50,11 +50,11 @@
   "services": {
     "refresh_accounts": {
       "name": "Refresh accounts",
-      "description": "Refresh the list of linked bank accounts from Enable Banking."
+      "description": "Refresh the list of linked bank accounts from Enable Banking. Admin only."
     },
     "refresh_transactions": {
       "name": "Refresh transactions",
-      "description": "Fetch latest transactions for all linked accounts. Counts against Enable Banking's limit of 4 calls per day per bank.",
+      "description": "Fetch latest transactions for all linked accounts. Counts against Enable Banking's limit of 4 calls per day per bank. Admin only.",
       "fields": {
         "days": {
           "name": "Days",
@@ -106,11 +106,11 @@
     },
     "categorize_transactions": {
       "name": "Categorize transactions",
-      "description": "Re-run auto-categorization on all cached transactions."
+      "description": "Re-run auto-categorization on all cached transactions. Admin only."
     },
     "set_budget_limit": {
       "name": "Set budget limit",
-      "description": "Set a monthly budget limit for a spending category.",
+      "description": "Set a monthly budget limit for a spending category. Admin only.",
       "fields": {
         "category": {
           "name": "Category",
@@ -124,11 +124,11 @@
     },
     "toggle_demo": {
       "name": "Toggle demo mode",
-      "description": "Toggle demo mode on/off. Generates realistic synthetic banking data for testing and demonstration."
+      "description": "Toggle demo mode on/off. Generates realistic synthetic banking data for testing and demonstration. Admin only."
     },
     "export_csv": {
       "name": "Export CSV",
-      "description": "Export transactions as a CSV file for local download.",
+      "description": "Export transactions as a CSV file for local download. Admin only.",
       "fields": {
         "date_from": {
           "name": "From date",
@@ -142,7 +142,7 @@
     },
     "reprocess_data": {
       "name": "Re-process bank data",
-      "description": "Rebuild the processed transaction history from the encrypted raw bank responses. No bank call; the previous state is kept as a backup."
+      "description": "Rebuild the processed transaction history from the encrypted raw bank responses. No bank call; the previous state is kept as a backup. Admin only."
     }
   },
   "issues": {

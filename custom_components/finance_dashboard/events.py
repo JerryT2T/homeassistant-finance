@@ -40,12 +40,8 @@ def fire_transaction_new(
             "account_name": account_name,
         },
     )
-    _LOGGER.debug(
-        "Event fired: %s (%.2f from %s)",
-        EVENT_TRANSACTION_NEW,
-        amount,
-        creditor,
-    )
+    # No amount or counterparty in the log: log files leave the house in bug reports.
+    _LOGGER.debug("Event fired: %s", EVENT_TRANSACTION_NEW)
 
 
 def fire_balance_changed(

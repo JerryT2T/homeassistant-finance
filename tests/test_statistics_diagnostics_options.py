@@ -196,6 +196,39 @@ async def test_diagnostics_redacts_identity_secrets_and_money():
     assert result["stores"]["ledger"] and result["stores"]["raw"]
 
 
+
+class _LeakyDiagManager(_DiagManager):
+    last_refresh_stats = {  # noqa: RUF012
+        "outcome": "partial",
+        "accounts": 1,
+        "errors": ["Max Mustermann Girokonto: HTTP 403", "Rate-Limit bei Testbank"],
+    }
+
+
+@pytest.mark.asyncio
+async def test_diagnostics_redacts_card_numbers_nicknames_and_error_text():
+    from custom_components.finance_dashboard import diagnostics
+
+    card_account = {**ACCOUNT, "identification": "DE-CARD-998877", "card_owners": {"4321": "Anna"}}
+    entry = SimpleNamespace(
+        entry_id="e1",
+        data={
+            "accounts": [card_account],
+            "persons": [{"name": "Anna", "display_name": "Annie", "ha_users": ["u1"]}],
+        },
+        options={"raw_retention_days": 400, "benchmark_postcode": "80331"},
+        subentries={},
+        runtime_data=None,
+    )
+    hass = SimpleNamespace(data={"finance_dashboard": {"e1": _LeakyDiagManager()}})
+    result = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    dumped = json.dumps(result, default=str)
+
+    for secret in ("DE-CARD-998877", "4321", "Anna", "Annie", "80331", "Mustermann", "Testbank"):
+        assert secret not in dumped, secret
+    stats_out = result["manager"]["last_refresh_stats"]
+    assert stats_out == {"outcome": "partial", "accounts": 1, "error_count": 2}
+
 # -- options flow -------------------------------------------------------------
 
 

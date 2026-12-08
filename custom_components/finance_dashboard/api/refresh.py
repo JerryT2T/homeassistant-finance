@@ -13,7 +13,7 @@ from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 
 from ..const import DOMAIN, EXPLICIT_IMPORT_TRIGGER
-from ._helpers import _get_manager
+from ._helpers import _get_manager, is_admin
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -71,8 +71,7 @@ class FinanceDashboardRefreshTriggerView(HomeAssistantView):
         # R9: live bank fetches are admin-only — only admins may consume the
         # 4/day rate limit.  Non-admin users can still read cached data via
         # /balances, /summary, /transactions (aggregate view).
-        user = request.get("hass_user")
-        if not user or not user.is_admin:
+        if not is_admin(request):
             return self.json({"ok": False, "error": "admin_required"}, status_code=403)
 
         manager = _get_manager(hass)
@@ -187,8 +186,7 @@ class FinanceDashboardReprocessView(HomeAssistantView):
     async def post(self, request: web.Request) -> web.Response:
         """Replay the raw archive, re-derive, push the coordinator."""
         hass = request.app["hass"]
-        user = request.get("hass_user")
-        if not user or not user.is_admin:
+        if not is_admin(request):
             return self.json({"ok": False, "error": "admin_required"}, status_code=403)
         manager = _get_manager(hass)
         if not manager:
@@ -226,6 +224,5 @@ class FinanceDashboardFreshnessView(HomeAssistantView):
         manager = _get_manager(hass)
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
-        user = request.get("hass_user")
-        admin = bool(user and user.is_admin)
+        admin = is_admin(request)
         return self.json(manager.get_freshness(admin=admin))

@@ -97,3 +97,19 @@ async def test_refresh_admin_passes_gating() -> None:
     assert response._status == 404, (
         f"Expected 404 (no manager), got {response._status}"
     )
+
+
+def test_admin_rule_has_one_owner() -> None:
+    """Every API view asks ``_helpers.is_admin``; no private copy of the rule."""
+    import re
+    from pathlib import Path
+
+    api = Path(__file__).resolve().parent.parent / "custom_components" / "finance_dashboard" / "api"
+    offenders = []
+    for path in sorted(api.glob("*.py")):
+        if path.name == "_helpers.py":
+            continue
+        text = path.read_text(encoding="utf-8")
+        if re.search(r"def _is_admin\b|\buser\.is_admin\b", text):
+            offenders.append(path.name)
+    assert offenders == []
