@@ -120,6 +120,39 @@ def test_week_upcoming_includes_pending_with_flag() -> None:
     assert ws["upcoming"]["items"][0]["pending"] is True
 
 
+def test_week_counts_a_booking_only_for_a_pot_of_its_owner_and_category() -> None:
+    # Shared pot covers food, Alice's pot leisure. Alice's own food purchase got
+    # in through her pot but no pot of hers covers food: it counts nowhere.
+    pots = [
+        _pot(),
+        Pot(id="f", name="Freizeit", owner="Alice", cycle_budget=300.0, category_keys=["leisure"]),
+    ]
+    alice_food = {**_b(14, 50.0), "owner": "Alice"}
+    shared_food = {**_b(14, 7.0), "owner": "shared"}
+    alice_fun = {**_b(14, 3.0), "owner": "Alice", "category": "leisure"}
+    early = {**_b(3, 40.0), "owner": "Alice"}  # earlier this cycle: no carry effect
+    ws = week_status(pots, [alice_food, shared_food, alice_fun, early], CYCLE, date(2026, 4, 15))
+    assert ws["spent"] == 10.0
+    assert ws["carry_over"] == 240.0  # 12 days x 20, nothing spent by the pots
+    pending = {**_b(16, 9.0, pending=True), "owner": "Alice"}
+    ws = week_status(pots, [pending], CYCLE, date(2026, 4, 15))
+    assert ws["upcoming"]["items"] == []
+
+
+def test_week_respects_a_pot_bound_to_an_account() -> None:
+    # Pot A (cat1) only counts account X; unbound pot B (cat2) of the same owner
+    # pulls in a cat1 booking from account Y, which must not count for A.
+    pots = [
+        Pot(id="a", name="A", owner="shared", cycle_budget=300.0, category_keys=["cat1"],
+            account_keys=["X"]),
+        Pot(id="b", name="B", owner="shared", cycle_budget=300.0, category_keys=["cat2"]),
+    ]
+    other_account = {**_b(14, 25.0), "category": "cat1", "owner": "shared", "account_key": "Y"}
+    own_account = {**_b(14, 5.0), "category": "cat1", "owner": "shared", "account_key": "X"}
+    ws = week_status(pots, [other_account, own_account], CYCLE, date(2026, 4, 15))
+    assert ws["spent"] == 5.0
+
+
 @pytest.mark.parametrize(
     "bad",
     [
