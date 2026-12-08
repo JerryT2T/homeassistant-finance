@@ -104,6 +104,35 @@ def test_hyphenated_iban_is_masked_and_s_suffix_is_negative():
     assert hi.parse_amount("89,00 H") == 89.0
 
 
+
+@pytest.mark.parametrize(
+    ("text", "gone"),
+    [
+        ("Karte 4111 1111 1111 1111", "1111"),
+        ("Karte 4111-1111-1111-1111", "1111"),
+        ("Amex 3782 822463 10005", "822463"),
+        ("Konto 1234567 BLZ 12030000", "1234567"),
+        ("Konto 1234567 BLZ 12030000", "12030000"),
+        ("Kto.-Nr.: 123 4567", "4567"),
+        ("Account number 98765432", "98765432"),
+    ],
+)
+def test_card_and_labelled_account_numbers_are_masked(text, gone):
+    assert gone not in hi.mask_sensitive(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2024-03-15 2024-03-16 REWE -12,34",
+        "15.03. 15.03. Lastschrift 1.234,56",
+        "Kontostand 1.234,56",
+        "Kontoauszug Nr. 3",
+    ],
+)
+def test_dates_and_amounts_the_ai_needs_stay(text):
+    assert hi.mask_sensitive(text) == text
+
 def test_common_header_variants_map_locally():
     text = "Buchungstag;Zahlungsempfänger*in;Verwendungszweck;Betrag (€)\n01.10.2025;Muster;x;-5,00\n"
     valid, invalid = _parse(text.encode("utf-8"))

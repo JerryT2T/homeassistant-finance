@@ -215,7 +215,8 @@ duplicate check, AI prompt/answer parsing), `api/history_import.py` (endpoints),
   no debit marker (`-`, trailing `-`, `S`) is not guessed: it counts as unreadable and goes the AI way
   below. Errors `pdf_encrypted`, `pdf_no_text` (scan), `pdf_unavailable`. Only a file with no
   recognisable columns or booking lines can go to the AI: purpose
-  `history_import` (`once`), IBAN/long numbers masked by `mask_sensitive`, one call per 100 lines
+  `history_import` (`once`), IBANs, card numbers (4-4-4-4, 4-6-5), labelled account numbers
+  (`Konto`, `Kto`, `BLZ`, `Account`, `Karte`) and long numbers masked by `mask_sensitive`, one call per 100 lines
   (max 12), refused up front when the monthly budget cannot cover all calls. The AI returns a JSON
   array of `{date, amount (expense negative), counterparty, text, currency}`; local and AI rows pass the
   same `validate_rows`. Invalid rows are listed with line + reason, never dropped silently.

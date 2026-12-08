@@ -66,7 +66,8 @@ Pipeline: ingest (raw archive) → normalise (merchant key, remittance tokens) �
 ## AI categorisation
 
 Opt-in. Order: rules → learned merchant memory → AI for unknown merchants only. Payload: merchant +
-remittance text, never amount, IBAN or date. Results cached per merchant permanently. Hard cap
+remittance text, never amount, IBAN, date or a person's name (the household's own person and
+holder names become `[NAME]`). Results cached per merchant permanently. Hard cap
 a monthly budget of calls the user sets (default 100, at most 1000). Provider: Home Assistant's own AI functions first (AI Task / conversation
 agents the user already configured); otherwise an own API key for a fixed set (Grok, Claude,
 ChatGPT).

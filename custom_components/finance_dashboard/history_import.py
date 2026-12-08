@@ -96,6 +96,21 @@ _IBAN = re.compile(
     re.I,
 )
 _LONG_DIGITS = re.compile(r"\b\d{10,}\b")
+# Card numbers printed in groups: 4-4-4-4(-x) (Visa, Mastercard) and 4-6-5
+# (Amex). Only groups of four count, so ISO dates (4-2-2) and amounts with
+# "." or "," are never touched.
+_CARD = re.compile(
+    r"\b\d{4}(?:[ -]\d{4}){2,3}(?:[ -]\d{1,3})?\b|\b\d{4}[ -]\d{6}[ -]\d{5}\b"
+)
+# A short account number or sort code behind its label ("Konto 1234567",
+# "BLZ 12030000", "Kto.-Nr.: 123 4567"). The keyword and separator stay. A
+# word that only starts like a label ("Kontostand 1.234,56") never matches,
+# and an amount ("Konto 123456,78") is left alone.
+_ACCOUNT_LABELLED = re.compile(
+    r"\b(Konto(?:nummer|-?nr\.?)?|Kto\.?(?:-?nr\.?)?|Account(?:\s+(?:no\.?|number))?|BLZ"
+    r"|Karte(?:nnummer|n-?nr\.?)?)([\s:#.]*)(\d{5,}(?![.,]?\d)|\d{2,4}(?: \d{3,4})+)\b",
+    re.I,
+)
 
 
 class ImportFileError(ValueError):
@@ -797,8 +812,13 @@ def batch_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def mask_sensitive(text: str) -> str:
-    """IBAN-like strings and long account numbers -> placeholders, locally, before sending."""
+    """IBANs, card and account numbers -> placeholders, locally, before sending.
+
+    Dates and amounts stay: the AI needs them to read the bookings.
+    """
     text = _IBAN.sub("[IBAN]", text)
+    text = _CARD.sub("[CARD]", text)
+    text = _ACCOUNT_LABELLED.sub(lambda m: f"{m.group(1)}{m.group(2)}[NUM]", text)
     return _LONG_DIGITS.sub("[NUM]", text)
 
 
@@ -822,7 +842,7 @@ def build_import_prompt(chunk: str) -> str:
         '"counterparty" (payee or payer name), "text" (purpose / reference), '
         '"currency" (ISO code, EUR if unknown). Skip headers, balances and summary lines. '
         "Answer with one JSON array of these objects and nothing else. Placeholders such as "
-        "[IBAN] are intentional, keep them out of the fields.\n---\n" + chunk
+        "[IBAN], [CARD] and [NUM] are intentional, keep them out of the fields.\n---\n" + chunk
     )
 
 

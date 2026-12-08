@@ -187,6 +187,52 @@ def test_payload_has_no_amount_iban_or_date() -> None:
     assert "Zorblax Quux" in prompt
 
 
+
+@pytest.mark.parametrize(
+    ("remittance", "gone"),
+    [
+        ("Miete 950 EUR Oktober", "950"),
+        ("Abschlag 85 EUR", "85"),
+        ("Rate 12,5 EUR", "12"),
+        ("Kauf 1.234 EUR", "4"),  # a thousands separator must not leave "4" behind
+        ("EUR 45 Gutschrift", "45"),
+        ("Beitrag 10/2026", "2026"),
+        ("Oktober 2026", "2026"),
+        ("Zahlung -12,34 €", "34"),
+        ("Rechnung DE89370400440532013000 EUR 1234,56", "56"),
+    ],
+)
+def test_payload_drops_whole_amounts_and_month_year_dates(remittance, gone) -> None:
+    payload = ai.build_payload("Vermieter GmbH", remittance)
+    assert gone not in payload["remittance"]
+    assert not any(ch.isdigit() for ch in payload["remittance"])
+
+
+@pytest.mark.parametrize("text", ["Netflix Abo", "1&1 Telecom", "24/7 Fitness", "Kd 4711"])
+def test_payload_keeps_text_that_is_no_amount_or_date(text) -> None:
+    assert ai.build_payload(text, text) == {"merchant": text, "remittance": text}
+
+
+def test_payload_masks_household_names_as_whole_words() -> None:
+    names = {"max beispiel", "max", "beispiel", "lisa"}
+    payload = ai.build_payload("Stadtwerke", "Abschlag Kd 4711 Max Beispiel, Lisa", names=names)
+    low = payload["remittance"].lower()
+    assert "beispiel" not in low and "max" not in low and "lisa" not in low
+    assert payload["remittance"].startswith("Abschlag Kd 4711 [NAME]")
+    # a name inside another word is no name: "Maxi" and "Elisabeth" stay
+    kept = ai.build_payload("Maxi Markt", "Elisabeth-Apotheke", names=names)
+    assert kept == {"merchant": "Maxi Markt", "remittance": "Elisabeth-Apotheke"}
+
+
+def test_person_names_never_reach_the_prompt() -> None:
+    mgr = _Mgr([_tx("Zorblax Quux", -80, remit="Abschlag Lisa Beispiel Kd 4711")])
+    mgr.persons = [{"name": "Lisa Beispiel", "display_name": "Lisa"}]
+    env = _Env()
+    _run(mgr, env)
+    prompt = env.prompts[0]
+    assert "Lisa" not in prompt and "Beispiel" not in prompt
+    assert "Zorblax Quux" in prompt and "[NAME]" in prompt
+
 def test_schedule_is_background_and_single_flight() -> None:
     mgr = _Mgr([_tx("Zorblax Quux", -30)])
     task = MagicMock()

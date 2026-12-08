@@ -133,7 +133,7 @@ class OwnershipMixin:
         await self._after_ownership_change(mem)
         return self.get_household_categories()
 
-    async def async_ai_review_pass(self, merchants: list[str]) -> dict[str, Any]:
+    async def async_ai_review_pass(self, merchants: list[str]) -> dict[str, Any]:  # noqa: PLR0915
         """One AI pass over unclear merchants: category AND shared/personal tendency.
 
         Only with the categorisation consent, only within the user's monthly AI
@@ -147,6 +147,7 @@ class OwnershipMixin:
         from ..contracts import is_own_name, own_account_names
         from ..counted import counted_transactions
         from ..merchants import _counterparty
+        from ..own_accounts import household_name_tokens
 
         out: dict[str, Any] = {
             "asked": 0, "categorized": 0, "tendencies": 0, "skipped_budget": 0, "reason": None,
@@ -170,6 +171,8 @@ class OwnershipMixin:
         wanted = wanted[:_MAX_REVIEW_MERCHANTS]
         groups: dict[str, dict[str, Any]] = {}
         own = own_account_names(self._accounts)
+        # Never a person's name in the payload (security rule 6).
+        names = household_name_tokens(getattr(self, "persons", None), self._accounts)
         for tx in counted_transactions(self._transactions, getattr(self, "_accounts", None) or []):
             key = merchant_key(tx)
             amount = (tx.get("transactionAmount") or {}).get("amount")
@@ -214,6 +217,7 @@ class OwnershipMixin:
                 categories=categories,
                 today=today,
                 ask_missing_tendency=True,
+                names=names,
             )
             if (
                 group["undecided"]

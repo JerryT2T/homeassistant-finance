@@ -1208,3 +1208,15 @@ def test_same_size_bonus_off_payday_opens_no_cycle():
 def test_recent_payer_sets_the_level_not_an_old_small_one():
     rows = [*_regular(), *[(date(2024, m, 10), 200, "Alt") for m in range(1, 4)]]
     assert salary_starts(rows) == salary_starts(_regular())
+
+
+def test_household_name_tokens_cover_persons_nicknames_and_holders() -> None:
+    from custom_components.finance_dashboard.own_accounts import household_name_tokens
+
+    tokens = household_name_tokens(
+        [{"name": "Lisa Beispiel", "display_name": "Li"}, {"name": "Tom"}],
+        [{"name": "Max Muster Girokonto", "institution": "Testbank"}],
+    )
+    assert {"lisa beispiel", "lisa", "beispiel", "tom", "max", "muster"} <= tokens
+    # product words, bank names and two-letter nicknames name no one
+    assert not {"girokonto", "testbank", "li"} & tokens
