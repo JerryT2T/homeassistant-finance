@@ -26,6 +26,7 @@ ADMIN_ONLY = (
     "toggle_demo",
     "import_spreadsheet",
     "reprocess_data",
+    "get_transfer_plan",
 )
 
 

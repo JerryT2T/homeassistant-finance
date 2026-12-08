@@ -13,6 +13,7 @@ from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 
 from ..const import DOMAIN, EXPLICIT_IMPORT_TRIGGER
+from ..freshness import public_refresh_stats
 from ._helpers import _get_manager, is_admin
 
 _LOGGER = logging.getLogger(__name__)
@@ -27,7 +28,8 @@ class FinanceDashboardRefreshStatusView(HomeAssistantView):
     Returns the snapshot produced by ``manager.get_refresh_status()``.
     Used by the frontend to poll while a refresh is in flight and to
     render cache-age + last-stats in the header without ever hitting
-    the banking API.
+    the banking API. Non-admins get the stats without the free-text
+    errors (account names, exception text), like ``GET /summary``.
     """
 
     url = f"/api/{DOMAIN}/refresh_status"
@@ -48,7 +50,10 @@ class FinanceDashboardRefreshStatusView(HomeAssistantView):
                 }
             )
 
-        return self.json(manager.get_refresh_status())
+        status = manager.get_refresh_status()
+        if not is_admin(request):
+            status = {**status, "stats": public_refresh_stats(status.get("stats"))}
+        return self.json(status)
 
 
 class FinanceDashboardRefreshTriggerView(HomeAssistantView):

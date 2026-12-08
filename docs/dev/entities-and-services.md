@@ -26,7 +26,7 @@ request context) and count against the bank's daily budget.
 
 Admin-only (like `POST /refresh`): `refresh_accounts`, `refresh_transactions`,
 `categorize_transactions`, `set_budget_limit`, `export_csv`, `toggle_demo`, `import_spreadsheet`,
-`reprocess_data` and the refresh button. A non-admin user gets `admin_required`; a call without a
+`reprocess_data`, `get_transfer_plan` (like `GET /transfer_plan`) and the refresh button. A non-admin user gets `admin_required`; a call without a
 user (an automation or script, which only admins write) is allowed, as in Home Assistant's own
 admin services. One non-admin press would otherwise spend the budget the 06:30 run needs.
 

@@ -99,6 +99,52 @@ async def test_refresh_admin_passes_gating() -> None:
     )
 
 
+_STATUS = {
+    "is_refreshing": False,
+    "has_cache": True,
+    "stats": {
+        "outcome": "partial",
+        "accounts": 2,
+        "transactions": 40,
+        "errors": ["Anna Muster Giro: HTTP 403"],
+    },
+}
+
+
+async def _refresh_status(is_admin: bool):
+    from custom_components.finance_dashboard.api import FinanceDashboardRefreshStatusView
+
+    view = FinanceDashboardRefreshStatusView()
+    view.json = _FakeJsonMixin().json
+    manager = MagicMock()
+    manager.get_refresh_status.return_value = _STATUS
+    with patch(
+        "custom_components.finance_dashboard.api.refresh._get_manager",
+        return_value=manager,
+    ):
+        return await view.get(_make_request(is_admin=is_admin))
+
+
+@pytest.mark.asyncio
+async def test_refresh_status_hides_error_text_from_non_admin() -> None:
+    """GET /refresh_status gives a non-admin the error count, never the text."""
+    response = await _refresh_status(is_admin=False)
+
+    stats = response._data["stats"]
+    assert "errors" not in stats
+    assert stats["error_count"] == 1
+    assert stats["outcome"] == "partial"
+    assert "Anna Muster" not in repr(response._data)
+    assert response._data["has_cache"] is True
+
+
+@pytest.mark.asyncio
+async def test_refresh_status_keeps_error_text_for_admin() -> None:
+    response = await _refresh_status(is_admin=True)
+
+    assert response._data["stats"]["errors"] == ["Anna Muster Giro: HTTP 403"]
+
+
 def test_admin_rule_has_one_owner() -> None:
     """Every API view asks ``_helpers.is_admin``; no private copy of the rule."""
     import re

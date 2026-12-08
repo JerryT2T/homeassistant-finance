@@ -458,7 +458,12 @@ async def _async_register_services(hass: HomeAssistant, manager, coordinator) ->
         return result
 
     async def handle_get_transfer_plan(call) -> dict:
-        """Return the monthly transfer choreography (cache read)."""
+        """Return the monthly transfer choreography (admin-only cache read).
+
+        Mirrors ``GET /transfer_plan``: the per-person amounts come from the
+        plan's income split, which a non-admin user must not read.
+        """
+        await _require_admin(hass, call)
         return manager.get_transfer_plan(
             call.data.get("month"),
             call.data.get("year"),
