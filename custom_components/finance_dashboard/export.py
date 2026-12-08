@@ -277,14 +277,22 @@ async def async_export_csv(
     categories: list[str] | None = None,
 ) -> str:
     """Write the filtered ledger to a short-lived CSV file; return its path."""
-    from homeassistant.helpers.event import async_call_later
-
     filtered = filter_transactions(
         list(manager._transactions), date_from, date_to, categories  # noqa: SLF001
     )
     rows = await async_export_rows(hass, manager, filtered)
     export_dir = Path(hass.config.path(EXPORT_DIR_NAME))
     filepath = await hass.async_add_executor_job(_write_export, export_dir, rows)
+
+    _schedule_expiry(hass, filepath, EXPORT_TTL_HOURS * 3600)
+
+    _LOGGER.info("Exported %d transactions (deleted after %dh)", len(rows), EXPORT_TTL_HOURS)
+    return str(filepath)
+
+
+def _schedule_expiry(hass: HomeAssistant, filepath: Path, delay: float) -> None:
+    """Delete ``filepath`` after ``delay`` seconds; unload cancels the timer."""
+    from homeassistant.helpers.event import async_call_later
 
     timers = hass.data.setdefault(DOMAIN, {}).setdefault(_TIMERS_KEY, {})
 
@@ -295,14 +303,15 @@ async def async_export_csv(
     old = timers.pop(str(filepath), None)
     if old:
         old()
-    timers[str(filepath)] = async_call_later(hass, EXPORT_TTL_HOURS * 3600, _expire)
-
-    _LOGGER.info("Exported %d transactions (deleted after %dh)", len(rows), EXPORT_TTL_HOURS)
-    return str(filepath)
+    timers[str(filepath)] = async_call_later(hass, max(delay, 0), _expire)
 
 
 async def async_cleanup_exports(hass: HomeAssistant, *, remove_all: bool = False) -> None:
     """Remove stale exports (setup) or every export and its timers (unload).
+
+    At setup a restart has dropped the deletion timers: a file still inside
+    its TTL gets a timer again for the time it has left, so no export outlives
+    the hour the service promises.
 
     Never raises: a failed cleanup must not block setup or unload.
     """
@@ -311,7 +320,13 @@ async def async_cleanup_exports(hass: HomeAssistant, *, remove_all: bool = False
             for cancel in hass.data.get(DOMAIN, {}).pop(_TIMERS_KEY, {}).values():
                 cancel()
         export_dir = Path(hass.config.path(EXPORT_DIR_NAME))
-        await hass.async_add_executor_job(_cleanup_old_exports, export_dir, remove_all)
+        survivors = await hass.async_add_executor_job(
+            _cleanup_old_exports, export_dir, remove_all
+        )
+        timers = hass.data.get(DOMAIN, {}).get(_TIMERS_KEY, {})
+        for filepath, remaining in survivors:
+            if str(filepath) not in timers:
+                _schedule_expiry(hass, filepath, remaining)
     except Exception:  # noqa: BLE001
         _LOGGER.debug("Export cleanup failed", exc_info=True)
 
@@ -339,15 +354,25 @@ def _unlink(filepath: Path) -> None:
         _LOGGER.debug("Could not remove export %s: %s", filepath.name, err)
 
 
-def _cleanup_old_exports(export_dir: Path, remove_all: bool = False) -> None:
-    """Remove CSV files older than the TTL (every one with ``remove_all``)."""
+def _cleanup_old_exports(
+    export_dir: Path, remove_all: bool = False
+) -> list[tuple[Path, float]]:
+    """Remove CSV files older than the TTL (every one with ``remove_all``).
+
+    Returns the kept files with the seconds each has left of its TTL.
+    """
     now = datetime.now()
+    ttl_seconds = EXPORT_TTL_HOURS * 3600
+    survivors: list[tuple[Path, float]] = []
     for f in export_dir.glob("finance_export_*.csv"):
         try:
-            age_hours = (now - datetime.fromtimestamp(f.stat().st_mtime)).total_seconds() / 3600
-            if remove_all or age_hours > EXPORT_TTL_HOURS:
+            age_seconds = (now - datetime.fromtimestamp(f.stat().st_mtime)).total_seconds()
+            if remove_all or age_seconds > ttl_seconds:
                 f.unlink()
                 _LOGGER.debug("Cleaned up old export: %s", f.name)
+            else:
+                # A future mtime (clock change) never extends the TTL.
+                survivors.append((f, min(ttl_seconds - age_seconds, ttl_seconds)))
         except (OSError, ValueError, OverflowError) as err:
             # OSError: permission changes, concurrent removal.
             # ValueError / OverflowError: corrupted st_mtime values on weird
@@ -358,3 +383,4 @@ def _cleanup_old_exports(export_dir: Path, remove_all: bool = False) -> None:
             export_dir.rmdir()
         except OSError:
             pass  # missing, or someone put other files there
+    return survivors

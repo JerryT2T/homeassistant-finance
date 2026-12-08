@@ -9,7 +9,7 @@ Covers:
 5. account: name plus the IBAN's last four digits, never the IBAN
 6. _cleanup_old_exports: TTL, non-matching names, swallowed errors, remove_all
 7. async_export_csv: the file is written and a timer deletes it without a further export
-8. async_cleanup_exports: never raises
+8. async_cleanup_exports: re-arms the timer of a young leftover after a restart, never raises
 9. GET /export.csv: 403 for non-admins, CSV attachment for admins, no bank call
 """
 
@@ -405,6 +405,56 @@ async def test_unload_cleanup_cancels_timers_and_removes_every_export(tmp_path: 
     assert cancelled == [True]
     assert not path.exists()
     assert not path.parent.exists()
+
+
+async def test_setup_cleanup_rearms_timer_for_a_young_leftover(tmp_path: Path, monkeypatch):
+    """A restart drops the deletion timer: setup must arm it again for the rest."""
+    hass = _fake_hass(tmp_path)
+    scheduled: list = []
+
+    def _call_later(_hass, delay, action):
+        scheduled.append((delay, action))
+        return lambda: None
+
+    monkeypatch.setattr("homeassistant.helpers.event.async_call_later", _call_later)
+    folder = tmp_path / export_mod.EXPORT_DIR_NAME
+    folder.mkdir()
+    young = folder / "finance_export_20261209_100000.csv"
+    young.write_text("x", encoding="utf-8")
+    half_hour_ago = time.time() - 0.5 * 3600
+    os.utime(young, (half_hour_ago, half_hour_ago))
+    stale = folder / "finance_export_20261209_080000.csv"
+    stale.write_text("x", encoding="utf-8")
+    two_hours_ago = time.time() - 2 * 3600
+    os.utime(stale, (two_hours_ago, two_hours_ago))
+
+    await export_mod.async_cleanup_exports(hass)
+
+    assert not stale.exists()
+    assert young.exists()
+    assert len(scheduled) == 1
+    delay, action = scheduled[0]
+    assert 0 < delay <= EXPORT_TTL_HOURS * 3600 / 2 + 60
+    assert str(young) in hass.data[export_mod.DOMAIN][export_mod._TIMERS_KEY]
+
+    await action(None)
+    assert not young.exists()
+    assert str(young) not in hass.data[export_mod.DOMAIN][export_mod._TIMERS_KEY]
+
+
+async def test_setup_cleanup_keeps_a_live_timer(tmp_path: Path, monkeypatch):
+    """A file whose timer is still running is not scheduled twice."""
+    hass = _fake_hass(tmp_path)
+    scheduled: list = []
+    monkeypatch.setattr(
+        "homeassistant.helpers.event.async_call_later",
+        lambda _h, delay, _a: scheduled.append(delay) or (lambda: None),
+    )
+    await export_mod.async_export_csv(hass, _Manager())
+
+    await export_mod.async_cleanup_exports(hass)
+
+    assert scheduled == [EXPORT_TTL_HOURS * 3600]
 
 
 async def test_cleanup_exports_never_raises():
