@@ -161,6 +161,17 @@ def test_notice_deadline_end_of_month_reference():
     assert eff == date(2028, 1, 31) and d == date(2027, 12, 31)
 
 
+def test_notice_deadline_keeps_the_start_day_after_a_short_month():
+    """Each term end counts from the start: Feb 28 must not pin later ends to the 28th."""
+    monthly = (date(2025, 1, 31), 0, 1, 0, "days", "end_of_term")
+    assert next_notice_deadline(*monthly, date(2025, 3, 15))[1] == date(2025, 3, 31)
+    assert next_notice_deadline(*monthly, date(2025, 4, 1))[1] == date(2025, 4, 30)
+    assert next_notice_deadline(*monthly, date(2025, 2, 10))[1] == date(2025, 2, 28)
+    leap = (date(2024, 2, 29), 12, 12, 0, "days", "end_of_term")
+    assert next_notice_deadline(*leap, date(2027, 6, 1))[1] == date(2028, 2, 29)
+    assert next_notice_deadline(*leap, date(2024, 6, 1))[1] == date(2025, 2, 28)
+
+
 def test_special_termination_pattern():
     even = monthly([-10, -10, -15])
     (s,) = detect_series(even, today=TODAY)

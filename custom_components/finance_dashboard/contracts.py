@@ -610,13 +610,15 @@ def next_notice_deadline(
 ) -> tuple[date, date]:
     """Return ``(deadline, effective_end)`` of the next actionable notice."""
     renewal = max(1, renewal_months)
-    end = add_months(start, max(term_months, 0)) if term_months else add_months(start, renewal)
-    for _ in range(1200):
+    first = max(term_months, 0) if term_months else renewal
+    for k in range(1200):
+        # Every term end counts from the start, never from the previous end:
+        # a clamped Feb 28 must not pull a contract from the 31st onto the 28th.
+        end = add_months(start, first + k * renewal)
         effective = _end_of_month(end) if reference == REF_END_OF_MONTH else end
         deadline = _notice_delta_apply(effective, notice_value, notice_unit)
         if deadline >= today:
             return deadline, effective
-        end = add_months(end, renewal)
     return deadline, effective
 
 
