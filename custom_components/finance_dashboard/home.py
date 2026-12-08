@@ -72,9 +72,6 @@ RECENT_DAYS = 14
 RECENT_MAX = 30
 OWNER_OPEN = "open"
 
-_SKIP_CATEGORIES = {"income", "income_work", "income_state", "income_capital", "income_refund", "income_private", "transfers"}
-
-
 def account_owner(account: dict[str, Any]) -> str:
     """Owner of an account: the person, or ``"shared"``."""
     if account.get("type") == "shared":
@@ -238,12 +235,15 @@ def _salaries(bookings: list[dict[str, Any]], owner: str | None) -> list[tuple[d
 
 
 def _expense(b: dict[str, Any]) -> bool:
-    """Spending; a credit in a spending category comes out negative and nets."""
-    return (
-        not b.get("is_income", b["bank_amount"] > 0)
-        and b["bank_amount"] != 0
-        and b["category"] not in _SKIP_CATEGORIES
-    )
+    """Spending by the one counting rule, as in ``household_summary.figures``.
+
+    Every counted line that is no income (``counted.is_income_line``) is
+    spending; a credit that is no income comes out negative and nets. No extra
+    category filter: transfers, chain legs and PayPal mirrors are already out
+    (``counted.counted_transactions``), and skipping ``income_*`` slugs here
+    dropped a debit filed under one and a refund whose original did not count.
+    """
+    return not b.get("is_income", b["bank_amount"] > 0) and b["bank_amount"] != 0
 
 
 def _upcoming_recurring(
@@ -445,14 +445,13 @@ def _person_budget(
     against all own spending.
     """
     start, end = cycle
-    skip_always = set(_SKIP_CATEGORIES)
 
     def _own_spent(skip: set[str]) -> float:
         return sum(
             b["amount"]
             for b in scope
             if b["owner"] == person and _expense(b) and not b["pending"]
-            and b["category"] not in skip_always | skip and start <= b["date"] <= end
+            and b["category"] not in skip and start <= b["date"] <= end
         )
 
     def _result(budget: float, spent: float, source: str) -> dict[str, Any]:
@@ -685,7 +684,8 @@ def build_home(  # noqa: PLR0912, PLR0915
         "status": head["status"],
         "remaining": head["balance"],
         "pots": pot_rows,
-        # The scope's totals of the cycle, by the rule every other view uses.
+        # The scope's totals of the cycle: counted, netted bookings split by
+        # counted.is_income_line, as household_summary.figures does.
         "totals": {
             "income": round(sum(a for d, a in _incomes(scope, None) if start <= d <= end), 2),
             "expenses": round(

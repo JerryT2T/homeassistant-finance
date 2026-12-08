@@ -22,7 +22,13 @@ from homeassistant.components.http import HomeAssistantView
 
 from ..const import DOMAIN
 from ..contract_filter import fold
-from ..counted import amount_of, is_income_line, movement_reasons
+from ..counted import (
+    amount_of,
+    counted_transactions,
+    is_income_line,
+    movement_reasons,
+    net_counted,
+)
 from ..freshness import public_refresh_stats
 from ..household_summary import owner_fields
 from ..labels import booking_key
@@ -240,13 +246,25 @@ async def _resolve_page(request: web.Request, manager, page: list[dict]) -> dict
         return {}
 
 
-async def _refund_states(request: web.Request, manager) -> dict[str, dict]:
-    """Per booking key: its refund match state (#119); never fails the list."""
+async def _refund_analysis(request: web.Request, manager) -> dict[str, Any]:
+    """The refund matcher's result (#119) for the list; empty when it fails."""
     from .refunds import load_refund_inputs  # noqa: PLC0415
 
     try:
         await load_refund_inputs(request.app["hass"])
-        result = manager.get_refund_analysis()
+        return manager.get_refund_analysis()
+    except Exception:  # noqa: BLE001 - refund hints are an addition
+        _LOGGER.warning("Refund analysis failed", exc_info=True)
+        return {"allocations": {}, "proposals": []}
+
+
+async def _refund_states(
+    request: web.Request, manager, result: dict[str, Any] | None = None
+) -> dict[str, dict]:
+    """Per booking key: its refund match state (#119); never fails the list."""
+    try:
+        if result is None:
+            result = await _refund_analysis(request, manager)
         out: dict[str, dict] = {}
         for rid, alloc in result["allocations"].items():
             out[rid] = {"role": "refund", "state": "matched", "amount": sum(alloc.values())}
@@ -319,7 +337,8 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
         movement = movement_reasons(rows, manager._accounts)  # noqa: SLF001
         page = filtered[offset : offset + limit]
         resolved = await _resolve_page(request, manager, page)
-        refund_state = await _refund_states(request, manager)
+        refunds = await _refund_analysis(request, manager)
+        refund_state = await _refund_states(request, manager, refunds)
         sanitized = []
         clf = manager._classifier()  # noqa: SLF001
         for txn in page:
@@ -379,19 +398,32 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
                 "privacy": "admin_full",
                 "transactions": sanitized,
                 "total": len(filtered),
-                "totals": _list_totals(filtered, movement),
+                "totals": _list_totals(
+                    rows, filtered, manager._accounts, refunds.get("allocations")  # noqa: SLF001
+                ),
                 "limit": limit,
                 "offset": offset,
             }
         )
 
 
-def _list_totals(rows: list[dict], movement: dict[int, str]) -> dict[str, float]:
-    """Income and expenses of the listed rows by the one counting rule."""
+def _list_totals(
+    rows: list[dict],
+    filtered: list[dict],
+    accounts: list[dict],
+    allocations: dict[str, dict[str, float]] | None = None,
+) -> dict[str, float]:
+    """Income and expenses of the listed rows by the one counting rule.
+
+    The same pipeline as every other total: ``counted_transactions`` over all
+    rows (movement, pending and undated rows out), cut to the listed ones, then
+    ``net_counted`` (a refund or settlement credit lowers its expense, it is
+    no income).
+    """
+    keep = {id(t) for t in filtered}
+    counted = [t for t in counted_transactions(rows, accounts) if id(t) in keep]
     income = expenses = 0.0
-    for txn in rows:
-        if id(txn) in movement or txn.get("_status", "booked") != "booked":
-            continue
+    for txn in net_counted(counted, allocations):
         if is_income_line(txn):
             income += amount_of(txn)
         else:

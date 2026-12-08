@@ -58,6 +58,7 @@ from ..household import HouseholdMember, HouseholdModel, model_from_plan
 from ..pots import Pot, PotStore
 from ..counted import counted_transactions, is_income_line, movement_reasons, net_counted
 from ..household_summary import (
+    OWNER_OPEN,
     Classifier,
     cycle_windows,
     figures,
@@ -553,14 +554,17 @@ class FinanceDashboardManager(
     ) -> tuple[tuple[date, date], int, int, dict[str, Any]]:
         """``(window, month, year, period)``: the same income cycle the panel shows.
 
-        No selection is the current cycle; a month stands for the cycle holding
-        its 15th. ``month`` / ``year`` name the plan month that goes with it.
+        No selection is the current cycle; a month stands for the cycle the
+        year view shows for it (``windows_of_year``). ``month`` / ``year``
+        name the plan month that goes with it.
         """
         now = dt_util.now()
         if month and not 1 <= month <= 12:  # noqa: PLR2004
             month = None
         if month:
-            windows, rule, anchor = window_of_month(txs, month, year or now.year, self.persons)
+            windows, rule, anchor = window_of_month(
+                txs, month, year or now.year, self.persons, now.date()
+            )
         else:
             windows, rule, anchor = cycle_windows(txs, now.date(), self.persons)
         window = windows[0]
@@ -626,7 +630,7 @@ class FinanceDashboardManager(
         household = None
         try:
             household = self._compute_household(
-                monthly_txns, total_expenses, target_month, target_year
+                monthly_txns, total_expenses, target_month, target_year, fig=result
             )
         except Exception:
             _LOGGER.exception("Household computation failed — skipping")
@@ -1614,6 +1618,7 @@ class FinanceDashboardManager(
         total_expenses: float,
         month: int | None = None,
         year: int | None = None,
+        fig: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         """Build household split data for the monthly summary.
 
@@ -1664,71 +1669,57 @@ class FinanceDashboardManager(
                 "source": "plan",
             }
 
-        return self._household_from_transactions(monthly_txns)
+        if fig is None:
+            days = [d for t in monthly_txns if (d := effective_day(t)) is not None]
+            window = (min(days), max(days)) if days else None
+            fig = figures(monthly_txns, window, self._classifier()) if window else None
+        return self._household_from_transactions(fig)
 
     def _household_from_transactions(
         self,
-        monthly_txns: list[dict[str, Any]],
+        fig: dict[str, Any] | None,
     ) -> dict[str, Any] | None:
-        """Estimate the household split from transactions alone.
+        """Estimate the household split from the cycle's figures alone.
 
-        Used only before a budget plan exists. Ownership is inferred from the
-        debited account, which is an approximation — the plan replaces it.
+        Used only before a budget plan exists. ``fig`` is
+        ``household_summary.figures`` of the cycle, so income follows
+        ``counted.is_income_line`` (a shop credit or refund is no income) and
+        every expense's owner the one chain (correction, merchant rule, account
+        default), the same numbers as the household summary. Unassigned
+        (``open``) spending stays out of the split.
         """
-        # Build person map from account config
-        persons: dict[str, dict[str, Any]] = {}
+        persons: dict[str, list[str]] = {}
         for acc in self._accounts:
             person = acc.get("person", "")
-            if not person:
-                continue
-            if person not in persons:
-                persons[person] = {
-                    "income": 0.0,
-                    "individual_costs": 0.0,
-                    "account_ids": [],
-                    "acc_type": acc.get("type", "personal"),
-                }
-            persons[person]["account_ids"].append(acc.get("id", ""))
+            if person:
+                persons.setdefault(person, []).append(acc.get("id", ""))
+        owners: dict[str, dict[str, float]] = dict((fig or {}).get("owners") or {})
+        for owner in owners:
+            if owner not in (OWNER_SHARED, OWNER_OPEN):
+                persons.setdefault(owner, [])
 
         if not persons:
             return None
 
-        # Sum income and costs per person from their transactions
-        shared_costs = 0.0
-        shared_cost_items: list[dict[str, Any]] = []
-
-        for txn in monthly_txns:
-            amount = float(txn.get("transactionAmount", {}).get("amount", 0))
-            acc_type = txn.get("_account_type", "personal")
-            person = txn.get("_account_person", "")
-            category = txn.get("category", "other")
-
-            if acc_type == "shared":
-                # Shared account — costs are split among all members
-                if amount < 0:
-                    shared_costs += abs(amount)
-                    shared_cost_items.append(
-                        {
-                            "category": category,
-                            "amount": amount,
-                        }
-                    )
-            elif person and person in persons:
-                if amount > 0:
-                    persons[person]["income"] += amount
-                else:
-                    persons[person]["individual_costs"] += abs(amount)
+        shared_costs = max(0.0, owners.get(OWNER_SHARED, {}).get("expenses", 0.0))
+        shared_cost_items: list[dict[str, Any]] = [
+            {"category": category, "amount": -spent}
+            for (owner, category), spent in ((fig or {}).get("categories") or {}).items()
+            if owner == OWNER_SHARED and spent > 0
+        ]
 
         # Build HouseholdMembers
         members = []
-        for name, data in persons.items():
+        for name, account_ids in persons.items():
+            row = owners.get(name, {})
+            income = max(0.0, row.get("income", 0.0))
             members.append(
                 HouseholdMember(
                     name=name,
-                    net_income=data["income"],
-                    gross_income=data["income"],
-                    individual_costs=data["individual_costs"],
-                    account_ids=data["account_ids"],
+                    net_income=income,
+                    gross_income=income,
+                    individual_costs=max(0.0, row.get("expenses", 0.0)),
+                    account_ids=account_ids,
                 )
             )
 

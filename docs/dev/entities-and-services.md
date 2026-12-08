@@ -111,9 +111,11 @@ spec). The prompt holds the question plus allowed names only. Series carry `remi
 purpose texts) for the search; non-admins get the reduced aggregate view without it.
 Counted figures: `/summary`, `/plan_vs_actual` and the `get_monthly_summary` service report one
 income cycle (`period: {start, end, rule, anchor}`; `month`/`year` name the plan month it goes by;
-a requested month means the cycle holding its 15th). `/transactions` returns the effective date for
-every row, `counted` and `movement` (reason) per row and `totals: {income, expenses}` over the
-filtered rows by the same rule; `category` is what the booking counts under (a contract's category
+a requested month means the cycle the year view gives that month, `windows_of_year`). `/transactions`
+returns the effective date for every row, `counted` and `movement` (reason) per row and
+`totals: {income, expenses}` over the filtered rows by the same rule (`counted_transactions`, then
+`net_counted` with the refund matcher's allocations: undated rows are out, a settlement credit lowers
+its expense); `category` is what the booking counts under (a contract's category
 wins, `own_category` keeps its own).
 
 Questions (`api/questions.py`): pairs of a debit and a credit that match on amount and date only
@@ -142,7 +144,7 @@ bank call; errors are 400 `{error, detail}`):
 Year view and benchmark (cache only, `year_view.py`, `benchmark.py`):
 - `GET /home?horizon=year` (both views) -> `year`: `cycles[12]` `{month, year, start, end, current, future,
   before_history, spent, income, budget (that month's plan, null without a plan), status, spent_shared}`
-  (a cycle belongs to the month of its 15th); `balance` `{income, expenses, saved, savings_rate, fixed,
+  (the household's consecutive cycles, each going by exactly one month: `windows_of_year`); `balance` `{income, expenses, saved, savings_rate, fixed,
   variable, through, cycles_counted}` year to date; `categories` top 8 `{category, amount, share,
   delta_prev?}` (`delta_prev` only with a complete prior year; `categories_scope` `own` | `shared`);
   `fixed_year` `{yearly, monthly, count, link: "contracts", items}`; `split` `{shared, persons: {name: total},

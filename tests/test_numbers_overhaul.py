@@ -294,7 +294,86 @@ def test_list_marks_the_bank_debit_and_adds_up_once():
     from custom_components.finance_dashboard.api.data import _list_totals
 
     txs = [tx("a1", -25, 10, "PayPal Europe S.a r.l."), pp_line(-25, 11, "Shop GmbH", cat="groceries")]
-    assert _list_totals(txs, movement_reasons(txs, ACCOUNTS)) == {"income": 0.0, "expenses": 25.0}
+    assert _list_totals(txs, txs, ACCOUNTS) == {"income": 0.0, "expenses": 25.0}
+    assert movement_reasons(txs, ACCOUNTS)[id(txs[0])] == MOVEMENT_PAYPAL
+
+
+def test_list_totals_net_a_settlement_credit_and_skip_undated_rows():
+    from custom_components.finance_dashboard.api.data import _list_totals
+
+    txs = [
+        tx("a1", -120, 3, "Stadtwerke", month=3, cat="housing_warm"),
+        tx("a1", 40, 20, "Stadtwerke", month=3, cat="income_refund"),
+    ]
+    assert _list_totals(txs, txs, ACCOUNTS) == {"income": 0.0, "expenses": 80.0}
+    undated = tx("a1", -99, 4, "Kiosk", cat="groceries")
+    undated.pop("bookingDate")
+    rows = [*txs, undated]
+    assert _list_totals(rows, rows, ACCOUNTS) == {"income": 0.0, "expenses": 80.0}
+    # A matched refund (refund matcher, #119) nets into its expense as well.
+    from custom_components.finance_dashboard.refund_matcher import ref_id
+
+    shoe = tx("a1", -60, 5, "Schuhhaus", cat="clothing")
+    back = tx("a1", 60, 9, "Retoure", cat="income_refund")
+    rows = [shoe, back]
+    allocations = {ref_id(back): {ref_id(shoe): 60.0}}
+    assert _list_totals(rows, rows, ACCOUNTS, allocations) == {"income": 0.0, "expenses": 0.0}
+
+
+def test_list_totals_equal_the_household_summary_over_its_cycle(frozen):
+    from custom_components.finance_dashboard.api.data import _list_totals
+
+    txs = [
+        *SALARIES,
+        *chain(tx("a1", -500, 3, "s"), tx("a2", 500, 3, "t")),
+        tx("a1", -200, 4, "Eigenes Sparkonto", cat="transfers"),
+        tx("a1", -19.9, 5, "PayPal"),
+        pp_line(-19.9, 5, "Spotify", cat="media"),
+        tx("a1", -60, 6, "Stadtwerke", cat="housing_warm"),
+        tx("a1", 15, 8, "Stadtwerke", cat="housing_warm"),
+        tx("s1", -80, 9, "REWE", cat="groceries"),
+    ]
+    household = _manager(txs).get_household_summary(is_admin=True)
+    start, end = household["cycle"]["start"], household["cycle"]["end"]
+    listed = [t for t in txs if start <= effective_date_str(t) <= end]
+    totals = _list_totals(txs, listed, ACCOUNTS)
+    assert totals == {"income": household["income"], "expenses": household["expenses"]}
+
+
+def test_home_totals_count_what_the_household_summary_counts(frozen):
+    # A debit filed under an income slug (a merchant rule) is still spending,
+    # and a detector refund whose original did not count nets against the
+    # expenses: home must not skip either by category.
+    txs = [
+        *SALARIES,
+        tx("a1", -50, 6, "Kiosk", cat="income_private"),
+        tx("a1", 20, 8, "Rueckbuchung", cat="income_refund", _refund_pair_id="x",
+           _refund_role="refund"),
+        tx("s1", -80, 9, "REWE", cat="groceries"),
+    ]
+    summary, household, home, _plan = _totals_of_all_views(txs)
+    assert home["totals"]["expenses"] == household["expenses"] == summary["total_expenses"] == 110
+    assert home["totals"]["income"] == household["income"] == 3000
+
+
+def test_household_split_without_a_plan_follows_the_counting_rule(frozen):
+    # No plan yet: a shop credit lowers the person's spending and is no income,
+    # and a booking the user marked shared counts as shared, not as Max's.
+    txs = [
+        *SALARIES,
+        tx("a1", -100, 5, "Modehaus", cat="shopping"),
+        tx("a1", 25, 6, "Modehaus", cat="shopping"),
+        tx("a2", -10, 5, "Baecker", cat="groceries", _owner_override="shared"),
+        tx("s1", -30, 3, "Kiosk", cat="groceries"),
+    ]
+    summary = _summary(_manager(txs))
+    household = summary["household"]
+    assert household["source"] == "transactions"
+    members = {m["person"]: m for m in household["members"]}
+    assert members["Anna"]["net_income"] == 3000
+    assert members["Anna"]["individual_costs"] == 75
+    assert members["Max"]["individual_costs"] == 0
+    assert household["total_shared_costs"] == 40
 
 
 # ---------------------------------------------------------------------------
