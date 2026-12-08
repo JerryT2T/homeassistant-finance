@@ -12,6 +12,8 @@
  *   GET finance_dashboard/transactions?q&account&limit&offset   admin only
  *       (non-admins get {privacy:"aggregate_only"} -> one quiet line, no rows)
  *   GET finance_dashboard/balances                              only the account names for the filter
+ *   GET /api/finance_dashboard/export.csv?q&account             admin only; "Exportieren" downloads the
+ *       current filter as CSV (built in memory server-side, no file is kept). Desktop only.
  * IBANs appear masked only (last 4 digits), as the API delivers them.
  *
  * Overflow: text column `min-width:0`, remittance wraps anywhere (max 2 lines), meta line
@@ -51,6 +53,10 @@ const FB = {
     "tx.retry": "Erneut versuchen",
     "tx.loading": "Wird geladen …",
     "tx.desktop_only": "Die Transaktionsliste gibt es nur am Desktop.",
+    "tx.export": "Exportieren",
+    "tx.export_hint": "Gefilterte Buchungen als CSV herunterladen",
+    "tx.exporting": "Exportiert …",
+    "tx.export_failed": "Export fehlgeschlagen.",
   },
   en: {
     "tx.ct.ended": "ended",
@@ -76,6 +82,10 @@ const FB = {
     "tx.retry": "Try again",
     "tx.loading": "Loading …",
     "tx.desktop_only": "The transaction list is available on desktop only.",
+    "tx.export": "Export",
+    "tx.export_hint": "Download the filtered bookings as CSV",
+    "tx.exporting": "Exporting …",
+    "tx.export_failed": "Export failed.",
   },
 };
 /*FB-END*/
@@ -102,6 +112,10 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .filters input, .filters select { box-sizing: border-box; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); max-width: 100%; }
 .filters input { flex: 2 1 220px; min-width: 0; }
 .filters select { flex: 1 1 200px; min-width: 0; text-overflow: ellipsis; }
+.filters .btn { flex: 0 0 auto; }
+.exerr { flex: 1 0 100%; margin: 0; }
+.exerr:empty { display: none; }
+@media (max-width: 1023px) { #export, .exerr { display: none; } }
 .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 0; }
 .row + .row { border-top: 1px solid var(--fd-line); }
 .row .l { min-width: 0; }
@@ -167,6 +181,7 @@ class FdTransactions extends HTMLElement {
     this._status = "idle"; // idle | loading | ok | admin | error
     this._q = "";
     this._account = "";
+    this._exporting = false;
     this._timer = null;
     this._seq = 0;
     this._built = false;
@@ -251,6 +266,8 @@ class FdTransactions extends HTMLElement {
       <option value="">${e(tr("tx.all_accounts"))}</option>
       ${this._accounts.map((a) => `<option value="${e(a.account_key)}"${a.account_key === this._account ? " selected" : ""}>${e(a.account_name || a.id)} (${e(a.iban_masked || "****")})</option>`).join("")}
     </select>
+    <button class="btn ghost" id="export" type="button" title="${e(tr("tx.export_hint"))}">${e(tr("tx.export"))}</button>
+    <p class="err exerr" id="exerr" role="status"></p>
   </div>
   <div id="list"></div>
 </div>`;
@@ -266,8 +283,44 @@ class FdTransactions extends HTMLElement {
         this._account = ev.target.value;
         this._load(0);
       });
+      this.shadowRoot.getElementById("export").addEventListener("click", () => this._export());
     }
     this._paintList();
+  }
+
+  /** Download the current filter as CSV (admin; the server builds it in memory). */
+  async _export() {
+    const btn = this.shadowRoot.getElementById("export");
+    const err = this.shadowRoot.getElementById("exerr");
+    if (this._exporting || !btn || !this._isAdmin) return;
+    this._exporting = true;
+    btn.disabled = true;
+    btn.textContent = tr("tx.exporting");
+    if (err) err.textContent = "";
+    const params = new URLSearchParams();
+    if (this._q) params.set("q", this._q);
+    if (this._account) params.set("account", this._account);
+    try {
+      const res = await this._hass.fetchWithAuth(`/api/${DOMAIN}/export.csv?${params}`);
+      if (!res.ok) throw new Error(String(res.status));
+      const blob = await res.blob();
+      const m = /filename="([\w.-]+)"/.exec(res.headers.get("Content-Disposition") || "");
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = m ? m[1] : "finance_export.csv";
+      a.rel = "noopener";
+      this.shadowRoot.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (_) {
+      if (err) err.textContent = tr("tx.export_failed");
+    } finally {
+      this._exporting = false;
+      btn.disabled = false;
+      btn.textContent = tr("tx.export");
+    }
   }
 
   /** Repaint only the list so the search field keeps focus while typing. */
