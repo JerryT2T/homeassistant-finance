@@ -10,7 +10,8 @@ Exceptions
 * ``large_debit``     a debit above ``factor`` x the merchant's median, or above
                       an absolute threshold
 * ``double_charge``   same merchant + amount twice within 3 days
-* ``missing_salary``  a recurring income more than 3 days overdue
+* ``missing_salary``  a salary past its expected cycle date by more than the
+                      ±5-day salary tolerance
 * ``consent_expiring`` a bank consent that is expiring/expired (the repair issue
                       from ``manager/_banks.py`` stays the fix path)
 
@@ -42,8 +43,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from .const import CATEGORY_TRANSFERS, DOMAIN
+from .counted import counted_transactions
+from .cycle import SALARY_TOLERANCE_DAYS, salary_level, salary_starts, typical_length
+from .household_summary import person_incomes
 from .life_areas import is_income
-from .recurring import detect_recurring
 from .setup_wizard import (
     amount_of,
     async_load_state,
@@ -53,7 +56,6 @@ from .setup_wizard import (
     person_payday,
     tx_owner,
 )
-from .counted import counted_transactions
 from .tx_dates import effective_date_str
 
 _LOGGER = logging.getLogger(__name__)
@@ -63,7 +65,8 @@ EVENT_WEEKLY_DIGEST = f"{DOMAIN}_weekly_digest"
 
 LOOKBACK_DAYS = 7  # only transactions this fresh can raise an exception
 DOUBLE_CHARGE_DAYS = 3
-SALARY_OVERDUE_DAYS = 3
+SALARY_MIN_EVENTS = 3  # salary events before a rhythm is trusted
+SALARY_STALE_DAYS = 31  # a missed salary is reported within one cycle only
 MIN_MERCHANT_HISTORY = 3
 NOTIFIED_RETENTION_DAYS = 60
 
@@ -159,35 +162,69 @@ def _due_in_month(day: int, ref: date) -> date:
     return date(ref.year, ref.month, min(day, calendar.monthrange(ref.year, ref.month)[1]))
 
 
+def _next_payday(day: int, earliest: date) -> date:
+    """First date on the confirmed payday ``day`` on or after ``earliest``."""
+    due = _due_in_month(day, earliest)
+    if due < earliest:
+        due = _due_in_month(day, (earliest.replace(day=1) + timedelta(days=32)).replace(day=1))
+    return due
+
+
+def _expected_salary(starts: list[date], payday: int | None) -> date:
+    """When the next salary is due, from the person's income cycle.
+
+    The rhythm is the typical length between salary events (monthly,
+    4-weekly, ...). A payday confirmed in the setup wizard pins the day: the
+    first such payday a cycle (less the ±5-day tolerance) after the last one,
+    so a salary paid early before a weekend does not skip a month.
+    """
+    rhythm = timedelta(days=typical_length(starts))
+    if payday:
+        return _next_payday(payday, starts[-1] + rhythm - timedelta(days=SALARY_TOLERANCE_DAYS))
+    return starts[-1] + rhythm
+
+
+def _salary_payer(transactions: list[dict[str, Any]], name: str, start: date) -> str:
+    """Display name of who paid the person's last salary ("" when unknown)."""
+    paid = [
+        t
+        for t in transactions
+        if tx_owner(t) == name
+        and amount_of(t) > 0
+        and (d := day_of(t)) is not None
+        and 0 <= (d - start).days <= SALARY_TOLERANCE_DAYS
+    ]
+    return merchant_of(max(paid, key=amount_of)) if paid else ""
+
+
 def detect_missing_salary(
     transactions: list[dict[str, Any]], persons: list[dict[str, Any]], today: date
 ) -> list[dict[str, Any]]:
+    """A person's salary that is past its expected date plus the cycle tolerance.
+
+    Reads the same salary events as every cycle view (``cycle.salary_starts``
+    over ``household_summary.person_incomes``), so a weekend shift, a varying
+    amount or a 4-weekly rhythm is judged like the home screen judges it.
+    """
+    incomes = person_incomes(transactions)
     out = []
     for p in persons:
         name = str(p.get("name") or "")
-        credits = [
-            t
-            for t in transactions
-            if tx_owner(t) == name
-            and amount_of(t) > 0
-            and t.get("_status", "booked") == "booked"
-            and t.get("category") != CATEGORY_TRANSFERS
-        ]
-        patterns = [x for x in detect_recurring(credits) if x["average_amount"] > 0]
-        if not patterns:
+        rows = incomes.get(name) or []
+        starts = salary_starts(rows)
+        if len(starts) < SALARY_MIN_EVENTS:
+            continue  # no rhythm yet: nothing can be overdue
+        due = _expected_salary(starts, person_payday(p))
+        late = (today - due).days
+        # Past the tolerance, and only for one cycle: an older miss is no news
+        # and must not come back once its dedupe entry is pruned.
+        if not SALARY_TOLERANCE_DAYS < late <= SALARY_STALE_DAYS:
             continue
-        best = max(patterns, key=lambda x: x["average_amount"])
-        day = person_payday(p) or int(best["expected_day"])  # a confirmed payday wins
-        due = _due_in_month(day, today)
-        try:
-            last_seen = date.fromisoformat(best["last_seen"])
-        except ValueError:
-            continue
-        if (today - due).days > SALARY_OVERDUE_DAYS and last_seen < due - timedelta(days=15):
-            out.append(
-                _exc("missing_salary", f"{name}:{due.isoformat()}", name, best["creditor"],
-                     best["average_amount"], due)
-            )
+        merchant = _salary_payer(transactions, name, starts[-1])
+        out.append(
+            _exc("missing_salary", f"{name}:{due.isoformat()}", name, merchant,
+                 salary_level(rows), due)
+        )
     return out
 
 
