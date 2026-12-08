@@ -45,6 +45,7 @@ from .counted import (
 from .cycle import calendar_cycle, household_cycle, household_starts, typical_length
 from .ownership import resolve_owner_detail
 from .plan_match import best_position
+from .text_norm import counterparty_name
 from .tx_dates import effective_day
 
 CYCLES = ("current", "previous")
@@ -66,7 +67,7 @@ def _day(tx: dict[str, Any]) -> date | None:
 
 
 def _name(tx: dict[str, Any]) -> str:
-    return " ".join(str(tx.get("creditorName") or tx.get("debtorName") or "").lower().split())
+    return " ".join(counterparty_name(tx).lower().split())
 
 
 def owner_of(tx: dict[str, Any]) -> str:

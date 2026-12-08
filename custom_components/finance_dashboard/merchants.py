@@ -20,7 +20,7 @@ from typing import Any
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
-from .text_norm import is_processor_only, processor_merchant_text
+from .text_norm import counterparty_name, is_processor_only, processor_merchant_text
 
 STORAGE_KEY_MERCHANTS = f"{DOMAIN}_merchants"
 STORAGE_VERSION = 1
@@ -67,17 +67,8 @@ def _clean(raw: str) -> list[str]:
     return out
 
 
-def _counterparty(tx: dict[str, Any]) -> str:
-    try:
-        amount = float((tx.get("transactionAmount") or {}).get("amount", 0) or 0)
-    except (TypeError, ValueError):
-        amount = 0.0
-    first, second = (
-        (tx.get("creditorName"), tx.get("debtorName"))
-        if amount <= 0
-        else (tx.get("debtorName"), tx.get("creditorName"))
-    )
-    return str(first or second or "")
+# Sign-aware counterparty name; kept under its old name for existing callers.
+_counterparty = counterparty_name
 
 
 def _remittance(tx: dict[str, Any]) -> str:

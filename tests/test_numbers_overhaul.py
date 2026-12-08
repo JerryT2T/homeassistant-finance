@@ -7,7 +7,7 @@ import asyncio
 from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -675,6 +675,26 @@ def test_a_business_with_a_holder_word_is_no_transfer():
     assert _categorizer().categorize(tx("a1", -5, 3, "Muster Gartenbau GmbH")) == "other"
 
 
+@pytest.mark.parametrize(
+    "name", ["Anna Muster Immobilien GmbH", "Max Beispiel e.K.", "Steuerberatung Max Beispiel"]
+)
+def test_a_business_carrying_the_full_holder_name_is_no_transfer(name):
+    assert not OwnAccounts.of(ACCOUNTS).matches(tx("a1", -5, 3, name))
+    assert _categorizer().categorize(tx("a1", -5, 3, name)) != "transfers"
+
+
+def test_income_from_the_holders_own_company_stays_income():
+    own = OwnAccounts.of(ACCOUNTS)
+    assert not own.matches(tx("a2", 3000, 3, "Max Beispiel GmbH"))
+    assert not own.matches(tx("a2", 3000, 3, "Max Beispiel (haftungsbeschränkt) UG"))
+
+
+def test_a_title_or_middle_name_is_still_the_holder():
+    own = OwnAccounts.of(ACCOUNTS)
+    for name in ("Dr. Anna Muster", "Anna Maria Muster", "Muster, Anna"):
+        assert own.matches(tx("a1", -500, 3, name)), name
+
+
 def test_only_the_counterparty_side_decides():
     # The bank fills the debtor of a debit with the holder: that is no own transfer.
     assert _categorizer().categorize(tx("a1", -5, 3, "", debtorName="Anna Muster")) != "transfers"
@@ -1327,3 +1347,76 @@ def test_household_name_tokens_cover_persons_nicknames_and_holders() -> None:
     assert {"lisa beispiel", "lisa", "beispiel", "tom", "max", "muster"} <= tokens
     # product words, bank names and two-letter nicknames name no one
     assert not {"girokonto", "testbank", "li"} & tokens
+
+
+# ---------------------------------------------------------------------------
+# recurring patterns: counted bookings, named after the counterparty
+# ---------------------------------------------------------------------------
+
+
+async def test_recurring_patterns_leave_out_own_transfers(frozen):
+    """A savings order and a chained contribution are no cost and no income pending."""
+    rows = [
+        *SALARIES,
+        *[tx("a1", -800, 2, "Vermieter GmbH", month=m, cat="housing_cold") for m in (1, 2, 3)],
+        *[tx("a1", -500, 15, "Anna Muster", month=m, cat="transfers") for m in (1, 2, 3)],
+    ]
+    for m in (1, 2, 3):
+        rows += chain(
+            tx("a2", -300, 20, "Anna Muster und Max Beispiel", month=m),
+            tx("s1", 300, 20, "Max Beispiel", month=m),
+            chain_id=f"c{m}",
+        )
+    mgr = _manager(rows)
+    mgr._derive_from_ledger = lambda _overrides: rows
+    mgr._async_load_transfer_overrides = AsyncMock(return_value={})
+    mgr._async_refresh_contract_categories = AsyncMock()
+    mgr._persist_transactions = AsyncMock()
+    await mgr._after_ledger_edit()
+    names = {p["creditor"] for p in mgr._recurring_patterns}
+    assert "vermieter gmbh" in names and "acme gmbh" in names
+    assert not names & {"anna muster", "max beispiel", "anna muster und max beispiel"}
+    assert mgr.get_household_summary(is_admin=True)["income_pending"] is False
+
+
+def _holder_side_credits():
+    """A bank that fills the creditor of every credit with the account holder."""
+    out = []
+    for m in (1, 2, 3):
+        out.append(tx("a1", 3000, 1, "ACME GmbH", month=m, cat="income_work",
+                      creditorName="Anna Muster"))
+        out.append(tx("a1", 250, 10, "Familienkasse", month=m, cat="income_state",
+                      creditorName="Anna Muster"))
+    return out
+
+
+def test_recurring_income_is_named_after_the_payer_not_the_holder():
+    from custom_components.finance_dashboard.recurring import detect_recurring
+
+    patterns = detect_recurring(_holder_side_credits())
+    assert {p["creditor"]: p["average_amount"] for p in patterns} == {
+        "acme gmbh": 3000.0, "familienkasse": 250.0,
+    }
+
+
+def test_incoming_series_are_named_after_the_payer_and_debit_ids_stay():
+    from custom_components.finance_dashboard.recurring import detect_series, series_id
+
+    rent = [tx("a1", -800, 2, "Vermieter GmbH", month=m, cat="housing_cold",
+               debtorName="Anna Muster") for m in (1, 2, 3)]
+    series = detect_series([*_holder_side_credits(), *rent], today=date(2026, 3, 20))
+    by_name = {s["display_name"]: s for s in series}
+    assert {"ACME GmbH", "Familienkasse", "Vermieter GmbH"} <= set(by_name)
+    assert "Anna Muster" not in by_name
+    assert by_name["Vermieter GmbH"]["id"] == series_id("Vermieter GmbH", True)
+
+
+def test_counterparty_name_is_sign_aware():
+    from custom_components.finance_dashboard.text_norm import counterparty_name
+
+    credit = {"transactionAmount": {"amount": "5"}, "creditorName": "Holder", "debtorName": "Payer"}
+    debit = {"transactionAmount": {"amount": "-5"}, "creditorName": "Shop", "debtorName": "Holder"}
+    assert counterparty_name(credit) == "Payer" and counterparty_name(debit) == "Shop"
+    # the other side only when the counterparty side is empty
+    assert counterparty_name({"transactionAmount": {"amount": "5"}, "creditorName": "X"}) == "X"
+    assert counterparty_name({}) == ""

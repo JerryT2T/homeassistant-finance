@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import logging
 import re
 from datetime import date
 from typing import Any
@@ -27,6 +28,8 @@ from ..household_summary import pending_debits
 from ..merchants import merchant_key
 from ..ownership import account_kind, apply_owner_set
 from ._questions import QuestionError
+
+_LOGGER = logging.getLogger(__name__)
 
 _SLUG = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _MAX_GROUP_IDS = 100
@@ -163,7 +166,9 @@ class ReviewMixin:
                 if window is not None and window[0] <= today
             )
             out["review"]["hint"] = rv.hint(payload, state, year_expenses)
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - the hint is optional, the contracts are not
+            # The error only, never a figure: it says why the hint is missing.
+            _LOGGER.debug("Review hint skipped", exc_info=True)
             out["review"]["hint"] = None
         return out
 

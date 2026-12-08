@@ -30,7 +30,7 @@ from .settlement import (
     is_usage_payee,
     split_settlements,
 )
-from .text_norm import canonical_name
+from .text_norm import canonical_name, counterparty_name
 from .tx_dates import effective_day
 
 _LOGGER = logging.getLogger(__name__)
@@ -72,7 +72,7 @@ def detect_recurring(
         if txn.get("_status") != "booked":
             continue
 
-        creditor = _normalize_name(txn.get("creditorName", "") or txn.get("debtorName", ""))
+        creditor = _normalize_name(counterparty_name(txn))
         if not creditor:
             continue
 
@@ -270,7 +270,7 @@ def _keep_known_apart(
 
 def _row_name(row: tuple[date, float, dict[str, Any]]) -> str:
     txn = row[2]
-    return _normalize_name(txn.get("creditorName", "") or txn.get("debtorName", ""))
+    return _normalize_name(counterparty_name(txn))
 
 
 def _names_first_seen(rows: list[tuple[date, float, dict[str, Any]]]) -> list[str]:
@@ -455,7 +455,7 @@ def detect_series(
         status = txn.get("_status")
         if status not in ("booked", "pending"):
             continue
-        raw = txn.get("creditorName", "") or txn.get("debtorName", "")
+        raw = counterparty_name(txn)
         day = effective_day(txn)
         if not _normalize_name(raw) or day is None:
             continue
@@ -652,7 +652,7 @@ def _assigned_entry(row) -> dict[str, Any]:
         "key": booking_key(txn),
         "date": row[0].isoformat(),
         "amount": round(row[1], 2),
-        "name": " ".join(str(txn.get("creditorName") or txn.get("debtorName") or "").split()),
+        "name": " ".join(counterparty_name(txn).split()),
     }
 
 
@@ -1054,7 +1054,7 @@ def _build_series(
 
     txns = [r[2] for r in rows]
     latest = txns[-1] if txns else {}
-    raw_name = latest.get("creditorName", "") or latest.get("debtorName", "")
+    raw_name = counterparty_name(latest) if latest else ""
     return {
         "id": sid,
         "creditor": name,

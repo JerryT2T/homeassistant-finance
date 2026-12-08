@@ -49,6 +49,26 @@ def canonical_name(name: str) -> str:
     return " ".join(tokens) or " ".join(text.split()) or repaired
 
 
+def counterparty_name(tx: dict) -> str:
+    """Raw name of the other side of a booking ("" when the bank names none).
+
+    The creditor of a debit, the debtor of a credit. Many banks fill the
+    other side with the account holder, so reading ``creditorName`` first for
+    a credit would name every incoming payment after the holder. Falls back to
+    the other side when the counterparty side is empty.
+    """
+    try:
+        amount = float((tx.get("transactionAmount") or {}).get("amount", 0) or 0)
+    except (TypeError, ValueError):
+        amount = 0.0
+    first, second = (
+        (tx.get("creditorName"), tx.get("debtorName"))
+        if amount <= 0
+        else (tx.get("debtorName"), tx.get("creditorName"))
+    )
+    return str(first or second or "")
+
+
 # Payment processors: their own name says how something was paid, never what.
 _PROCESSOR_BRANDS = {
     "paypal", "pp", "klarna", "sumup", "ratepay", "afterpay", "clearpay", "stripe",

@@ -277,6 +277,7 @@ class RefreshMixin:
         import aiohttp
 
         from ..account_identity import account_key
+        from ..counted import counted_transactions
         from ..enablebanking_client import RateLimitExceeded
         from ..recurring import detect_recurring
 
@@ -497,7 +498,12 @@ class RefreshMixin:
             )
 
         try:
-            self._recurring_patterns = detect_recurring(all_transactions)
+            # Recurring income and costs, never money moved between own
+            # accounts: the counted view drops chain legs, transfers and
+            # PayPal mirrors (one counting rule).
+            self._recurring_patterns = detect_recurring(
+                counted_transactions(all_transactions, self._accounts)
+            )
         except Exception:
             _LOGGER.exception("Recurring detection failed — skipping")
             self._recurring_patterns = []

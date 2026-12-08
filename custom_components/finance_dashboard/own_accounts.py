@@ -15,11 +15,41 @@ from typing import Any
 
 from .text_norm import is_processor_only
 
+# Words that make a name a business: "Anna Muster Immobilien GmbH" carries the
+# holder's full name and is still a company, not the holder's own account.
+_BUSINESS_MARKERS = frozenset(
+    {
+        "gmbh", "mbh", "ag", "kg", "ug", "ohg", "gbr", "ek", "ekfm", "ekfr", "ev",
+        "kgaa", "partg", "partgmbb", "mbb", "co", "se", "ltd", "inc", "llc", "plc",
+        "haftungsbeschränkt", "immobilien", "praxis", "kanzlei", "steuerberatung",
+        "steuerberater", "steuerbüro", "rechtsanwalt", "rechtsanwälte", "rechtsanwaltskanzlei",
+        "notar", "versicherung", "versicherungen", "verwaltung", "hausverwaltung",
+        "consulting", "beratung", "service", "services", "handel", "bau", "gartenbau",
+        "handwerk", "zahnarztpraxis", "arztpraxis", "physiotherapie", "fahrschule",
+        "werkstatt", "agentur", "studio", "shop", "gastronomie", "restaurant",
+    }
+)
+
+
+def _name_words(text: str) -> set[str]:
+    """Words of a name without punctuation ("e.K." -> "ek", "GmbH," -> "gmbh")."""
+    for ch in ",&()/":
+        text = text.replace(ch, " ")
+    return {w for raw in text.split() if (w := raw.replace(".", "").strip("-'"))}
+
 
 def is_own_name(creditor: str, own_names: set[str] | frozenset[str]) -> bool:
-    """Every word of an own name appears in the creditor ("Jeremy Tim Treder")."""
-    words = set(creditor.replace(",", " ").split())
-    return any(name and set(name.split()) <= words for name in own_names)
+    """Every word of an own name appears in the creditor ("Jeremy Tim Treder").
+
+    The remaining words may be a middle name or a title, but not a legal form
+    or a business word: "Max Beispiel e.K." is a company, not Max's account.
+    """
+    words = _name_words(creditor)
+    for name in own_names:
+        parts = _name_words(name) if name else set()
+        if parts and parts <= words and not (words - parts) & _BUSINESS_MARKERS:
+            return True
+    return False
 
 
 def own_account_names(accounts: list[dict[str, Any]]) -> frozenset[str]:
