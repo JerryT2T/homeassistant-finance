@@ -421,24 +421,45 @@ class TotalBalanceSensor(FinanceMainEntity, SensorEntity):
         self._attr_native_unit_of_measurement = entry.options.get("currency", "EUR")
         self._attr_suggested_display_precision = 2
 
-    def _amounts(self) -> dict[str, float]:
-        out: dict[str, float] = {}
+    def _items(self) -> list[tuple[str, float]]:
+        """``(label, balance)`` per account that reports one.
+
+        A list, not a dict keyed by the masked IBAN: cards and PayPal have no
+        IBAN, and two IBANs can share their last four digits. Keyed by label,
+        all but one of them silently dropped out of the total.
+        """
+        out: list[tuple[str, float]] = []
         for account in self._accounts:
-            iban = account.get("iban", "")
-            masked = f"****{iban[-4:]}" if len(iban) >= 4 else "?"
             amount = amount_of(pick_balance(_raw_balances(self.coordinator, account["id"])))
-            if amount is not None:
-                out[masked] = amount
+            if amount is None:
+                continue
+            iban = str(account.get("iban") or "")
+            label = (
+                f"****{iban[-4:]}"
+                if len(iban) >= 4
+                else str(account.get("custom_name") or account.get("name") or "?")
+            )
+            out.append((label, amount))
+        return out
+
+    def _amounts(self) -> dict[str, float]:
+        """Per-account balances for the attribute; a repeated label gets a suffix."""
+        out: dict[str, float] = {}
+        for label, amount in self._items():
+            key, n = label, 2
+            while key in out:
+                key, n = f"{label} ({n})", n + 1
+            out[key] = amount
         return out
 
     @property
     def available(self) -> bool:
-        return super().available and bool(self._amounts())
+        return super().available and bool(self._items())
 
     @property
     def native_value(self) -> float | None:
-        amounts = self._amounts()
-        return sum(amounts.values()) if amounts else None
+        items = self._items()
+        return sum(amount for _, amount in items) if items else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

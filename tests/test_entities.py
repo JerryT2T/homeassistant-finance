@@ -173,6 +173,40 @@ def test_aggregates_live_on_main_device():
     assert summary.device_info == total.device_info
 
 
+def _total_over(accounts, balances):
+    c = _coord()
+    c.data["balances"] = {
+        uid: {"balances": [{"balanceType": "CLBD", "balanceAmount": {"amount": amount}}]}
+        for uid, amount in balances.items()
+    }
+    return sensor_mod.TotalBalanceSensor(c, FakeEntry(c.manager, c), accounts)
+
+
+def test_total_balance_keeps_accounts_without_iban():
+    """Card and PayPal have no IBAN: keyed by the masked IBAN, only one survived."""
+    accounts = [
+        {"id": "pp", "iban": "", "name": "PayPal"},
+        {"id": "visa", "iban": None, "name": "Visa"},
+        {"id": "a", "iban": "XX00TEST00001234", "name": "Giro"},
+    ]
+    total = _total_over(accounts, {"pp": "100.00", "visa": "-50.00", "a": "10.00"})
+    assert total.native_value == 60.0
+    attrs = total.extra_state_attributes
+    assert len(attrs["accounts"]) == 3 and attrs["account_count"] == 3
+    assert attrs["accounts"]["****1234"] == 10.0
+    assert "XX00TEST00001234" not in str(attrs)
+
+
+def test_total_balance_keeps_ibans_with_the_same_last_digits():
+    accounts = [
+        {"id": "a", "iban": "XX00TEST00001234", "name": "Giro"},
+        {"id": "b", "iban": "XX99TEST99991234", "name": "Tagesgeld"},
+    ]
+    total = _total_over(accounts, {"a": "5.00", "b": "7.00"})
+    assert total.native_value == 12.0
+    assert total.extra_state_attributes["accounts"] == {"****1234": 5.0, "****1234 (2)": 7.0}
+
+
 def test_entities_have_translation_keys_and_entity_names():
     c = _coord()
     entry = FakeEntry(c.manager, c)
