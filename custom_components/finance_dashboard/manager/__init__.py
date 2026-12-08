@@ -29,8 +29,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
-from datetime import UTC, datetime
+from datetime import date, datetime
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
