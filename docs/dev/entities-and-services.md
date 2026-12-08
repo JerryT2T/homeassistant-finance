@@ -143,7 +143,7 @@ bank call; errors are 400 `{error, detail}`):
 
 Year view and benchmark (cache only, `year_view.py`, `benchmark.py`):
 - `GET /home?horizon=year` (both views) -> `year`: `cycles[12]` `{month, year, start, end, current, future,
-  before_history, spent, income, budget (that month's plan, null without a plan), status, spent_shared}`
+  before_history, spent, income, budget (that month's plan, null without a plan; scaled to the span's length for a span over 35 days), status, spent_shared}`
   (the household's consecutive cycles, each going by exactly one month: `windows_of_year`); `balance` `{income, expenses, saved, savings_rate, fixed,
   variable, through, cycles_counted}` year to date; `categories` top 8 `{category, amount, share,
   delta_prev?}` (`delta_prev` only with a complete prior year; `categories_scope` `own` | `shared`);

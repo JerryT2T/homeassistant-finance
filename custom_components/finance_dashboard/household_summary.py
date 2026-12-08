@@ -168,7 +168,11 @@ def _month_sequence(
     Covers ``year - 1`` and ``year``. Before the first known salary the calendar
     months stand in, the month holding that salary ending the day before it, so
     no day is in two cycles. Every cycle goes by exactly one month
-    (:func:`month_of_window`); two cycles that go by the same month are merged
+    (:func:`month_of_window`), with two corrections for a payday pushed past the
+    15th by a weekend: a cycle that would leave the month before it without a
+    cycle goes by that month when it starts in it; and of two consecutive cycles
+    of the same month the later one goes by the month after when that month is
+    free and the cycle ends in it. Only when neither applies are the two merged
     into one span, never dropped. ``None`` without any household start.
     """
     starts = sorted(household_starts(person_incomes(transactions)))
@@ -193,20 +197,48 @@ def _month_sequence(
     end = max(projected, today) if today is not None else projected
     seq.append((last, end, who, projected))
 
-    merged: dict[tuple[int, int], tuple[date, date, str | None]] = {}
-    for s, e, anchor, judged in seq:
-        if e < lo or s > hi:
+    # (month index, start, end, anchor); month index = year * 12 + month - 1
+    cycles = [
+        (_month_index(month_of_window((s, judged))), s, e, anchor)
+        for s, e, anchor, judged in seq
+        if not (e < lo or s > hi)
+    ]
+    out: list[list[Any]] = []
+    for i, (natural, s, e, anchor) in enumerate(cycles):
+        taken = out[-1][0] if out else None
+        month = natural
+        if (
+            anchor is not None
+            and taken is not None
+            and natural - taken >= 2
+            and _first_of(natural - 1) <= s < _first_of(natural)
+        ):
+            month = natural - 1  # the month before would stay empty: the cycle starts in it
+        if taken != month:
+            out.append([month, s, e, anchor])
             continue
-        key = month_of_window((s, judged))
-        if key in merged:
-            ps, pe, pa = merged[key]
-            merged[key] = (min(ps, s), max(pe, e), pa or anchor)
+        prev = out[-1]
+        upcoming = cycles[i + 1][0] if i + 1 < len(cycles) else None
+        if (
+            anchor is not None
+            and (upcoming is None or upcoming > month + 1)
+            and e >= _first_of(month + 1)
+        ):
+            out.append([month + 1, s, e, anchor])  # the later one by the free month it ends in
         else:
-            merged[key] = (s, e, anchor)
-    return sorted(
-        ((key, (s, e), anchor) for key, (s, e, anchor) in merged.items()),
-        key=lambda row: row[1][0],
-    )
+            prev[1], prev[2], prev[3] = min(prev[1], s), max(prev[2], e), prev[3] or anchor
+    return [((idx % 12 + 1, idx // 12), (s, e), anchor) for idx, s, e, anchor in out]
+
+
+def _month_index(key: tuple[int, int]) -> int:
+    """``(month, year)`` as a count of months, so neighbours differ by one."""
+    month, year = key
+    return year * 12 + month - 1
+
+
+def _first_of(index: int) -> date:
+    """First day of the month :func:`_month_index` counted."""
+    return date(index // 12, index % 12 + 1, 1)
 
 
 def windows_of_year(

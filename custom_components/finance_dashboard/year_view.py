@@ -50,6 +50,10 @@ TOP_OUTLIERS = 5
 TOP_FIXED = 5
 HINT_MIN_EUR = 100.0
 HINT_MIN_SHARE = 0.02
+# A cycle is about a month; a span longer than this (two cycles merged, an
+# overdue salary) gets its plan budget scaled to its length.
+SPAN_MAX_DAYS = 35
+AVG_MONTH_DAYS = 365.25 / 12
 
 Window = tuple[date, date]
 
@@ -315,6 +319,10 @@ def build_year(  # noqa: PLR0912, PLR0914, PLR0915
             "budget": _month_budget(plan, month, year, view, person, split_options),
             "status": None,
         }
+        if window and row["budget"] and (window[1] - window[0]).days + 1 > SPAN_MAX_DAYS:
+            # one month's plan must not be compared with two months' spending
+            span = (window[1] - window[0]).days + 1
+            row["budget"] = _r(row["budget"] * span / AVG_MONTH_DAYS)
         if window and not row["future"] and not row["before_history"]:
             fig = figures(booked, window, clf)
             b = _bucket(fig, view, person)

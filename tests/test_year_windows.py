@@ -7,8 +7,10 @@ from itertools import pairwise
 
 import pytest
 
+from custom_components.finance_dashboard.budget_plan import BudgetPlan, CostPosition
 from custom_components.finance_dashboard.household_summary import (
     Classifier,
+    cycle_windows,
     window_of_month,
     windows_of_year,
 )
@@ -83,6 +85,70 @@ def test_payday_after_the_15th_loses_no_cycle():
     assert jan["spent"] == 20.0
     # The monthly summary's month selection names the same cycle.
     assert window_of_month(txs, 1, 2026, None, today)[0][0] == windows[1]
+
+
+def _plan(amount=2000.0):
+    return BudgetPlan(
+        persons=["Anna"],
+        positions=[CostPosition(id="m", name="Miete", owner="Anna", amount=amount)],
+    )
+
+
+def test_weekend_shifted_payday_leaves_no_month_empty():
+    # Salary on the 15th, the next business day when it is a Sunday: in 2026
+    # 15 Feb and 15 Mar are Sundays. The cycle from 16 Feb is February's, the
+    # one from 16 Mar March's; none is merged, no month is left "future".
+    salaries = [date(2025, 12, 15), date(2026, 1, 15), date(2026, 2, 16),
+                date(2026, 3, 16), date(2026, 4, 15), date(2026, 5, 15)]
+    txs = [row("k1", "Anna", 3000, d, "ACME GmbH") for d in salaries]
+    txs += [row("k1", "Anna", -1900, date(2026, m, 20), "Markt", cat="groceries")
+            for m in (1, 2, 3, 4)]
+    today = date(2026, 5, 20)
+    windows = windows_of_year(txs, 2026, None, today)
+    assert windows[1] == (date(2026, 1, 15), date(2026, 2, 15))
+    assert windows[2] == (date(2026, 2, 16), date(2026, 3, 15))
+    assert windows[3] == (date(2026, 3, 16), date(2026, 4, 14))
+    assert windows[4] == (date(2026, 4, 15), date(2026, 5, 14))
+    assert windows[5][0] == date(2026, 5, 15)
+    assert _contiguous(windows.values())
+    year = build_year(txs=txs, plan=_plan(), clf=Classifier(None, None), persons=None,
+                      today=today, view="household", person=None)
+    by_month = {c["month"]: c for c in year["cycles"]}
+    for month in (2, 3, 4):
+        assert by_month[month]["future"] is False
+        assert by_month[month]["spent"] == 1900.0
+        assert by_month[month]["status"] != "over"  # one cycle against one month's plan
+    assert window_of_month(txs, 3, 2026, None, today)[0][0] == windows[3]
+
+    # Mid-March, before the April salary: the month selection names the
+    # panel's current cycle, and February is still February's.
+    upto = [t for t in txs if t["bookingDate"] <= "2026-03-20"]
+    mid = date(2026, 3, 20)
+    current = cycle_windows(upto, mid)[0][0]
+    assert current[0] == date(2026, 3, 16)
+    assert window_of_month(upto, 3, 2026, None, mid)[0][0] == current
+    assert windows_of_year(upto, 2026, None, mid)[2] == (date(2026, 2, 16), date(2026, 3, 15))
+
+
+def test_merged_span_gets_the_plan_budget_of_its_length():
+    # The first salary on 10 May: the calendar stub 1-9 May and the cycle from
+    # the 10th both go by May and June is taken, so they merge into one span
+    # of 40 days. Its budget covers 40 days, not one month.
+    salaries = [date(2026, m, 10) for m in range(5, 10)]
+    txs = [row("k1", "Anna", 3000, d, "ACME GmbH") for d in salaries]
+    txs += [row("k1", "Anna", -10, date(2026, 1, 5), "Markt", cat="groceries")]
+    txs += [row("k1", "Anna", -2400, date(2026, 5, 20), "Markt", cat="groceries")]
+    today = date(2026, 9, 20)
+    windows = windows_of_year(txs, 2026, None, today)
+    assert windows[5] == (date(2026, 5, 1), date(2026, 6, 9))
+    year = build_year(txs=txs, plan=_plan(), clf=Classifier(None, None), persons=None,
+                      today=today, view="household", person=None)
+    by_month = {c["month"]: c for c in year["cycles"]}
+    june = by_month[6]["budget"]
+    assert june
+    assert by_month[5]["budget"] == round(june * 40 / (365.25 / 12), 2)
+    assert by_month[5]["spent"] == 2400.0
+    assert by_month[5]["status"] != "over"
 
 
 def test_month_windows_follow_windows_of_year():

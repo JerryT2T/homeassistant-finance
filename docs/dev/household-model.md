@@ -67,8 +67,12 @@ The year view (`year_view.py`) and the review (`review.py`) add no counting of t
 `household_summary.figures` inside a cycle from `windows_of_year`, owners from `Classifier.classify_detail`.
 The windows are the household's consecutive cycles: before the first known salary the calendar months
 stand in, the month holding that salary ending the day before it; each cycle goes by exactly one month
-(`month_of_window`: the first 15th inside it, else its middle), two cycles of the same month are merged,
-so no day is counted twice and no cycle is lost when payday drifts across the 15th. A cycle before the first booking is
+(`month_of_window`: the first 15th inside it, else its middle). A payday pushed past the 15th by a weekend
+must not leave a month empty: a cycle that would skip the month before it goes by that month when it starts in
+it, and of two cycles of the same month the later one goes by the free month after when it ends in it; only when
+neither applies are they merged,
+and any span longer than 35 days (merged, or stretched by an overdue salary) gets the plan budget scaled to its
+length (`budget` per average month). So no day is counted twice and no cycle is lost when payday drifts across the 15th. A cycle before the first booking is
 `before_history`, one after today `future`; the prior-year comparison needs every counted account to reach back
 to the prior-year window start, else the whole `vs_last_year` block and every `delta_prev` are omitted. The
 benchmark's actual side (`actual_year`) averages only finished cycles every counted account already
