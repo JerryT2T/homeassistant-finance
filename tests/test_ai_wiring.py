@@ -225,7 +225,7 @@ def test_payload_masks_household_names_as_whole_words() -> None:
 
 
 def test_person_names_never_reach_the_prompt() -> None:
-    mgr = _Mgr([_tx("Zorblax Quux", -80, remit="Abschlag Lisa Beispiel Kd 4711")])
+    mgr = _Mgr([_tx("Zorblax Quux", -80, remit="Rechnung Lisa Beispiel Kd 4711")])
     mgr.persons = [{"name": "Lisa Beispiel", "display_name": "Lisa"}]
     env = _Env()
     _run(mgr, env)
