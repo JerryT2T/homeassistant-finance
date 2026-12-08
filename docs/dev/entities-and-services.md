@@ -33,7 +33,11 @@ admin services. One non-admin press would otherwise spend the budget the 06:30 r
 Responses: `get_balance` and `get_monthly_summary` (`OPTIONAL`) return the cached data;
 `get_balance` carries `iban_masked` only, never the IBAN. `get_monthly_summary` for a non-admin
 user is aggregates only (no `recurring`, no `household`, refresh errors as `error_count`), like
-`GET /summary`. `export_csv` (`OPTIONAL`) returns `{path}`.
+`GET /summary`. `export_csv` (`OPTIONAL`) returns `{path}`: a plain-text file under
+`<config>/finance_dashboard_exports/` that a timer deletes after one hour; setup removes leftovers a
+restart outlived, unload removes all. Columns and escaping are in `export.py` (counterparty, owner,
+account with IBAN last 4, `counted` = `yes` or why not, labels; formula-like text cells get a
+leading `'`).
 
 The `monthly_summary` sensor's attributes are aggregates only: no recurring list, no per-person
 split, refresh errors as a count; `categories` and `last_refresh_stats` are not recorded.
@@ -48,7 +52,7 @@ in plain text outside the Fernet boundary. To keep them out, add the event types
 
 ## HTTP endpoints (`api/`, all require HA auth)
 
-Cache reads: `/balances`, `/transactions`, `/summary`, `/refresh_status`, bank status, settings.
+Cache reads: `/balances`, `/transactions`, `/export.csv` (admin; the list's filter as a CSV download built in memory, no file), `/summary`, `/refresh_status`, bank status, settings.
 Live: `/refresh`. Plan: `/budget_plan`, `/transfer_plan`, `/plan_vs_actual`, `/benchmark`, plan
 position/income/import, `/budget_plan/upload` (admin; base64 `.xlsx`, max 5 MB, parsed in memory)
 and `/budget_plan/import_url` (admin; Google Sheets link shared "anyone with the link" — only the

@@ -117,6 +117,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: FinanceDashboardConfigEn
     # Register services (pass coordinator so refresh service can push updates)
     await _async_register_services(hass, manager, coordinator)
 
+    # A restart drops the export file's deletion timer: remove what outlived it.
+    from .export import async_cleanup_exports
+
+    await async_cleanup_exports(hass)
+
     # Register frontend: static mount, sidebar panel, auto-loaded cards
     from .panel import async_register_panel
 
@@ -259,6 +264,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: FinanceDashboardConfigE
         hass.data[DOMAIN].pop(f"{entry.entry_id}_coordinator", None)
         if manager:
             await manager.async_shutdown()
+        # Plain-text CSV exports never outlive the integration.
+        from .export import async_cleanup_exports
+
+        await async_cleanup_exports(hass, remove_all=True)
         # Last entry gone -> take the frontend down so a reload re-registers
         # cleanly and a removed integration leaves no dead sidebar item.
         if not any(

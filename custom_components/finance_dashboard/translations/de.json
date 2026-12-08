@@ -128,7 +128,7 @@
     },
     "export_csv": {
       "name": "CSV exportieren",
-      "description": "Exportiert Transaktionen als CSV-Datei zum lokalen Download. Nur für Administratoren.",
+      "description": "Schreibt die Transaktionen als CSV-Datei in den Ordner finance_dashboard_exports des Konfigurationsverzeichnisses und gibt den Pfad zurück. Die Datei wird nach einer Stunde gelöscht. Nur für Administratoren.",
       "fields": {
         "date_from": {
           "name": "Von Datum",

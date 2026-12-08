@@ -733,12 +733,12 @@ class FinanceDashboardManager(
         date_to: str | None = None,
         categories: list[str] | None = None,
     ) -> str:
-        """Export transactions as CSV file."""
+        """Export the ledger as a short-lived CSV file (cache only, see ``export``)."""
         from ..export import async_export_csv
 
         return await async_export_csv(
             self._hass,
-            self._transactions,
+            self,
             date_from=date_from,
             date_to=date_to,
             categories=categories,

@@ -120,7 +120,7 @@ reprocess_data:
 
 export_csv:
   name: Export CSV
-  description: Export transactions as a CSV file for local download. Admin only.
+  description: Write the transactions as a CSV file to the finance_dashboard_exports folder of the config directory and return its path. The file is deleted after one hour. Admin only.
   fields:
     date_from:
       name: From Date

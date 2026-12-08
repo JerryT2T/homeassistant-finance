@@ -7,6 +7,7 @@ Provides:
 - BankStatusView      — per-bank consent / fetch budget / errors
 - SettingsView        — panel options (show_household)
 - TransactionsView    — admin: filtered + paged list; non-admin: aggregate summary
+- ExportView          — admin: the same filter as a CSV download (built in memory)
 - SummaryView         — monthly spending summary (non-admin: aggregates only)
 - TransferChainsView  — transfer chain detection + confirmation
 """
@@ -192,6 +193,31 @@ def _tx_matches(txn: dict, needle: str) -> bool:
     return all(word in haystack for word in fold(needle).split())
 
 
+def _filter_rows(rows: list[dict], request: web.Request) -> list[dict]:
+    """The list's filter: ``q``, ``account``, ``category``, ``from`` / ``to`` (inclusive)."""
+    q = (request.query.get("q") or "").strip().lower()
+    account = (request.query.get("account") or "").strip()
+    # exact category, e.g. "other" for the drag-and-drop categoriser (#159)
+    category = (request.query.get("category") or "").strip()
+    date_from = (request.query.get("from") or "").strip()
+    date_to = (request.query.get("to") or "").strip()
+    filtered = []
+    for txn in rows:
+        if account and txn.get("_account_key") != account:
+            continue
+        if category and (txn.get("category") or "other") != category:
+            continue
+        day = effective_date_str(txn)
+        if date_from and day < date_from:
+            continue
+        if date_to and day > date_to:
+            continue
+        if q and not _tx_matches(txn, q):
+            continue
+        filtered.append(txn)
+    return filtered
+
+
 def _int_param(request: web.Request, name: str, default: int, lo: int, hi: int) -> int:
     try:
         value = int(request.query.get(name, default))
@@ -283,30 +309,11 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
                 }
             )
 
-        q = (request.query.get("q") or "").strip().lower()
-        account = (request.query.get("account") or "").strip()
-        # exact category, e.g. "other" for the drag-and-drop categoriser (#159)
-        category = (request.query.get("category") or "").strip()
-        date_from = (request.query.get("from") or "").strip()
-        date_to = (request.query.get("to") or "").strip()
         limit = _int_param(request, "limit", DEFAULT_PAGE_LIMIT, 1, MAX_PAGE_LIMIT)
         offset = _int_param(request, "offset", 0, 0, 10**9)
 
         rows = manager.get_cached_transactions(limit=10**9)
-        filtered = []
-        for txn in rows:
-            if account and txn.get("_account_key") != account:
-                continue
-            if category and (txn.get("category") or "other") != category:
-                continue
-            day = effective_date_str(txn)
-            if date_from and day < date_from:
-                continue
-            if date_to and day > date_to:
-                continue
-            if q and not _tx_matches(txn, q):
-                continue
-            filtered.append(txn)
+        filtered = _filter_rows(rows, request)
         filtered.sort(key=effective_date_str, reverse=True)
 
         movement = movement_reasons(rows, manager._accounts)  # noqa: SLF001
@@ -390,6 +397,45 @@ def _list_totals(rows: list[dict], movement: dict[int, str]) -> dict[str, float]
         else:
             expenses -= amount_of(txn)
     return {"income": round(income, 2), "expenses": round(expenses, 2)}
+
+
+class FinanceDashboardExportView(HomeAssistantView):
+    """CSV download of the filtered ledger (admin only, cache read).
+
+    Same filter as the transaction list (``q``, ``account``, ``category``,
+    ``from``, ``to``). Built in memory, sent as an attachment: no file is
+    written, and the audit trail records the event type only. Columns and
+    escaping: see :mod:`..export`.
+    """
+
+    url = f"/api/{DOMAIN}/export.csv"
+    name = f"api:{DOMAIN}:export_csv"
+    requires_auth = True
+
+    async def get(self, request: web.Request) -> web.Response:
+        from homeassistant.util import dt as dt_util
+
+        from ..export import async_export_rows, csv_bytes
+
+        if not is_admin(request):
+            return self.json({"error": "admin_required"}, status_code=403)
+        hass = request.app["hass"]
+        manager = _get_manager(hass)
+        if not manager:
+            return self.json({"error": "Not configured"}, status_code=404)
+        filtered = _filter_rows(manager.get_cached_transactions(limit=10**9), request)
+        rows = await async_export_rows(hass, manager, filtered)
+        filename = f"finance_export_{dt_util.now().strftime('%Y%m%d_%H%M%S')}.csv"
+        return web.Response(
+            body=csv_bytes(rows),
+            content_type="text/csv",
+            charset="utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
 
 class FinanceDashboardTransferChainsView(HomeAssistantView):
