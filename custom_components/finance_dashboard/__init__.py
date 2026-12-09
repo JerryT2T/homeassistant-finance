@@ -150,6 +150,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: FinanceDashboardConfigEn
             translation_domain=DOMAIN, translation_key="credentials_missing"
         )
 
+    # The key is there: a stale "credentials missing" repair from an older version goes.
+    from .repairs import clear_credentials_issues
+
+    clear_credentials_issues(hass, ("missing",))
+
     # Initialize the manager (core business logic)
     from .manager import FinanceDashboardManager
     from .taxonomy_migration import async_migrate_taxonomy

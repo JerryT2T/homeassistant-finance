@@ -72,6 +72,7 @@ from .const import (
     SUBENTRY_TYPE_BANK,
 )
 from .credential_manager import CredentialManager
+from .repairs import clear_credentials_issues
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -262,6 +263,7 @@ class FinanceDashboardConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = error
             else:
                 await self._async_store_credentials(application_id, pem)
+                clear_credentials_issues(self.hass)
                 return self.async_update_reload_and_abort(
                     self._get_reauth_entry(), reason="reauth_successful"
                 )

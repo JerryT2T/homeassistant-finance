@@ -31,6 +31,14 @@ from .const import (
 _PREFIXES = (ISSUE_CONSENT_EXPIRING_PREFIX, ISSUE_CONSENT_EXPIRED_PREFIX)
 
 
+def clear_credentials_issues(hass: HomeAssistant, kinds: tuple[str, ...] = ("missing", "invalid_pem")) -> None:
+    """Delete the persistent ``credentials_<kind>`` repairs once the key is back."""
+    from homeassistant.helpers import issue_registry as ir
+
+    for kind in kinds:
+        ir.async_delete_issue(hass, DOMAIN, f"credentials_{kind}")
+
+
 def subentry_id_from_issue(issue_id: str) -> str | None:
     """Extract the subentry id from a consent issue id, or None."""
     for prefix in _PREFIXES:
