@@ -79,6 +79,8 @@ class FinanceDashboardPanel extends HTMLElement {
     this._rendered = false;
     this._sub = null;       // open subpage target or null
     this._subEl = null;     // its body element
+    this._subPath = "";     // the path it was opened on
+    this._leaveConfirmed = false; // one-shot: _back() asked already
     this._importing = false;
     this._importRun = 0;    // bumped on disconnect: ends the status polling
     this._reprocessing = false;
@@ -228,7 +230,10 @@ ${SHARED_CSS}
       if (d.target === "back" || d.target === "settings-closed") this._back();
       else if (d.target === "setup") this._openSetup();
       else if (d.target === "plan-wizard") this._openPlanWizard();
-      else if (SUBPAGES[d.target]) this._openSub(d.target, d, true);
+      else if (SUBPAGES[d.target]) {
+        if (d.target !== this._sub && !this._leaveSettingsOk()) return;
+        this._openSub(d.target, d, true);
+      }
     });
     // Legacy close events of components that predate fd-subpage-header.
     sh.addEventListener("fd-questions-close", () => this._back());
@@ -310,6 +315,7 @@ ${SHARED_CSS}
       this._reloadSub();
     }
     this._sub = target;
+    this._subPath = location.pathname;
     sh.getElementById("viewHome").hidden = true;
     host.hidden = false;
     this.toggleAttribute("sub", true);
@@ -453,11 +459,11 @@ ${SHARED_CSS}
     if (this._backPending) return;
     this._backPending = true;
     setTimeout(() => { this._backPending = false; }, 300);
-    // Settings keeps edits in a draft until Save: ask before throwing it away.
-    if (this._sub === "settings" && this._subEl?.hasUnsaved?.()
-      && !window.confirm(window._fd.tSync("settings.leave_unsaved"))) return;
-    if (history.state && history.state.fdSub) history.back();
-    else {
+    if (!this._leaveSettingsOk()) return;
+    if (history.state && history.state.fdSub) {
+      this._leaveConfirmed = true; // the popstate this causes must not ask again
+      history.back();
+    } else {
       this._closeSub();
       if (location.hash.startsWith("#sub=")) {
         try { history.replaceState(null, "", `${location.pathname}${location.search}`); } catch (_) { /* ignore */ }
@@ -465,11 +471,26 @@ ${SHARED_CSS}
     }
   }
 
+  /** Settings keeps edits in a draft until Save: ask before throwing it away. False = the user stays. */
+  _leaveSettingsOk() {
+    return !(this._sub === "settings" && this._subEl?.hasUnsaved?.())
+      || window.confirm(window._fd.tSync("settings.leave_unsaved"));
+  }
+
   /** Browser back/forward and a reload with #sub=… */
   _syncFromLocation() {
     if (!this._rendered) return;
+    const confirmed = this._leaveConfirmed;
+    this._leaveConfirmed = false;
     const m = /^#sub=([a-z]+)/.exec(location.hash || "");
     const target = m && SUBPAGES[m[1]] ? m[1] : null;
+    // Browser or Android back: the entry is gone already, so staying puts it back.
+    // On another path HA is leaving the panel; its history is not ours to change.
+    if (this._sub === "settings" && target !== "settings" && !confirmed
+      && location.pathname === this._subPath && !this._leaveSettingsOk()) {
+      try { history.pushState({ fdSub: "settings" }, "", `${location.pathname}${location.search}#sub=settings`); } catch (_) { /* ignore */ }
+      return;
+    }
     if (target) this._openSub(target, {}, false);
     else this._closeSub();
   }

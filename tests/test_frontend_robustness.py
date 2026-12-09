@@ -155,8 +155,14 @@ def test_leaving_settings_with_an_unsaved_draft_asks_first() -> None:
     shell = _src("finance-dashboard-panel.js")
     back = re.search(r"\n  _back\(\) \{(.*?)\n  \}\n", shell, re.S)
     assert back is not None
-    assert 'this._sub === "settings"' in back.group(1)
-    assert "hasUnsaved" in back.group(1) and "settings.leave_unsaved" in back.group(1)
+    assert "if (!this._leaveSettingsOk()) return;" in back.group(1)
+    ask = _block(shell, r"^  _leaveSettingsOk\(\) \{.*?^  \}$")
+    assert 'this._sub === "settings"' in ask
+    assert "hasUnsaved" in ask and "settings.leave_unsaved" in ask
+    # in-app navigation to another subpage asks as well
+    nav = re.search(r'addEventListener\("fd-navigate", (.*?)\n    \}\);', shell, re.S)
+    assert nav is not None
+    assert nav.group(1).index("_leaveSettingsOk") < nav.group(1).index("_openSub")
     settings = _src("fd-settings.js")
     assert re.search(r"^  hasUnsaved\(\) \{", settings, re.M)
     de, en = _locale("de"), _locale("en")
