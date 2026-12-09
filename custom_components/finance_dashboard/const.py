@@ -331,8 +331,6 @@ SERVICE_TOGGLE_DEMO = "toggle_demo"
 # Budget plan services
 SERVICE_IMPORT_SPREADSHEET = "import_spreadsheet"
 SERVICE_GET_TRANSFER_PLAN = "get_transfer_plan"
-SERVICE_SET_COST_POSITION = "set_cost_position"
-SERVICE_DELETE_COST_POSITION = "delete_cost_position"
 
 # Transfer plan — a pass-through account must net to zero. Tolerance in EUR
 # absorbs rounding across per-person shares.

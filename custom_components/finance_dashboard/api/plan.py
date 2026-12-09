@@ -34,6 +34,7 @@ from aiohttp import ClientError, web
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from ..budget_plan import PositionExistsError
 from ..const import DOMAIN, OWNER_SHARED
 from ..sheet_source import SheetSourceError, decode_upload, fetch_google_sheet
 from ._helpers import _get_manager, admin_denied, is_admin
@@ -171,7 +172,12 @@ class FinanceDashboardPlanPositionView(HomeAssistantView):
     requires_auth = True
 
     async def post(self, request: web.Request) -> web.Response:
-        """Create or update a cost position (admin only)."""
+        """Create or update a cost position (admin only).
+
+        A body with the id of a stored position is a partial edit; without an
+        id it creates one and answers 409 ``position_exists`` when the owner
+        already has a position of that name.
+        """
         hass = request.app["hass"]
         if not is_admin(request):
             return self.json({"error": "Admin required"}, status_code=403)
@@ -184,8 +190,12 @@ class FinanceDashboardPlanPositionView(HomeAssistantView):
         except ValueError:
             return self.json({"error": "Invalid JSON"}, status_code=400)
 
+        if not isinstance(data, dict):
+            return self.json({"error": "Invalid JSON"}, status_code=400)
         try:
             position = await manager.async_set_cost_position(data)
+        except PositionExistsError:
+            return self.json({"error": "position_exists"}, status_code=409)
         except ValueError as err:
             return self.json({"error": str(err)}, status_code=400)
         except Exception:

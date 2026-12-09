@@ -18,8 +18,10 @@ Read this before adding or changing entities, services, events or HTTP endpoints
 `refresh_accounts`, `refresh_transactions` (both return refresh stats via
 `SupportsResponse.OPTIONAL`), `get_balance`, `get_monthly_summary`, `categorize_transactions`,
 `set_budget_limit`, `export_csv`, `toggle_demo`, `import_spreadsheet` (path checked against
-`allowlist_external_dirs`), `get_transfer_plan`, `set_cost_position`, `delete_cost_position`,
+`allowlist_external_dirs`), `get_transfer_plan`,
 `reprocess_data` (rebuilds the ledger from the raw archive, no bank call, returns rebuild stats).
+Cost positions and income are edited over HTTP only (`POST`/`DELETE /budget_plan/position`,
+`POST /budget_plan/income`, admin-only); there is no service for them.
 `refresh_transactions` updates balances + transactions + recurring in one round;
 `refresh_accounts` only re-reads account metadata (IBAN, name). Both are background calls (no
 request context) and count against the bank's daily budget.

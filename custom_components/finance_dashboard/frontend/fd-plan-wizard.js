@@ -791,11 +791,16 @@ class FdPlanWizard extends HTMLElement {
       this._fixed = null;
     }
     for (const p of loose) {
-      await this._api("POST", "budget_plan/position", {
-        name: p.name, owner: p.owner === "shared" ? SHARED_PLAN_OWNER : p.owner, amount: Math.abs(Number(p.amount)),
-        kind: p.kind === "reserve" ? "buffer" : "fixed", ...(p.category ? { category: p.category } : {}),
-      });
-      n += 1;
+      try {
+        await this._api("POST", "budget_plan/position", {
+          name: p.name, owner: p.owner === "shared" ? SHARED_PLAN_OWNER : p.owner, amount: Math.abs(Number(p.amount)),
+          kind: p.kind === "reserve" ? "buffer" : "fixed", ...(p.category ? { category: p.category } : {}),
+        });
+        n += 1;
+      } catch (e) {
+        // the owner already has a position of that name: keep it, never overwrite it
+        if (!(e && e.body && e.body.error === "position_exists")) throw e;
+      }
     }
     if (loose.length) this._ideas.list = (this._ideas.list || []).filter((p) => !loose.includes(p));
     if (n) this._toast(tr("pw.fixed.accepted", { n }), "success");

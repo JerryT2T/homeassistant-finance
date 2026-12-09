@@ -38,7 +38,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from ..account_identity import account_key, normalize_iban
-from ..budget_plan import BudgetPlan, BudgetPlanStore, CostPosition
+from ..budget_plan import BudgetPlan, BudgetPlanStore
 from ..const import (
     BENCHMARK_METRIC_SOURCES,
     DEFAULT_CATEGORIES,
@@ -862,12 +862,15 @@ class FinanceDashboardManager(
         return report.to_dict()
 
     async def async_set_cost_position(self, data: dict[str, Any]) -> dict[str, Any]:
-        """Create or update a single cost position."""
+        """Create or update a single cost position.
+
+        A body with a stored id is a partial edit (missing fields keep their
+        stored value); a body without one is a new position and raises
+        ``PositionExistsError`` when the owner already has that name. See
+        ``BudgetPlan.edit_position``.
+        """
         plan = await self._plan_store.async_load()
-        position = CostPosition.from_dict(data)
-        if not position.name:
-            raise ValueError("A cost position needs a name")
-        plan.upsert_position(position)
+        position = plan.edit_position(data)
         await self._plan_store.async_save(plan)
         return position.to_dict()
 
