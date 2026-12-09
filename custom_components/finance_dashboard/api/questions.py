@@ -10,6 +10,7 @@ from homeassistant.util import dt as dt_util
 
 from ..const import DOMAIN
 from ..contracts import ContractError, answer_fields
+from ..manager._derived import DerivedMixin
 from ..manager._questions import QuestionError, merge_question_queue, require_writable
 from ..questions import (
     QUESTION_CONTRACT,
@@ -47,7 +48,10 @@ async def async_question_queue(request: web.Request, manager) -> dict:
 
     Refund, transfer, contract and merchant questions, merged by
     ``manager._questions.merge_question_queue``: ``GET /questions`` serves it
-    and the Start badge counts it, so both show the same number.
+    and the Start badge counts it, so both show the same number. The
+    contracts come from the memoised list (``DerivedMixin.async_contracts``):
+    a GET neither reruns detection nor rewrites booking categories (the
+    derive keeps those current).
     """
     from .contracts import _contracts_for
 
@@ -55,7 +59,10 @@ async def async_question_queue(request: web.Request, manager) -> dict:
     data = manager.get_questions(getattr(user, "id", None))
     contracts = None
     try:
-        _store, contracts = await _contracts_for(request, manager)
+        if isinstance(manager, DerivedMixin):
+            contracts = await manager.async_contracts()
+        else:
+            _store, contracts = await _contracts_for(request, manager)
     except Exception:  # noqa: BLE001 - contract questions are an addition
         _LOGGER.debug("Contract questions unavailable", exc_info=True)
     return merge_question_queue(data, contracts, dt_util.now().date())

@@ -441,6 +441,7 @@ class BankMixin:
 
         # A contract's category is what its bookings count under (#177).
         apply_contract_categories(flat, getattr(self, "_contract_categories", None))
+        self._contract_cat_applied_to = id(flat)  # remember_contract_categories skips a no-op
 
         self._tx_by_account = tx_by_account
         self._transactions = flat

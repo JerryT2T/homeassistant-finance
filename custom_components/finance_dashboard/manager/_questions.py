@@ -7,8 +7,6 @@ changes the memory and re-derives, it never mutates the ledger.
 from __future__ import annotations
 
 import copy
-import hashlib
-import json
 import logging
 import re
 from collections import Counter
@@ -353,30 +351,17 @@ class QuestionsMixin:
         )
 
     def _transfer_questions_key(self) -> tuple[Any, ...]:
-        """Everything the transfer pair search reads (#60).
+        """Everything the transfer pair search reads (#60): the one data-version key.
 
-        The data version covers a re-derive; the bookings' categories are part
-        of it because a contract category can change them afterwards
-        (``remember_contract_categories``) and the search scores ``transfers``;
-        the overrides because an answer is stored before the re-derive.
+        ``_derived.data_key`` covers a re-derive, a contract category that
+        moved bookings afterwards (``_contract_cat_rev``, bumped by
+        ``remember_contract_categories``: the search scores ``transfers``),
+        the accounts and the overrides (an answer is stored before the
+        re-derive).
         """
-        txs = self._transactions
-        categories = "".join(str(tx.get("category") or "") for tx in txs)
-        state = json.dumps(
-            {
-                "overrides": getattr(self, "_transfer_overrides", None) or {},
-                "accounts": getattr(self, "_accounts", None) or [],
-            },
-            sort_keys=True,
-            default=str,
-        )
-        return (
-            getattr(self, "_derive_version", 0),
-            id(txs),
-            len(txs),
-            hashlib.sha256(categories.encode()).hexdigest(),
-            hashlib.sha256(state.encode()).hexdigest(),
-        )
+        from ._derived import data_key
+
+        return data_key(self)
 
     def get_transfer_questions(self) -> list[dict[str, Any]]:
         """Question cards for pairs that match on amount and date only (#174); cache only.

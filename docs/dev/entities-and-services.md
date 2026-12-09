@@ -167,7 +167,7 @@ to the last 4 digits everywhere. `tests/test_docs_routes.py` fails when a regist
 | Method | Path | Access | Kind | Purpose |
 |---|---|---|---|---|
 | GET | `/balances` | all (reduced) | cache | Balances; non-admins see their own and shared accounts, IBAN last 4 only |
-| GET | `/transactions` | all (reduced) | cache | Admin: filtered, paged rows with `counted`, `movement`, owner fields; non-admin: aggregates |
+| GET | `/transactions` | all (reduced) | cache | Admin: filtered, paged rows with `counted`, `movement`, owner fields (`sortable=1`: counted, no chain leg); non-admin: aggregates |
 | GET | `/export.csv` | admin | cache | The list's filter as a CSV download built in memory (no file) |
 | GET | `/summary` | all (reduced) | cache | Counted figures of one income cycle; non-admin: aggregates only |
 | GET | `/household_summary` | all (reduced) | cache | Cycle summary (`?cycle=current|previous`); other persons as totals |

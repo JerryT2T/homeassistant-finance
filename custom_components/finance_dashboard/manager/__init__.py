@@ -82,6 +82,7 @@ from ..transfer_detector import (
 from ..transfer_plan import build_transfer_plan
 from ..plan_wizard import earliest_booked_by_key
 from ._banks import BankMixin
+from ._derived import DerivedMixin
 from ._ownership import OwnershipMixin
 from ._persistence import PersistenceMixin
 from ._questions import QuestionsMixin
@@ -133,7 +134,13 @@ class AssignmentError(ValueError):
 
 
 class FinanceDashboardManager(
-    RefreshMixin, BankMixin, PersistenceMixin, QuestionsMixin, OwnershipMixin, ReviewMixin
+    RefreshMixin,
+    BankMixin,
+    PersistenceMixin,
+    QuestionsMixin,
+    OwnershipMixin,
+    ReviewMixin,
+    DerivedMixin,
 ):
     """Central orchestrator for the Finance integration.
 
@@ -607,13 +614,21 @@ class FinanceDashboardManager(
         return dict(self._balances)
 
     def _counted_view(self, *, include_pending: bool = False) -> list[dict[str, Any]]:
-        """The bookings every total is made of: counted and refunds netted (``counted.py``)."""
-        return net_counted(
-            counted_transactions(
-                self._transactions, self._accounts, include_pending=include_pending
-            ),
-            _refund_allocations(self),
-        )
+        """The bookings every total is made of: counted and refunds netted (``counted.py``).
+
+        Built once per data version (``DerivedMixin``); the rows are the
+        ledger's own (or netted copies), as before, in a list of the caller's own.
+        """
+
+        def build() -> list[dict[str, Any]]:
+            return net_counted(
+                counted_transactions(
+                    self._transactions, self._accounts, include_pending=include_pending
+                ),
+                _refund_allocations(self),
+            )
+
+        return self._derived(f"counted:{bool(include_pending)}", build, copier=list)
 
     def _period(
         self,
@@ -763,22 +778,28 @@ class FinanceDashboardManager(
         }
 
     def remember_contract_categories(self, contracts: list[dict[str, Any]]) -> None:
-        """Contract views changed: their categories are what the bookings count under."""
-        self._contract_categories = contract_categories(contracts)
-        apply_contract_categories(self._transactions, self._contract_categories)
+        """Contract views changed: their categories are what the bookings count under.
+
+        The categories are rewritten in place, so a change bumps
+        ``_contract_cat_rev`` (part of the data-version cache key). The same
+        map on the same ledger list changes nothing and is skipped.
+        """
+        categories = contract_categories(contracts)
+        txs = self._transactions
+        if (
+            categories == getattr(self, "_contract_categories", None)
+            and getattr(self, "_contract_cat_applied_to", None) == id(txs)
+        ):
+            return
+        self._contract_categories = categories
+        self._contract_cat_applied_to = id(txs)
+        apply_contract_categories(txs, categories)
+        self._contract_cat_rev = getattr(self, "_contract_cat_rev", 0) + 1
 
     async def _async_refresh_contract_categories(self) -> None:
         """Rebuild the booking -> contract category map (cache only, #177)."""
-        from ..contracts import async_get_store, build_contracts, own_account_names
-        from ..household_summary import pending_debits
-
         try:
-            store = await async_get_store(self._hass)
-            txns = counted_transactions(self._transactions, self._accounts)
-            txns += pending_debits(self._transactions)
-            contracts = build_contracts(txns, store, own_names=own_account_names(self._accounts))
-            await store.async_save_if_changed()
-            self.remember_contract_categories(contracts)
+            self.remember_contract_categories(await self.async_contracts())
         except Exception:  # noqa: BLE001 - totals fall back to the bookings' own categories
             _LOGGER.debug("Contract categories unavailable", exc_info=True)
 
@@ -1355,13 +1376,18 @@ class FinanceDashboardManager(
 
         data = self._hass.data.get(DOMAIN, {})
         refunds, labels = data.get("_refund_store"), data.get("_label_store")
-        try:
+
+        def build() -> dict[str, Any]:
             # A PayPal mirror or chain leg never counts, so it must not attract a refund.
             return analyse(
                 counted_transactions(self._transactions, getattr(self, "_accounts", None) or []),
                 manual=refunds.manual if refunds else None,
                 labels=labels.bookings if labels else None,
             )
+
+        try:
+            # once per data version: the label / refund stores' saves bump their revision
+            return self._derived("refunds", build)
         except Exception:  # noqa: BLE001
             _LOGGER.warning("Refund matching failed", exc_info=True)
             return {"allocations": {}, "proposals": [], "confidence": {}}

@@ -86,7 +86,8 @@ def test_status_chip_clickable_states_are_keyboard_operable() -> None:
 
 def test_categorize_all_done_only_when_nothing_is_left() -> None:
     src = _src("fd-categorize.js")
-    assert "offset=${offset}" in src
+    # one request: the server leaves out what the card cannot sort (#52), no page loop
+    assert "sortable=1" in src and "MAX_PAGES" not in src
     assert re.search(r'more \|\| `<div class="fdc-none"[^`]*cz\.none', src)
     assert 'data-act="retry">${this._e(tr("cz.reload"))}' in src
     # focus stays near the row that was just sorted, not on the first select

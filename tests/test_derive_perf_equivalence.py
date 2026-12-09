@@ -440,6 +440,7 @@ def test_transfer_questions_are_memoised_per_data_version(monkeypatch):
     assert mgr.get_transfer_questions() == fresh() and len(calls) == 3
     moved = mgr._transactions[0]  # a contract category moved it
     moved["category"] = "other" if moved.get("category") == "transfers" else "transfers"
+    mgr._contract_cat_rev = 1  # what remember_contract_categories does with an in-place change
     assert mgr.get_transfer_questions() == fresh() and len(calls) == 5
     mgr._accounts[0]["name"] = "Neues Konto"
     assert mgr.get_transfer_questions() == fresh() and len(calls) == 7

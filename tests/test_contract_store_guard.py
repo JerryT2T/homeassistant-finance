@@ -24,6 +24,7 @@ from custom_components.finance_dashboard.contracts import (
     ContractStore,
     _save_notified,
 )
+from custom_components.finance_dashboard.manager._derived import DerivedMixin
 from custom_components.finance_dashboard.recurring import add_months
 from custom_components.finance_dashboard.storage_guard import StorageReadOnlyError
 from tests.fakes import FakeStore
@@ -114,11 +115,24 @@ async def test_contract_events_on_an_unreadable_store_save_nothing(monkeypatch) 
     assert contracts_mod.RECURRING_SEEDED in store.notified  # kept in memory: no second seed
 
 
-async def test_a_contracts_read_on_an_unreadable_store_saves_nothing() -> None:
+class _Host(DerivedMixin):
+    def __init__(self, rows):
+        self._hass = SimpleNamespace(data={})
+        self._transactions = rows
+        self._accounts = []
+        self._demo_mode = False
+        self.remembered = 0
+
+    def remember_contract_categories(self, _contracts):
+        self.remembered += 1
+
+
+@pytest.mark.parametrize("cached", [True, False])
+async def test_a_contracts_read_on_an_unreadable_store_saves_nothing(cached) -> None:
     """The Start badge and the booking list read contracts: never a write over the file."""
     store = await _unreadable()
     rows = _recent_rows()
-    manager = SimpleNamespace(_transactions=rows, _accounts=[])
+    manager = _Host(rows) if cached else SimpleNamespace(_transactions=rows, _accounts=[])
     request = MagicMock()
     request.app = {"hass": MagicMock()}
     with (

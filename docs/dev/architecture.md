@@ -125,10 +125,21 @@ Fernet encryption, decryption and parsing run in the executor. The on-disk envel
   to ledger meta `lid_renames` with the rebuilt ledger and are cleared once every store has
   followed, so a crash halfway is retried at the next start. Imported rows are never renamed.
   Service `reprocess_data` forces it.
-- **Unreadable plain stores** (`storage_guard.py`): a budget plan or merchant memory whose file
-  cannot be read (OS error, file from a newer version) runs on an empty in-memory state, refuses
-  every save with `StorageReadOnlyError` (checked before anything is edited; HTTP 409
-  `storage_read_only` on the plan, question, owner and review endpoints alike) and raises a `storage_read_only` repair; the AI pass is skipped meanwhile. The file is kept.
+- **Unreadable plain stores** (`storage_guard.py`): a budget plan, merchant memory, contract store
+  or contract-overrides store whose file cannot be read (OS error, file from a newer version) runs
+  on an empty in-memory state, refuses every save with `StorageReadOnlyError` (checked before
+  anything is edited; HTTP 409 `storage_read_only` on the plan, question, owner, review, contract
+  and label endpoints alike) and raises a `storage_read_only` repair; the AI pass is skipped
+  meanwhile. The file is kept. Background contract saves (learned aliases, notified markers) are
+  skipped instead of raised: they stay in memory, so no page load overwrites the file and no
+  event fires twice before a restart.
+- **Data-version cache** (`manager/_derived.py`): contract detection, the refund matcher, the
+  counted view, the movement reasons and the booking list's netted totals are built once per data
+  version and served as copies. The key holds `_derive_version` (every re-derive),
+  `_contract_cat_rev` (contract categories rewritten in place), the label / refund / contract
+  stores' `revision` (bumped inside their own saves), the ledger list, accounts, transfer
+  overrides and the day; the contract list also keys on the contract store's state. Demo mode
+  bypasses it. A new input to one of these views must become part of that key.
 - **History backfill**: the first attended fetch of an account per bank session requests
   `HISTORY_BACKFILL_DAYS` (3650 → 730 → 365 → 90, stepping down on HTTP 400/422). Background fetches
   never backfill (each rejected window would spend the 4/day cap). Later fetches are incremental.

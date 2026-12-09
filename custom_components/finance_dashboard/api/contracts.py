@@ -33,6 +33,7 @@ from ..labels import booking_key
 from ..recurring import PLAN_MODE_FIXED
 from ..pots import pot_coverage
 from ..household_summary import counted_transactions, pending_debits
+from ..manager._derived import DerivedMixin
 from ..storage_guard import StorageReadOnlyError, check_writable
 from ._helpers import _get_manager, is_admin, read_only_response
 
@@ -60,15 +61,18 @@ async def _contracts_for(request: web.Request, manager, dismissed: list | None =
     list collects the series answered "Kein Vertrag" (#158).
     """
     store = await async_get_store(request.app["hass"])
-    txns = counted_transactions(manager._transactions, manager._accounts)  # noqa: SLF001
-    txns += pending_debits(manager._transactions)  # noqa: SLF001
-    contracts = build_contracts(
-        txns,
-        store,
-        own_names=own_account_names(manager._accounts),  # noqa: SLF001
-        dismissed=dismissed,
-    )
-    await store.async_save_if_changed()
+    if isinstance(manager, DerivedMixin):  # built once per data version
+        contracts = await manager.async_contracts(dismissed)
+    else:
+        txns = counted_transactions(manager._transactions, manager._accounts)  # noqa: SLF001
+        txns += pending_debits(manager._transactions)  # noqa: SLF001
+        contracts = build_contracts(
+            txns,
+            store,
+            own_names=own_account_names(manager._accounts),  # noqa: SLF001
+            dismissed=dismissed,
+        )
+        await store.async_save_if_changed()
     remember = getattr(manager, "remember_contract_categories", None)
     if remember is not None:
         remember(contracts)

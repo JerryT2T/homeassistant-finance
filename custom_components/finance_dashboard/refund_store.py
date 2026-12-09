@@ -37,6 +37,7 @@ class RefundStore:
             store = Store(hass, STORAGE_VERSION, STORAGE_KEY_REFUNDS)
         self._store = store
         self.manual: dict[str, list[str]] = {}
+        self.revision = 0  # bumped on every save: part of the manager's cache key
 
     async def async_load(self) -> None:
         raw = await self._store.async_load()
@@ -49,6 +50,7 @@ class RefundStore:
         }
 
     async def async_save(self) -> None:
+        self.revision = getattr(self, "revision", 0) + 1
         await self._store.async_save({"manual": self.manual})
 
     def set(self, refund: Any, expenses: Any) -> list[str]:

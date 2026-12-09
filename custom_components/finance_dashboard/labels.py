@@ -167,6 +167,7 @@ class LabelStore:
         self._store = store
         self.custom: dict[str, str] = {}
         self.bookings: dict[str, list[str]] = {}
+        self.revision = 0  # bumped on every save: part of the manager's cache key
 
     async def async_load(self) -> None:
         raw = await self._store.async_load()
@@ -183,6 +184,7 @@ class LabelStore:
         }
 
     async def async_save(self) -> None:
+        self.revision = getattr(self, "revision", 0) + 1
         await self._store.async_save({"custom": self.custom, "bookings": self.bookings})
 
     # --- catalogue --------------------------------------------------------

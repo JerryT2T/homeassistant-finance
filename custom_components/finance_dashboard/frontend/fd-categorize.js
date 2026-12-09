@@ -7,7 +7,8 @@
  * and is stored as a merchant rule: it re-categorises the merchant's bookings
  * now and in future.
  *
- *   GET  finance_dashboard/transactions?category=other&limit=500&offset=N
+ *   GET  finance_dashboard/transactions?category=other&sortable=1&limit=500
+ *        (sortable=1: the server leaves out chain legs and uncounted movements)
  *        {transactions:[{merchant, creditor, debtor, description, amount, date,
  *          transfer_chain_id?, counted}], total}
  *   POST finance_dashboard/questions/answer {id: merchant, category, reach: "merchant"}
@@ -21,7 +22,6 @@
 
 const DOMAIN = "finance_dashboard";
 const LIMIT = 500; // the API's page maximum
-const MAX_PAGES = 20; // pages read in one load while a page holds nothing sortable (chain legs, uncounted)
 
 // Fallback texts until locales/*.json carry the cz.* keys.
 const FB = {
@@ -148,23 +148,17 @@ class FdCategorize extends HTMLElement {
     const body = this.querySelector("#body");
     try {
       await window._fd.t("cz.title");
-      // A page can hold only bookings this card cannot sort (chain legs, uncounted movements):
-      // read on until there is something to show or nothing is left.
-      let offset = 0, total = 0, groups = [];
-      for (let page = 0; page < MAX_PAGES; page += 1) {
-        const data = await this._hass.callApi("GET", `${DOMAIN}/transactions?category=other&limit=${LIMIT}&offset=${offset}`);
-        if (!data || data.privacy === "aggregate_only") {
-          body.innerHTML = `<div class="fdc-none">${this._e(tr("cz.admin"))}</div>`;
-          return;
-        }
-        const txns = data.transactions || [];
-        total = Number(data.total || 0);
-        offset += txns.length;
-        groups = this._group(txns);
-        if (groups.length || !txns.length || offset >= total) break;
+      // One request: the server filters to bookings this card can sort (no chain legs,
+      // no uncounted movements), so the first page is never empty while some are left.
+      const data = await this._hass.callApi("GET", `${DOMAIN}/transactions?category=other&sortable=1&limit=${LIMIT}`);
+      if (!data || data.privacy === "aggregate_only") {
+        body.innerHTML = `<div class="fdc-none">${this._e(tr("cz.admin"))}</div>`;
+        return;
       }
-      this._groups = groups;
-      this._rest = Math.max(0, total - offset);
+      const txns = data.transactions || [];
+      const total = Number(data.total || 0);
+      this._groups = this._group(txns);
+      this._rest = Math.max(0, total - txns.length);
       this._renderBody();
     } catch (err) {
       console.warn("fd-categorize: load failed", err);

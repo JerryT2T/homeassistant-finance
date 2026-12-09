@@ -356,13 +356,17 @@ class FinanceDashboardPlanPrefillView(HomeAssistantView):
 
     @staticmethod
     async def _proposals(hass, manager) -> list[dict]:
-        store = await async_get_contract_store(hass)
-        txns = counted_transactions(manager._transactions, manager._accounts)  # noqa: SLF001
-        txns += pending_debits(manager._transactions)  # noqa: SLF001
-        contracts = build_contracts(
-            txns, store, own_names=own_account_names(manager._accounts)  # noqa: SLF001
-        )
-        await store.async_save_if_changed()
+        cached = getattr(type(manager), "async_contracts", None)  # the memoised list
+        if cached is not None:
+            contracts = await manager.async_contracts()
+        else:
+            store = await async_get_contract_store(hass)
+            txns = counted_transactions(manager._transactions, manager._accounts)  # noqa: SLF001
+            txns += pending_debits(manager._transactions)  # noqa: SLF001
+            contracts = build_contracts(
+                txns, store, own_names=own_account_names(manager._accounts)  # noqa: SLF001
+            )
+            await store.async_save_if_changed()
         return prefill.propose_positions(contracts, manager.budget_plan.positions)
 
     async def get(self, request: web.Request) -> web.Response:
