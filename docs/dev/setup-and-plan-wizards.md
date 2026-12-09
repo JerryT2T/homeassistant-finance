@@ -75,9 +75,10 @@ Decided after the backend wave:
 
 ### Plan gate
 
-The plan wizard opens only with **at least 3 full payday cycles** of booked data (earliest
-booked date in the ledger, per the person's payday). Until then every plan entry point shows
-the expected date instead of a button.
+The plan wizard opens only with **at least 3 finished cycles** of booked data: the same cycles
+its "left over on average" averages (`household_summary.closed_windows` the ledger covers), so
+salary cycles once a salary is detected, else the confirmed payday, else calendar months. Until
+then every plan entry point shows the expected date instead of a button.
 
 History depth is the bank's call: the first attended fetch after a consent already asks for
 10 years and steps down (2 y → 1 y → 90 d, `HISTORY_BACKFILL_DAYS`). More than 90 days is only

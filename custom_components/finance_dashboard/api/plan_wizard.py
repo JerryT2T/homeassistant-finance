@@ -1,7 +1,7 @@
 """Household-plan wizard endpoints (admin only, cache/config only - never a bank call).
 
 * ``GET/PUT /api/finance_dashboard/plan_wizard``                    wizard state
-* ``GET /api/finance_dashboard/plan_wizard/gate``                   >= 3 full payday cycles?
+* ``GET /api/finance_dashboard/plan_wizard/gate``                   >= 3 finished cycles?
 * ``GET /api/finance_dashboard/plan_wizard/income_suggestions``     salary per person
 * ``PUT /api/finance_dashboard/plan_wizard/income``                 store accepted income
 * ``GET/POST /api/finance_dashboard/plan_wizard/fixed``             alias of ``setup/plan_prefill``
@@ -9,6 +9,8 @@
 """
 
 from __future__ import annotations
+
+from datetime import date, timedelta
 
 from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
@@ -22,6 +24,7 @@ from ..household_summary import (
     Classifier,
     closed_windows,
     counted_transactions,
+    cycle_windows,
     figures,
     plan_persons,
 )
@@ -38,12 +41,57 @@ def _manager_or_404(view, request):
     return manager, None
 
 
-def _gate(manager, today) -> dict:
-    ledger = getattr(manager, "_ledger", None)
-    return pw.build_gate(pw.earliest_booked(ledger), today, pw.household_payday(manager.persons))
-
-
 HISTORY_CYCLES = 12  # finished cycles the "left over on average" looks back over
+
+
+async def _history_txns(manager) -> list[dict]:
+    """The counted, netted bookings the gate and the history read (cache only)."""
+    txns = counted_transactions(manager._transactions, manager._accounts)  # noqa: SLF001
+    net = getattr(manager, "_net_matched_refunds", None)  # matched refunds are no income (#119)
+    if net is not None:
+        txns = await net(txns)
+    return txns
+
+
+def _earliest(manager, txns: list[dict]) -> dict[str, date | None]:
+    return account_earliest(txns, pw.earliest_booked_by_key(getattr(manager, "_ledger", None)))
+
+
+def covered_windows(manager, txns: list[dict], today: date, n: int) -> list[tuple[date, date]]:
+    """The last ``n`` finished cycles the ledger covers, oldest first.
+
+    The one cycle rule (``household_summary.closed_windows``): the gate counts
+    exactly the cycles the history averages, so "ready" promises that history.
+    """
+    earliest = _earliest(manager, txns)
+    return [w for w in closed_windows(txns, today, manager.persons, n) if covers(earliest, w[0])]
+
+
+def _projected_ready_from(manager, txns: list[dict], today: date, missing: int) -> date | None:
+    """Day the last of ``missing`` cycles closes, projected from the running one.
+
+    The running cycle closes the day after it ends and counts when the ledger
+    covers its start; each later one is assumed as long as the running one.
+    """
+    current = cycle_windows(txns, today, manager.persons)[0][0]
+    if current is None or missing <= 0:
+        return None
+    start, end = current
+    length = timedelta(days=(end - start).days + 1)
+    later = missing - 1 if covers(_earliest(manager, txns), start) else missing
+    return end + timedelta(days=1) + later * length
+
+
+async def _gate(manager, today: date) -> dict:
+    txns = await _history_txns(manager)
+    cycles = len(covered_windows(manager, txns, today, HISTORY_CYCLES))
+    return pw.build_gate(
+        pw.earliest_booked(getattr(manager, "_ledger", None)),
+        today,
+        pw.household_payday(manager.persons),
+        cycles=cycles,
+        ready_from=_projected_ready_from(manager, txns, today, pw.REQUIRED_CYCLES - cycles),
+    )
 
 
 def _classifier(manager) -> Classifier:
@@ -66,24 +114,14 @@ def history(manager, txns: list[dict], today) -> dict:
     (``household_summary.closed_windows``), the figures ``figures()``'s: the
     wizard's "left over on average" is the home screen's for the same months.
     """
-    earliest = account_earliest(
-        txns, pw.earliest_booked_by_key(getattr(manager, "_ledger", None))
-    )
-    windows = [
-        w
-        for w in closed_windows(txns, today, manager.persons, HISTORY_CYCLES)
-        if covers(earliest, w[0])
-    ]
+    windows = covered_windows(manager, txns, today, HISTORY_CYCLES)
     clf = _classifier(manager)
     return pw.history_averages([figures(txns, w, clf) for w in windows])
 
 
 async def _build_result(hass, manager) -> dict:
     today = dt_util.now().date()
-    txns = counted_transactions(manager._transactions, manager._accounts)  # noqa: SLF001
-    net = getattr(manager, "_net_matched_refunds", None)  # matched refunds are no income (#119)
-    if net is not None:
-        txns = await net(txns)
+    txns = await _history_txns(manager)
     return pw.build_result(
         manager.budget_plan,
         # The auto Taschengeld pots ARE the remainder; counting them would shrink it.
@@ -166,7 +204,7 @@ class FinanceDashboardPlanWizardGateView(HomeAssistantView):
         manager, err = _manager_or_404(self, request)
         if err:
             return err
-        return self.json(_gate(manager, dt_util.now().date()))
+        return self.json(await _gate(manager, dt_util.now().date()))
 
 
 class FinanceDashboardPlanWizardIncomeSuggestionsView(HomeAssistantView):

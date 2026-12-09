@@ -5,7 +5,7 @@ All figures are invented.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -321,6 +321,32 @@ def test_history_skips_the_calendar_stand_in_before_the_first_salary() -> None:
                  "avg_left_over": 2600.0}
 
 
+async def test_gate_counts_the_salary_cycles_the_history_averages(monkeypatch) -> None:
+    """Ledger from 1 Sep, salary on the 27th, no confirmed payday, today 9 Dec:
+    calendar months would make three (Sep, Oct, Nov), but the history averages
+    only the two salary cycles (27 Sep - 26 Oct, 27 Oct - 26 Nov); the stand-in
+    before the first salary is no cycle. The gate must agree with it."""
+    from custom_components.finance_dashboard.api import plan_wizard as view_mod
+
+    today = date(2026, 12, 9)
+    txs = [_booked(9, 1, -20.0, "groceries")]  # the ledger starts here
+    txs += [_booked(m, 27, 2500.0, "income") for m in (9, 10, 11)]
+    txs += [_booked(m, 5, -300.0, "groceries") for m in (10, 11)]
+    ledger = SimpleNamespace(meta={}, account_keys=lambda: ["k1"],
+                             first_booked_date=lambda k: "2026-09-01")
+    mgr = SimpleNamespace(persons=[{"name": "Anna"}], budget_plan=BudgetPlan(), _accounts=[],
+                          _transactions=txs, _ledger=ledger)
+    monkeypatch.setattr(view_mod, "counted_transactions", lambda t, a: list(t))
+    gate = await view_mod._gate(mgr, today)
+    hist = view_mod.history(mgr, txs, today)
+    assert hist["months"] == 2
+    assert gate["cycles"] == 2 and gate["ready"] is False
+    # The third salary cycle (from 27 Nov) closes the day after it ends.
+    current = view_mod.cycle_windows(txs, today, mgr.persons)[0][0]
+    assert current[0] == date(2026, 11, 27)
+    assert gate["ready_from"] == (current[1] + timedelta(days=1)).isoformat()
+
+
 def test_goal_monthly_past_target_asks_nothing_and_keeps_pocket_money() -> None:
     today = date(2026, 12, 9)
     late = {"kind": "target_by_date", "owner": "Anna", "target_amount": 6000,
@@ -402,7 +428,10 @@ async def test_endpoints_state_gate_income_result(api, monkeypatch) -> None:
     assert r._status == 400
 
     r = await _view(m.FinanceDashboardPlanWizardGateView).get(_request(True))
-    assert r._data["cycles"] == 3 and r._data["ready"] is True  # 2026-07-01, payday 27
+    # Ledger since 2026-07-01 but no counted booking: no covered cycle to average,
+    # so the gate is not ready either (it counts the history's cycles).
+    assert r._data["cycles"] == 0 and r._data["ready"] is False
+    assert r._data["ready_from"] > TODAY.isoformat()
 
     r = await _view(m.FinanceDashboardPlanWizardIncomeView).put(
         _request(True, body={"income": [{"person": "Anna", "amount_net": 2400}]}))
