@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiohttp
 import pytest
 
+from custom_components.finance_dashboard.account_identity import account_key
 from custom_components.finance_dashboard.const import (
     BACKFILL_RETRY_DAYS,
     DEFAULT_FETCH_DAYS,
@@ -34,7 +35,7 @@ FRONTEND = (
     Path(__file__).resolve().parent.parent / "custom_components" / "finance_dashboard" / "frontend"
 )
 SESSION = "2099-12-01T00:00:00+00:00"
-KEY = "iban:DE111"
+KEY = account_key(_account("u1", "DE111"))
 
 
 def _http(status):
