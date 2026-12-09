@@ -980,12 +980,9 @@ class FdReview extends HTMLElement {
     if (STEPS[k] === "check") this._loadReport();
   }
 
-  _findGroup(gid) {
-    for (const s of (this._data && this._data.steps) || []) {
-      const g = (s.groups || []).find((x) => x.group_id === gid);
-      if (g) return { step: s, group: g };
-    }
-    return null;
+  /** A group within one step: the same id can stand in several (fixed/owner, owner/cat). */
+  _findGroup(gid, stepId = STEPS[this._i]) {
+    return (this._stepData(stepId).groups || []).find((x) => x.group_id === gid) || null;
   }
 
   _toggle(gid, btn) {
@@ -993,10 +990,10 @@ class FdReview extends HTMLElement {
     if (open) this._open.add(gid); else this._open.delete(gid);
     btn.setAttribute("aria-expanded", String(open));
     const box = this.shadowRoot.getElementById(`bk-${gid}`);
-    const f = this._findGroup(gid);
-    if (!box || !f) return;
+    const g = this._findGroup(gid);
+    if (!box || !g) return;
     box.hidden = !open;
-    if (open) { box.innerHTML = this._bookings(f.group); this._mountChips(box); } else box.innerHTML = "";
+    if (open) { box.innerHTML = this._bookings(g); this._mountChips(box); } else box.innerHTML = "";
   }
 
   /** Open or close the picker of one group; at most one is open. */
@@ -1008,15 +1005,16 @@ class FdReview extends HTMLElement {
     this._paintGroup(gid);
   }
 
-  /** Save one group; only its list item (and, unless quiet, the counts) is repainted. */
-  async _confirm(gid, extra = {}, quiet = false) {
-    const f = this._findGroup(gid);
-    if (!f || this._busy.has(gid)) return false;
-    const { step } = f;
-    let g = f.group;
+  /**
+   * Save one group as its step shows it; only its list item (and, unless
+   * quiet, the counts) is repainted.
+   */
+  async _confirm(gid, extra = {}, quiet = false, stepId = STEPS[this._i]) {
+    let g = this._findGroup(gid, stepId);
+    if (!g || this._busy.has(gid)) return false;
     const body = { group_id: g.group_id, kind: g.kind };
-    if (step.id === "cat") body.category = extra.category || g.suggested_category || g.category;
-    else if (step.id === "links") body.confirmed = extra.confirmed !== undefined ? extra.confirmed : true;
+    if (stepId === "cat") body.category = extra.category || g.suggested_category || g.category;
+    else if (stepId === "links") body.confirmed = extra.confirmed !== undefined ? extra.confirmed : true;
     else body.owner = extra.owner || g.owner;
     if (extra.suspended !== undefined) body.suspended = extra.suspended;
     if (extra.suspended !== undefined) { delete body.owner; }
@@ -1031,8 +1029,7 @@ class FdReview extends HTMLElement {
     let ok = false;
     try {
       const res = await this._hass.callApi("POST", this._q("review/confirm"), body);
-      const now = this._findGroup(gid); // a refresh may have replaced the data meanwhile
-      if (now) g = now.group;
+      g = this._findGroup(gid, stepId) || g; // a refresh may have replaced the data meanwhile
       g.confirmed = true;
       g.confidence = (res && res.confidence) || 95;
       g.reason = "confirmed";
@@ -1063,7 +1060,7 @@ class FdReview extends HTMLElement {
     const btn = this.shadowRoot.querySelector("[data-all]");
     if (btn) { btn.textContent = tr("review.saving"); btn.setAttribute("aria-busy", "true"); }
     for (const g of this._openGroups(this._stepData(stepId))) {
-      const ok = await this._confirm(g.group_id, {}, true);
+      const ok = await this._confirm(g.group_id, {}, true, stepId);
       if (!ok) break;
     }
     this._allBusy = false;
@@ -1083,12 +1080,10 @@ class FdReview extends HTMLElement {
         const t = tr(k);
         this._ai = { step: stepId, warn: true, text: t === k ? tr("review.ai_unavailable") : t, consent: res.reason === "no_consent" };
       } else {
-        for (const r of res.groups || []) {
-          const f = this._findGroup(r.group_id);
-          if (f) Object.assign(f.group, r);
-        }
+        // The answer lists a group once per step, without naming the step: re-read the steps instead.
+        await this._refresh();
         const n = (res.categorized || 0) + (res.tendencies || 0);
-        const rated = (res.groups || []).length || n;
+        const rated = new Set((res.groups || []).map((g) => g.group_id)).size || n;
         const parts = [n ? tr(rated === 1 ? "review.ai_done_one" : "review.ai_done", { n: rated }) : tr("review.ai_nothing")];
         if (res.skipped_budget) parts.push(tr(res.skipped_budget === 1 ? "review.ai_budget_one" : "review.ai_budget", { n: res.skipped_budget }));
         this._ai = { step: stepId, warn: !!res.skipped_budget, text: parts.join(" ") };

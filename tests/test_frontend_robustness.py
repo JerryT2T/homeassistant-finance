@@ -348,6 +348,92 @@ def test_review_confirm_repaints_only_its_group() -> None:
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
+def test_review_saves_the_group_of_the_shown_step() -> None:
+    """One group id stands in several steps: run fd-review's real confirm and AI code."""
+    src = _src("fd-review.js")
+    parts = [
+        _block(src, r"^const DOMAIN = .*?;$"),
+        _block(src, r"^const STEPS = .*?;$"),
+        "const tr = (k, v) => (v ? `${k}:${v.n}` : k);",
+        "class R {",
+        *(_block(src, rf"^  {m}\(.*?\) \{{.*?\}}$") for m in ("_stepData", "_openGroups")),
+        *(
+            _block(src, rf"^  {m}\(.*?\) \{{.*?^  \}}$")
+            for m in (
+                "_findGroup", "async _confirm", "async _confirmAll", "async _askAi", "async _refresh",
+            )
+        ),
+        "}",
+    ]
+    harness = """
+const M = "merchant:hornbach", S = "series:1";
+const grp = (id, o) =>
+  ({ group_id: id, kind: id.split(":")[0], auto: false, confirmed: false, ...o });
+const other = () => grp(M, { owner: "__shared__", category: "other" });
+const data = () => ({ steps: [
+  { id: "fixed", groups: [grp(S, { owner: "Ben" })] },
+  { id: "owner", groups: [other(), grp(S, { owner: "Anna" })] },
+  { id: "cat", groups: [other()] },
+] });
+const make = (step, answers = {}) => {
+  const r = Object.assign(new R(), {
+    _state: "ok", _seq: 0, _busy: new Set(), _pick: null, _i: STEPS.indexOf(step),
+    _data: data(), sent: [], _q: (p) => p, _li: () => null, _paintGroup() {}, _paintCounts() {}, _render() {}, _toast() {},
+    shadowRoot: { querySelector: () => null },
+  });
+  r._hass = { callApi: async (m, p, b) => {
+    if (b) r.sent.push(b);
+    r.during?.();
+    return answers[p] || {};
+  } };
+  return r;
+};
+const marked = (r) =>
+  r._data.steps.filter((s) => s.groups.some((g) => g.confirmed)).map((s) => s.id).join();
+const out = {};
+(async () => {
+  let r = make("cat");
+  await r._confirm(M, { category: "housing" });
+  out.cat = [r.sent[0], marked(r)];
+  r = make("cat");
+  await r._confirmAll("cat");
+  out.all = [r.sent[0].category, r.sent[0].owner, marked(r)];
+  r = make("owner");
+  await r._confirm(S);
+  out.owner = [r.sent[0].owner, marked(r)];
+  // "Alle bestätigen" keeps to its step when the user moves on meanwhile
+  r = make("owner");
+  r.during = () => { r._i = STEPS.indexOf("cat"); };
+  await r._confirmAll("owner");
+  out.moved = [r.sent.map((b) => b.owner), marked(r)];
+  // the AI answer has one entry per step; only the re-read knows which is which
+  const fresh = data();
+  Object.assign(fresh.steps[2].groups[0], { suggested_category: "housing", confidence: 60 });
+  const own = grp(M, { auto: true });
+  const cat = grp(M, { suggested_category: "housing", confidence: 60 });
+  r = make("cat", { "review/ai": { categorized: 1, groups: [own, cat] }, review: fresh });
+  await r._askAi("cat");
+  const [, o, c] = r._data.steps.map((s) => s.groups[0]);
+  out.ai = [o.suggested_category === undefined, o.auto, c.suggested_category, c.auto, r._ai.text];
+  console.log(JSON.stringify(out));
+})();
+"""
+    done = subprocess.run(
+        ["node", "-e", "\n".join([*parts, harness])],
+        capture_output=True, text=True, encoding="utf-8", check=True, timeout=60,
+    )
+    assert json.loads(done.stdout) == {
+        "cat": [
+            {"group_id": "merchant:hornbach", "kind": "merchant", "category": "housing"}, "cat",
+        ],
+        "all": ["other", None, "cat"],
+        "owner": ["Anna", "owner"],
+        "moved": [["__shared__", "Anna"], "owner"],
+        "ai": [True, False, "housing", False, "review.ai_done_one:1"],
+    }
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
 def test_home_reload_keeps_figures_and_drops_stale_answers() -> None:
     """Run fd-home's real reload/summary/accounts code with controllable answers."""
     home = _src("fd-home.js")
