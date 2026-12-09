@@ -590,6 +590,19 @@ class FdSettings extends HTMLElement {
     }
   }
 
+  /**
+   * Re-read everything (the panel calls this after the setup wizard closes):
+   * drops the cached section payloads and drafts, so a later save cannot send
+   * a stale persons/accounts list back over what the wizard just changed.
+   */
+  async reload() {
+    this._loaded = new Set();
+    this._d = {};
+    this._msg = {};
+    this._dr = { payday: {}, region: {}, notif: {}, ai: {}, points: { q: "" }, goal: null };
+    return this.load();
+  }
+
   /** Lazy per-section data (everything except persons/accounts). */
   async _ensure(sec) {
     const need = {

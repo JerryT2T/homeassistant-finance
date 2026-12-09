@@ -129,3 +129,19 @@ def test_cycle_disclosure_does_not_share_the_show_more_button_class() -> None:
     assert '<details class="more"' not in src
     assert ".moreset > summary" in src
     assert ".more > summary" not in src
+
+
+def test_every_subpage_can_be_reloaded() -> None:
+    """The panel re-reads the open subpage via ``reload()`` after a wizard or dialog.
+
+    A subpage without it keeps stale state (and a later save can send that stale
+    state back over what the wizard just changed).
+    """
+    shell = (FRONTEND_DIR / "finance-dashboard-panel.js").read_text(encoding="utf-8")
+    block = re.search(r"const SUBPAGES = \{(.*?)\n\};", shell, re.S)
+    assert block is not None
+    tags = re.findall(r'tag:\s*"([\w-]+)"', block.group(1))
+    assert len(tags) >= 8
+    for tag in tags:
+        src = (FRONTEND_DIR / f"{tag}.js").read_text(encoding="utf-8")
+        assert re.search(r"^\s+(?:async\s+)?reload\(\)\s*\{", src, re.M), tag

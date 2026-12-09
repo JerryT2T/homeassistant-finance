@@ -157,6 +157,11 @@ class FdBudgetPlan extends HTMLElement {
     this._load();
   }
 
+  /** Subpage contract: the panel calls reload() after a wizard or dialog closes. */
+  reload() {
+    this.refresh();
+  }
+
   /** Category key shared by plan (free text) and bank (keys). */
   _catKey(raw) {
     const { CAT_COLORS, CAT_LABELS } = window._fd;

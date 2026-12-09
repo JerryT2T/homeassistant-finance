@@ -593,9 +593,17 @@ class FdContracts extends HTMLElement {
 
   get _isAdmin() { return !!(this._hass && this._hass.user && this._hass.user.is_admin); }
 
+  /** Subpage contract: the panel calls reload() after a wizard or dialog closes. */
+  reload() { return this.load(); }
+
   async load() {
     if (!this._hass) return;
+    // Only the newest load may apply its answers: a retry or reload while an
+    // older load is still waiting must not be overwritten by it.
+    const seq = (this._loadSeq = (this._loadSeq || 0) + 1);
+    const stale = () => seq !== this._loadSeq;
     await window._fd.t("ct.title");
+    if (stale()) return;
     this._err = false;
     this._items = null;
     this._render();
@@ -608,15 +616,28 @@ class FdContracts extends HTMLElement {
       try { await import(u.href); }
       catch (e) { console.error("fd-contracts: filter module failed to load", e); }
     }
+    if (stale()) return;
     if (!this._cf()) {
       // without the filter logic there is no list: show the error state with a retry, never "loading" forever
       this._err = true;
       return this._render();
     }
     if (!this._f) { this._f = this._cf().defaultSpec(); this._restoreSpec(); this._syncToolbar(true); }
+    // The add-ons (AI search status, reserves, the account list) start now, in
+    // parallel, and must not hold the contracts back: the list renders as soon
+    // as /contracts and the labels are in.
+    const addOns = Promise.allSettled([
+      this._hass.callApi("GET", `${DOMAIN}/contracts/query`),
+      this._hass.callApi("GET", `${DOMAIN}/reserves`),
+      this._isAdmin ? this._hass.callApi("GET", `${DOMAIN}/balances`) : Promise.resolve(null),
+    ]);
     try {
-      const r = await this._hass.callApi("GET", `${DOMAIN}/contracts`);
-      this._labels = await window._fd.getLabels(this._hass);
+      const [r, labels] = await Promise.all([
+        this._hass.callApi("GET", `${DOMAIN}/contracts`),
+        window._fd.getLabels(this._hass),
+      ]);
+      if (stale()) return;
+      this._labels = labels;
       // Candidates (#129) are not sure to be contracts: kept out of the list
       // and the totals, asked under "Prüfen" (#130).
       this._me = (r && r.viewer && r.viewer.me) || null;
@@ -625,35 +646,33 @@ class FdContracts extends HTMLElement {
       this._items = all.filter((c) => !c.candidate);
       this._candidates = all.filter((c) => c.candidate && c.status !== "ended");
     } catch (e) {
+      if (stale()) return;
       console.warn("fd-contracts: load failed:", e);
       this._err = true;
       this._items = null;
     }
+    this._render();
+
+    const [ai, res, bal] = await addOns;
+    if (stale()) return;
     // The AI search is an add-on too: no status, no AI row.
-    try { this._ai = await this._hass.callApi("GET", `${DOMAIN}/contracts/query`); } catch (e) { this._ai = null; }
+    this._ai = ai.status === "fulfilled" ? ai.value : null;
     // Reserves are an add-on: a failure there must not hide the contracts.
-    try {
-      const r = await this._hass.callApi("GET", `${DOMAIN}/reserves`);
-      this._reserves = (r && r.reserves) || null;
-      this._coverage = (r && r.coverage) || null;
-    } catch (e) {
-      this._reserves = null;
-      this._coverage = null;
-    }
+    const rv = res.status === "fulfilled" ? res.value : null;
+    this._reserves = (rv && rv.reserves) || null;
+    this._coverage = (rv && rv.coverage) || null;
     this._accounts = [];
-    if (this._isAdmin) {
-      try {
-        const b = await this._hass.callApi("GET", `${DOMAIN}/balances`);
-        const saved = new Map(((this._coverage && this._coverage.accounts) || []).map((a) => [a.account_key, a.savings]));
-        this._accounts = Object.values(b || {})
-          .filter((a) => a && typeof a === "object" && !a.error && a.account_key)
-          .map((a) => ({
-            key: a.account_key,
-            name: a.custom_name || a.account_name || a.name || a.institution || a.account_key,
-            institution: [a.institution, a.iban_masked].filter(Boolean).join(" · "),
-            savings: a.savings != null ? !!a.savings : !!saved.get(a.account_key),
-          }));
-      } catch (e) { /* no account list: the toggles simply stay hidden */ }
+    // No account list on failure: the toggles simply stay hidden.
+    if (bal.status === "fulfilled" && bal.value) {
+      const saved = new Map(((this._coverage && this._coverage.accounts) || []).map((a) => [a.account_key, a.savings]));
+      this._accounts = Object.values(bal.value)
+        .filter((a) => a && typeof a === "object" && !a.error && a.account_key)
+        .map((a) => ({
+          key: a.account_key,
+          name: a.custom_name || a.account_name || a.name || a.institution || a.account_key,
+          institution: [a.institution, a.iban_masked].filter(Boolean).join(" · "),
+          savings: a.savings != null ? !!a.savings : !!saved.get(a.account_key),
+        }));
     }
     this._render();
   }

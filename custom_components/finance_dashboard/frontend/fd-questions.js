@@ -372,6 +372,9 @@ class FdQuestions extends HTMLElement {
 
   get _isAdmin() { return !!(this._hass && this._hass.user && this._hass.user.is_admin); }
 
+  /** Subpage contract: the panel calls reload() after the categorise dialog closes. */
+  reload() { return this.load(); }
+
   async load() {
     if (!this._hass) return;
     this._state = "loading";

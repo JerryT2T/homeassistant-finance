@@ -248,7 +248,7 @@ ${SHARED_CSS}
     } else if (target === "settings" && detail && detail.section) {
       this._subEl.setAttribute("section", detail.section);
     } else {
-      this._subEl.reload?.();
+      this._reloadSub();
     }
     this._sub = target;
     sh.getElementById("viewHome").hidden = true;
@@ -264,6 +264,14 @@ ${SHARED_CSS}
       const focusable = hd?.shadowRoot?.querySelector("button") || this._subEl?.shadowRoot?.querySelector("button, h2");
       focusable?.focus?.();
     });
+  }
+
+  /** Re-read the open subpage (after a wizard, a dialog or the same target again). */
+  _reloadSub() {
+    const el = this._subEl;
+    if (!el) return;
+    el.reload?.();
+    if (this._sub === "plan") this._feedPlanActuals(el);
   }
 
   _closeSub() {
@@ -347,7 +355,7 @@ ${SHARED_CSS}
       wiz.remove();
       const home = sh.querySelector("fd-home");
       if (home) { home._wizard = undefined; home.reload?.(); }
-      this._subEl?.reload?.();
+      this._reloadSub();
     });
     sh.append(wiz);
     wiz.shadowRoot?.querySelector("h2, button")?.focus();
@@ -363,7 +371,7 @@ ${SHARED_CSS}
       wiz.remove();
       const home = sh.querySelector("fd-home");
       if (home) home.reload?.();
-      this._subEl?.reload?.();
+      this._reloadSub();
     });
     sh.append(wiz);
     wiz.shadowRoot?.querySelector("h2, button")?.focus();
@@ -388,7 +396,7 @@ ${SHARED_CSS}
     const card = document.createElement("fd-categorize");
     card.setConfig?.({});
     card.hass = this._hass;
-    const done = () => { wrap.remove(); this._subEl?.reload?.(); };
+    const done = () => { wrap.remove(); this._reloadSub(); };
     close.addEventListener("click", done);
     wrap.addEventListener("click", (e) => { if (e.target === wrap) done(); });
     wrap.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); done(); } });
