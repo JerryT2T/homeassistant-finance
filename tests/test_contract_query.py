@@ -156,7 +156,8 @@ def test_ai_call_counts_against_the_shared_budget() -> None:
     """The query goes through the budget-checked provider path used by the import."""
     import inspect
 
-    assert "spend_call" in inspect.getsource(ai_provider.async_extract_history)
+    assert "_async_reserve_call" in inspect.getsource(ai_provider.async_extract_history)
+    assert "spend_call" in inspect.getsource(ai_provider._async_reserve_call)
 
 
 @pytest.mark.asyncio

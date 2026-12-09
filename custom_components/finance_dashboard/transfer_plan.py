@@ -482,12 +482,12 @@ def build_transfer_plan(
         residual = balances.get(account.id, 0.0)
         if abs(residual) > TRANSFER_PLAN_ZERO_TOLERANCE:
             imbalances[account.id] = round(residual, 2)
-            _LOGGER.warning(
-                "Transfer plan %04d-%02d: pass-through account %s does not net to zero (%.2f)",
+            # No label, no amount: log files leave the house in bug reports.
+            # The UI gets both through ``imbalances``.
+            _LOGGER.debug(
+                "Transfer plan %04d-%02d: a pass-through account does not net to zero",
                 year,
                 month,
-                account.label,
-                residual,
             )
 
     # -- 8. who is fronting for whom --------------------------------------
@@ -507,13 +507,14 @@ def build_transfer_plan(
                 "settlement_delta": round(actual - entitled, 2),
             }
 
-    for entry in unplaced:
-        _LOGGER.warning(
-            "Transfer plan %04d-%02d: %s (%.2f EUR unplaced)",
+    if unplaced:
+        # Reason codes only - no detail, person, position or amount.
+        _LOGGER.debug(
+            "Transfer plan %04d-%02d: %d unplaced amount(s): %s",
             year,
             month,
-            entry.get("detail", entry.get("reason", "unplaced amount")),
-            entry.get("amount", 0.0),
+            len(unplaced),
+            ", ".join(sorted({str(e.get("reason", "unknown")) for e in unplaced})),
         )
 
     return TransferPlan(

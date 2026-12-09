@@ -4,6 +4,9 @@ Every ``POINT_EVERY`` answered questions fire ``finance_dashboard_points_awarded
 and, when the user configured a helper, increment it (``counter.*`` via
 ``counter.increment`` or ``input_number.*`` via ``input_number.increment``).
 The points system itself lives outside this repository.
+
+Event payload: ``user_id``, ``person``, ``points`` (always 1), ``answered_total``.
+No amount; the person's name is the only personal field.
 """
 
 from __future__ import annotations

@@ -20,10 +20,11 @@ import logging
 from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 
+from ..account_identity import account_key
 from ..const import DOMAIN
 from ..home import HORIZONS, VIEWS
-from ..pots import CARRY_ACTIONS
-from ._helpers import _get_manager, is_admin
+from ..pots import CARRY_ACTIONS, MAX_PERSONAL_POTS
+from ._helpers import _get_manager, is_admin, visible_account_ids
 from .refunds import load_refund_inputs
 
 _LOGGER = logging.getLogger(__name__)
@@ -94,18 +95,38 @@ class FinanceDashboardHomeView(HomeAssistantView):
                 )
             except Exception:  # noqa: BLE001 - the home renders without the hint
                 _LOGGER.debug("Home hint inputs unavailable", exc_info=True)
-        return self.json(
-            manager.get_home(
-                person=person,
-                view=view,
-                horizon=horizon,
-                demo=want_demo,
-                include_recent=is_admin(request),  # individual bookings: admin only
-                year_inputs=year_inputs,
-                goals=goals,
-                insight_inputs=insight_inputs,
-            )
+        payload = manager.get_home(
+            person=person,
+            view=view,
+            horizon=horizon,
+            demo=want_demo,
+            include_recent=is_admin(request),  # individual bookings: admin only
+            year_inputs=year_inputs,
+            goals=goals,
+            insight_inputs=insight_inputs,
         )
+        if is_admin(request) and not (want_demo or getattr(manager, "demo_mode", False) is True):
+            await _count_question_queue(request, manager, payload)
+        return self.json(payload)
+
+
+async def _count_question_queue(request: web.Request, manager, payload: dict) -> None:
+    """Set the Start badge to the Fragen page's count (admin only, cache read).
+
+    ``build_home`` counts only the merchant questions of the viewed scope; the
+    page also asks about refunds, transfers and contracts, always for the
+    household. Without this the badge said "Alles erledigt" while the page
+    had cards. Non-admins keep the merchant count: their badge is hidden.
+    """
+    from .questions import async_question_queue
+
+    try:
+        queue = await async_question_queue(request, manager)
+    except Exception:  # noqa: BLE001 - the home renders with the merchant count
+        _LOGGER.debug("Question queue unavailable", exc_info=True)
+        return
+    if isinstance(queue, dict) and isinstance(queue.get("questions_open"), int):
+        payload["questions_open"] = queue["questions_open"]
 
 
 class FinanceDashboardPotsView(HomeAssistantView):
@@ -120,6 +141,26 @@ class FinanceDashboardPotsView(HomeAssistantView):
             return True
         person = manager.resolve_person(request.get("hass_user"))
         return bool(person) and owner == person
+
+    @staticmethod
+    def _foreign_accounts(request: web.Request, manager, data: dict) -> bool:
+        """Whether a non-admin binds the pot to an account they may not see.
+
+        Only keys the request sends are checked: a partial edit keeps the
+        stored binding, which an admin may have set. Keys are identity keys
+        (``account_identity.account_key``), never session uids.
+        """
+        visible = visible_account_ids(manager, request)
+        if visible is None:
+            return False
+        allowed = {
+            account_key(a) for a in getattr(manager, "_accounts", None) or []
+            if str(a.get("id")) in visible
+        }
+        wanted = [data.get("account_key")]
+        if isinstance(data.get("account_keys"), list):
+            wanted.extend(data["account_keys"])
+        return any(str(k).strip() not in allowed for k in wanted if k and str(k).strip())
 
     async def _read(self, request: web.Request):
         try:
@@ -153,6 +194,15 @@ class FinanceDashboardPotsView(HomeAssistantView):
                 return self.json({"error": "Not allowed"}, status_code=403)
         if not self._allowed(request, manager, owner):
             return self.json({"error": "Not allowed"}, status_code=403)
+        if not is_admin(request):
+            # Carry decisions are admin-only (POST /pots/carry); without the
+            # field a partial edit keeps the stored ones.
+            data.pop("carry_decisions", None)
+            if self._foreign_accounts(request, manager, data):
+                return self.json({"error": "Not allowed"}, status_code=403)
+            own = sum(1 for p in manager.pots if p.owner == owner)
+            if not replace and own >= MAX_PERSONAL_POTS:
+                return self.json({"error": "too many pots"}, status_code=400)
 
         try:
             pot = await manager.async_save_pot(data, replace=replace)

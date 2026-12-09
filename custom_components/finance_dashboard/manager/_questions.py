@@ -12,6 +12,7 @@ import json
 import logging
 import re
 from collections import Counter
+from datetime import date
 from typing import Any
 
 from homeassistant.util import dt as dt_util
@@ -19,7 +20,9 @@ from homeassistant.util import dt as dt_util
 from ..const import CATEGORY_OTHER, DEFAULT_CATEGORIES, DOMAIN
 from ..merchants import POINT_EVERY, _counterparty, merchant_key
 from ..points_target import async_award, person_of_user
+from ..questions import MAX_CONTRACT_QUESTIONS, WEEKLY_QUESTIONS, contract_questions
 from ..refund_matcher import QUESTION_PREFIX, refund_questions
+from ..storage_guard import StorageReadOnlyError, check_writable
 from ..transfer_detector import transfer_questions
 
 _LOGGER = logging.getLogger(__name__)
@@ -41,6 +44,48 @@ class QuestionError(Exception):
         super().__init__(code)
         self.code = code
         self.detail = detail
+
+
+_UNSURE_KINDS = ("refund", "transfer")
+
+
+def merge_question_queue(
+    data: dict[str, Any], contracts: list[dict[str, Any]] | None, today: date
+) -> dict[str, Any]:
+    """The one question queue the Fragen page shows and the Start badge counts.
+
+    ``data`` is :meth:`QuestionsMixin.get_questions` (refund and transfer cards
+    first, then the merchant cards). Contract questions (#117 B, G) go after the
+    refund and transfer cards (#119, #174: outside the weekly quota) and before
+    the merchant ones; contract and merchant questions share the weekly quota.
+    ``contracts`` are the admin contract views (``None``: none known).
+    """
+    left = max(0, WEEKLY_QUESTIONS - int(data.get("week_answered") or 0))
+    cq, total = contract_questions(
+        contracts or [], today=today, limit=min(MAX_CONTRACT_QUESTIONS, left)
+    )
+    rest = list(data.get("questions") or [])
+    unsure = [q for q in rest if q.get("kind") in _UNSURE_KINDS]
+    merchants = [q for q in rest if q.get("kind") not in _UNSURE_KINDS]
+    merged = unsure + cq + merchants[: max(0, left - len(cq))]
+    return {
+        **data,
+        "questions": merged,
+        "questions_open": len(merged),
+        "questions_total": int(data.get("questions_total") or 0) + total,
+    }
+
+
+def require_writable(store: Any) -> None:
+    """``QuestionError("storage_read_only")`` before a change the store would refuse.
+
+    Checked before anything is changed: a refused save must not leave the
+    change in memory, where a re-derive would show it until the next restart.
+    """
+    try:
+        check_writable(store)
+    except StorageReadOnlyError as err:
+        raise QuestionError("storage_read_only", err.api_detail()) from err
 
 
 class QuestionsMixin:
@@ -98,6 +143,16 @@ class QuestionsMixin:
             "points_every": POINT_EVERY,
         }
 
+    def get_question_queue(
+        self, user_id: str | None = None, contracts: list[dict[str, Any]] | None = None
+    ) -> dict[str, Any]:
+        """:meth:`get_questions` plus the contract questions: the whole queue.
+
+        Cache read. ``questions_open`` is the number the Start badge and the
+        weekly digest show, so they agree with the Fragen page.
+        """
+        return merge_question_queue(self.get_questions(user_id), contracts, dt_util.now().date())
+
     def get_question_history(self) -> dict[str, Any]:
         """Past categorisations (merchant memory, cache read, admin only)."""
         mem = getattr(self, "_memory", None)
@@ -144,6 +199,8 @@ class QuestionsMixin:
         from ..own_accounts import household_name_tokens
 
         mem = self._memory
+        if not getattr(mem, "writable", True):
+            return 0  # the answers could not be saved: spend no AI call on them
         if not await async_granted(self._hass, "categorize"):
             return 0
         cfg = await ai.async_load_config(self._hass)
@@ -257,22 +314,27 @@ class QuestionsMixin:
             raise QuestionError("invalid_reach")
         if owner not in (None, "") and (not isinstance(owner, str) or owner not in self._valid_owners()):
             raise QuestionError("invalid_owner")
+        require_writable(mem)
 
         if reach == REACH_MERCHANT:
+            # Like a one-off answer: an owner the card did not send keeps an
+            # earlier owner correction ("für alle von X merken"); "" clears it.
+            if owner is None:
+                owner = (mem.known_merchants().get(question_id) or {}).get("owner")
             mem.learn_merchant(question_id, category, owner or None)
         else:
-            lids = [
-                tx["_ledger_id"]
+            refs = [
+                mem.booking_ref(tx)
                 for tx in self._transactions
                 if tx.get("_ledger_id")
                 and tx.get("category") == CATEGORY_OTHER
                 and not tx.get("_transfer_chain_id")
                 and merchant_key(tx) == question_id
             ]
-            if not lids:
+            if not refs:
                 raise QuestionError("unknown_question")
-            for lid in lids:
-                mem.learn_booking(lid, category, owner)
+            for ref in refs:
+                mem.learn_booking(ref, category, owner)
 
         return await self._finish_answer(mem, user_id, derive=True)
 
@@ -421,8 +483,12 @@ class QuestionsMixin:
     async def _finish_answer(self, mem: Any, user_id: str | None, *, derive: bool) -> dict[str, Any]:
         today = dt_util.now().date()
         who = self._answerer(user_id)
-        point = mem.record_answer(today, who)
-        await mem.async_save()
+        point = False
+        if getattr(mem, "writable", True):
+            point = mem.record_answer(today, who)
+            await mem.async_save()
+        # else: the counters live in the unreadable memory and are not counted;
+        # a refund, transfer or contract answer is in its own store and stays.
         if derive:
             self._derive_from_ledger(self._transfer_overrides)
             refresh = getattr(self, "_async_refresh_contract_categories", None)

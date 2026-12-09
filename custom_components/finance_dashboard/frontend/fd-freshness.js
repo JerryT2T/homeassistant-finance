@@ -3,7 +3,7 @@
  * connections, and the only two data actions of the panel.
  *
  *   GET finance_dashboard/freshness    (cache read; contract: docs/dev/contracts/reprocess.md)
- *     non-admin: {as_of, last_import}
+ *     non-admin: {as_of, last_import, daily_refresh {enabled, hour, minute, next_at}}
  *     admin:     + last_reprocess, processing_version, log[], validity[], derivation,
  *                data_quality[] (accounts with undated bookings)
  *   GET finance_dashboard/bank_status  (cache read) bank connections: consent,
@@ -70,6 +70,9 @@ const FB = {
     "fr.deriv.ok": "Nein. Alle $n Buchungen sind vollständig in Kategorien und Umbuchungen eingeflossen.",
     "fr.deriv.bad": "Ja: $diff weichen ab ($ledger Buchungen im Bestand, $derived ausgewertet). „Aktualisieren“ baut alles aus den gespeicherten Rohdaten neu auf.",
     "fr.nonadmin": "Details zu Import und Prüfung sieht nur ein Administrator.",
+    "fr.daily.on": "Automatischer Import täglich um $time · nächster: $next",
+    "fr.daily.off": "Der automatische tägliche Import ist aus. Neue Umsätze kommen nur mit einem manuellen Import.",
+    "fr.daily.change": "Ändern",
     "fr.import_busy": "Importiert …",
     "fr.reprocess_busy": "Wird aktualisiert …",
     "fr.import_tip": "Holt neue Umsätze von der Bank",
@@ -142,6 +145,9 @@ const FB = {
     "fr.deriv.ok": "No. All $n bookings flowed completely into categories and transfers.",
     "fr.deriv.bad": "Yes: $diff differ ($ledger bookings stored, $derived evaluated). \"Refresh\" rebuilds everything from the stored raw data.",
     "fr.nonadmin": "Only an administrator sees import and check details.",
+    "fr.daily.on": "Automatic import daily at $time · next: $next",
+    "fr.daily.off": "The automatic daily import is off. New transactions only come with a manual import.",
+    "fr.daily.change": "Change",
     "fr.import_busy": "Importing …",
     "fr.reprocess_busy": "Refreshing …",
     "fr.import_tip": "Fetches new transactions from the bank",
@@ -190,7 +196,7 @@ h3.hd { display: flex; align-items: center; justify-content: space-between; gap:
 .bk + .bk { border-top: 1px solid var(--fd-line); }
 .bk .nm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-weight: 500; overflow-wrap: anywhere; }
 .bk .bf { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
-.bk .bf .warn { color: var(--fd-over); }
+.bk .bf .warn { color: var(--fd-over-tx); }
 .btn:disabled { cursor: progress; }
 .dsk-only { display: none; }
 @media (hover: hover) and (pointer: fine) and (min-width: 900px) { .dsk-only { display: inline-flex; align-items: center; } }
@@ -208,9 +214,9 @@ h3 { margin: 0 0 2px; font-size: var(--fd-fs-sub); font-weight: 500; }
 .row .l span, .row .r span { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .row .r { text-align: right; }
 .chip { display: inline-flex; align-items: center; padding: 1px 10px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; white-space: nowrap; }
-.chip.ok { background: var(--fd-ok-bg); color: var(--fd-ok); }
-.chip.near { background: var(--fd-near-bg); color: var(--fd-near); }
-.chip.over { background: var(--fd-over-bg); color: var(--fd-over); }
+.chip.ok { background: var(--fd-ok-bg); color: var(--fd-ok-tx); }
+.chip.near { background: var(--fd-near-bg); color: var(--fd-near-tx); }
+.chip.over { background: var(--fd-over-bg); color: var(--fd-over-tx); }
 .chip.unk { background: var(--fd-sunk); color: var(--fd-t2); }
 .card > .lab { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
@@ -383,6 +389,19 @@ class FdFreshness extends HTMLElement {
     <div class="bf">${facts.join("")}</div></div>${renew}</div>`;
   }
 
+  /** When the one automatic import runs ("Veraltet" means that slot passed without one). */
+  _dailyHtml(dr) {
+    if (!dr) return "";
+    const { escHtml, fmtDate } = window._fd;
+    const pad = (n) => String(n).padStart(2, "0");
+    const txt = dr.enabled
+      ? tr("fr.daily.on", { time: `${pad(dr.hour)}:${pad(dr.minute)}`, next: fmtDate(dr.next_at, true) })
+      : tr("fr.daily.off");
+    // The schedule is an option of the integration entry (admin only).
+    const change = this._isAdmin ? ` <button class="btn ghost sm" data-act="manage">${escHtml(tr("fr.daily.change"))}</button>` : "";
+    return `<p class="say">${escHtml(txt)}${change}</p>`;
+  }
+
   _body(d) {
     const { escHtml, eur, fmtDate } = window._fd;
     const when = (iso) => (iso ? fmtDate(iso, true) : tr("fr.never"));
@@ -398,6 +417,7 @@ class FdFreshness extends HTMLElement {
     }
     let h = `<div class="card"><h3>${tr("fr.as_of")}</h3><p class="say">${escHtml(say)}</p>
   <div class="facts">${facts.map(([l, v]) => `<div><div class="lab">${escHtml(l)}</div><div class="v">${escHtml(v)}</div></div>`).join("")}</div>
+  ${this._dailyHtml(d.daily_refresh)}
   ${admin ? `<div class="acts"><button class="btn" data-act="import" data-tip="${escHtml(tr("fr.import_tip"))}">${tr("fr.import")}</button><button class="btn ghost" data-act="reprocess" data-tip="${escHtml(tr("fr.reprocess_tip"))}">${tr("fr.reprocess")}</button>
     <button class="btn ghost" data-act="tx">${tr("fr.tx.link")}</button></div>` : ""}</div>`;
     h += this._banksCard();

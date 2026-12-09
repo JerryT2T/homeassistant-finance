@@ -143,6 +143,22 @@ def test_resolve_person_maps_ha_user() -> None:
     assert resolve_person(SimpleNamespace(id="u-max", name="x"), ACCOUNTS) == "Max"
 
 
+def test_resolve_person_never_maps_a_user_by_a_shared_display_name() -> None:
+    """A display name is no identity: another HA user named "Anna" is not Anna."""
+    other = SimpleNamespace(id="u-other", name="Anna")
+    assert resolve_person(other, ACCOUNTS) is None
+    assert resolve_person(SimpleNamespace(id="u-anna", name="x"), ACCOUNTS) == "Anna"
+    # a plain id entry never matches a display name either
+    plain = [{"type": "personal", "person": "Max", "ha_users": ["u-max"]}]
+    assert resolve_person(SimpleNamespace(id="u-x", name="u-max"), plain) is None
+
+
+def test_resolve_person_keeps_legacy_name_only_entries() -> None:
+    legacy = [{"type": "personal", "person": "Anna", "ha_users": [{"name": "anna"}]}]
+    assert resolve_person(SimpleNamespace(id="u-1", name="Anna"), legacy) == "Anna"
+    assert resolve_person(SimpleNamespace(id="u-1", name="Ann"), legacy) is None
+
+
 def test_demo_home_serves_same_contract() -> None:
     from custom_components.finance_dashboard.demo import generate_demo_home
 
@@ -262,6 +278,68 @@ async def test_pot_update_and_delete_check_existing_owner() -> None:
         assert resp._status == 404
         resp = await view.delete(_request(anna, {"id": "food"}))  # shared pot
         assert resp._status == 403
+
+
+def _pots_view():
+    from custom_components.finance_dashboard.api import FinanceDashboardPotsView
+
+    view = FinanceDashboardPotsView()
+    view.json = _Json().json
+    return view
+
+
+ANNA = SimpleNamespace(id="u-anna", name="n", is_admin=False)
+ADMIN = SimpleNamespace(id="admin", name="n", is_admin=True)
+
+
+@pytest.mark.asyncio
+async def test_member_pot_edit_cannot_set_carry_decisions() -> None:
+    """Carry decisions are admin-only (POST /pots/carry); a member PUT drops them."""
+    mgr = _manager()
+    body = {"id": "fun", "name": "Anna Fun", "owner": "Anna",
+            "carry_decisions": {"2026-04-13": "drop"}}
+    with patch("custom_components.finance_dashboard.api.home._get_manager", return_value=mgr):
+        resp = await _pots_view().put(_request(ANNA, body=dict(body)))
+        assert resp._status == 200
+        sent = mgr.async_save_pot.await_args.args[0]
+        assert "carry_decisions" not in sent
+        resp = await _pots_view().put(_request(ADMIN, body=dict(body)))
+        assert resp._status == 200
+        assert mgr.async_save_pot.await_args.args[0]["carry_decisions"] == {"2026-04-13": "drop"}
+
+
+@pytest.mark.asyncio
+async def test_member_pot_may_bind_only_own_or_shared_accounts() -> None:
+    from custom_components.finance_dashboard.account_identity import account_key
+
+    own, partner, shared = (account_key(a) for a in ACCOUNTS)
+    mgr = _manager()
+    with patch("custom_components.finance_dashboard.api.home._get_manager", return_value=mgr):
+        view = _pots_view()
+        for body in (
+            {"name": "R", "owner": "Anna", "kind": "reserve", "account_key": partner},
+            {"name": "S", "owner": "Anna", "account_keys": [own, partner]},
+        ):
+            assert (await view.post(_request(ANNA, body=body)))._status == 403
+        ok = {"name": "S", "owner": "Anna", "account_keys": [own, shared], "account_key": own}
+        assert (await view.post(_request(ANNA, body=ok)))._status == 201
+        admin = {"name": "R", "owner": "Anna", "kind": "reserve", "account_key": partner}
+        assert (await view.post(_request(ADMIN, body=admin)))._status == 201
+
+
+@pytest.mark.asyncio
+async def test_member_pot_count_is_capped_but_not_for_an_admin() -> None:
+    from custom_components.finance_dashboard.pots import MAX_PERSONAL_POTS
+
+    mgr = _manager()
+    mgr.pots = [Pot(f"p{i}", f"P{i}", "Anna", 1.0, []) for i in range(MAX_PERSONAL_POTS)]
+    with patch("custom_components.finance_dashboard.api.home._get_manager", return_value=mgr):
+        view = _pots_view()
+        body = {"name": "One more", "owner": "Anna"}
+        assert (await view.post(_request(ANNA, body=dict(body))))._status == 400
+        assert (await view.post(_request(ADMIN, body=dict(body))))._status == 201
+        edit = {"id": "p0", "name": "P0", "owner": "Anna"}
+        assert (await view.put(_request(ANNA, body=edit)))._status == 200
 
 
 def _plan() -> BudgetPlan:
@@ -465,3 +543,119 @@ def test_pending_booking_and_expected_recurring_count_once() -> None:
     pot = Pot(id="fun", name="Fun", owner="Anna", category_keys=["leisure"], cycle_budget=150.0)
     proj = pot_projection([pot], [{"cycle_budget": 150.0, "spent": 0.0, "per_day_typical": 0.0}], future, date(2026, 11, 30))
     assert proj["upcoming"] == 35.0
+
+
+# --- plan month of the cycle (one period rule) --------------------------------------
+
+
+def _plan_month_home(salary_day: int, months: tuple[int, ...], now: datetime, position) -> dict:
+    """Home with Anna's salary on ``salary_day`` and one fixed plan position of hers."""
+    from custom_components.finance_dashboard.budget_plan import IncomeEntry
+
+    plan = BudgetPlan(persons=["Anna"])
+    plan.set_income(IncomeEntry(person="Anna", deposit=3000.0))
+    plan.upsert_position(position)
+    txs = [_tx("a1", 3000, "income", salary_day, "Employer", month=m) for m in months]
+
+    def home(view: str, person: str | None) -> dict:
+        return build_home(
+            accounts=ACCOUNTS, transactions=txs, plan=plan, pots=[], recurring=[], banks=[],
+            as_of=now, now=now, person=person, view=view, horizon="cycle",
+        )
+
+    return {"txs": txs, "household": home("household", None), "anna": home("person", "Anna")}
+
+
+def test_plan_month_is_the_month_the_cycle_goes_by_not_today() -> None:
+    """Salary on the 27th: on 28 Nov the cycle 27 Nov - 26 Dec goes by December,
+    so a position valid from December is in the home's plan figures already,
+    as in the summary's (``month_of_cycle``)."""
+    from custom_components.finance_dashboard.budget_plan import CostPosition
+    from custom_components.finance_dashboard.household_summary import month_of_cycle
+
+    rent = CostPosition(id="rent", name="Rent", owner="Anna", amount=5000.0,
+                        category="housing", valid_from="2026-12")
+    now = datetime(2026, 11, 28, 12, 0).astimezone()
+    out = _plan_month_home(27, (9, 10, 11), now, rent)
+    cycle = out["household"]["cycle"]
+    assert cycle["start"] == "2026-11-27"
+    window = (date.fromisoformat(cycle["start"]), date.fromisoformat(cycle["end"]))
+    assert month_of_cycle(out["txs"], window, now.date()) == (12, 2026)
+    assert out["anna"]["person_budget"]["budget"] == -2000.0  # 3000 - December's 5000
+    assert out["household"]["fixed_costs_covered"] is False  # 3000 income < 5000 fixed
+
+
+def test_plan_month_of_a_cycle_that_runs_into_the_next_month() -> None:
+    """Salary on the 10th: on 5 Dec the cycle 10 Nov - 9 Dec goes by November,
+    so a position valid until November still counts."""
+    from custom_components.finance_dashboard.budget_plan import CostPosition
+    from custom_components.finance_dashboard.household_summary import month_of_cycle
+
+    rent = CostPosition(id="rent", name="Rent", owner="Anna", amount=5000.0,
+                        category="housing", valid_until="2026-11")
+    now = datetime(2026, 12, 5, 12, 0).astimezone()
+    out = _plan_month_home(10, (9, 10, 11), now, rent)
+    cycle = out["household"]["cycle"]
+    assert cycle["start"] == "2026-11-10"
+    window = (date.fromisoformat(cycle["start"]), date.fromisoformat(cycle["end"]))
+    assert month_of_cycle(out["txs"], window, now.date()) == (11, 2026)
+    assert out["anna"]["person_budget"]["budget"] == -2000.0  # 3000 - November's 5000
+    assert out["household"]["fixed_costs_covered"] is False
+
+
+def test_plan_month_of_a_person_cycle_that_starts_in_the_previous_household_cycle() -> None:
+    """Max (main earner) is paid on the 10th, Anna on the 1st. On 20 Dec Anna's
+    own cycle 1 - 30 Dec starts inside the household cycle 10 Nov - 9 Dec, but
+    it is no household cycle and goes by its own month, December: her rent
+    valid from December is in her Spielraum (also on 5 Dec, before Max's payday)."""
+    from custom_components.finance_dashboard.budget_plan import CostPosition, IncomeEntry
+
+    plan = BudgetPlan(persons=["Anna", "Max"])
+    plan.set_income(IncomeEntry(person="Anna", deposit=2000.0))
+    plan.set_income(IncomeEntry(person="Max", deposit=4000.0))
+    plan.upsert_position(CostPosition(id="rent", name="Rent", owner="Anna", amount=500.0,
+                                      category="housing", valid_from="2026-12"))
+    txs = [_tx("a2", 4000, "income", 10, "Employer M", month=m) for m in (9, 10, 11, 12)]
+    txs += [_tx("a1", 2000, "income", 1, "Employer A", month=m) for m in (10, 11, 12)]
+    for day in (20, 5):
+        now = datetime(2026, 12, day, 12, 0).astimezone()
+        out = build_home(
+            accounts=ACCOUNTS, transactions=txs, plan=plan, pots=[], recurring=[], banks=[],
+            as_of=now, now=now, person="Anna", view="person", horizon="cycle",
+        )
+        assert out["cycle"]["start"] == "2026-12-01"
+        assert out["person_budget"]["budget"] == 1500.0  # 2000 - December's 500
+
+
+def test_alert_actions_follow_the_alert_kind() -> None:
+    from custom_components.finance_dashboard.home import _alerts
+
+    out = {a["kind"]: a for a in _alerts([
+        {"bank_id": "b1", "title": "B1", "consent_state": "expired"},
+        {"bank_id": "b2", "title": "B2", "last_error": "timeout"},
+        {"bank_id": "b3", "title": "B3", "blocked_until": "2026-04-15T13:00:00+00:00"},
+    ])}
+    assert [x["id"] for x in out["consent_expired"]["actions"]] == ["renew_consent"]
+    # a failed fetch or a bank limit does not ask to renew a consent that is still valid
+    assert [x["id"] for x in out["bank_error"]["actions"]] == ["open_bank_status"]
+    # a limit pauses only the scheduled fetch: a manual import still works, so
+    # the alert leads to the data status where it is started
+    assert [x["id"] for x in out["bank_limit"]["actions"]] == ["open_bank_status"]
+    assert out["bank_limit"]["actions"][0]["bank_id"] == "b3"
+    assert out["bank_limit"]["until"] == "2026-04-15T13:00:00+00:00"
+
+
+def test_bank_limit_alert_text_does_not_gate_the_manual_import() -> None:
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    loc = root / "custom_components" / "finance_dashboard" / "frontend" / "locales"
+    de = json.loads((loc / "de.json").read_text(encoding="utf-8"))["home.alert.bank_limit_until"]
+    en = json.loads((loc / "en.json").read_text(encoding="utf-8"))["home.alert.bank_limit_until"]
+    # blocked_until gates only the background fetch (fetch_budget.decide):
+    # the text must not tell the user to wait before importing by hand
+    assert "$time" in de and "$time" in en
+    assert "Automatischer Abruf" in de and "manueller Import" in de
+    assert "Automatic fetch" in en and "manual import" in en
+    assert "Wieder möglich" not in de and "Possible again" not in en

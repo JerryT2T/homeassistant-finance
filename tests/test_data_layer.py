@@ -23,7 +23,7 @@ from custom_components.finance_dashboard.enablebanking_client import (
     RateLimitExceeded,
 )
 from custom_components.finance_dashboard.fetch_budget import FetchBudget
-from tests.fakes import FakeCred, FakeEncryptedStore, FakeStore
+from tests.fakes import FakeCred, FakeEncryptedStore, FakeHass, FakeStore
 
 NOW = datetime(2026, 3, 10, 6, 30, tzinfo=UTC)
 
@@ -428,8 +428,8 @@ def test_balance_series_one_point_per_type_per_fetch():
 # ---------------------------------------------------------------------------
 
 
-def _enc_store(cred, migrate=None, version=1, minor=1):
-    store = EncryptedStore(MagicMock(), cred, "k", version, minor, migrate)
+def _enc_store(cred, migrate=None, version=1, minor=1, hass=None):
+    store = EncryptedStore(hass or FakeHass(), cred, "k", version, minor, migrate)
     store._store = FakeStore()
     return store
 

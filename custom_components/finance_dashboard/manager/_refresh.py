@@ -24,6 +24,7 @@ from ..const import (
     INCREMENTAL_OVERLAP_DAYS,
     MAX_FETCH_DAYS,
 )
+from ..iban_mask import mask_iban
 
 if TYPE_CHECKING:
     pass
@@ -429,7 +430,7 @@ class RefreshMixin:
                     fresh_balances[uid] = {
                         "account_name": account.get("name", "Unknown"),
                         "iban": iban,
-                        "iban_masked": (f"****{iban[-4:]}" if len(iban) >= 4 else "****"),
+                        "iban_masked": mask_iban(iban, "****"),
                         "institution": account.get("institution", ""),
                         "logo": account.get("logo", ""),
                         "balances": bals,
@@ -487,36 +488,35 @@ class RefreshMixin:
 
         # Secure what the bank sent before any derivation runs: a bug further
         # down must never cost the fetched data (raw first, then the ledger).
-        if self._raw is not None:
-            try:
-                await self._raw.async_flush()
-            except Exception:
-                _LOGGER.exception("Raw archive write failed — continuing")
+        await self._async_flush_raw()
         if accounts_hit > 0:
             await self._persist_transactions()
 
         # Derivations (categories, tags, transfer chains) are rebuilt from the
         # ledger — never carried over from a previous round.
         overrides = await self._async_load_transfer_overrides()
-        old_ids = {t.get("_ledger_id") for t in self._transactions}
         all_transactions = self._derive_from_ledger(overrides)
         await self._async_refresh_contract_categories()
         if accounts_hit > 0:
             self.schedule_ai_categorization()
+        # ``new_ids`` comes from the ingest itself, per account key: it does
+        # not depend on ``self._transactions``, which a derive running outside
+        # the refresh lock (AI pass, answer, owner change) may already have
+        # replaced, and an identical booking on another account cannot hide it.
         new_txns = [
             t
             for t in all_transactions
             if t.get("_status") == "booked"
             and t.get("_ledger_id")
-            and t["_ledger_id"] not in old_ids
             and f"{t.get('_account_key', '')}|{t['_ledger_id']}" in new_ids
         ]
 
         if fresh_balances:
             self._fire_balance_events(fresh_balances)
-            merged = dict(self._balances)
-            merged.update(fresh_balances)
-            self._balances = merged
+            self._balances = {**self._balances, **fresh_balances}
+        # Balances are cached per session uid; a re-link or a removed bank
+        # must not leave the old uid's balance in the totals.
+        self._prune_cached_balances()
 
         # Only claim a refresh happened when at least one account answered.
         if accounts_hit > 0:
@@ -540,11 +540,7 @@ class RefreshMixin:
             self._recurring_patterns = []
 
         await self._persist_transactions()
-        if self._raw is not None:
-            try:
-                await self._raw.async_flush()
-            except Exception:
-                _LOGGER.exception("Raw archive write failed — continuing")
+        await self._async_flush_raw()
 
         try:
             from ..events import fire_transaction_new
@@ -602,6 +598,25 @@ class RefreshMixin:
         )
         await self._persist_transactions()
         return all_transactions
+
+    async def _async_flush_raw(self) -> None:
+        """Write the queued raw snapshots; a failure never stops the refresh.
+
+        The archive keeps what it could not write queued for the next flush,
+        and never overwrites a month it cannot read — that one is surfaced as
+        a storage repair instead.
+        """
+        if self._raw is None:
+            return
+        from ..data_store import StorageDecryptError
+
+        try:
+            await self._raw.async_flush()
+        except StorageDecryptError:
+            _LOGGER.error("Raw archive month unreadable — new snapshots kept apart")
+            self._raise_storage_corrupt_issue("raw_archive", "StorageDecryptError")
+        except Exception:
+            _LOGGER.exception("Raw archive write failed — snapshots stay queued")
 
     def _fire_balance_events(self, balances: dict[str, Any]) -> None:
         """Fire fd_balance_changed for material changes — never crashes refresh."""

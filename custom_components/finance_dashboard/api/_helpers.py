@@ -109,6 +109,15 @@ async def _get_setup_client(hass: HomeAssistant, *, enforce_rate_limit: bool = T
 # ---------------------------------------------------------------------------
 
 
+def read_only_response(view, err):
+    """409 for an edit refused because the stored file could not be read.
+
+    ``err`` is a :class:`storage_guard.StorageReadOnlyError`; its ``detail``
+    names the storage key only, never data. The edit was not applied.
+    """
+    return view.json({"error": "storage_read_only", "detail": err.api_detail()}, status_code=409)
+
+
 def is_admin(request) -> bool:
     """True when the authenticated HA user is an administrator."""
     user = request.get("hass_user")

@@ -1,8 +1,9 @@
 # Household model
 
 Read this before touching split logic, month cycles, income or bonus detection.
-Note: Phase 4 (see `roadmap.md`) replaces the hard-wired 2026 spreadsheet model with building
-blocks; until then this is the implemented model.
+The split modes below remain the transfer-plan model (`household.py`, `transfer_plan.py`).
+Ownership (`ownership.py`, `plan_match.py`) and income cycles (`cycle.py`, `household_summary.py`)
+are the Phase 4 building blocks (see `roadmap.md`) that the rest of the product reads.
 
 ## Split model
 

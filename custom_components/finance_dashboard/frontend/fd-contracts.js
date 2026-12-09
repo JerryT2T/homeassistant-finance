@@ -481,7 +481,7 @@ button.ct { min-height: var(--fd-touch); }
 .spark rect.last { fill: var(--fd-a700); }
 .sw { flex: none; position: relative; width: 48px; height: 28px; border-radius: 14px; border: 1px solid var(--fd-line); background: var(--fd-sunk); padding: 0; }
 .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--fd-t3); transition: transform .15s, background .15s; }
-.sw[aria-checked="true"] { background: var(--fd-a700); border-color: var(--fd-a700); }
+.sw[aria-checked="true"] { background: var(--fd-a-fill); border-color: var(--fd-a-fill); }
 .sw[aria-checked="true"]::after { transform: translateX(20px); background: var(--fd-on-accent); }
 .hit { display: inline-flex; align-items: center; min-height: var(--fd-touch); }
 .rw { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; }
@@ -504,7 +504,7 @@ button.ct { min-height: var(--fd-touch); }
    selection never reflows the row; selected = filled + check. */
 .kf button, .opts button { position: relative; flex: none; min-height: 40px; padding: 0 12px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: transparent; font-size: var(--fd-fs-cap); font-weight: 500; white-space: nowrap; transition: background-color var(--fd-dur-fast) var(--fd-ease), transform var(--fd-dur-fast) var(--fd-ease); }
 .kf button::after, .opts button::after { content: ""; position: absolute; inset: -2px 0; }
-.kf button[aria-pressed="true"], .opts button[aria-checked="true"] { background: var(--fd-a700); border-color: var(--fd-a700); color: var(--fd-on-accent); }
+.kf button[aria-pressed="true"], .opts button[aria-checked="true"] { background: var(--fd-a-fill); border-color: var(--fd-a-fill); color: var(--fd-on-accent); }
 .kf button[aria-pressed="true"]::before, .opts button[aria-checked="true"]::before { content: "✓ "; }
 .fb { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
 .sq { position: relative; display: flex; flex: 1 1 260px; min-width: 0; }
@@ -520,11 +520,11 @@ button.ct { min-height: var(--fd-touch); }
 .fb input[type=search] { flex: 1 1 160px; min-width: 0; box-sizing: border-box; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
 .fb select { flex: 0 1 auto; min-width: 0; max-width: 100%; min-height: var(--fd-touch); padding: 0 8px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
 .fbtn { display: inline-flex; align-items: center; gap: 6px; min-height: var(--fd-touch); padding: 0 14px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: transparent; transition: background-color var(--fd-dur-fast) var(--fd-ease), transform var(--fd-dur-fast) var(--fd-ease); }
-@media (hover: hover) { .kf button:hover, .opts button:hover, .fbtn:hover, .afc:hover { background: color-mix(in srgb, var(--fd-t1) 6%, transparent); } .kf button[aria-pressed="true"]:hover, .opts button[aria-checked="true"]:hover { background: color-mix(in srgb, var(--fd-a700) 86%, var(--fd-t1)); } .lnk:hover { text-decoration-thickness: 2px; } }
+@media (hover: hover) { .kf button:hover, .opts button:hover, .fbtn:hover, .afc:hover { background: color-mix(in srgb, var(--fd-t1) 6%, transparent); } .kf button[aria-pressed="true"]:hover, .opts button[aria-checked="true"]:hover { background: var(--fd-a-fill-hi); } .lnk:hover { text-decoration-thickness: 2px; } }
 .kf button:active, .opts button:active, .fbtn:active, .afc:active { transform: scale(.98); }
 @media (prefers-reduced-motion: reduce) { .kf button, .opts button, .fbtn { transition: none; } .kf button:active, .opts button:active, .fbtn:active, .afc:active { transform: none; } }
-.cnt { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--fd-a700); color: var(--fd-on-accent); font-size: var(--fd-fs-cap); }
-.lnk { position: relative; padding: 0; border: 0; background: transparent; color: var(--fd-a700); text-decoration: underline; font-size: inherit; min-height: 32px; }
+.cnt { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--fd-a-fill); color: var(--fd-on-accent); font-size: var(--fd-fs-cap); }
+.lnk { position: relative; padding: 0; border: 0; background: transparent; color: var(--fd-a-tx); text-decoration: underline; font-size: inherit; min-height: 32px; }
 .lnk::after { content: ""; position: absolute; inset: -6px -4px; }
 .fcount { margin: 4px 0 6px; }
 [hidden] { display: none !important; }
@@ -555,7 +555,7 @@ button.ct { min-height: var(--fd-touch); }
 .opts { display: flex; flex-wrap: wrap; gap: 6px; }
 .hint { margin-top: 10px; padding: 8px 10px; border-radius: 10px; background: var(--fd-sunk); color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-.err { margin-top: 8px; color: var(--fd-danger); font-size: var(--fd-fs-cap); }
+.err { margin-top: 8px; color: var(--fd-danger-tx); font-size: var(--fd-fs-cap); }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 /* phones (#153): search alone on row one, Filter + sort share row two; the chip rows
    scroll sideways in one line instead of wrapping into two or three */
@@ -600,6 +600,9 @@ class FdContracts extends HTMLElement {
     this._wired = false;
   }
 
+  /** A filter spec to open with (e.g. {owners: ["shared"]}); applied on the next load. */
+  set initialSpec(spec) { this._initSpec = spec && typeof spec === "object" ? spec : null; }
+
   get hass() { return this._hass; }
   set hass(h) {
     const first = !this._hass;
@@ -639,6 +642,12 @@ class FdContracts extends HTMLElement {
       return this._render();
     }
     if (!this._f) { this._f = this._cf().defaultSpec(); this._restoreSpec(); this._syncToolbar(true); }
+    if (this._initSpec) {
+      // Opened from a pre-filtered link: that filter alone, so a remembered one cannot hide its scope.
+      this._f = this._cf().validateSpec({ ...this._cf().defaultSpec(), ...this._initSpec }).spec;
+      this._initSpec = null;
+      this._syncToolbar(true);
+    }
     // The add-ons (AI search status, reserves, the account list) start now, in
     // parallel, and must not hold the contracts back: the list renders as soon
     // as /contracts and the labels are in.
@@ -2247,7 +2256,9 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
       else if (ev.target.dataset && ev.target.dataset.fa && this._fs) { this._fs[ev.target.dataset.fa] = ev.target.value; this._focusAfter = `#${ev.target.id}`; this._setRange(); }
     });
     sh.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape" && (this._sheet || this._add || this._fs || this._consent || this._view || this._dis)) { ev.stopPropagation(); this._closeSheet(); }
+      const open = this._sheet || this._add || this._fs || this._consent || this._view || this._dis;
+      if (ev.key === "Escape" && open) { ev.stopPropagation(); this._closeSheet(); }
+      else if (open) window._fd.trapTab(ev, sh.querySelector("#sheet .sheet"));
       if (ev.key === "Enter" && ev.target.id === "f-bq") ev.preventDefault();
     });
   }

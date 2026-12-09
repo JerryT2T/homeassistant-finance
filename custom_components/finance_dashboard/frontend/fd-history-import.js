@@ -74,6 +74,7 @@ const FB = {
     "hist.err.pdf_no_text": "Die PDF enthält keinen Text (eingescannt?). Exportiere die Buchungen als CSV oder XLSX.",
     "hist.err.pdf_unavailable": "PDF kann auf diesem System nicht gelesen werden. Exportiere als CSV.",
     "hist.err.too_large": "Die Datei ist größer als 5 MB.",
+    "hist.err.too_large_unpacked": "Die Arbeitsmappe ist entpackt zu groß.",
     "hist.err.empty": "Die Datei ist leer.",
     "hist.err.unreadable": "Die Datei konnte nicht gelesen werden.",
     "hist.err.too_many_rows": "Die Datei hat zu viele Zeilen.",
@@ -148,6 +149,7 @@ const FB = {
     "hist.err.pdf_no_text": "The PDF holds no text (scanned?). Export the bookings as CSV or XLSX.",
     "hist.err.pdf_unavailable": "PDF cannot be read on this system. Export as CSV.",
     "hist.err.too_large": "The file is larger than 5 MB.",
+    "hist.err.too_large_unpacked": "The workbook is too large once unpacked.",
     "hist.err.empty": "The file is empty.",
     "hist.err.unreadable": "The file could not be read.",
     "hist.err.too_many_rows": "The file has too many rows.",
@@ -194,10 +196,10 @@ select { box-sizing: border-box; min-height: var(--fd-touch); padding: 0 10px; b
 .btn:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a700); outline-offset: 2px; }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
-.err { color: var(--fd-danger); font-size: var(--fd-fs-cap); overflow-wrap: anywhere; }
+.err { color: var(--fd-danger-tx); font-size: var(--fd-fs-cap); overflow-wrap: anywhere; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .chip { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-a50); color: var(--fd-a900); }
-.chip.warn { background: var(--fd-sunk); color: var(--fd-over); }
+.chip.warn { background: var(--fd-sunk); color: var(--fd-over-tx); }
 .scroll { max-height: 340px; overflow: auto; border: 1px solid var(--fd-line); border-radius: 10px; }
 table { border-collapse: collapse; width: 100%; font-size: var(--fd-fs-cap); }
 th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--fd-line); vertical-align: top; }

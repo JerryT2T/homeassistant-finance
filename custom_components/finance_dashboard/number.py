@@ -21,7 +21,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import DEFAULT_CATEGORIES, DOMAIN
-from .entity import main_device_info
+from .entity import AdminGatedEntityMixin, main_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -41,7 +41,7 @@ async def async_setup_entry(
     async_add_entities(entities, update_before_add=True)
 
 
-class BudgetLimitNumber(NumberEntity, RestoreEntity):
+class BudgetLimitNumber(AdminGatedEntityMixin, NumberEntity, RestoreEntity):
     """Number entity for a category budget limit.
 
     Inherits from RestoreEntity so user-set limits survive HA restarts —
@@ -90,7 +90,8 @@ class BudgetLimitNumber(NumberEntity, RestoreEntity):
             )
 
     async def async_set_native_value(self, value: float) -> None:
-        """Update the budget limit."""
+        """Update the budget limit (admin only, as the ``set_budget_limit`` service)."""
+        await self._async_require_admin()
         self._attr_native_value = value
         self.async_write_ha_state()
         _LOGGER.debug(

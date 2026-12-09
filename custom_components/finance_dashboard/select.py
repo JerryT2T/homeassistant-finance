@@ -16,7 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
-from .entity import main_device_info
+from .entity import AdminGatedEntityMixin, main_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -52,7 +52,7 @@ async def async_setup_entry(
     )
 
 
-class _OptionsBackedSelect(SelectEntity):
+class _OptionsBackedSelect(AdminGatedEntityMixin, SelectEntity):
     """Base class for selects whose state lives in ``entry.options``.
 
     Handles:
@@ -94,7 +94,8 @@ class _OptionsBackedSelect(SelectEntity):
             self.async_write_ha_state()
 
     async def async_select_option(self, option: str) -> None:
-        """Persist the selected option back into the entry."""
+        """Persist the selected option back into the entry (admin only, as the API)."""
+        await self._async_require_admin()
         # Reverse lookup: display name → storage key
         key = next(
             (k for k, v in self._label_map.items() if v == option),

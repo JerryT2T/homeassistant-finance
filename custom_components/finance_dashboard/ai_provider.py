@@ -18,9 +18,11 @@ Rules (CLAUDE.md security rule 6, product-concept § AI categorisation):
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import unicodedata
+from collections.abc import Callable
 from datetime import date
 from typing import Any
 
@@ -374,6 +376,69 @@ async def async_save_config(hass: HomeAssistant, cfg: dict[str, Any]) -> None:
     await _store(hass).async_save(cfg)
 
 
+def _cfg_lock(hass: HomeAssistant) -> asyncio.Lock:
+    """One lock per HA instance around every read-modify-write of the AI config."""
+    data = getattr(hass, "data", None)
+    bucket = data.setdefault(DOMAIN, {}) if isinstance(data, dict) else None
+    if not isinstance(bucket, dict):
+        return asyncio.Lock()  # no shared state to guard (a bare test double)
+    lock = bucket.get("_ai_cfg_lock")
+    if not isinstance(lock, asyncio.Lock):
+        lock = bucket["_ai_cfg_lock"] = asyncio.Lock()
+    return lock
+
+
+async def async_update_config(
+    hass: HomeAssistant, fn: Callable[[dict[str, Any]], Any]
+) -> dict[str, Any] | None:
+    """Load, change and save the AI config as one step; the saved config, or None.
+
+    ``fn`` gets the freshly loaded config and changes it in place, returns a
+    replacement dict, or returns ``False`` to save nothing. Never await a
+    provider call inside ``fn``: a config read before a call that takes
+    seconds and saved after it would bring back a key removed meanwhile and
+    lose the calls other purposes counted.
+    """
+    async with _cfg_lock(hass):
+        cfg = await async_load_config(hass)
+        result = fn(cfg)
+        if result is False:
+            return None
+        if isinstance(result, dict):
+            cfg = result
+        await async_save_config(hass, cfg)
+        return cfg
+
+
+async def _async_reserve_call(
+    hass: HomeAssistant, credentials: Any, today: date
+) -> tuple[dict[str, Any] | None, str | None, str | None]:
+    """Spend one call on the current config: ``(cfg, key, None)`` or ``(None, None, error)``.
+
+    Key and provider are read from the config the spend is saved into, so a
+    key removed or a cap lowered while another call ran is respected.
+    """
+    got: dict[str, Any] = {}
+
+    def _spend(cfg: dict[str, Any]) -> bool | None:
+        key = None
+        if cfg["provider"] in KEYED:
+            key = read_key(cfg, credentials)
+            if not key:
+                got["error"] = "no_key"
+                return False
+        if not spend_call(cfg, today):
+            got["error"] = "budget_exhausted"
+            return False
+        got["key"] = key
+        return None
+
+    cfg = await async_update_config(hass, _spend)
+    if cfg is None:
+        return None, None, got.get("error", "budget_exhausted")
+    return cfg, got.get("key"), None
+
+
 def apply_update(cfg: dict[str, Any], changes: dict[str, Any], credentials: Any) -> dict[str, Any]:
     """New config with ``changes`` applied; the key is encrypted, never kept plain."""
     new = merge_config(cfg)
@@ -611,26 +676,27 @@ async def async_categorize_full(  # noqa: PLR0913 - keyword-only call context
     cached_tendency = cfg["tendency"].get(merchant_id)
     if cached and (cached_tendency or not ask_missing_tendency):
         return cached, cached_tendency
-    provider = cfg["provider"]
-    key = None
-    if provider in KEYED:
-        key = read_key(cfg, credentials)
-        if not key:
-            return (cached, None) if cached else (None, None)
-    if not spend_call(cfg, today):
+    # persist the spend before the call, on the current config
+    spent, key, _error = await _async_reserve_call(hass, credentials, today)
+    if spent is None:
         return (cached, None) if cached else (None, None)
-    await async_save_config(hass, cfg)  # persist the spend before the call
     prompt = build_prompt(build_payload(merchant, remittance, names=names), categories)
-    answer, error = await _ask_raw(hass, cfg, key, prompt)
+    answer, error = await _ask_raw(hass, spent, key, prompt)
     category = None if error else parse_category(answer or "", categories)
     tendency = parse_tendency(answer or "") if category else None
     error = error or (None if category else "unparsable")
-    cfg["last_run"] = outcome(dt_util.utcnow().isoformat(), category, error)
-    if category and len(cfg["cache"]) < MAX_CACHE:
-        cfg["cache"][merchant_id] = category
-        if tendency:
-            cfg["tendency"][merchant_id] = tendency
-    await async_save_config(hass, cfg)
+    last_run = outcome(dt_util.utcnow().isoformat(), category, error)
+
+    def _record(fresh: dict[str, Any]) -> None:
+        # Only the outcome is written back: the key, cap and usage saved
+        # while the call ran stay as they are.
+        fresh["last_run"] = last_run
+        if category and len(fresh["cache"]) < MAX_CACHE:
+            fresh["cache"][merchant_id] = category
+            if tendency:
+                fresh["tendency"][merchant_id] = tendency
+
+    await async_update_config(hass, _record)
     return category, tendency
 
 
@@ -694,17 +760,16 @@ async def async_test(  # noqa: PLR0913 - keyword-only call context
         category, error = None, "no_key"
     elif not usable:
         category, error = None, "no_provider"
-    elif not spend_call(cfg, today):
-        category, error = None, "budget_exhausted"
     else:
-        await async_save_config(hass, cfg)
-        prompt = build_prompt(build_payload(*TEST_MERCHANT), categories)
-        category, error = await _ask(hass, cfg, key, prompt, categories)
-        # A categorisation pass may have saved while we waited - do not overwrite it.
-        cfg = await async_load_config(hass)
-    cfg["last_test"] = outcome(dt_util.utcnow().isoformat(), category, error)
-    await async_save_config(hass, cfg)
-    return cfg["last_test"]
+        spent, key, error = await _async_reserve_call(hass, credentials, today)
+        category = None
+        if spent is not None:
+            prompt = build_prompt(build_payload(*TEST_MERCHANT), categories)
+            category, error = await _ask(hass, spent, key, prompt, categories)
+    last_test = outcome(dt_util.utcnow().isoformat(), category, error)
+    # A categorisation pass may have saved while we waited - do not overwrite it.
+    await async_update_config(hass, lambda fresh: fresh.__setitem__("last_test", last_test))
+    return last_test
 
 
 # ---------------------------------------------------------------------------
@@ -747,16 +812,10 @@ async def async_classify_names(
     clean = [sanitize(n, MAX_NAME) for n in names]
     if not clean or not usable:
         return None
-    cfg = await async_load_config(hass)
-    key = None
-    if cfg["provider"] in KEYED:
-        key = read_key(cfg, credentials)
-        if not key:
-            return None
-    if not spend_call(cfg, today):
+    spent, key, _error = await _async_reserve_call(hass, credentials, today)
+    if spent is None:
         return None
-    await async_save_config(hass, cfg)  # persist the spend before the call
-    answer, error = await _ask_raw(hass, cfg, key, build_names_prompt(clean), 400)
+    answer, error = await _ask_raw(hass, spent, key, build_names_prompt(clean), 400)
     if error:
         return None
     kinds = parse_kinds(answer or "", len(clean))
@@ -787,19 +846,18 @@ async def async_extract_history(
     if not usable:
         return None, "no_provider"
     cfg = await async_load_config(hass)
-    key = None
-    if cfg["provider"] in KEYED:
-        key = read_key(cfg, credentials)
-        if not key:
-            return None, "no_key"
+    if cfg["provider"] in KEYED and not read_key(cfg, credentials):
+        return None, "no_key"
     if usage_view(cfg, today)["remaining"] < len(prompts):
         return None, "budget_exhausted"
     answers: list[str] = []
     for prompt in prompts:
-        if not spend_call(cfg, today):
-            return None, "budget_exhausted"
-        await async_save_config(hass, cfg)  # persist the spend before the call
-        answer, error = await _ask_raw(hass, cfg, key, prompt, max_tokens)
+        # Each spend goes into the current config (a key removed meanwhile
+        # stops the import), never a copy read before the previous call.
+        spent, key, error = await _async_reserve_call(hass, credentials, today)
+        if spent is None:
+            return None, error
+        answer, error = await _ask_raw(hass, spent, key, prompt, max_tokens)
         if error:
             return None, error
         answers.append(answer or "")

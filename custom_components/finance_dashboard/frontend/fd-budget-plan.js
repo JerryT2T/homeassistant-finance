@@ -95,7 +95,7 @@ tr.ed { cursor: pointer; }
 .sheet .hint { margin-top: 4px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .sheet label.chk { display: flex; align-items: center; gap: 10px; min-height: var(--fd-touch); margin: 8px 0 0; font-size: var(--fd-fs-body); color: var(--fd-t1); cursor: pointer; }
 .sheet label.chk input { width: 20px; height: 20px; margin: 0; accent-color: var(--fd-a700); }
-.sheet .err { margin-top: 10px; color: var(--fd-danger); font-size: var(--fd-fs-cap); }
+.sheet .err { margin-top: 10px; color: var(--fd-danger-tx); font-size: var(--fd-fs-cap); }
 .sheet .err:empty { display: none; }
 .sheet .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .sheet .acts .grow { margin-right: auto; }
@@ -152,7 +152,7 @@ class FdBudgetPlan extends HTMLElement {
           ev.preventDefault();
           ev.stopPropagation();
           this._closeEdit();
-        }
+        } else if (this._edit) window._fd.trapTab(ev, this.shadowRoot.querySelector("#sheet .sheet"));
       });
       this.shadowRoot.addEventListener("input", (ev) => {
         // live total of a buffer position (units x unit price)
@@ -174,9 +174,9 @@ class FdBudgetPlan extends HTMLElement {
     const g = this._gate;
     if (g && !g.ready) {
       const when = g.ready_from ? window._fd.fmtDate(g.ready_from) : "";
-      return `<span class="muted" role="status">${when ? T("home.plan.gate", "Haushaltsplan ab ca. $date möglich", "Household plan possible from about $date", { date: when }) : T("home.plan.gate_nodata", "Haushaltsplan möglich, sobald 3 volle Monate Buchungen da sind", "Household plan possible once 3 full months of bookings are in")}</span>`;
+      return `<span class="muted" role="status">${when ? T("home.plan.gate", "Haushaltsplan ab ca. $date möglich", "Household plan possible from about $date", { date: when }) : T("home.plan.gate_nodata", "Haushaltsplan möglich, sobald $required volle Monate Buchungen da sind", "Household plan possible once $required full months of bookings are in", { required: g.required || 3 })}</span>`;
     }
-    return `<button type="button" data-act="planwizard" style="min-height:var(--fd-touch);padding:0 16px;border:0;border-radius:var(--fd-r-pill);background:var(--fd-a700);color:var(--fd-on-accent);font:inherit;font-weight:500;cursor:pointer">${T("hh.plan.cta", "Haushaltsplan erstellen", "Create household plan")}</button>`;
+    return `<button type="button" data-act="planwizard" style="min-height:var(--fd-touch);padding:0 16px;border:0;border-radius:var(--fd-r-pill);background:var(--fd-a-fill);color:var(--fd-on-accent);font:inherit;font-weight:500;cursor:pointer">${T("hh.plan.cta", "Haushaltsplan erstellen", "Create household plan")}</button>`;
   }
 
   /** Reload all plan data. Safe to call repeatedly; overlapping calls are dropped. */
@@ -319,7 +319,7 @@ class FdBudgetPlan extends HTMLElement {
 .chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 9px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; white-space: nowrap; background: var(--cbg); color: var(--cfg); }
 .tag { display: inline-block; margin-left: 6px; padding: 0 7px; border: 1px dashed var(--fd-t3); border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); color: var(--fd-t2); white-space: nowrap; }
 .tag.fix { border-style: solid; border-color: var(--fd-line); background: var(--fd-sunk); }
-.dtag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-desktop-bg); color: var(--fd-desktop); white-space: nowrap; }
+.dtag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-desktop-bg); color: var(--fd-desktop-tx); white-space: nowrap; }
 .dtag::before { content: "\\25C6"; font-size: var(--fd-fs-cap); }
 .hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
 .big { font-size: var(--fd-fs-hero); font-weight: 500; line-height: 1.05; color: var(--cfg, var(--fd-t1)); }
@@ -358,7 +358,7 @@ class FdBudgetPlan extends HTMLElement {
 .pos + .prow { border-top: 1px solid var(--fd-line); }
 .prow span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .prow span:last-child { white-space: nowrap; }
-.dnote { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px dashed var(--fd-desktop); border-radius: var(--fd-r-card); background: var(--fd-desktop-bg); color: var(--fd-desktop); font-size: var(--fd-fs-cap); margin-bottom: 12px; }
+.dnote { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px dashed var(--fd-desktop); border-radius: var(--fd-r-card); background: var(--fd-desktop-bg); color: var(--fd-desktop-tx); font-size: var(--fd-fs-cap); margin-bottom: 12px; }
 .dsk { display: none; }
 .dcard { border: 1px dashed var(--fd-desktop); background: var(--fd-card); }
 .dcard > .h { color: var(--fd-t1); }
@@ -370,8 +370,8 @@ tbody tr + tr td { border-top: 1px solid var(--fd-line); }
 .sub td { font-weight: 500; background: var(--fd-sunk); }
 .scroll { overflow-x: auto; }
 .badge { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fd-fs-cap); padding: 1px 10px; border-radius: var(--fd-r-pill); font-weight: 500; }
-.badge.ok { background: var(--fd-ok-bg); color: var(--fd-ok); }
-.badge.warn { background: var(--fd-near-bg); color: var(--fd-near); }
+.badge.ok { background: var(--fd-ok-bg); color: var(--fd-ok-tx); }
+.badge.warn { background: var(--fd-near-bg); color: var(--fd-near-tx); }
 .pockets { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
 .pocket { padding: 10px 12px; border-radius: 10px; background: var(--fd-sunk); }
 .pocket .who { display: flex; align-items: center; gap: 6px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
@@ -937,6 +937,7 @@ ${field("e-tax", "tax", T("hh.income.tax", "Steuerausgleich", "Tax adjustment"),
   _errText(err) {
     const code = err && err.body && err.body.error;
     if (code === "position_exists") return T("hh.edit.exists", "Für diese Person gibt es schon eine Position mit diesem Namen.", "This owner already has a position with that name.");
+    if (code === "storage_read_only") return T("hh.edit.read_only", "Nicht gespeichert: Der gespeicherte Haushaltsplan konnte nicht gelesen werden und ist vor dem Überschreiben geschützt.", "Not saved: the stored budget plan could not be read and is protected from being overwritten.");
     const detail = code || (err && err.message) || "";
     const base = T("hh.edit.error", "Speichern fehlgeschlagen", "Saving failed");
     return detail ? `${base}: ${detail}` : base;

@@ -27,7 +27,7 @@ from ..household_summary import counted_transactions as _ct  # noqa: F401  (rule
 from ..household_summary import pending_debits
 from ..merchants import merchant_key
 from ..ownership import account_kind, apply_owner_set
-from ._questions import QuestionError
+from ._questions import QuestionError, require_writable
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -268,9 +268,8 @@ class ReviewMixin:
                 if owner:
                     mem.set_merchant_owner(key, owner)
             elif owner:
-                for ref in group["ledger_refs"]:
-                    lid = ref.split("|", 1)[1]
-                    mem.set_booking_owner(lid, owner)
+                for ref in group["ledger_refs"]:  # "<account_key>|<ledger_id>"
+                    mem.set_booking_owner(ref, owner)
             if category and kind != rv.KIND_CATEGORY:
                 known = mem.known_merchants().get(key if kind == rv.KIND_MERCHANT else "", {})
                 if kind == rv.KIND_MERCHANT:
@@ -288,6 +287,7 @@ class ReviewMixin:
                 raise QuestionError("invalid_body", "confirmed (bool) is required for a chain")
             await self.async_confirm_transfer_chain(key, confirmed)
         elif kind == rv.KIND_POSITION and isinstance(suspended, bool):
+            require_writable(self._plan_store)
             plan = await self._plan_store.async_load()
             pos = next((p for p in plan.positions if p.id == key), None)
             if pos is None:

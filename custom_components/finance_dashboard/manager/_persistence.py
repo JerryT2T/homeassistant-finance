@@ -21,6 +21,8 @@ _LOGGER = logging.getLogger(__name__)
 
 
 LID_RENAMES_META = "lid_renames"
+LEDGER_BACKUPS_META = "ledger_backups"
+LEDGER_BACKUPS_KEEP = 3
 
 
 def _rename_keys(mapping: dict[str, Any], renames: dict[str, str]) -> bool:
@@ -29,6 +31,52 @@ def _rename_keys(mapping: dict[str, Any], renames: dict[str, str]) -> bool:
     for key in moved:
         mapping[renames[key]] = mapping.pop(key)
     return bool(moved)
+
+
+def _dropped_bank_rows(old_accounts: dict[str, Any], new_accounts: dict[str, Any]) -> int:
+    """Booked bank rows of the old ledger whose id the rebuilt one lacks.
+
+    Reversals the archive proves and bookings re-identified by the new
+    processing; reported in the rebuild stats so a loss is visible.
+    """
+    dropped = 0
+    for key, old in old_accounts.items():
+        rebuilt = (new_accounts.get(key) or {}).get("transactions") or []
+        kept = {t.get("_ledger_id") for t in rebuilt}
+        dropped += sum(
+            1
+            for t in old.get("transactions") or []
+            if t.get("_status") == "booked" and t.get("_ledger_id") not in kept
+        )
+    return dropped
+
+
+def _backup_version(key: str) -> str:
+    """The ``<old>`` processing version a rebuild backup key was taken at."""
+    from ..const import STORAGE_KEY_LEDGER_BACKUP
+
+    if not key.startswith(STORAGE_KEY_LEDGER_BACKUP):
+        return ""
+    return key[len(STORAGE_KEY_LEDGER_BACKUP) :].split("_", 1)[0]
+
+
+def _rotate_backup_keys(
+    keys: list[str], new_key: str, current_version: int
+) -> tuple[list[str], list[str]]:
+    """Split the recorded backups into ``(kept, stale)`` after adding ``new_key``.
+
+    The newest ``LEDGER_BACKUPS_KEEP`` are kept, plus the newest backup taken
+    across a version change (``<old>`` differs from ``current_version``): that
+    is the only copy of the ledger from before the processing changed, and
+    repeated forced rebuilds ("Aktualisieren") at the current version must
+    not push it out.
+    """
+    keys = [k for k in keys if k != new_key] + [new_key]
+    kept = keys[-LEDGER_BACKUPS_KEEP:]
+    upgrade = next((k for k in reversed(keys) if _backup_version(k) != str(current_version)), None)
+    if upgrade is not None and upgrade not in kept:
+        kept = [upgrade, *kept]
+    return kept, [k for k in keys if k not in kept]
 
 
 class PersistenceMixin:
@@ -81,9 +129,12 @@ class PersistenceMixin:
 
         Runs when the ledger's ``processing_version`` differs from
         ``PROCESSING_VERSION`` (or on ``force``).  No bank call.  The previous
-        ledger is saved to ``…_ledger_backup_v<old>`` first, history the
-        archive does not cover is carried over, and an unreadable archive
-        month aborts the rebuild (the old ledger stays as it is).
+        ledger is saved to ``…_ledger_backup_v<old>_<UTC stamp>`` first (the
+        last three are kept, plus the newest one taken across a version
+        change, so repeated "Aktualisieren" never removes the pre-upgrade
+        copy), history the archive does not cover is carried over, and
+        an unreadable archive month aborts the rebuild (the old ledger stays
+        as it is).
         """
         from datetime import UTC, datetime
 
@@ -116,17 +167,21 @@ class PersistenceMixin:
             await self._ledger.async_save()
             return {"outcome": "empty", "version": PROCESSING_VERSION}
 
+        stamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S%f")
+        backup_key = f"{STORAGE_KEY_LEDGER_BACKUP}{old_version}_{stamp}"
         backup = self._credential_manager.encrypted_store(
-            f"{STORAGE_KEY_LEDGER_BACKUP}{old_version}",
+            backup_key,
             LEDGER_STORAGE_VERSION,
             LEDGER_STORAGE_MINOR_VERSION,
         )
         await backup.async_save(self._ledger.data)
+        await self._async_rotate_ledger_backups(backup_key)
 
         uid_to_key = {a["id"]: account_key(a) for a in self._accounts if a.get("id")}
         accounts, coverage, stats = replay(snapshots, uid_to_key)
         old_accounts = self._ledger.data.get("accounts", {})
         stats["carried"] = merge_uncovered(old_accounts, accounts, coverage)
+        stats["dropped"] = _dropped_bank_rows(old_accounts, accounts)
 
         self._ledger.data["accounts"] = accounts
         # imported history the rebuilt bank rows now cover: the bank wins (#121)
@@ -156,6 +211,31 @@ class PersistenceMixin:
         total = sum(len(a.get("transactions") or []) for a in accounts.values())
         return {"outcome": "rebuilt", "version": PROCESSING_VERSION, "transactions": total, **stats}
 
+    async def _async_rotate_ledger_backups(self, backup_key: str) -> None:
+        """Record a new rebuild backup and delete the stale ones.
+
+        Keeps the newest few plus the newest pre-upgrade backup
+        (:func:`_rotate_backup_keys`).
+        """
+        from ..const import (
+            LEDGER_STORAGE_MINOR_VERSION,
+            LEDGER_STORAGE_VERSION,
+            PROCESSING_VERSION,
+        )
+
+        meta = self._ledger.meta
+        kept, stale = _rotate_backup_keys(
+            list(meta.get(LEDGER_BACKUPS_META) or []), backup_key, PROCESSING_VERSION
+        )
+        meta[LEDGER_BACKUPS_META] = kept
+        for key in stale:
+            try:
+                await self._credential_manager.encrypted_store(
+                    key, LEDGER_STORAGE_VERSION, LEDGER_STORAGE_MINOR_VERSION
+                ).async_remove()
+            except Exception:
+                _LOGGER.debug("Old ledger backup not removed", exc_info=True)
+
     @staticmethod
     def _utc_iso() -> str:
         from datetime import UTC, datetime
@@ -175,8 +255,14 @@ class PersistenceMixin:
 
         Never touches the bank or the fetch budget.  Serialised with live
         refreshes through ``_refresh_lock``.  The caller pushes the coordinator.
+        In demo mode nothing is rebuilt or derived: the ledger holds the real
+        bookings, and deriving them would put them into the demo view (and
+        match them against the demo accounts).
         """
         async with self._refresh_lock:
+            # checked under the lock: demo may have been switched on meanwhile
+            if getattr(self, "_demo_mode", False) is True:
+                return {"outcome": "demo", "transaction_count": len(self._transactions)}
             result = await self.async_reprocess(force=True)
             overrides = await self._async_load_transfer_overrides()
             derived = self._derive_from_ledger(overrides)
@@ -199,15 +285,15 @@ class PersistenceMixin:
     def history_accounts(self) -> list[dict]:
         """Accounts a history file can be imported into (key, name, IBAN tail)."""
         from ..account_identity import account_key
+        from ..iban_mask import mask_iban
 
         out = []
         for a in self._accounts:
-            iban = str(a.get("iban") or "")
             out.append(
                 {
                     "key": account_key(a),
                     "name": a.get("custom_name") or a.get("name", ""),
-                    "iban_masked": f"****{iban[-4:]}" if len(iban) >= 4 else "",
+                    "iban_masked": mask_iban(a.get("iban")),
                 }
             )
         return out
@@ -269,15 +355,19 @@ class PersistenceMixin:
         """Freshness payload (cache read only, no bank call)."""
         from datetime import date
 
+        from homeassistant.util import dt as dt_util
+
         from ..account_identity import account_key
         from ..const import PROCESSING_VERSION
         from ..freshness import (
             LOG_KEY,
             build_freshness,
+            daily_refresh_info,
             derivation_check,
             monthly_validity,
             undated_accounts,
         )
+        from ..home import daily_refresh_schedule
 
         meta = self._ledger.meta
         log = list(meta.get(LOG_KEY) or [])
@@ -302,6 +392,10 @@ class PersistenceMixin:
             check=check,
             admin=admin,
             data_quality=quality,
+            daily_refresh=daily_refresh_info(
+                daily_refresh_schedule(getattr(getattr(self, "_entry", None), "options", None)),
+                dt_util.now(),
+            ),
             last_bank_success=max(
                 (b["last_success"] for b in self.get_bank_status() if b.get("last_success")),
                 default=None,
@@ -351,6 +445,36 @@ class PersistenceMixin:
         meta.pop(LID_RENAMES_META, None)
         await self._ledger.async_save()
 
+    async def _async_scope_booking_answers(self) -> None:
+        """Re-key one-off answers from a bare ledger id to account + id, once.
+
+        Needs the loaded ledger to know which accounts hold an id; without
+        one (nothing stored, or a ledger that could not be read) the answers
+        keep their old keys, still found by their bare id, until a start that
+        has the ledger.
+        """
+        memory = getattr(self, "_memory", None)
+        if (
+            memory is None
+            or memory.bookings_scoped
+            or not memory.writable
+            or not self._ledger_writable
+        ):
+            return
+        holders: dict[str, list[str]] = {}
+        for akey in self._ledger.account_keys():
+            for tx in self._ledger.transactions(akey):
+                lid = tx.get("_ledger_id")
+                if lid:
+                    holders.setdefault(str(lid), []).append(akey)
+        if not holders:
+            return
+        memory.scope_bookings(holders)
+        try:
+            await memory.async_save()
+        except Exception:  # noqa: BLE001 - kept in memory, repeated at the next start
+            _LOGGER.warning("One-off answers not re-keyed on disk", exc_info=True)
+
     async def _async_rename_booking_refs(self, renames: dict[str, dict[str, str]]) -> None:
         """One-off answers, labels, manual refunds and assignments follow a new ledger id."""
         from ..contracts import async_get_store
@@ -362,9 +486,8 @@ class PersistenceMixin:
             for akey, ids in renames.items()
             for old, new in ids.items()
         }
-        raw = {old: new for ids in renames.values() for old, new in ids.items()}
         memory = getattr(self, "_memory", None)
-        if memory is not None and memory.rename_bookings(raw):
+        if memory is not None and memory.rename_bookings(by_key):
             await memory.async_save()
         labels = await async_get_label_store(self._hass)
         if _rename_keys(labels.bookings, by_key):
@@ -381,8 +504,25 @@ class PersistenceMixin:
         if _rename_keys(structure.assignments, by_key):
             await structure.async_save()
 
-    def _raise_storage_corrupt_issue(self, storage_key: str, error_class: str) -> None:
+    def _clear_storage_corrupt_issue(self, storage_key: str) -> None:
+        """Drop the repair of a store that loads fine again (a persistent issue
+        would keep claiming that Finance refuses every change)."""
+        try:
+            from homeassistant.helpers import issue_registry as ir
+
+            from ..const import DOMAIN
+
+            ir.async_delete_issue(self._hass, DOMAIN, f"storage_corrupt_{storage_key}")
+        except Exception:
+            _LOGGER.debug("Could not clear storage_corrupt repair issue", exc_info=True)
+
+    def _raise_storage_corrupt_issue(
+        self, storage_key: str, error_class: str, *, translation_key: str = "storage_corrupt"
+    ) -> None:
         """Raise a Repair issue for a corrupt .storage/ file (R8).
+
+        ``translation_key="storage_read_only"`` is the wording for a store that
+        keeps its unreadable file and refuses saves (budget plan, merchant memory).
 
         Only the storage key name and Python exception class are included
         in the repair issue — never raw exception text or stack traces.
@@ -403,7 +543,7 @@ class PersistenceMixin:
                 is_fixable=False,
                 is_persistent=True,
                 severity=ir.IssueSeverity.WARNING,
-                translation_key="storage_corrupt",
+                translation_key=translation_key,
                 translation_placeholders={
                     "storage_key": storage_key,
                     "error_class": error_class,

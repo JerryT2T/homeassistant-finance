@@ -10,13 +10,10 @@ from homeassistant.util import dt as dt_util
 
 from ..const import DOMAIN
 from ..contracts import ContractError, answer_fields
-from ..manager._questions import QuestionError
+from ..manager._questions import QuestionError, merge_question_queue
 from ..questions import (
-    MAX_CONTRACT_QUESTIONS,
     QUESTION_CONTRACT,
     QUESTION_PRICE,
-    WEEKLY_QUESTIONS,
-    contract_questions,
     open_contract_questions,
 )
 from ._helpers import _get_manager, is_admin
@@ -42,35 +39,26 @@ class FinanceDashboardQuestionsView(_AdminView):
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
         await load_refund_inputs(request.app["hass"])  # manual allocations survive a restart
-        data = manager.get_questions(request["hass_user"].id)
-        try:
-            data = await _with_contract_questions(request, manager, data)
-        except Exception:  # noqa: BLE001 - contract questions are an addition
-            _LOGGER.debug("Contract questions unavailable", exc_info=True)
-        return self.json(data)
+        return self.json(await async_question_queue(request, manager))
 
 
-async def _with_contract_questions(request: web.Request, manager, data: dict) -> dict:
-    """Put this week's contract questions (#117 B, G) after the refund cards
-    (#119, outside the quota) and before the merchant ones; contract and
-    merchant questions share the weekly quota."""
+async def async_question_queue(request: web.Request, manager) -> dict:
+    """The whole open-question queue of the household (cache read, no bank call).
+
+    Refund, transfer, contract and merchant questions, merged by
+    ``manager._questions.merge_question_queue``: ``GET /questions`` serves it
+    and the Start badge counts it, so both show the same number.
+    """
     from .contracts import _contracts_for
 
-    _store, contracts = await _contracts_for(request, manager)
-    left = max(0, WEEKLY_QUESTIONS - int(data.get("week_answered") or 0))
-    cq, total = contract_questions(
-        contracts, today=dt_util.now().date(), limit=min(MAX_CONTRACT_QUESTIONS, left)
-    )
-    rest = list(data.get("questions") or [])
-    refunds = [q for q in rest if q.get("kind") in ("refund", "transfer")]
-    merchants = [q for q in rest if q.get("kind") not in ("refund", "transfer")]
-    merged = refunds + cq + merchants[: max(0, left - len(cq))]
-    return {
-        **data,
-        "questions": merged,
-        "questions_open": len(merged),
-        "questions_total": int(data.get("questions_total") or 0) + total,
-    }
+    user = request.get("hass_user")
+    data = manager.get_questions(getattr(user, "id", None))
+    contracts = None
+    try:
+        _store, contracts = await _contracts_for(request, manager)
+    except Exception:  # noqa: BLE001 - contract questions are an addition
+        _LOGGER.debug("Contract questions unavailable", exc_info=True)
+    return merge_question_queue(data, contracts, dt_util.now().date())
 
 
 async def _answer_contract_question(request: web.Request, manager, body: dict) -> dict:

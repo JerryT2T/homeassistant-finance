@@ -69,7 +69,7 @@ button.chip:hover { border-color: var(--fd-a500); }
 .rem { display: flex; align-items: center; gap: 10px; margin-top: 10px; min-height: var(--fd-touch); color: var(--fd-t2); overflow-wrap: anywhere; }
 .rem .sw { box-sizing: border-box; flex: none; position: relative; width: 52px; min-width: 52px; height: 32px; border-radius: 16px; border: 1px solid var(--fd-line); background: var(--fd-sunk); padding: 0; margin: 0; cursor: pointer; }
 .rem .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: var(--fd-t3); transition: transform .15s, background .15s; }
-.rem .sw[aria-checked="true"] { background: var(--fd-a700); border-color: var(--fd-a700); }
+.rem .sw[aria-checked="true"] { background: var(--fd-a-fill); border-color: var(--fd-a-fill); }
 .rem .sw[aria-checked="true"]::after { transform: translateX(20px); background: var(--fd-on-accent); }
 .rem .sw:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .msg { margin-top: 8px; color: var(--fd-danger, #b3261e); font-size: var(--fd-fs-cap); }
@@ -273,7 +273,9 @@ ${this._msg ? `<div class="msg" role="alert">${e(this._msg)}</div>` : ""}</div>`
     } catch (err) {
       this._busy = false;
       const d = err && err.body && (err.body.detail || err.body.error);
-      this._msg = `${tr("ownchip.error")}${d ? `: ${d}` : ""}`;
+      this._msg = err && err.body && err.body.error === "storage_read_only"
+        ? tr("questions.err_read_only")
+        : `${tr("ownchip.error")}${d ? `: ${d}` : ""}`;
       this._render();
     }
   }

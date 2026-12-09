@@ -238,3 +238,39 @@ def test_no_unregistered_plan_services_are_declared():
 
     assert not hasattr(const, "SERVICE_SET_COST_POSITION")
     assert not hasattr(const, "SERVICE_DELETE_COST_POSITION")
+
+
+class _ReadOnlyStore(_Store):
+    """The stored plan file could not be read: every edit is refused."""
+
+    writable = False
+
+    def check_writable(self) -> None:
+        from custom_components.finance_dashboard.const import STORAGE_KEY_BUDGET_PLAN
+        from custom_components.finance_dashboard.storage_guard import StorageReadOnlyError
+
+        raise StorageReadOnlyError(STORAGE_KEY_BUDGET_PLAN)
+
+
+@pytest.mark.asyncio
+async def test_view_answers_409_and_keeps_the_plan_when_the_store_is_read_only(monkeypatch):
+    from custom_components.finance_dashboard.api import plan as plan_mod
+
+    plan = _plan()
+    before = [p.to_dict() for p in plan.positions]
+    mgr = _manager(plan)
+    mgr._plan_store = _ReadOnlyStore(plan)
+    monkeypatch.setattr(plan_mod, "_get_manager", lambda hass: mgr)
+    view = plan_mod.FinanceDashboardPlanPositionView()
+
+    resp = await view.post(_Request({"name": "Gym", "owner": OWNER_SHARED, "amount": 30.0}))
+    edit = await view.post(_Request({"id": "mobile__a", "amount": 99.0}))
+
+    for r in (resp, edit):
+        assert r.status == 409
+        body = json.loads(r.body)
+        assert body["error"] == "storage_read_only"
+        assert body["detail"]  # the message or, outside HA, the storage key
+    # refused before the cached plan was touched: no new position, no edit
+    assert [p.to_dict() for p in mgr._plan_store.plan.positions] == before
+    assert mgr._plan_store.saved == 0

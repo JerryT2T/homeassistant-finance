@@ -17,11 +17,13 @@ data is genuinely encrypted at rest.  Every store is versioned
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+from homeassistant.helpers.json import json_bytes
 from homeassistant.helpers.storage import Store
 
 from .const import (
@@ -68,6 +70,18 @@ class StorageDecryptError(Exception):
     """An encrypted store could not be decrypted (key lost or file damaged)."""
 
 
+def _serialise(payload: Any) -> bytes:
+    """Compact JSON bytes of *payload*; stdlib fallback for what orjson refuses.
+
+    orjson rejects a few values stdlib ``json`` writes (integers beyond 64
+    bit); a ledger write must not fail on one of them.
+    """
+    try:
+        return json_bytes(payload)
+    except TypeError:
+        return json.dumps(payload, separators=(",", ":")).encode()
+
+
 # ---------------------------------------------------------------------------
 # Encrypted, versioned Store
 # ---------------------------------------------------------------------------
@@ -101,6 +115,7 @@ class EncryptedStore:
         minor_version: int = 1,
         migrate: MigrateFunc | None = None,
     ) -> None:
+        self._hass = hass
         self._cred = cred
         self._key = key
         self._migrate = migrate
@@ -126,15 +141,27 @@ class EncryptedStore:
             raise StorageDecryptError(f"{self._key}: {type(exc).__name__}") from None
 
     async def async_load(self) -> Any | None:
-        """Load and decrypt; None when the file does not exist."""
+        """Load and decrypt; None when the file does not exist.
+
+        Decryption and parsing of a multi-year ledger run in the executor:
+        the envelope is a fresh object nobody else holds, so that is safe.
+        """
         envelope = await self._store.async_load()
         if envelope is None:
             return None
-        return self._decrypt(envelope)
+        return await self._hass.async_add_executor_job(self._decrypt, envelope)
 
     async def async_save(self, payload: Any) -> None:
-        """Encrypt and write atomically (HA Store)."""
-        await self._store.async_save({"enc": self._cred.encrypt_json(payload)})
+        """Encrypt and write atomically (HA Store).
+
+        The payload is serialised on the event loop — the dicts it holds are
+        mutated there, so this is the consistent snapshot — with orjson, and
+        only the immutable bytes go to the executor for Fernet.  The token
+        format is the one :meth:`_decrypt` (``decrypt_json``) has always read.
+        """
+        blob = _serialise(payload)
+        token = await self._hass.async_add_executor_job(self._cred.encrypt_bytes, blob)
+        await self._store.async_save({"enc": token.decode()})
 
     async def async_remove(self) -> None:
         await self._store.async_remove()
@@ -617,6 +644,8 @@ class RawArchive:
         self._cred = cred
         self.retention_days = max(int(retention_days or 0), 0)
         self._pending: list[dict[str, Any]] = []
+        # written month files whose index entry could not be saved yet
+        self._unindexed: set[str] = set()
         self._stores: dict[str, EncryptedStore] = {}
         from homeassistant.helpers.storage import Store as _Store
 
@@ -671,7 +700,24 @@ class RawArchive:
         self._pending.append(snapshot)
 
     async def async_flush(self, now: datetime | None = None) -> int:
-        """Write queued snapshots into their month files and prune. Returns count."""
+        """Write queued snapshots into their month files and prune. Returns count.
+
+        A snapshot leaves the queue only once its month file is written: on
+        a failed write the unwritten ones go back to the queue for the next
+        flush, and the index is saved after every month that made it.
+
+        A month file that cannot be decrypted is never overwritten — its
+        snapshots would be gone for good, and a rebuild needs them.  The new
+        snapshots go to a ``<month>_recovered`` file instead, and
+        :class:`StorageDecryptError` is raised once the rest is written, so
+        the caller can surface the damaged month.
+        """
+        if self._unindexed:
+            persisted = await self._load_index()
+            missing = sorted(self._unindexed - set(persisted))
+            if missing:
+                await self._index_store.async_save({"months": sorted({*persisted, *missing})})
+            self._unindexed.clear()
         if not self._pending:
             await self.async_prune(now)
             return 0
@@ -681,20 +727,55 @@ class RawArchive:
             by_month.setdefault(snap["fetched_at"][:7].replace("-", "_"), []).append(snap)
 
         index = await self._load_index()
-        for month, snaps in by_month.items():
-            store = self._month_store(month)
+        unreadable: list[str] = []
+        months = list(by_month)
+        written = 0
+        for pos, month in enumerate(months):
+            snaps = by_month[month]
+            saved = False
             try:
-                existing = await store.async_load() or {"snapshots": []}
-            except StorageDecryptError:
-                _LOGGER.error("Raw archive %s unreadable — starting that month afresh", month)
-                existing = {"snapshots": []}
-            existing["snapshots"].extend(snaps)
-            await store.async_save(existing)
-            if month not in index:
-                index.append(month)
-        await self._index_store.async_save({"months": sorted(index)})
+                target = await self._writable_month(month, unreadable)
+                if target is None:
+                    self._pending[:0] = snaps  # neither file readable: retried next flush
+                    continue
+                name, store, existing = target
+                existing["snapshots"].extend(snaps)
+                await store.async_save(existing)
+                saved = True
+                written += len(snaps)
+                if name not in index:
+                    index.append(name)
+                    self._unindexed.add(name)  # until the index is on disk
+                    await self._index_store.async_save({"months": sorted(index)})
+                    self._unindexed.discard(name)
+            except Exception:
+                # Whatever is not written stays queued (oldest first) — never
+                # a written month again, a duplicate snapshot would double rows.
+                rest = months[pos + 1 :] if saved else months[pos:]
+                self._pending[:0] = [s for m in rest for s in by_month[m]]
+                raise
         await self.async_prune(now)
-        return len(batch)
+        if unreadable:
+            raise StorageDecryptError(f"raw archive unreadable: {', '.join(unreadable)}")
+        return written
+
+    async def _writable_month(
+        self, month: str, unreadable: list[str]
+    ) -> tuple[str, EncryptedStore, dict[str, Any]] | None:
+        """Where a month's new snapshots go: ``(index name, store, content)``.
+
+        The month file itself when it is readable; its ``_recovered`` sibling
+        when it is not (listed in the index like a month, so a later rebuild
+        reads it).  None when neither can be read.
+        """
+        for name in (month, f"{month}_recovered"):
+            store = self._month_store(name)
+            try:
+                return name, store, (await store.async_load() or {"snapshots": []})
+            except StorageDecryptError:
+                _LOGGER.error("Raw archive %s unreadable — not overwritten", name)
+                unreadable.append(name)
+        return None
 
     async def _load_index(self) -> list[str]:
         data = await self._index_store.async_load() or {}
@@ -745,7 +826,7 @@ class RawArchive:
         rebuild from a partial archive would silently lose history.
         """
         snapshots: list[dict[str, Any]] = []
-        for month in sorted(await self._load_index()):
+        for month in sorted({*await self._load_index(), *self._unindexed}):
             snapshots.extend(await self.async_read_month(month))
         snapshots.extend(self._pending)
         snapshots.sort(key=lambda s: str(s.get("fetched_at") or ""))

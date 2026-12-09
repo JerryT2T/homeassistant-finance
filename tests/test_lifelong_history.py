@@ -22,7 +22,7 @@ from custom_components.finance_dashboard.data_store import (
 )
 from custom_components.finance_dashboard.enablebanking_client import EnableBankingClient
 from custom_components.finance_dashboard.reprocess import merge_uncovered, replay
-from tests.fakes import FakeCred, FakeEncryptedStore, FakeStore
+from tests.fakes import FakeCred, FakeEncryptedStore, FakeHass, FakeStore
 
 
 def tx(tid, date, amount="-10.00"):
@@ -56,7 +56,7 @@ def _archive(cred=None, retention=0):
 
     def month_store(month):
         if month not in stores:
-            store = EncryptedStore(MagicMock(), cred, month, 1, 1)
+            store = EncryptedStore(FakeHass(), cred, month, 1, 1)
             store._store = FakeStore()
             stores[month] = store
         return stores[month]
@@ -186,8 +186,12 @@ def test_replay_groups_pages_and_honours_the_window():
     assert accounts["K"]["balances"][0]["type"] == "CLBD"
     # The first window asked from 2025-01-01 but the bank only reported from
     # 2026-01-30 (> 31 days later), so it is evidence from there; the second,
-    # ordinary window covers its full span from 2026-01-25.
-    assert coverage["K"] == "2026-01-25"
+    # ordinary window covers its full span from 2026-01-25.  Each ends on the
+    # day it was fetched.
+    assert coverage["K"] == [
+        {"from": "2026-01-30", "to": "2026-02-02", "truncated": False},
+        {"from": "2026-01-25", "to": "2026-02-09", "truncated": False},
+    ]
     assert stats["windows"] == 2 and stats["skipped"] == 0
 
 
@@ -406,7 +410,9 @@ async def test_rebuild_on_version_change_backs_up_and_matches_live():
     assert mgr._ledger.meta["processing_version"] == PROCESSING_VERSION
     rebuilt = mgr._ledger.transactions("iban:DE00")
     assert [t["_ledger_id"] for t in rebuilt] == [t["_ledger_id"] for t in live] + ["id:pre"]
-    backup = mgr._credential_manager.backups[f"{STORAGE_KEY_LEDGER_BACKUP}{PROCESSING_VERSION - 1}"]
+    backup_key = mgr._ledger.meta["ledger_backups"][-1]
+    assert backup_key.startswith(f"{STORAGE_KEY_LEDGER_BACKUP}{PROCESSING_VERSION - 1}_")
+    backup = mgr._credential_manager.backups[backup_key]
     assert any(
         t["_ledger_id"] == "id:pre"
         for t in (await backup.async_load())["accounts"]["iban:DE00"]["transactions"]

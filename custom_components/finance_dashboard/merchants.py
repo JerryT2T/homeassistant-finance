@@ -20,6 +20,7 @@ from typing import Any
 from homeassistant.helpers.storage import Store
 
 from .const import CATEGORY_OTHER, DOMAIN
+from .storage_guard import StorageReadOnlyError
 from .text_norm import (
     counterparty_name,
     is_processor_only,
@@ -114,10 +115,16 @@ class MerchantMemory:
             store if store is not None else Store(hass, STORAGE_VERSION, STORAGE_KEY_MERCHANTS)
         )
         self._data: dict[str, Any] = self._empty()
+        # False after a load error: the file is kept, saves are refused.
+        self.writable = True
 
     @staticmethod
     def _empty() -> dict[str, Any]:
-        return {"merchants": {}, "bookings": {}, "answered": 0, "points": 0,
+        # One-off answers ("bookings") are keyed "<account_key>|<ledger_id>":
+        # a ledger id is unique per account only.  ``bookings_scoped`` is False
+        # while a file from before that still holds bare ledger ids.
+        return {"merchants": {}, "bookings": {}, "bookings_scoped": True,
+                "answered": 0, "points": 0,
                 "week": "", "week_answered": 0,
                 # answered questions per answerer (person name, "user:<id>" or "");
                 # a point is earned by one answerer's own 7th answer
@@ -132,7 +139,13 @@ class MerchantMemory:
                 "review": {}}
 
     async def async_load(self) -> None:
-        data = await self._store.async_load()
+        try:
+            data = await self._store.async_load()
+        except Exception:
+            # Keep the unreadable file: run empty, refuse every save (re-raised
+            # so the caller can log it and raise the repair issue).
+            self.writable = False
+            raise
         self._data = self._empty()
         if isinstance(data, dict):
             for k in self._data:
@@ -141,6 +154,9 @@ class MerchantMemory:
             hc = data.get("household_categories")
             if isinstance(hc, list):
                 self._data["household_categories"] = [str(c) for c in hc]
+            if "bookings_scoped" not in data:
+                # a file from before: its one-off answers carry bare ledger ids
+                self._data["bookings_scoped"] = not self._data["bookings"]
         self._migrate_owner_only_bookings()
 
     def _migrate_owner_only_bookings(self) -> None:
@@ -166,12 +182,70 @@ class MerchantMemory:
                     bookings.pop(lid)
 
     async def async_save(self) -> None:
+        if not self.writable:
+            # The refused change must not live on in memory either (a re-derive
+            # would show it until the next restart): back to the empty state
+            # the failed load left.
+            self._data = self._empty()
+            raise StorageReadOnlyError(STORAGE_KEY_MERCHANTS)
         await self._store.async_save(self._data)
+
+    def check_writable(self) -> None:
+        """Raise :class:`StorageReadOnlyError` before a change that could not be saved."""
+        if not self.writable:
+            raise StorageReadOnlyError(STORAGE_KEY_MERCHANTS)
+
+    # --- one-off answers: keyed by account and ledger id --------------------
+    @staticmethod
+    def booking_ref(tx: dict[str, Any]) -> str | None:
+        """``"<account_key>|<ledger_id>"`` of a booking, the key of its one-off answer."""
+        lid = tx.get("_ledger_id")
+        return f"{tx.get('_account_key') or ''}|{lid}" if lid else None
+
+    @property
+    def bookings_scoped(self) -> bool:
+        return bool(self._data.get("bookings_scoped", True))
+
+    def scope_bookings(self, holders: dict[str, list[str]]) -> bool:
+        """Re-key bare-ledger-id answers to ``"<account_key>|<ledger_id>"``. Runs once.
+
+        ``holders``: ledger id -> the account keys whose ledger holds it.  An
+        answer on an id two accounts share used to apply to both, so it is
+        copied to each (no answer changes meaning); from now on a new answer
+        reaches one account only.  An answer on an id no account holds any
+        more is dropped.  A key already carrying an account stays.
+        """
+        if self.bookings_scoped:
+            return False
+        bookings = self._data["bookings"]
+        scoped: dict[str, Any] = {}
+        for key, rule in bookings.items():
+            if "|" in key:
+                scoped[key] = rule
+                continue
+            for akey in holders.get(key, ()):
+                ref = f"{akey}|{key}"
+                if ref not in bookings:  # an answer already scoped is newer
+                    scoped[ref] = dict(rule)
+        # copies can outgrow the cap: keep the newest answers
+        excess = len(scoped) - MAX_BOOKING_RULES
+        if excess > 0:
+            scoped = dict(list(scoped.items())[excess:])
+        self._data["bookings"] = scoped
+        self._data["bookings_scoped"] = True
+        return True
 
     # --- lookups (used inside the categorisation chain) -------------------
     def booking_rule(self, tx: dict[str, Any]) -> dict[str, Any] | None:
-        lid = tx.get("_ledger_id")
-        return self._data["bookings"].get(lid) if lid else None
+        ref = self.booking_ref(tx)
+        if not ref:
+            return None
+        bookings = self._data["bookings"]
+        rule = bookings.get(ref)
+        if rule is None and not self.bookings_scoped:
+            # not yet re-keyed (no ledger to scope against): the old bare key
+            rule = bookings.get(tx.get("_ledger_id"))
+        return rule
 
     def merchant_rule(self, tx: dict[str, Any]) -> dict[str, Any] | None:
         key = merchant_key(tx)
@@ -239,50 +313,71 @@ class MerchantMemory:
             if not rule.get("category"):
                 rules.pop(key, None)
 
-    def set_booking_owner(self, ledger_id: str, owner: str | None) -> None:
+    def set_booking_owner(self, ref: str, owner: str | None) -> None:
         """One-off owner of a booking; its category is left to the chain.
 
-        No category is stored: the booking keeps following merchant memory,
-        keywords and AI.  ``None`` removes the owner; a rule left with nothing
-        is dropped.
+        ``ref`` is the booking's ``"<account_key>|<ledger_id>"`` (see
+        :meth:`booking_ref`).  No category is stored: the booking keeps
+        following merchant memory, keywords and AI.  ``None`` removes the
+        owner; a rule left with nothing is dropped.
         """
         bookings = self._data["bookings"]
-        rule = bookings.get(ledger_id)
+        rule = bookings.get(ref)
+        if rule is None and not self.bookings_scoped:
+            # not yet re-keyed: continue the old bare-id answer (its category stays)
+            # (copied: another account may still hold the bare answer)
+            bare = bookings.get(ref.partition("|")[2])
+            if bare is not None:
+                rule = dict(bare)
+                self._store_booking(ref, rule)
         if owner:
             if rule is None:
-                self._store_booking(ledger_id, {"category": None, "owner": owner})
+                self._store_booking(ref, {"category": None, "owner": owner})
             else:
                 rule["owner"] = owner
         elif rule is not None:
             rule.pop("owner", None)
             if not rule.get("category"):
-                bookings.pop(ledger_id, None)
+                bookings.pop(ref, None)
+                if not self.bookings_scoped:
+                    bookings.pop(ref.partition("|")[2], None)  # else the bare owner comes back
 
-    def learn_booking(self, ledger_id: str, category: str, owner: str | None = None) -> None:
+    def learn_booking(self, ref: str, category: str, owner: str | None = None) -> None:
         """One-off category answer; an earlier owner stays unless ``owner`` is given.
 
-        ``owner=""`` is the explicit "like the account" choice and clears it.
+        ``ref`` as in :meth:`set_booking_owner`.  ``owner=""`` is the explicit
+        "like the account" choice and clears it.
         """
-        prev = self._data["bookings"].get(ledger_id) or {}
+        prev = self._data["bookings"].get(ref)
+        if prev is None and not self.bookings_scoped:
+            prev = self._data["bookings"].get(ref.partition("|")[2])
         rule: dict[str, Any] = {"category": category}
-        kept = prev.get("owner") if owner is None else owner
+        kept = (prev or {}).get("owner") if owner is None else owner
         if kept:
             rule["owner"] = kept
-        self._store_booking(ledger_id, rule)
+        self._store_booking(ref, rule)
 
-    def _store_booking(self, ledger_id: str, rule: dict[str, Any]) -> None:
+    def _store_booking(self, ref: str, rule: dict[str, Any]) -> None:
         bookings = self._data["bookings"]
-        if len(bookings) >= MAX_BOOKING_RULES and ledger_id not in bookings:
+        if len(bookings) >= MAX_BOOKING_RULES and ref not in bookings:
             bookings.pop(next(iter(bookings)))
-        bookings[ledger_id] = rule
+        bookings[ref] = rule
 
     def rename_bookings(self, renames: dict[str, str]) -> bool:
-        """One-off answers follow a booking whose ledger id changed."""
+        """One-off answers follow a booking whose ledger id changed.
+
+        ``renames`` maps ``"<account_key>|<old id>"`` to ``"<account_key>|<new id>"``.
+        A file not yet re-keyed (:meth:`scope_bookings`) still holds bare ids;
+        those follow the bare rename, as before.
+        """
+        pairs = dict(renames)
+        if not self.bookings_scoped:
+            pairs.update({o.partition("|")[2]: n.partition("|")[2] for o, n in renames.items()})
         bookings = self._data["bookings"]
-        moved = [lid for lid in bookings if lid in renames]
-        for lid in moved:
-            bookings[renames[lid]] = bookings.pop(lid)
-        return bool(moved)
+        if not any(k in pairs for k in bookings):
+            return False
+        self._data["bookings"] = {pairs.get(k, k): v for k, v in bookings.items()}
+        return True
 
     # --- ownership signals (series decision, AI tendency, category default) --
     def learn_series_owner(

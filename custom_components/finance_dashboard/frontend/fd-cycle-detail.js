@@ -208,8 +208,8 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 :host([layout="strip"]) .cell .val { grid-row: 1 / span 2; grid-column: 2; margin: 0; font-size: var(--fd-fs-title); text-align: right; }
 :host([layout="strip"]) .cell .dl { grid-column: 1; }
 .quiet { margin: 8px 0 0; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
-.link { display: inline-flex; align-items: center; min-height: var(--fd-touch); padding: 0 4px; border: 0; background: transparent; color: var(--fd-a700); font-weight: 500; }
-.dtag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-desktop-bg); color: var(--fd-desktop); white-space: nowrap; }
+.link { display: inline-flex; align-items: center; min-height: var(--fd-touch); padding: 0 4px; border: 0; background: transparent; color: var(--fd-a-tx); font-weight: 500; }
+.dtag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-desktop-bg); color: var(--fd-desktop-tx); white-space: nowrap; }
 .dtag::before { content: "\\25C6"; font-size: var(--fd-fs-cap); }
 .dsk { display: none; }
 @media (min-width: 1024px) { :host(:not([layout="strip"])) .dsk { display: block; } }
@@ -235,10 +235,10 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .cmp { position: relative; height: 8px; margin-top: 6px; border-radius: 4px; background: var(--fd-sunk); }
 .cmp > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--c); }
 .cmp > b { position: absolute; top: -3px; width: 2px; height: 14px; margin-left: -1px; background: var(--fd-t1); }
-.st-ok { --c: var(--fd-ok); }
-.st-near { --c: var(--fd-near); }
-.st-over { --c: var(--fd-over); }
-.chip { display: inline-flex; padding: 0 8px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-sunk); color: var(--c, var(--fd-t2)); }
+.st-ok { --c: var(--fd-ok); --ct: var(--fd-ok-tx); }
+.st-near { --c: var(--fd-near); --ct: var(--fd-near-tx); }
+.st-over { --c: var(--fd-over); --ct: var(--fd-over-tx); }
+.chip { display: inline-flex; padding: 0 8px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-sunk); color: var(--ct, var(--fd-t2)); }
 `;
 
 class FdCycleDetail extends HTMLElement {

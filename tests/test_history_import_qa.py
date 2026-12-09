@@ -98,6 +98,37 @@ def test_csv_parse_errors_become_import_errors():
     assert exc.value.code == "too_many_columns"
 
 
+# The history-import masker and the AI masker are one rule (iban_mask).
+_QA_SPACED = [
+    "DE89 3704 0044 0532 0130 00",
+    "AT61 1904 3002 3457 3201",
+    "NL91 ABNA 0417 1643 00",
+    "GB29 NWBK 6016 1331 9268 19",
+    "FR14 2004 1010 0505 0001 3M02 606",
+    "MT84 MALT 0110 0001 2345 MTLC AST0 01S",
+]
+_QA_FORMS = [
+    *_QA_SPACED,
+    *(i.replace(" ", "") for i in _QA_SPACED),
+    *(i.replace(" ", "-") for i in _QA_SPACED),
+]
+
+
+@pytest.mark.parametrize("suffix", [" x", " 2024 Juni", ", Miete"])
+@pytest.mark.parametrize("iban", _QA_FORMS)
+def test_history_masker_uses_the_one_iban_rule(iban, suffix):
+    masked = hi.mask_sensitive(f"{iban}{suffix}")
+    assert masked == f"[IBAN]{suffix}"
+    for group in iban.replace("-", " ").split():
+        if len(group) == 4:
+            assert group not in masked
+
+
+def test_history_masker_pinned_cases():
+    assert hi.mask_sensitive("MT84 MALT 0110 0001 2345 MTLC AST0 01S x") == "[IBAN] x"
+    assert hi.mask_sensitive("DE89 3704 0044 0532 0130 00 2024 Juni") == "[IBAN] 2024 Juni"
+
+
 def test_hyphenated_iban_is_masked_and_s_suffix_is_negative():
     assert "3704" not in hi.mask_sensitive("Ref DE89-3704-0044-0532-0130-00 end")
     assert hi.parse_amount("89,00S") == -89.0
@@ -380,3 +411,18 @@ def test_extract_history_refuses_up_front_when_the_budget_cannot_cover_all_calls
         )
         assert out == (None, "no_provider")
         assert load.await_count == 0 and ask.await_count == 0
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "15.01.2024;Miete KW45 Zahlung an DE89370400440532013000;-800,00",
+        "RE24 Abschlag NL91 ABNA 0417 1643 00",
+        "KW45 Miete DE89 3704 0044 0532 0130 00",
+    ],
+)
+def test_a_short_code_before_an_iban_does_not_leak_it_to_the_ai(text) -> None:
+    masked = hi.mask_sensitive(text)
+    assert "[IBAN]" in masked
+    for group in ("3704", "0532", "ABNA", "NL91", "DE89"):
+        assert group not in masked

@@ -13,6 +13,7 @@ import random
 from datetime import datetime
 from typing import Any
 
+from .iban_mask import mask_iban
 from .life_areas import migrate_slug
 from .tx_dates import effective_date_str
 
@@ -508,7 +509,7 @@ def generate_demo_data() -> dict[str, Any]:
                 "name": acc.get("custom_name") or acc.get("name", ""),
                 "institution": acc.get("institution", ""),
                 "balance": bal_val,
-                "ibanMasked": f"****{iban[-4:]}" if len(iban) >= 4 else "****",
+                "ibanMasked": mask_iban(iban, "****"),
                 "currency": acc.get("currency", "EUR"),
                 "person": acc.get("person", ""),
             }
@@ -645,7 +646,7 @@ def _build_balances(
         balances[acc_id] = {
             "account_name": acc.get("custom_name") or acc.get("name", ""),
             "iban": iban,
-            "iban_masked": f"****{iban[-4:]}" if len(iban) >= 4 else "****",
+            "iban_masked": mask_iban(iban, "****"),
             "institution": acc.get("institution", ""),
             "logo": acc.get("logo", ""),
             "balances": [

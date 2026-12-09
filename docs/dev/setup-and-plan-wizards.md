@@ -1,7 +1,11 @@
-# Setup and plan wizards — target design (decided 2026-11-01)
+# Setup and plan wizards — decision record (decided 2026-11-01, implemented)
 
-Decision record from the walkthrough of the setup dialogs. Not implemented yet; the current
-behaviour is described in `contracts/setup-wizard.md`. This page is the target.
+Decision record from the walkthrough of the setup dialogs. It is implemented: the Einrichtung in
+`setup_wizard.py` / `api/setup.py` (endpoint contract in `contracts/setup-wizard.md`), the
+Haushaltsplan wizard in `plan_wizard.py` / `api/plan_wizard.py` (steps `income, fixed, pots,
+goals, result`, gate `GET /plan_wizard/gate`), the sheet ideas in `plan_ideas.py`
+(`POST /plan_wizard/sheet_ideas`) and the per-purpose consent in `ai_consent.py`. The page keeps
+the reasons; where code and page disagree, the code and the contract doc win.
 
 ## Naming
 
@@ -75,9 +79,12 @@ Decided after the backend wave:
 
 ### Plan gate
 
-The plan wizard opens only with **at least 3 full payday cycles** of booked data (earliest
-booked date in the ledger, per the person's payday). Until then every plan entry point shows
-the expected date instead of a button.
+The plan wizard opens only with **at least 3 finished cycles** of booked data: the cycles of
+the one cycle rule (`household_summary.closed_windows`) the household's ledger reaches back to,
+so salary cycles once a salary is detected, else the confirmed payday, else calendar months. Its
+"left over on average" reads the subset every counted account covers; an account linked later
+shortens that, never the gate. A household that already has a plan is never gated. Until then
+every plan entry point shows the expected date instead of a button.
 
 History depth is the bank's call: the first attended fetch after a consent already asks for
 10 years and steps down (2 y → 1 y → 90 d, `HISTORY_BACKFILL_DAYS`). More than 90 days is only
@@ -95,7 +102,8 @@ reserves the bank data cannot show:
    and only after the one-time consent for this purpose (below).
 3. Results come back as extra plan suggestions with an empty or data-derived amount.
 
-The import service (`import_budget_plan`) and the plan page import stay for existing users.
+The `import_spreadsheet` service and the plan page import (`POST /budget_plan/import`,
+`/budget_plan/upload`, `/budget_plan/import_url`) stay for existing users.
 
 ## AI consent (applies to every AI use)
 
@@ -107,6 +115,7 @@ The import service (`import_budget_plan`) and the plan page import stay for exis
 
 ## HA dialogs
 
-- Options flow: remove `refresh_interval_minutes` (contradicts the no-polling rule); review and
-  drop obsolete fields (`split_model`, ...); tighten texts.
-- Config flow texts stay, the panel setup links to "Bank hinzufügen".
+Done: the options flow no longer offers `refresh_interval_minutes` (it contradicted the
+no-polling rule) or `split_model` (the `select` entity owns it); it offers the total-balance
+sensor, demo mode, raw retention and `show_household`. Config flow texts stayed; the panel setup
+links to "Bank hinzufügen".

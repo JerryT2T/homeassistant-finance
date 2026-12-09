@@ -385,6 +385,7 @@ _DEMO_BACKUP_ATTRS = (
     "_last_refresh",
     "_accounts",
     "_recurring_patterns",
+    "_last_refresh_stats",
 )
 
 
@@ -408,6 +409,19 @@ def _demo_restore(manager) -> None:
     manager._demo_backup = None
 
 
+async def _rederive_after_demo(manager) -> None:
+    """Rebuild the real view from the ledger after demo mode (cache only)."""
+    if getattr(manager, "_ledger", None) is None:
+        return
+    rederive = getattr(manager, "_after_ledger_edit", None)
+    if rederive is None:
+        return
+    try:
+        await rederive()
+    except Exception:  # the restored snapshot stays in place
+        _LOGGER.exception("Re-derive after demo mode failed - keeping the restored data")
+
+
 async def async_apply_demo_mode(
     hass: HomeAssistant, entry: ConfigEntry, manager, coordinator, enabled: bool
 ) -> None:
@@ -419,14 +433,21 @@ async def async_apply_demo_mode(
     to the entities. The update listener compares the options with
     ``manager.demo_mode``, which is already set when it runs, so persisting
     here never toggles twice. No bank call.
+
+    The switch runs under ``_refresh_lock``: it waits for an import or a
+    reprocess in flight instead of splitting it (real rows ingested into the
+    demo state, demo accounts written to the entry). Switching off re-derives
+    from the ledger, so the real view is never older than the stored data.
     """
-    if enabled != manager.demo_mode:
-        if enabled:
-            _demo_backup(manager)
-            manager.set_demo_mode(True)
-        else:
-            manager.set_demo_mode(False)
-            _demo_restore(manager)
+    async with manager._refresh_lock:
+        if enabled != manager.demo_mode:
+            if enabled:
+                _demo_backup(manager)
+                manager.set_demo_mode(True)
+            else:
+                manager.set_demo_mode(False)
+                _demo_restore(manager)
+                await _rederive_after_demo(manager)
     if bool(entry.options.get("demo_mode", False)) != enabled:
         hass.config_entries.async_update_entry(
             entry, options={**entry.options, "demo_mode": enabled}
@@ -627,11 +648,9 @@ async def _async_register_services(hass: HomeAssistant) -> None:
         rt = _runtime(hass)
         manager, coordinator = rt.manager, rt.coordinator
 
-        async with manager._refresh_lock:
-            result = await manager.async_reprocess(force=True)
-            overrides = await manager._async_load_transfer_overrides()
-            manager._derive_from_ledger(overrides)
-            await manager._async_refresh_contract_categories()
+        # The one reprocess path ("Aktualisieren" uses it too): it refuses in
+        # demo mode, where the real ledger must not reach the demo view.
+        result = await manager.async_reprocess_and_derive()
         await coordinator.async_refresh()
         return result
 

@@ -490,9 +490,9 @@ def test_old_ledger_ids_migrate_and_one_off_answers_follow():
     assert led.migrate_fingerprint_ids() == {}  # idempotent
 
     memory = MerchantMemory(store=MagicMock())
-    memory.learn_booking(old_id, "media")
-    assert memory.rename_bookings({old_id: new_id})
-    assert memory.booking_rule({"_ledger_id": new_id}) == {"category": "media"}
+    memory.learn_booking(f"k|{old_id}", "media")
+    assert memory.rename_bookings({f"k|{old_id}": f"k|{new_id}"})
+    assert memory.booking_rule({"_ledger_id": new_id, "_account_key": "k"}) == {"category": "media"}
 
 
 def test_a_refetch_after_migration_finds_the_same_row():
@@ -693,6 +693,55 @@ def test_a_title_or_middle_name_is_still_the_holder():
     own = OwnAccounts.of(ACCOUNTS)
     for name in ("Dr. Anna Muster", "Anna Maria Muster", "Muster, Anna"):
         assert own.matches(tx("a1", -500, 3, name)), name
+
+
+def _own_umlaut(holder: str, counterparty: str) -> bool:
+    own = OwnAccounts.of([{"name": holder, "institution": "DKB"}])
+    return own.matches({"transactionAmount": {"amount": "-500"}, "creditorName": counterparty})
+
+
+@pytest.mark.parametrize(
+    ("holder", "counterparty"),
+    [
+        ("Jörg Müller", "MUELLER JOERG"),  # SEPA transliteration
+        ("Jörg Müller", "MULLER JORG"),  # dots dropped
+        ("Anna Weiß", "ANNA WEISS"),
+        ("Jörg Müller", "JÖRG MÜLLER"),
+        ("Jörg Müller", "Jörg Müller"),  # decomposed umlauts
+        ("Joerg Mueller", "JÖRG MÜLLER"),  # reverse direction
+    ],
+)
+def test_umlaut_spellings_of_the_holder_are_an_own_account(holder, counterparty):
+    assert _own_umlaut(holder, counterparty)
+
+
+@pytest.mark.parametrize(
+    ("holder", "counterparty"),
+    [("Michael Schmidt", "MICHAL SCHMIDT"), ("Rafael Nowak", "RAFAL NOWAK")],
+)
+def test_written_ae_oe_ue_is_not_folded_into_a_bare_vowel(holder, counterparty):
+    assert not _own_umlaut(holder, counterparty)
+    assert _own_umlaut(holder, holder.upper())
+
+
+@pytest.mark.parametrize(
+    "counterparty", ["MUELLER JOERG GMBH", "JOERG MUELLER STEUERBUERO", "MUELLER GMBH"]
+)
+def test_a_business_under_a_transliterated_holder_name_is_no_own_account(counterparty):
+    assert not _own_umlaut("Jörg Müller", counterparty)
+
+
+def test_standing_order_to_a_transliterated_own_name_is_a_transfer():
+    cat = TransactionCategorizer()
+    cat.set_own_accounts(OwnAccounts.of([{"name": "Jörg Müller", "institution": "DKB"}]))
+    booking = {
+        "transactionId": "so1",
+        "bookingDate": "2026-04-03",
+        "transactionAmount": {"amount": "-500", "currency": "EUR"},
+        "creditorName": "MUELLER JOERG",
+        "remittanceInformationUnstructured": "Dauerauftrag Sparen",
+    }
+    assert cat.categorize(booking) == "transfers"
 
 
 def test_only_the_counterparty_side_decides():

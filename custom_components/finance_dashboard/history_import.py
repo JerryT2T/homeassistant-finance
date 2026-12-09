@@ -41,12 +41,17 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from .const import DEFAULT_FETCH_DAYS
+from .iban_mask import mask_ibans
 from .import_match import amount_cents, match_pairs, tx_party
 from .number_parse import parse_amount
+from .sheet_source import SheetSourceError, WorkbookTooLargeError, check_xlsx_archive
 from .tx_dates import effective_day
 
 MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 20000
+# Rows an xlsx may yield at all, empty ones included: a sheet of a million
+# empty rows must not be walked to the end before MAX_ROWS ever counts.
+MAX_RAW_ROWS = MAX_ROWS * 5
 MAX_COLUMNS = 200
 MAX_PREAMBLE = 40  # header row must appear within the first lines
 MAX_COUNTERPARTY = 120
@@ -97,12 +102,6 @@ _SYNONYMS: dict[str, tuple[str, ...]] = {
 # date/amount synonyms in order of preference: "valuta" must not beat "buchungstag"
 _FIELDS = ("date", "amount", "debit", "credit", "counterparty", "payer", "text", "currency")
 
-# any grouping, also a short last group (DE89 3704 0044 0532 0130 00) (Codex #121)
-_IBAN = re.compile(
-    r"\b[A-Z]{2}\d{2}(?:[A-Z0-9]{11,30}"
-    r"|[\s-][A-Z0-9]{4}(?:[\s-](?=[A-Z0-9]*\d)[A-Z0-9]{1,4}){2,7})\b",
-    re.I,
-)
 _LONG_DIGITS = re.compile(r"\b\d{10,}\b")
 # Card numbers printed in groups: 4-4-4-4(-x) (Visa, Mastercard) and 4-6-5
 # (Amex). Only groups of four count, so ISO dates (4-2-2) and amounts with
@@ -170,14 +169,31 @@ def _read_xlsx(data: bytes) -> list[list[Any]]:
     except ImportError as err:  # declared in manifest requirements
         raise ImportFileError("xlsx_unavailable", "openpyxl is not installed") from err
     try:
+        check_xlsx_archive(data)
+    except WorkbookTooLargeError as err:
+        raise ImportFileError("too_large_unpacked", "The workbook is too large once unpacked") from err
+    except SheetSourceError as err:
+        raise ImportFileError("unreadable", "The workbook could not be read") from err
+    try:
         wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     except Exception as err:  # noqa: BLE001 - zip/xml damage of any kind
         raise ImportFileError("unreadable", "The workbook could not be read") from err
     try:
         sheet = wb.worksheets[0]
+        # Rows are padded to max_col: the declared width when it is in bounds,
+        # else one column past the cap: a value right there is refused, cells
+        # further out are never read (they would only cost memory).
+        declared = sheet.max_column if isinstance(sheet.max_column, int) else 0
+        width = declared if 0 < declared <= MAX_COLUMNS else MAX_COLUMNS + 1
         rows: list[list[Any]] = []
-        for raw in sheet.iter_rows(values_only=True):
-            row = [_cell(c) for c in raw]
+        for seen, raw in enumerate(sheet.iter_rows(max_col=width, values_only=True), 1):
+            if seen > MAX_RAW_ROWS:
+                raise ImportFileError("too_many_rows", f"More than {MAX_RAW_ROWS} rows")
+            if any(c not in (None, "") for c in raw[MAX_COLUMNS:]):
+                raise ImportFileError("too_many_columns", f"More than {MAX_COLUMNS} columns")
+            row = [_cell(c) for c in raw[:MAX_COLUMNS]]
+            while row and row[-1] == "":  # no <dimension>: rows come padded to the full width
+                row.pop()
             if any(row):
                 rows.append(row)
             if len(rows) > MAX_ROWS:
@@ -837,7 +853,9 @@ def mask_sensitive(text: str) -> str:
 
     Dates and amounts stay: the AI needs them to read the bookings.
     """
-    text = _IBAN.sub("[IBAN]", text)
+    # the one IBAN rule (iban_mask): any spelling, letter-only groups, and the
+    # word or year right behind the IBAN stays
+    text = mask_ibans(text, "[IBAN]")
     text = _CARD.sub("[CARD]", text)
     text = _ACCOUNT_LABELLED.sub(lambda m: f"{m.group(1)}{m.group(2)}[NUM]", text)
     return _LONG_DIGITS.sub("[NUM]", text)

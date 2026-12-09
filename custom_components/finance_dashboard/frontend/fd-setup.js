@@ -24,6 +24,8 @@
 const DOMAIN = "finance_dashboard";
 const STEPS = ["persons", "accounts", "payday", "region", "notifications", "ai", "points", "done"];
 const SKIPPABLE = new Set(["payday", "region", "notifications", "ai", "points"]);
+// What identifies a control across a re-render (see window._fd.focusKey).
+const FOCUS_ATTRS = ["data-a", "data-sw", "data-state", "data-use", "data-day-of", "data-num", "data-postcode"];
 // region and points have no backend step status: the wizard only walks through them.
 const CLIENT_ONLY = new Set(["region", "points"]);
 
@@ -99,6 +101,7 @@ const FB = {
     "setup.gate.wait": "Haushaltsplan ab ca. $date möglich – dafür braucht es $required volle Monate Buchungen (bisher $cycles).",
     "setup.gate.wait_nodate": "Haushaltsplan möglich, sobald $required volle Monate Buchungen da sind (bisher $cycles).",
     "setup.gate.no_data": "Noch keine Buchungen. Für den Haushaltsplan braucht es $required volle Monate Buchungen.",
+    "setup.gate.history": "Ältere Buchungen nachladen",
     "setup.status.done": "erledigt",
     "setup.status.skipped": "übersprungen",
     "setup.status.pending": "offen",
@@ -172,6 +175,7 @@ const FB = {
     "setup.gate.wait": "Household plan possible from about $date – it needs $required full months of bookings (so far $cycles).",
     "setup.gate.wait_nodate": "Household plan possible once $required full months of bookings are in (so far $cycles).",
     "setup.gate.no_data": "No bookings yet. The household plan needs $required full months of bookings.",
+    "setup.gate.history": "Load older bookings",
     "setup.status.done": "done",
     "setup.status.skipped": "skipped",
     "setup.status.pending": "open",
@@ -211,7 +215,7 @@ h2 { margin: 0 0 4px; font-size: var(--fd-fs-title); font-weight: 500; outline: 
 .foot { position: sticky; bottom: 0; background: color-mix(in srgb, var(--fd-page) 92%, transparent); border-top: 1px solid var(--fd-line); padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px)); backdrop-filter: blur(6px); }
 .foot > div { max-width: 680px; margin: 0 auto; display: flex; align-items: center; gap: 8px; }
 .foot .sp { flex: 1; }
-.err { color: var(--fd-danger); font-size: var(--fd-fs-cap); margin: 8px 0 0; min-height: 0; }
+.err { color: var(--fd-danger-tx); font-size: var(--fd-fs-cap); margin: 8px 0 0; min-height: 0; }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .row { display: flex; align-items: center; gap: 10px; min-height: var(--fd-touch); padding: 8px 0; flex-wrap: wrap; }
 .row + .row { border-top: 1px solid var(--fd-line); }
@@ -220,7 +224,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--fd-a500); o
 .row .who span { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .sw { box-sizing: border-box; flex: none; position: relative; width: 52px; height: 32px; border-radius: 16px; border: 1px solid var(--fd-line); background: var(--fd-sunk); padding: 0; }
 .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: var(--fd-t3); transition: transform .15s, background .15s; }
-.sw[aria-checked="true"] { background: var(--fd-a700); border-color: var(--fd-a700); }
+.sw[aria-checked="true"] { background: var(--fd-a-fill); border-color: var(--fd-a-fill); }
 .sw[aria-checked="true"]::after { transform: translateX(20px); background: var(--fd-on-accent); }
 .hit { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 52px; min-height: var(--fd-touch); }
 input[type=number] { box-sizing: border-box; width: 92px; min-height: var(--fd-touch); padding: 0 10px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; text-align: right; }
@@ -343,6 +347,11 @@ class FdSetup extends HTMLElement {
   _render() {
     const sh = this.shadowRoot;
     const { escHtml } = window._fd;
+    // A toggle re-renders the whole step: hand keyboard focus back to the same
+    // control. A new step is left alone, _enter() focuses its heading.
+    const view = `${this._isAdmin}:${this._loadFailed}:${!!this._st}:${this._idx}`;
+    const keep = this._view === view ? window._fd.focusKey(sh, FOCUS_ATTRS) : "";
+    this._view = view;
     const head = `<style>${window._fd.SHARED_CSS}${CSS}</style>`;
     this.setAttribute("role", "dialog");
     this.setAttribute("aria-modal", "true");
@@ -354,6 +363,7 @@ class FdSetup extends HTMLElement {
         : "…";
       sh.innerHTML = `${head}<div class="root"><div class="top"><span class="lbl">${escHtml(tr("setup.title"))}</span>${closeBtn}</div><div class="msg">${body}</div></div>`;
       this._wire();
+      if (keep) window._fd.restoreFocus(sh, keep, "button");
       return;
     }
     const step = this._step;
@@ -370,6 +380,7 @@ class FdSetup extends HTMLElement {
   <div class="foot"><div>${foot}</div></div></div>`;
     this._mountEmbedded(step);
     this._wire();
+    if (keep) window._fd.restoreFocus(sh, keep, "h2");
   }
 
   _head(key) {
@@ -474,9 +485,15 @@ class FdSetup extends HTMLElement {
     const { escHtml, fmtDate } = window._fd;
     const g = this._gate;
     if (!g || g.ready) return "";
-    if (!g.earliest_booked) return `<div class="note">${escHtml(tr("setup.gate.no_data", { required: g.required || 3 }))}</div>`;
+    if (!g.earliest_booked) return `<div class="note">${escHtml(tr("setup.gate.no_data", { required: g.required || 3 }))} ${this._historyLink()}</div>`;
     const when = g.ready_from ? (fmtDate ? fmtDate(g.ready_from) : g.ready_from) : "";
-    return `<div class="note">${escHtml(tr(when ? "setup.gate.wait" : "setup.gate.wait_nodate", { date: when, cycles: g.cycles || 0, required: g.required || 3 }))}</div>`;
+    return `<div class="note">${escHtml(tr(when ? "setup.gate.wait" : "setup.gate.wait_nodate", { date: when, cycles: g.cycles || 0, required: g.required || 3 }))} ${this._historyLink()}</div>`;
+  }
+
+  /** Older bookings close the plan gate sooner than waiting: link the history import. */
+  _historyLink() {
+    const { escHtml } = window._fd;
+    return `<button type="button" class="btn text" data-a="finish_history">${escHtml(tr("setup.gate.history"))}</button>`;
   }
 
   /** persons / accounts steps reuse fd-settings in "section" mode (its own Save bar hidden). */
@@ -520,6 +537,7 @@ class FdSetup extends HTMLElement {
       // Stop it here: the subpage underneath listens for Esc on the document
       // and would close as well.
       if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); this._close(false); }
+      else if (ev.key === "Tab") window._fd.trapTab(ev, this.shadowRoot.querySelector(".root")); // aria-modal: Tab stays inside
     };
   }
 
@@ -541,6 +559,7 @@ class FdSetup extends HTMLElement {
     else if (a === "next") this._advance("done");
     else if (a === "finish") this._finish();
     else if (a === "finish_plan") this._finish(true);
+    else if (a === "finish_history") this._finish(false, true);
   }
 
   _go(i) {
@@ -634,13 +653,15 @@ class FdSetup extends HTMLElement {
     return n;
   }
 
-  async _finish(openPlan = false) {
+  async _finish(openPlan = false, openHistory = false) {
     if (this._busy) return;
     this._busy = true;
     try {
       await this._put({ complete: true });
       this._busy = false;
       if (openPlan) this.dispatchEvent(new CustomEvent("fd-open-plan-wizard", { bubbles: true, composed: true }));
+      // Settings > Buchungshistorie opens under the overlay before it closes.
+      if (openHistory) this.dispatchEvent(new CustomEvent("fd-navigate", { bubbles: true, composed: true, detail: { target: "settings", section: "history" } }));
       this._close(true);
     } catch (e) {
       this._busy = false;

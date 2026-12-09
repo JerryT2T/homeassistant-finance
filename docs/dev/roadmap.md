@@ -7,7 +7,8 @@ Current version: see `manifest.json`. Branch `feat/rethink-foundation` completed
 Enable Banking client, credential manager, categorizer, N-person split (pooled_equal / equal /
 proportional / custom), recurring detection, cost-position ledger, spreadsheet import, transfer
 choreography with zero-sum invariant, settlement, plan-vs-actual, once-daily scheduled refresh,
-budget Number entities, split Select, 4 automation events, benchmark with source attribution.
+budget Number entities, split Select, 4 automation events (8 today, see
+`entities-and-services.md` § Events), benchmark with source attribution.
 
 ## Done: rethink-foundation
 
@@ -18,7 +19,7 @@ budget Number entities, split Select, 4 automation events, benchmark with source
 - [x] Encrypted two-layer storage (raw snapshots + ledger)
 - [x] Devices per bank/account, long-term statistics, diagnostics, repairs
 - [x] Frontend kit, admin panel + auto-loaded cards, facts Overview tab, Household tab behind
-  `show_household`
+  `show_household` (since replaced by the one-screen panel open to every household member, #103)
 
 ## Phase 4 - Intentions: built; remaining items
 
@@ -34,8 +35,11 @@ approval:
     - [x] normalisation, PayPal-first enrichment, links for own-account transfers, the PayPal
       mirror and refunds, any-interval series with tolerances, corrections with reach, review
       inbox (`review.py`).
+    - [x] credit-card settlement link: the giro debit pairs with the card credit by the card's
+      institution or holder name, or by a settlement keyword in its purpose when the card account
+      has no IBAN (`transfer_detector.py`, round 3).
     - [ ] Still open: true-duplicate link, several bookings as one purchase (merge suggestion),
-      credit-card settlement link, restatement hint in the import log.
+      restatement hint in the import log.
   - [x] 4c Categorisation: learned merchant memory (`merchants.py`), opt-in AI tail
     (`ai_provider.py`: HA AI functions first, then Grok / Claude / ChatGPT key, monthly budget
     default 100, hard cap 1000).
@@ -51,6 +55,31 @@ approval:
 - [ ] **Phase 5 - Visuals**: presentation of all of the above incl. mobile; input in
   `visual-round-handoff.md`.
 
+## Done: v0.2x-v0.4x feature rounds
+
+Shipped after the Phase 4 cut, outside the checklist above:
+
+- [x] Setup and Haushaltsplan wizards with per-purpose AI consent (#133;
+  `setup-and-plan-wizards.md`).
+- [x] Contracts: review flow (#117), kinds, plan amounts and pauses, advance payments with an
+  annual settlement (#116), search, filters and the optional AI query (#118, #146), cancellation
+  record (#201).
+- [x] Labels on contracts and bookings with inheritance (#113, #140).
+- [x] Refunds: insurance and health refunds matched to their expenses, hand-made allocations
+  (#119, #142).
+- [x] Booking-history import from CSV / XLSX (#121, #143) and PDF statements (#147, #148), with one
+  duplicate rule shared with the ledger.
+- [x] Haushalt → Jahr redesign, owner sets and the Abgleich review (`review.py`, #189).
+- [x] Round 1 (#205): honest per-bank fetch budget, admin-gated services, one counting rule for
+  every view, CSV export polish, pot shortfall notice, `recurring_detected` event, notification pass
+  after user imports, "Wusstest du schon?" top info, category-level split override.
+- [x] Round 2 (#206): name and IBAN masking for AI payloads, services tied to the loaded entry,
+  one cycle-to-month rule, price-increase and projected-shortfall notices, contract events with
+  notifications off, per-answerer points, main-entry reauth.
+- [x] Round 3: security hardening (admin gates on entities and pot writes, user-to-person by id,
+  bounded xlsx unpacking), ledger rebuild consistency, order-independent import matching, card
+  settlement link, demo isolation, start-page and cycle fixes, keyboard focus and contrast.
+
 ## Visual round — home slice done, next slices (decided 2026-10-28)
 
 The home screen (Heute · Woche · Zyklus · Jahr, pots, cycle rule, design system) shipped as the
@@ -65,7 +94,8 @@ at a time, each element refined in depth:
   that person (confirm whether others see a per-person total).
 - [x] Contracts as their own entry (payments chart, notice deadlines, more contract analysis in the
   year view) — desktop-leaning, reachable on mobile without a classic submenu.
-- [ ] Statistics behind a link/icon; the household home only shows a "Wusstest du schon?" top info.
+- [x] Statistics behind a link/icon; the household home only shows a "Wusstest du schon?" top info
+  (`home._did_you_know` on the household cycle; the benchmark opens only from Haushalt → Jahr).
 - [x] Complex cycle analysis desktop-only (mobile: a simple summary; `fd-cycle-detail.js`).
 - [ ] Year comparison incl. inflation, salary change, population and purchasing power (the bundled
   benchmark dataset from Phase 4e exists).
@@ -86,5 +116,6 @@ is needed and where not, and offer the concrete next step.
   override (`PUT /setup/split`)
 - [x] Cost-position editing UI (`fd-budget-plan.js`)
 - [ ] Household-labour compensation (the workbook's own open question)
-- [ ] CSV export polish
+- [x] CSV export polish (`export.py`: `counted` column with reason, owner, labels, IBAN last 4,
+  formula escaping, in-memory `GET /export.csv`, service file deleted after 1 h; #205)
 - [x] Budget automation trigger (`finance_dashboard_budget_exceeded`, `set_budget_limit`)

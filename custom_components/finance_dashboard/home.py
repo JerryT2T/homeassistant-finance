@@ -22,6 +22,7 @@ Sign convention: plan sign (expense positive) throughout, converted with
 
 from __future__ import annotations
 
+import logging
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -45,7 +46,8 @@ from .counted import (
     is_salary_candidate,
     net_counted,
 )
-from .household_summary import plan_persons
+from .household_summary import month_of_cycle, month_of_window, plan_persons
+from .iban_mask import iban_last4
 from .cycle import (
     calendar_cycle,
     household_cycle,
@@ -73,6 +75,8 @@ from .questions import merchant_history, select_questions  # noqa: E402
 from .text_norm import remittance_text
 from .tx_dates import effective_day
 
+_LOGGER = logging.getLogger(__name__)
+
 HORIZONS = ("today", "week", "cycle", "year")
 VIEWS = ("person", "household")
 # Freshness follows the refresh schedule, not a fixed age: exactly one
@@ -97,6 +101,11 @@ def resolve_person(
     First through the configured persons (``entry.data["persons"]``, which work
     before any account is assigned), then - as fallback - through the accounts'
     ``ha_users``.
+
+    The person drives authorization (visible accounts, pots), so a user is
+    matched by id. A display name is not an identity: two HA users may share
+    one. Only a legacy ``{"name": ...}`` entry that has no id at all still
+    matches by name, until an admin saves the assignments again.
     """
     if user is None:
         return None
@@ -111,14 +120,33 @@ def resolve_person(
         if not person or acc.get("type") == "shared":
             continue
         for entry in acc.get("ha_users") or []:
-            if isinstance(entry, dict):
-                eid = str(entry.get("id") or entry.get("user_id") or "")
-                ename = str(entry.get("name") or "").lower()
-            else:
-                eid, ename = str(entry), str(entry).lower()
-            if (eid and eid in ids) or (ename and ename in names):
+            if not isinstance(entry, dict):
+                if str(entry) in ids:
+                    return person
+                continue
+            eid = str(entry.get("id") or entry.get("user_id") or "")
+            if eid:
+                if eid in ids:
+                    return person
+                continue
+            ename = str(entry.get("name") or "").lower()
+            if ename and ename in names:
+                _legacy_name_hint()
                 return person
     return None
+
+
+_LEGACY_HINT = {"logged": False}
+
+
+def _legacy_name_hint() -> None:
+    """Say once that an account still maps a HA user by display name only."""
+    if not _LEGACY_HINT["logged"]:
+        _LEGACY_HINT["logged"] = True
+        _LOGGER.info(
+            "An account maps a Home Assistant user by display name only; "
+            "save the person assignments again to map it by user id"
+        )
 
 
 def setup_block(
@@ -223,8 +251,7 @@ def _counterparty_name(tx: dict[str, Any], amount: float) -> str:
 def _counter_iban_last4(tx: dict[str, Any], amount: float) -> str:
     """Last four IBAN digits of the counterparty, never more (IBAN masking rule)."""
     key = "creditorAccount" if amount < 0 else "debtorAccount"
-    iban = str((tx.get(key) or {}).get("iban") or "").replace(" ", "")
-    return iban[-4:] if len(iban) >= 4 else ""
+    return iban_last4((tx.get(key) or {}).get("iban"))
 
 
 def _incomes(bookings: list[dict[str, Any]], owner: str | None) -> list[tuple[date, float]]:
@@ -441,7 +468,10 @@ def _alerts(banks: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "severity": "info",
                     "kind": "bank_limit",
                     "title": title,
-                    "actions": [],
+                    # The block pauses only the scheduled (background) fetch; an
+                    # attended import still runs, so the alert leads to it.
+                    "until": b.get("blocked_until"),
+                    "actions": [{"id": "open_bank_status", "bank_id": bid}],
                 }
             )
     return out
@@ -493,24 +523,34 @@ def _goal_rows(  # noqa: PLR0913
     recurring: list[dict[str, Any]] | None,
     plan_people: list[str],
     window: tuple[date, date],
+    household_window: tuple[date, date],
     today: date,
     person: str | None,
     reserves: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Savings-goal progress of the home's own cycle (one counting rule).
+    """Savings-goal progress, each goal over the cycle of its owner (one counting rule).
 
-    ``window`` is the cycle the rest of the screen shows: the household's in
-    the household view, the person's own in the person view, so a category cap
-    and a pot on that category count the same period. The figures are
-    ``household_summary.figures`` over it; ``transactions`` are already
-    counted and netted, pending ones stay out.
+    A shared goal always reads ``household_window``, the household's cycle, so
+    it shows the same progress in the person view as in the household view. A
+    person's own goal reads ``window``, the cycle the screen shows (the
+    person's own), so a cap and that person's pot on the category count the
+    same period. The figures are ``household_summary.figures`` over each
+    window; ``transactions`` are already counted and netted, pending ones stay
+    out. Rows keep the order of ``goals``.
     """
     from .household_summary import Classifier, figures
-    from .savings_goals import goal_progress
+    from .savings_goals import goal_owner, goal_progress
 
     booked = [t for t in transactions if t.get("_status", "booked") == "booked"]
-    fig = figures(booked, window, Classifier(plan, recurring, None, plan_people))
-    return goal_progress(goals, fig, window, today, person=person, reserves=reserves)
+    clf = Classifier(plan, recurring, None, plan_people)
+    figs: dict[tuple[date, date], dict[str, Any]] = {}
+    out: list[dict[str, Any]] = []
+    for goal in goals:
+        win = household_window if goal_owner(goal) == "shared" else window
+        if win not in figs:
+            figs[win] = figures(booked, win, clf)
+        out += goal_progress([goal], figs[win], win, today, person=person, reserves=reserves)
+    return out
 
 
 # --- "Wusstest du schon?" (household top info, product-concept § Goals) -----
@@ -582,11 +622,14 @@ def plan_gaps(
     booked: list[dict[str, Any]],
     windows: list[tuple[date, date] | None],
     persons: list[str] | None,
+    today: date | None = None,
 ) -> list[dict[str, Any]]:
     """Shared fixed plan positions without a booking in each of the finished windows.
 
     ``windows`` are finished cycles (``cycle_windows`` previous ones); all of
-    them must be known. Matching is the plan's own (``plan_match``).
+    them must be known. Each is checked against the plan of the month it goes
+    by (``household_summary.month_of_cycle``), as the summary does. Matching
+    is the plan's own (``plan_match``).
     """
     from .const import OWNER_SHARED
     from .plan_match import assign_positions
@@ -594,11 +637,14 @@ def plan_gaps(
     if plan is None or plan.is_empty() or not windows or any(w is None for w in windows):
         return []
     missing: dict[str, Any] | None = None
+    last_month: tuple[int, int] | None = None
     for start, end in windows:  # type: ignore[misc]
+        month = month_of_cycle(booked, (start, end), today)
+        last_month = last_month or month
         active = [
-            p for p in plan.active_positions(end.month, end.year)
+            p for p in plan.active_positions(*month)
             if p.owner == OWNER_SHARED and p.kind == "fixed" and not getattr(p, "suspended", False)
-            and p.effective_amount(end.month, end.year) > 0
+            and p.effective_amount(*month) > 0
         ]
         in_window = [t for t in booked if (d := effective_day(t)) and start <= d <= end]
         got = assign_positions(in_window, active, persons)
@@ -606,13 +652,12 @@ def plan_gaps(
         missing = (
             unbooked if missing is None else {k: v for k, v in missing.items() if k in unbooked}
         )
-    last = windows[0][1]  # type: ignore[index]
     return [
         {
             "id": f"plan:{p.id}",
             "kind": "plan_unbooked",
             "vars": {"name": p.name},
-            "euro_impact": round(p.effective_amount(last.month, last.year) * 12, 2),
+            "euro_impact": round(p.effective_amount(*last_month) * 12, 2),  # type: ignore[misc]
             "target": "plan",
         }
         for p in (missing or {}).values()
@@ -652,7 +697,7 @@ def _insight(  # noqa: PLR0913
 
     booked = [t for t in transactions if t.get("_status", "booked") == "booked"]
     windows = cycle_windows(booked, today, persons)[0]
-    gaps = plan_gaps(plan, booked, windows[1 : 1 + INSIGHT_PLAN_CYCLES], plan_people)
+    gaps = plan_gaps(plan, booked, windows[1 : 1 + INSIGHT_PLAN_CYCLES], plan_people, today)
     return top_insight(
         inputs.get("contracts") or [], inputs.get("benchmark") or [], gaps, today
     )
@@ -671,11 +716,13 @@ def _person_budget(
     scope: list[dict[str, Any]],
     plan: BudgetPlan | None,
     cycle: tuple[date, date],
-    today: date,
+    plan_month: tuple[int, int],
 ) -> dict[str, Any]:
     """The person's own Spielraum for the cycle (own items only, plan sign).
 
-    ``plan``: own plan income minus own fixed costs; ``spent`` skips bookings in
+    ``plan``: own plan income minus own fixed costs of ``plan_month`` (the
+    month the cycle goes by, ``household_summary.month_of_cycle``, never the
+    calendar month of today); ``spent`` skips bookings in
     categories an own fixed position already covers (they are inside the fixed
     costs, counting them again would eat the Spielraum twice).
     ``history``: own income received in the cycle (previous cycle when none yet)
@@ -706,9 +753,9 @@ def _person_budget(
             fixed = {
                 p.category
                 for p in own
-                if p.kind == POSITION_KIND_FIXED and p.is_active(today.month, today.year)
+                if p.kind == POSITION_KIND_FIXED and p.is_active(*plan_month)
             }
-            budget = income - plan.fixed_total(today.month, today.year, owner=person)
+            budget = income - plan.fixed_total(*plan_month, owner=person)
             return _result(budget, _own_spent(fixed), "plan")
 
     span = (end - start).days + 1
@@ -799,27 +846,31 @@ def build_home(  # noqa: PLR0912, PLR0915
     # One rule for the current cycle and for the history: ``cycle_at(day)`` is
     # the cycle containing ``day``.
     anchor: str | None
+    # The household's salaries, in both views: shared goals and the plan month
+    # always go by the household cycle (``household_summary``).
     by_person: dict[str, list] = defaultdict(list)
+    for b in all_bookings:
+        if b["owner"] != POT_OWNER_SHARED:
+            by_person[b["owner"]].extend(_salaries([b], b["owner"]))
+    hh_starts = [s for s, _ in household_starts(dict(by_person))]
     if view == "person":
         incomes = _salaries(all_bookings, person)
         starts = salary_starts(incomes)
         anchor = person if starts else None
         rule = "person_highest_income" if starts else "calendar_fallback"
     else:
-        for b in all_bookings:
-            if b["owner"] != POT_OWNER_SHARED:
-                by_person[b["owner"]].extend(_salaries([b], b["owner"]))
         _s, _e, anchor = household_cycle(dict(by_person), today)
-        starts = [s for s, _ in household_starts(dict(by_person))]
+        starts = hh_starts
         rule = "household_7_day" if starts else "calendar_fallback"
 
+    from .setup_wizard import payday_cycle, person_payday
+
+    # A payday the user confirmed in the setup wizard is the next best anchor
+    # while no salary is seen in the bookings: the person's own, or the
+    # earliest confirmed one for the household.
+    all_paydays = [d for p in persons or [] if (d := person_payday(p))]
     payday_days: list[date] = []
     if not starts:
-        # No salary seen in the bookings yet: a payday the user confirmed in
-        # the setup wizard is the next best anchor (the person's own, or the
-        # earliest confirmed one for the household).
-        from .setup_wizard import person_payday
-
         payday_days = [
             d
             for p in persons or []
@@ -828,20 +879,36 @@ def build_home(  # noqa: PLR0912, PLR0915
         if payday_days:
             rule = "payday_confirmed"
 
-    def cycle_at(day: date) -> tuple[date, date]:
-        if starts:
-            if view == "person":
-                return person_cycle(incomes, day)
+    def household_at(day: date) -> tuple[date, date]:
+        if hh_starts:
             s, e, _a = household_cycle(dict(by_person), day)
             return s, e
-        if payday_days:
-            from .setup_wizard import payday_cycle
+        if all_paydays:
+            return payday_cycle(min(all_paydays), day)
+        return calendar_cycle(day)
 
+    def cycle_at(day: date) -> tuple[date, date]:
+        if view != "person":
+            return household_at(day)
+        if starts:
+            return person_cycle(incomes, day)
+        if payday_days:
             return payday_cycle(min(payday_days), day)
         return calendar_cycle(day)
 
     start, end = cycle_at(today)
     cycle = (start, end)
+    household_window = household_at(today)  # == cycle in the household view
+    # The plan month that goes with the cycle: the month the year view files
+    # it under, as summary and plan-vs-actual name it (one period rule). That
+    # sequence holds household cycles only; a person's own cycle that differs
+    # from the household's (another payday, no salary of their own) is no
+    # entry of it and goes by its own month, never by the household cycle its
+    # start happens to fall in.
+    if cycle == household_window:
+        plan_month = month_of_cycle(transactions, cycle, today)
+    else:
+        plan_month = month_of_window(cycle)
 
     # --- pots ----------------------------------------------------------
     if view == "person":
@@ -949,7 +1016,7 @@ def build_home(  # noqa: PLR0912, PLR0915
         out["questions"] = questions  # internal: admin question list, not in the public home view
 
     if view == "person" and person:
-        out["person_budget"] = _person_budget(person, scope, plan, cycle, today)
+        out["person_budget"] = _person_budget(person, scope, plan, cycle, plan_month)
 
     out["setup"] = setup_block(accounts, persons_cfg, len(pots), user_mapped=user_mapped)
 
@@ -1041,7 +1108,7 @@ def build_home(  # noqa: PLR0912, PLR0915
         out["reserves"] = reserves
         covered: bool | None = None
         if plan is not None and not plan.is_empty():
-            fixed = plan.fixed_total(today.month, today.year, owner=person)
+            fixed = plan.fixed_total(*plan_month, owner=person)
             income = sum(a for d, a in _incomes(scope, None) if cycle[0] <= d <= cycle[1])
             if income <= 0:
                 income = plan.income_net(person) if person else plan.income_net_total()
@@ -1059,7 +1126,8 @@ def build_home(  # noqa: PLR0912, PLR0915
     if horizon == "cycle" and goals:
         out["goals"] = _goal_rows(
             goals, transactions, plan=plan, recurring=recurring, plan_people=plan_people,
-            window=cycle, today=today, person=person, reserves=reserves,
+            window=cycle, household_window=household_window, today=today, person=person,
+            reserves=reserves,
         )
 
     if view == "household" and horizon == "cycle" and insight_inputs is not None:

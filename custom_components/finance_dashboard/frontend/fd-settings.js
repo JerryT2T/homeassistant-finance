@@ -21,10 +21,11 @@
  *   GET/PUT finance_dashboard/setup/points     {entity_id}
  *   GET/POST finance_dashboard/setup/goals, DELETE setup/goals/{id}
  *   GET/PUT finance_dashboard/setup/split     {split_model, applies, persons, categories, category_overrides:{area:{person:pct}}}
- *   POST finance_dashboard/demo/toggle
  *
- * Properties: hass (required), data (optional pre-loaded /assignments payload).
+ * Properties: hass (required), data (optional pre-loaded /assignments payload),
+ *   demo (boolean, set by the shell: the current demo state shown under Erweitert).
  * Events (bubbling, composed):
+ *   fd-demo-toggle        "Demo starten / beenden": the shell's one toggle path
  *   fd-toast              {message, type}
  *   fd-assignments-saved  {payload}
  *   fd-settings-saved     {section}
@@ -121,6 +122,16 @@ const FB = {
     "settings.saving": "Speichere…",
     "settings.unsaved": "Nicht gespeichert",
     "settings.saved": "Gespeichert",
+    "settings.saved_assign": "Zuordnung gespeichert",
+    "settings.saved_payday": "Zahltag gespeichert",
+    "settings.saved_region": "Region gespeichert",
+    "settings.saved_notifications": "Benachrichtigungen gespeichert",
+    "settings.saved_ai": "KI-Einstellungen gespeichert",
+    "settings.saved_points": "Punkte-Entität gespeichert",
+    "settings.saved_split": "Aufteilung gespeichert",
+    "settings.consent_granted": "KI-Einwilligung erteilt",
+    "settings.consent_revoked": "KI-Einwilligung widerrufen",
+    "settings.leave_unsaved": "Ungespeicherte Änderungen in den Einstellungen verwerfen?",
     "settings.error": "Speichern fehlgeschlagen",
     "settings.err_name": "Jede Person braucht einen Namen.",
     "settings.err_dup": "Jeder Name darf nur einmal vorkommen.",
@@ -233,9 +244,8 @@ const FB = {
     "settings.goals.sum.reserve_topup": "$amount pro Monat · $reserve",
     "settings.banks.body": "Bankverbindungen verwaltest du auf der Integrationsseite von Home Assistant: neue Bank hinzufügen, Zugang erneuern oder entfernen.",
     "settings.banks.open": "Integrationsseite öffnen",
-    "settings.adv.demo": "Demo-Modus umschalten",
+    "settings.adv.demo": "Demo-Modus",
     "settings.adv.demo_hint": "Zeigt Beispieldaten statt deiner Bankdaten. Deine echten Daten bleiben unberührt.",
-    "settings.adv.demo_done": "Demo-Modus umgeschaltet",
     "settings.adv.setup": "Einrichtung erneut starten",
     "settings.adv.setup_hint": "Geht die Einrichtungsschritte noch einmal durch. Bereits Gespeichertes bleibt erhalten.",
   },
@@ -305,6 +315,16 @@ const FB = {
     "settings.saving": "Saving…",
     "settings.unsaved": "Not saved",
     "settings.saved": "Saved",
+    "settings.saved_assign": "Assignment saved",
+    "settings.saved_payday": "Payday saved",
+    "settings.saved_region": "Region saved",
+    "settings.saved_notifications": "Notifications saved",
+    "settings.saved_ai": "AI settings saved",
+    "settings.saved_points": "Points entity saved",
+    "settings.saved_split": "Split saved",
+    "settings.consent_granted": "AI consent given",
+    "settings.consent_revoked": "AI consent withdrawn",
+    "settings.leave_unsaved": "Discard unsaved changes in Settings?",
     "settings.error": "Saving failed",
     "settings.err_name": "Every person needs a name.",
     "settings.err_dup": "Each name may appear only once.",
@@ -417,9 +437,8 @@ const FB = {
     "settings.goals.sum.reserve_topup": "$amount per month · $reserve",
     "settings.banks.body": "Manage bank connections on Home Assistant's integration page: add a bank, renew access or remove one.",
     "settings.banks.open": "Open integration page",
-    "settings.adv.demo": "Toggle demo mode",
+    "settings.adv.demo": "Demo mode",
     "settings.adv.demo_hint": "Shows sample data instead of your bank data. Your real data stays untouched.",
-    "settings.adv.demo_done": "Demo mode toggled",
     "settings.adv.setup": "Restart setup",
     "settings.adv.setup_hint": "Walks through the setup steps again. Anything already saved is kept.",
   },
@@ -452,18 +471,18 @@ h4 { margin: 18px 0 2px; font-size: var(--fd-fs-sub); font-weight: 500; }
 .row .who b { font-weight: 500; overflow-wrap: anywhere; }
 .row .who span { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .row .who span.ok { color: var(--fd-ok); font-weight: 500; }
-.row .who span.warn { color: var(--fd-over); font-weight: 500; }
+.row .who span.warn { color: var(--fd-over-tx); font-weight: 500; }
 .chip { display: inline-flex; align-items: center; padding: 1px 9px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-a50); color: var(--fd-a900); margin-left: 6px; }
 .hit { flex: none; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 52px; min-width: 52px; min-height: var(--fd-touch); }
 .sw { box-sizing: border-box; flex: none; position: relative; width: 52px; min-width: 52px; max-width: 52px; height: 32px; border-radius: 16px; border: 1px solid var(--fd-line); background: var(--fd-sunk); padding: 0; margin: 0; }
 .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: var(--fd-t3); transition: transform .15s, background .15s; }
-.sw[aria-checked="true"] { background: var(--fd-a700); border-color: var(--fd-a700); }
+.sw[aria-checked="true"] { background: var(--fd-a-fill); border-color: var(--fd-a-fill); }
 .sw[aria-checked="true"]::after { transform: translateX(20px); background: var(--fd-on-accent); }
 input[type=text], input[type=password], input[type=number] { box-sizing: border-box; flex: 1 1 160px; min-width: 0; width: 100%; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
 .f { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; min-width: 0; }
 .f > label, .lbl { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
-.chips .chip-btn { border-style: dashed; border-color: var(--fd-a300); color: var(--fd-a700); }
+.chips .chip-btn { border-style: dashed; border-color: var(--fd-a300); color: var(--fd-a-tx); }
 details { margin-top: 8px; }
 summary { min-height: var(--fd-touch); display: flex; align-items: center; color: var(--fd-t2); cursor: pointer; }
 .acc { padding: 8px 0; min-width: 0; }
@@ -488,7 +507,7 @@ summary { min-height: var(--fd-touch); display: flex; align-items: center; color
 .acc .nm span { display: block; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .seg { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; min-width: 0; }
 .seg .chip-btn { flex: none; padding: 0 12px 0 6px; }
-.seg .av { flex: none; width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--c, var(--fd-t3)); color: var(--fd-on-person); font-size: var(--fd-fs-cap); font-weight: 600; }
+.seg .av { flex: none; width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--c, var(--fd-t3)) 75%, #000); color: var(--fd-on-person); font-size: var(--fd-fs-cap); font-weight: 600; }
 .seg .lb { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The avatar already marks the owner; the fill marks the choice. */
 .seg .chip-btn[aria-checked="true"]::before { content: none; }
@@ -502,7 +521,7 @@ summary { min-height: var(--fd-touch); display: flex; align-items: center; color
 .cons ul.pc li { margin: 2px 0; }
 .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 16px; }
 .bar .unsaved { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
-.err { margin-right: auto; color: var(--fd-danger); font-size: var(--fd-fs-cap); min-width: 0; overflow-wrap: anywhere; }
+.err { margin-right: auto; color: var(--fd-danger-tx); font-size: var(--fd-fs-cap); min-width: 0; overflow-wrap: anywhere; }
 .ok { color: var(--fd-ok); font-size: var(--fd-fs-cap); }
 .note { padding: 12px; border-radius: 10px; background: var(--fd-sunk); color: var(--fd-t2); font-size: var(--fd-fs-cap); margin: 8px 0; overflow-wrap: anywhere; }
 code { font-size: var(--fd-fs-cap); background: var(--fd-sunk); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
@@ -558,6 +577,15 @@ class FdSettings extends HTMLElement {
     this._msg = {};    // per section error text
     this._loaded = new Set();
     this._base = {};   // save action -> draft snapshot as last loaded/saved (dirty state)
+    this._demo = false; // the shell's demo state (Erweitert shows it)
+  }
+
+  get demo() { return this._demo; }
+  set demo(v) {
+    v = !!v;
+    if (v === this._demo) return;
+    this._demo = v;
+    if (this._secBox("advanced")) this._renderSec("advanced");
   }
 
   get hass() { return this._hass; }
@@ -688,6 +716,11 @@ class FdSettings extends HTMLElement {
     for (const a of actions) this._base[a] = this._snap(a);
   }
 
+  /** True while a section differs from what was loaded or saved: leaving would drop that draft. */
+  hasUnsaved() {
+    return Object.keys(this._base || {}).some((a) => !(a === "assign" && this._saving) && this._snap(a) !== this._base[a]);
+  }
+
   /** The draft one Save button sends, as a comparable string. */
   _snap(action) {
     switch (action) {
@@ -743,6 +776,10 @@ class FdSettings extends HTMLElement {
     this._draft.persons = this._draft.persons.filter((x) => x !== p);
     for (const k of Object.keys(this._draft.owners)) {
       if (this._draft.owners[k] === p.name) this._draft.owners[k] = "";
+    }
+    // a card row naming the removed person would fail the save (unknown_card_person)
+    for (const k of Object.keys(this._draft.cards || {})) {
+      this._draft.cards[k] = this._draft.cards[k].filter((c) => c.person !== p.name);
     }
   }
 
@@ -1081,12 +1118,13 @@ class FdSettings extends HTMLElement {
 
   async _toggleConsent(purpose, again) {
     const cur = ((this._d.consents || {}).consents || {})[purpose] || {};
+    const granted = again ? true : !cur.granted;
     try {
-      const res = await this._put("setup/ai/consents", { purpose, granted: again ? true : !cur.granted });
+      const res = await this._put("setup/ai/consents", { purpose, granted });
       this._d.consents = res && res.consents ? res : await this._hass.callApi("GET", `${DOMAIN}/setup/ai/consents`);
       this._msg.ai = "";
       this._renderSec("ai");
-      this._toast(tr("settings.saved"), "success");
+      this._toast(tr(granted ? "settings.consent_granted" : "settings.consent_revoked"), "success");
     } catch (e) { this._fail(`${tr("settings.ai.consent_err")}${this._errText(e).replace(tr("settings.error"), "")}`, "ai"); }
   }
 
@@ -1259,8 +1297,9 @@ class FdSettings extends HTMLElement {
 
   _s_advanced() {
     const { escHtml } = window._fd;
-    return `<div class="row" style="border:0"><div class="who"><b>${escHtml(tr("settings.adv.demo"))}</b><span>${escHtml(tr("settings.adv.demo_hint"))}</span></div>
-        <button type="button" class="btn ghost" data-adv="demo">${escHtml(tr("settings.adv.demo"))}</button></div>
+    const on = this._demo;
+    return `<div class="row" style="border:0"><div class="who"><b>${escHtml(tr("settings.adv.demo"))} · ${escHtml(tr(on ? "settings.adv.demo_on" : "settings.adv.demo_off"))}</b><span>${escHtml(tr("settings.adv.demo_hint"))}</span></div>
+        <button type="button" class="btn ghost" data-adv="demo">${escHtml(tr(on ? "shell.demo.stop" : "home.demo"))}</button></div>
       <div class="row"><div class="who"><b>${escHtml(tr("settings.adv.setup"))}</b><span>${escHtml(tr("settings.adv.setup_hint"))}</span></div>
         <button type="button" class="btn ghost" data-adv="setup">${escHtml(tr("settings.adv.setup"))}</button></div>`;
   }
@@ -1433,7 +1472,10 @@ class FdSettings extends HTMLElement {
 
   _done(sec, payload) {
     this._msg[sec] = "";
-    this._toast(tr("settings.saved"), "success");
+    // The toast names what was saved ("Zahltag gespeichert"); a section without its own text says "Gespeichert".
+    const key = `settings.saved_${sec}`;
+    const named = tr(key);
+    this._toast(named === key ? tr("settings.saved") : named, "success");
     this.dispatchEvent(new CustomEvent("fd-settings-saved", { bubbles: true, composed: true, detail: { section: sec, payload } }));
   }
 
@@ -1554,12 +1596,9 @@ class FdSettings extends HTMLElement {
     } catch (e) { this._fail(this._errText(e), "goals"); }
   }
 
-  async _toggleDemo() {
-    try {
-      await this._hass.callApi("POST", `${DOMAIN}/demo/toggle`);
-      this._toast(tr("settings.adv.demo_done"), "success");
-      this.dispatchEvent(new CustomEvent("fd-settings-saved", { bubbles: true, composed: true, detail: { section: "advanced" } }));
-    } catch (e) { this._fail(this._errText(e), "advanced"); }
+  /** The shell owns the toggle (one path: state, marker, toasts); it sets `demo` back. */
+  _toggleDemo() {
+    this.dispatchEvent(new CustomEvent("fd-demo-toggle", { bubbles: true, composed: true }));
   }
 
   async _save() {
@@ -1597,7 +1636,7 @@ class FdSettings extends HTMLElement {
       this._saving = false;
       const changed = (this._data.accounts || []).some((a) => (a.owner || "") !== (this._draft.owners[a.key] || "") || !!a.household !== !!this._draft.households[a.key] || JSON.stringify(a.card_owners || {}) !== JSON.stringify(cardMap(a)));
       this.data = resp;
-      this._toast(tr("settings.saved"), "success");
+      this._toast(tr("settings.saved_assign"), "success");
       if (changed) this._toast(tr("settings.recalculated"), "success");
       this.dispatchEvent(new CustomEvent("fd-assignments-saved", { bubbles: true, composed: true, detail: { payload: resp } }));
       // Names changed: owner pickers elsewhere on the page show the nickname.

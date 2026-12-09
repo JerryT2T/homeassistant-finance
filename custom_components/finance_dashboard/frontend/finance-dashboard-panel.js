@@ -58,6 +58,13 @@ const SUBPAGES = {
   plan: { tag: "fd-budget-plan", title: "sub.plan", header: false },
 };
 
+/** Subpages that read sample data themselves (?demo=1) while the demo is on. */
+const DEMO_AWARE = new Set(["freshness", "benchmark", "review"]);
+
+// What identifies a layer's opener once a reload re-rendered its container
+// (window._fd.keyOf): Start's data-act, Settings' data-adv, the subpages' data-act.
+const OPENER_ATTRS = ["data-act+data-section", "data-act+data-target", "data-act", "data-adv"];
+
 class FinanceDashboardPanel extends HTMLElement {
   constructor() {
     super();
@@ -69,6 +76,7 @@ class FinanceDashboardPanel extends HTMLElement {
     this._importing = false;
     this._reprocessing = false;
     this._demo = false;
+    this._demoServer = false; // true: the system-wide demo (entry option), else a view-only demo
     this._toastTimer = null;
     this._onPop = () => this._syncFromLocation();
     // The top-level kit import delays customElements.define, so HA can create
@@ -101,6 +109,7 @@ class FinanceDashboardPanel extends HTMLElement {
           this._dismissSetupNotification(this._hass);
           this.hass = this._hass;
           this._syncFromLocation();
+          this._loadDemoState();
         });
       }
       return;
@@ -165,7 +174,7 @@ ${SHARED_CSS}
 .foot { display: none; margin-top: 48px; text-align: right; font-size: var(--fd-fs-cap); color: var(--fd-t2); opacity: .45; }
 .foot:hover, .foot:focus-within { opacity: 1; }
 .foot a { color: inherit; text-decoration: none; }
-.foot a:hover { color: var(--fd-a700); text-decoration: underline; }
+.foot a:hover { color: var(--fd-a-tx); text-decoration: underline; }
 @media (hover: hover) and (pointer: fine) and (min-width: 900px) { .foot { display: block; } }
 /* Toast host: one for the whole panel, above the bottom pill. */
 .toast { position: fixed; left: 50%; bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--fd-nav-h) + 16px); z-index: 70;
@@ -178,8 +187,15 @@ ${SHARED_CSS}
 .toast.success { border-left-color: var(--fd-ok); }
 .toast.warn { border-left-color: var(--fd-attn); }
 .toast.error { border-left-color: var(--fd-danger); }
+/* Demo marker: stays visible on every view while sample data is shown. */
+.demo { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 12px; padding: 8px 12px;
+  border: 1px solid var(--fd-a100); border-left: 4px solid var(--fd-attn); border-radius: 12px;
+  background: var(--fd-a50); color: var(--fd-t1); font-size: var(--fd-fs-cap); }
+.demo b { font-weight: 600; }
+.demo span { flex: 1 1 200px; min-width: 0; color: var(--fd-t2); }
 </style>
 <div class="fd">
+  <div class="demo" id="demoBar" role="status" hidden><b>${tSync("shell.demo.badge")}</b><span>${tSync("shell.demo.body")}</span><button type="button" class="btn ghost sm" id="demoStop">${tSync("shell.demo.stop")}</button></div>
   <div id="viewHome"><fd-home><ha-menu-button id="menu" slot="menu" hidden></ha-menu-button></fd-home></div>
   <div id="viewSub" role="region" hidden></div>
   <div class="foot">Finance ${VERSION ? `v${VERSION} · ` : ""}<a id="storeLink" href="${HACS_REPO_PATH}" data-tip="${tSync("panel.footer.store_title")}">${tSync("panel.footer.store")}</a></div>
@@ -189,6 +205,7 @@ ${SHARED_CSS}
     const sh = this.shadowRoot;
     this._syncMenu();
     sh.getElementById("storeLink").addEventListener("click", (e) => window._fd.navigate(HACS_REPO_PATH, e));
+    sh.getElementById("demoStop").addEventListener("click", () => this._toggleDemo());
 
     sh.addEventListener("fd-navigate", (e) => {
       const d = e.detail || {};
@@ -227,7 +244,13 @@ ${SHARED_CSS}
     });
     sh.addEventListener("fd-demo-toggle", () => this._toggleDemo());
     sh.getElementById("viewSub").addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !e.defaultPrevented) this._back();
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      // Esc in a field clears or leaves the field (search, nickname, API key):
+      // it must not close the page and drop what was typed.
+      if (window._fd.isTextTarget(e)) return;
+      e.preventDefault();
+      this._back();
     });
   }
 
@@ -255,8 +278,10 @@ ${SHARED_CSS}
         el.setAttribute("mode", "page");
         if (detail && detail.section) el.setAttribute("section", detail.section);
       }
+      // A link that opens the contracts pre-filtered (Start's year card: its owner).
+      if (target === "contracts" && detail && detail.filter) el.initialSpec = detail.filter;
       el.classList.add("subbody");
-      if (target === "freshness" || target === "benchmark" || target === "review") el.demo = this._demo;
+      if (DEMO_AWARE.has(target) || target === "settings") el.demo = this._demo;
       el.hass = this._hass;
       host.append(el);
       this._subEl = el;
@@ -264,6 +289,7 @@ ${SHARED_CSS}
     } else if (target === "settings" && detail && detail.section) {
       this._subEl.setAttribute("section", detail.section);
     } else {
+      if (target === "contracts" && detail && detail.filter) this._subEl.initialSpec = detail.filter;
       this._reloadSub();
     }
     this._sub = target;
@@ -283,24 +309,74 @@ ${SHARED_CSS}
     }
     // Land on the page title, not the back button: focusing the button on
     // load showed its ring and the "Zurück (Esc)" tooltip (#183).
-    requestAnimationFrame(() => {
-      const hd = host.querySelector("fd-subpage-header")
+    requestAnimationFrame(() => this._focusTitle());
+  }
+
+  /** Focus the visible page's title: the open subpage's, else the start page's. */
+  _focusTitle() {
+    const sub = this._sub ? this.shadowRoot.getElementById("viewSub") : null;
+    if (sub) {
+      const hd = sub.querySelector("fd-subpage-header")
         || this._subEl?.shadowRoot?.querySelector("fd-subpage-header");
       if (hd?.focusTitle) { hd.focusTitle(); return; }
-      const h = this._subEl?.shadowRoot?.querySelector("h1, h2");
-      if (h) {
-        if (!h.hasAttribute("tabindex")) h.setAttribute("tabindex", "-1");
-        h.focus?.({ preventScroll: true });
-      }
+    }
+    const owner = sub ? this._subEl : this.shadowRoot.querySelector("fd-home");
+    const h = owner?.shadowRoot?.querySelector("h1, h2");
+    if (h) {
+      if (!h.hasAttribute("tabindex")) h.setAttribute("tabindex", "-1");
+      h.focus?.({ preventScroll: true });
+    }
+  }
+
+  /** The control that is opening a layer: the node, its root and a key for its replacement. */
+  _opener() {
+    const el = window._fd.deepActive();
+    if (!el || el === document.body) return null;
+    const root = el.getRootNode ? el.getRootNode() : null;
+    return { el, root, key: window._fd.keyOf(el, OPENER_ATTRS) };
+  }
+
+  /**
+   * Give focus back to the control that opened a layer; the page title when it
+   * is gone. Closing a layer starts reloads that re-render the opener's
+   * container, so this runs again once `settled` (those reloads) resolves and
+   * then finds the opener's replacement by its key. A user who moved focus in
+   * the meantime keeps it.
+   */
+  _returnFocus(opener, settled) {
+    const placed = this._focusOpener(opener);
+    if (!settled) return;
+    Promise.resolve(settled).catch(() => {}).then(() => {
+      const now = window._fd.deepActive();
+      const lost = !now || now === document.body || !now.isConnected;
+      if (!lost && now !== placed) return; // the user moved on
+      if (opener && now === opener.el) return;
+      this._focusOpener(opener);
     });
   }
 
-  /** Re-read the open subpage (after a wizard, a dialog or the same target again). */
+  /** Focus the opener (or its re-rendered replacement), else the page title; returns what got focus. */
+  _focusOpener(opener) {
+    const ok = (el) => el && el.isConnected && typeof el.focus === "function" && !el.disabled;
+    let el = opener ? opener.el : null;
+    if (!ok(el) && opener && opener.key && opener.root && opener.root.querySelector) {
+      try { el = opener.root.querySelector(opener.key); } catch (_) { el = null; }
+    }
+    if (ok(el)) {
+      el.focus({ preventScroll: true });
+      if (window._fd.deepActive() === el) return el;
+    }
+    this._focusTitle();
+    return window._fd.deepActive();
+  }
+
+  /** Re-read the open subpage (after a wizard, a dialog or the same target again); resolves once it has painted. */
   _reloadSub() {
     const el = this._subEl;
-    if (!el) return;
-    el.reload?.();
-    if (this._sub === "plan") this._feedPlanActuals(el);
+    if (!el) return Promise.resolve();
+    const done = [el.reload?.()];
+    if (this._sub === "plan") done.push(this._feedPlanActuals(el));
+    return Promise.allSettled(done);
   }
 
   _closeSub() {
@@ -360,6 +436,9 @@ ${SHARED_CSS}
     if (this._backPending) return;
     this._backPending = true;
     setTimeout(() => { this._backPending = false; }, 300);
+    // Settings keeps edits in a draft until Save: ask before throwing it away.
+    if (this._sub === "settings" && this._subEl?.hasUnsaved?.()
+      && !window.confirm(window._fd.tSync("settings.leave_unsaved"))) return;
     if (history.state && history.state.fdSub) history.back();
     else {
       this._closeSub();
@@ -385,12 +464,14 @@ ${SHARED_CSS}
     if (sh.querySelector("fd-setup") || !this._hass) return;
     const wiz = document.createElement("fd-setup");
     wiz.hass = this._hass;
+    const opener = this._opener();
     wiz.addEventListener("fd-setup-close", () => {
       wiz.remove();
       window._fd.invalidatePersons?.(); // the wizard can add or rename persons
       const home = sh.querySelector("fd-home");
-      if (home) { home._wizard = undefined; home.reload?.(); }
-      this._reloadSub();
+      if (home) home._wizard = undefined;
+      // Focus goes back now and again once the reloads have re-rendered the opener.
+      this._returnFocus(opener, Promise.allSettled([home?.reload?.(), this._reloadSub()]));
     });
     sh.append(wiz);
     wiz.shadowRoot?.querySelector("h2, button")?.focus();
@@ -402,11 +483,11 @@ ${SHARED_CSS}
     if (sh.querySelector("fd-plan-wizard") || !this._hass) return;
     const wiz = document.createElement("fd-plan-wizard");
     wiz.hass = this._hass;
+    const opener = this._opener();
     wiz.addEventListener("fd-plan-wizard-close", () => {
       wiz.remove();
       const home = sh.querySelector("fd-home");
-      if (home) home.reload?.();
-      this._reloadSub();
+      this._returnFocus(opener, Promise.allSettled([home?.reload?.(), this._reloadSub()]));
     });
     sh.append(wiz);
     wiz.shadowRoot?.querySelector("h2, button")?.focus();
@@ -427,14 +508,18 @@ ${SHARED_CSS}
     box.style.cssText = "width:min(720px,100%);max-height:90dvh;overflow:auto;border-radius:16px;background:var(--fd-card);";
     const close = document.createElement("button");
     close.textContent = tSync("home.alert.close");
-    close.style.cssText = "display:block;margin:8px 8px 0 auto;min-height:44px;padding:0 16px;border:0;border-radius:999px;background:transparent;color:var(--fd-a700);font:inherit;cursor:pointer;";
+    close.style.cssText = "display:block;margin:8px 8px 0 auto;min-height:44px;padding:0 16px;border:0;border-radius:999px;background:transparent;color:var(--fd-a-tx);font:inherit;cursor:pointer;";
     const card = document.createElement("fd-categorize");
     card.setConfig?.({});
     card.hass = this._hass;
-    const done = () => { wrap.remove(); this._reloadSub(); };
+    const opener = this._opener();
+    const done = () => { wrap.remove(); this._returnFocus(opener, this._reloadSub()); };
     close.addEventListener("click", done);
     wrap.addEventListener("click", (e) => { if (e.target === wrap) done(); });
-    wrap.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); done(); } });
+    wrap.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.preventDefault(); done(); return; }
+      window._fd.trapTab(e, wrap); // the card's own controls count: the walk enters its shadow root
+    });
     box.append(close, card);
     wrap.append(box);
     sh.append(wrap);
@@ -467,6 +552,7 @@ ${SHARED_CSS}
     const sh = this.shadowRoot;
     sh.querySelector("fd-home")?.reload?.();
     sh.querySelector("fd-freshness")?.reload?.();
+    this._loadDemoState();
   }
 
   /**
@@ -522,6 +608,9 @@ ${SHARED_CSS}
       this._toast(tSync("shell.toast.import_rate_limited"), "warn");
     } else if (reason === "admin_required") {
       this._toast(tSync("shell.toast.admin"), "warn");
+    } else if (reason === "demo" || reason === "demo_mode") {
+      // the backend ran its demo branch: no bank call, no failure
+      this._toast(tSync("shell.toast.demo"), "info"); // _afterDataChange re-reads the state
     } else {
       const errs = (s.errors || []).slice(0, 2).join(" · ");
       this._toast(`${tSync("shell.toast.import_error")}${errs ? ` ${errs}` : ""}`, "error");
@@ -532,6 +621,7 @@ ${SHARED_CSS}
   async _reprocess() {
     if (this._importing || this._reprocessing || !this._hass) return;
     const { tSync } = window._fd;
+    if (this._demo) { this._toast(tSync("shell.toast.reprocess_demo"), "info"); return; }
     this._reprocessing = true;
     this._syncBusy();
     try {
@@ -541,6 +631,8 @@ ${SHARED_CSS}
         this._toast(tSync("shell.toast.reprocess_ok", { tx: st.transactions ?? 0, snapshots: st.snapshots ?? 0, version: st.version ?? "" }), "success");
       } else if (r && r.ok) {
         this._toast(tSync("shell.toast.reprocess_empty"), "info");
+      } else if (r && r.reason === "demo_mode") {
+        this._toast(tSync("shell.toast.reprocess_demo"), "info"); // _afterDataChange re-reads the state
       } else if (st.outcome === "unavailable") {
         this._toast(tSync("shell.toast.reprocess_unavailable"), "warn");
       } else {
@@ -556,19 +648,70 @@ ${SHARED_CSS}
     this._afterDataChange();
   }
 
-  /** Demo mode on/off (Start's not-configured screen; settings › Erweitert). */
+  /**
+   * The persisted demo state: one cache-only GET (refresh_status carries
+   * demo_mode, never a bank call). A view-only demo (no manager, or a member)
+   * is not on the server and stays as it is.
+   */
+  async _loadDemoState() {
+    if (!this._hass) return;
+    let r = null;
+    try { r = await this._hass.callApi("GET", `${DOMAIN}/refresh_status`); } catch (_) { return; }
+    if (!r || typeof r.demo_mode !== "boolean") return;
+    if (r.demo_mode) this._setDemo(true, true);
+    else if (this._demoServer) this._setDemo(false, false);
+  }
+
+  /** One place that hands the demo state to the marker, Start and the open subpage. */
+  _setDemo(on, server) {
+    const changed = on !== this._demo;
+    this._demo = on;
+    this._demoServer = on && server;
+    const sh = this.shadowRoot;
+    const bar = sh.getElementById("demoBar");
+    if (bar) {
+      bar.hidden = !on;
+      // ending a system-wide demo needs an admin; a view-only demo anyone can end
+      const stop = sh.getElementById("demoStop");
+      if (stop) stop.hidden = this._demoServer && !(this._hass && this._hass.user && this._hass.user.is_admin);
+    }
+    const home = sh.querySelector("fd-home");
+    if (home) home.demo = on;
+    const sub = this._subEl;
+    if (sub && (DEMO_AWARE.has(this._sub) || this._sub === "settings")) {
+      sub.demo = on;
+      if (changed && DEMO_AWARE.has(this._sub)) sub.reload?.();
+    } else if (changed) {
+      sub?.reload?.(); // any other open subpage re-reads under the new mode
+    }
+  }
+
+  /** Demo mode on/off: the marker, Start's first-run cards and settings › Erweitert. */
   async _toggleDemo() {
     if (!this._hass || this._demoBusy) return;
     const { tSync } = window._fd;
+    if (this._demo && !this._demoServer) {
+      this._setDemo(false, false);
+      this._toast(tSync("toast.demo_stopped"), "info");
+      return;
+    }
     this._demoBusy = true;
     try {
-      const r = await this._hass.callApi("POST", `${DOMAIN}/demo/toggle`);
-      this._demo = !!(r && r.demo_mode);
-      const home = this.shadowRoot.querySelector("fd-home");
-      if (home) home.demo = this._demo;
+      // send the state the button promises, never a blind flip: the cached
+      // state can be stale when someone else switched the demo meanwhile
+      const r = await this._hass.callApi("POST", `${DOMAIN}/demo/toggle`, { enabled: !this._demo });
+      this._setDemo(!!(r && r.demo_mode), true);
       this._toast(tSync(this._demo ? "toast.demo_started" : "toast.demo_stopped"), "info");
     } catch (e) {
-      this._toast(tSync("shell.toast.demo_failed"), "error");
+      const code = e && e.status_code;
+      if (!this._demo && (code === 503 || code === 403)) {
+        // No manager yet, or a member: the system-wide switch is not available,
+        // but Start can still show the demo (GET /home?demo=1) in this view.
+        this._setDemo(true, false);
+        this._toast(tSync("toast.demo_started_local"), "info");
+      } else {
+        this._toast(tSync("shell.toast.demo_failed"), "error");
+      }
     } finally {
       this._demoBusy = false;
     }

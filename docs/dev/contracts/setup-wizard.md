@@ -16,20 +16,26 @@ target set) - that is the resume rule. `current_step`
 is the first unresolved step, `done` once `complete: true` was stored.
 
 `GET /api/finance_dashboard/setup` (admin) ->
-`{current_step, steps{}, completed, ai_opt_in, notifications{}, persons[{name, payday}]}`
+`{current_step, steps{}, completed, ai_opt_in, points_target, notifications{},
+persons[{name, display_name, payday}], region{state, postcode}}`
 
 `PUT /api/finance_dashboard/setup` (admin), all keys optional:
-`{step, status, complete, ai_opt_in, notifications{...}, paydays[{person, day 1-31}]}` ->
-same payload as GET. Errors 400 `{error, detail}`: `unknown_step, invalid_status,
-not_skippable, invalid_ai_opt_in, unknown_notification_setting, invalid_notifications,
-invalid_complete, invalid_paydays, unknown_person, invalid_payday`.
+`{step, status, complete, ai_opt_in, notifications{...}, paydays[{person, day 1-31}],
+nicknames[{person, display_name}], region{state, postcode}}` -> same payload as GET.
+`nicknames` sets a person's display name (at most 40 characters; empty clears it); `region` is the
+benchmark region, a federal state code (`BY` or `DE-BY`) and an optional 5-digit postcode, stored
+as options. Errors 400 `{error, detail}`: `unknown_step, invalid_status, not_skippable,
+invalid_ai_opt_in, unknown_notification_setting, invalid_notifications, invalid_complete,
+invalid_paydays, unknown_person, invalid_payday, invalid_nicknames, invalid_display_name,
+invalid_region`; `demo_mode` when paydays or nicknames are written in demo mode.
 `ai_opt_in` is kept for compatibility and routed through `ai_consent` (read:
 `async_granted(hass, "categorize")`, write: `async_set(hass, "categorize", value)`); the legacy
 state flag is only the fallback while that module is absent.
 
 Notification settings (defaults): `enabled true, large_debit true, large_debit_factor 3.0,
 large_debit_threshold 500.0 (0 = absolute rule off), double_charge true, missing_salary true,
-consent_expiring true, digest_enabled true`.
+consent_expiring true, pot_shortfall true, price_increase true, projected_shortfall true,
+digest_enabled true`.
 
 ## Payday
 
@@ -186,11 +192,14 @@ Plan sign everywhere (expense positive); income positive.
     sets the auto pot to 0 (kept). The response adds `remainder_pots: [{person, pot_id, cycle_budget}]`.
     Pots/goals use `"shared"` as shared owner, the plan `__shared__`. Pots carry optional `auto`
     (`null` | `"remainder"`) in every pot dict.
-- `GET /plan_wizard/gate` -> `{ready, cycles, required: 3, earliest_booked, ready_from}`. Full payday
-  cycles between the earliest booked date (min over all ledger accounts) and today. Household payday =
-  first confirmed person payday, else day 1 (calendar month); day clamped to month length. The partial
-  cycle before the first payday does not count. `ready_from` = payday on which the 3rd cycle closes
-  (`null` when ready or without data).
+- `GET /plan_wizard/gate` -> `{ready, cycles, required: 3, earliest_booked, ready_from}`. `cycles` =
+  the finished cycles of the one cycle rule (`household_summary.closed_windows`) the household's
+  ledger reaches back to (any counted account): detected salary cycles, else the confirmed payday,
+  else calendar months; once a salary is known the stand-in before the first one does not count. The
+  result's history averages only those every counted account covers, so a later-linked account with
+  90 days shortens the averages but does not close the gate. `ready` = `cycles >= 3`, or a plan
+  exists (the wizard stays open to edit it). `ready_from` = the day the 3rd cycle closes, projected
+  from the running cycle (`null` when ready or without data).
 - `GET /plan_wizard/income_suggestions` -> `{suggestions: [{person, amount_net, source, samples}]}`:
   largest recurring credit on the person's own accounts (`detect_recurring`, as the payday
   suggestion). Persons without a recognised salary are omitted.

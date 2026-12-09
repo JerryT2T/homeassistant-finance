@@ -165,9 +165,13 @@ export const MONTH_NAMES = [
  *
  *   role                    token                      used for
  *   ----------------------  -------------------------  --------------------------------------------
- *   accent                  --fd-a500 / --fd-a700      primary actions (.btn), selected tab, bar fill
+ *   accent                  --fd-a500 / --fd-a700      selected tab, bar fill, focus ring, lines
+ *   accent text             --fd-a-tx                  links, ghost buttons: accent as text
+ *   accent fill             --fd-a-fill                primary actions (.btn), selected chips: the
+ *                                                      fill behind --fd-on-accent text
  *   good                    --fd-ok / --fd-ok-bg       on-plan verdict, credits, 'Aktuell' chip
  *   near                    --fd-near / --fd-near-bg   tight verdict ('knapp'), stale data
+ *   status text             --fd-ok-tx/-near-tx/-over-tx, --fd-danger-tx: the same roles as text
  *   over / urgent           --fd-over / --fd-over-bg   ONLY over budget and urgent (orange, never decoration)
  *   desktop-only            --fd-desktop(-bg)          ONLY the 'Nur am Desktop' chip (.dtag), never a button
  *   household               --fd-household(-bg)        neutral blue-grey: household chip, bar fill, toggle
@@ -190,12 +194,21 @@ export const SHARED_CSS = `
 
      Colour roles (#180) - one meaning per hue, nothing else may borrow it:
        role            token(s)                       used for                          never for
-       accent          --fd-a500/700/…, --primary     primary buttons, links, selection, status, warnings
-                                                      progress, focus ring, the person's
-                                                      own cycle bar
+       accent          --fd-a500/700/…, --primary     selection, progress, the          status, warnings
+                                                      focus ring, the person's own
+                                                      cycle bar (--fd-a700 = accent
+                                                      as line or ring, never text)
+       accent text     --fd-a-tx                      links, ghost buttons, accent      fills, bars
+                                                      labels (>= 4.5:1 on the card,
+                                                      --fd-a50 and --fd-sunk)
+       accent fill     --fd-a-fill (+ -hi on hover)   the fill behind --fd-on-accent    accent as text
+                                                      text: primary buttons, selected
+                                                      chips, badges
        on-accent       --fd-on-accent                 text on an accent fill            -
        ok / near       --fd-ok, --fd-near (+ -bg)     in budget / tight (status only)   decoration
        over            --fd-over (+ -bg)              over budget, urgent deadline      buttons, identity, progress
+       status text     --fd-ok-tx/-near-tx/-over-tx   the same statuses as body text    bars, borders, fills
+                       --fd-danger-tx                 error messages, destructive label
        attention       --fd-attn                      something waits for the user      progress, identity
                                                       (open questions, stale data)
        danger          --fd-danger                    destructive buttons (delete)      status
@@ -204,8 +217,10 @@ export const SHARED_CSS = `
                                                       blue-grey for its toggle, bars
                                                       and shared segments
        person          --fd-person-a…d (MEMBER_COLORS) identity dots, avatars, owner bars status, buttons
+       identity fill   --fd-household-fill,           the fill behind white text in the -
+                       --fd-person-a…d-fill           household / person colour
        desktop-only    --fd-desktop (+ -bg)           the "Nur am Desktop" chip and the a button or any fill
-                                                      dashed outline of desktop cards   that asks for a click */
+                       --fd-desktop-tx (its text)     dashed outline of desktop cards   that asks for a click */
   --fd-page: var(--primary-background-color, #f4f6f8);
   --fd-card: var(--card-background-color, #ffffff);
   --fd-sunk: color-mix(in srgb, var(--fd-t1) 6%, var(--fd-card));
@@ -219,26 +234,57 @@ export const SHARED_CSS = `
   --fd-a300: color-mix(in srgb, var(--fd-a500) 60%, var(--fd-card));
   --fd-a100: color-mix(in srgb, var(--fd-a500) 28%, var(--fd-card));
   --fd-a50: color-mix(in srgb, var(--fd-a500) 12%, var(--fd-card));
-  /* Status hues (#154): HA's theme colour where HA has one, each mixed a quarter
-     towards the text colour, so the hue darkens on light themes and lightens on dark
-     ones and stays readable as text on the card in both. */
+  /* Accent as text: --fd-a700 is a line colour; as 12-14px text it measured 3.8:1 on the
+     card in HA's default light theme (#03a9f4). Mixed further towards the text colour it
+     holds >= 4.5:1 on the card, --fd-a50 and --fd-sunk in light and dark themes. */
+  --fd-a-tx: color-mix(in srgb, var(--fd-a500) 58%, var(--fd-t1));
+  /* Accent fill: the background behind --fd-on-accent text. --fd-a700 mixes towards the
+     text colour, which lightens it on dark themes (white on it measured 2.3:1); the fill
+     mixes away from the on-accent text instead, so it stays >= 6:1 with white on light
+     and dark themes alike (HA #03a9f4: 6.1:1, hover 7.5:1). --fd-a-away is black, or -
+     where the browser can invert a colour - the opposite of --fd-on-accent, so a theme
+     with a light --primary-color and dark --text-primary-color gets a lighter fill. */
+  --fd-a-away: #000;
+  --fd-a-fill: color-mix(in srgb, var(--fd-a500) 62%, var(--fd-a-away));
+  --fd-a-fill-hi: color-mix(in srgb, var(--fd-a500) 53%, var(--fd-a-away));
+  /* Status hues (#154): HA's theme colour where HA has one, mixed towards the text
+     colour so the hue darkens on light themes and lightens on dark ones. These are for
+     bars, borders and fills; as 12-13px text they fall under 4.5:1 on their -bg tint in
+     the light theme, so text uses the -tx tokens (>= 4.5:1 on the card and on the tint,
+     light and dark). */
   --fd-ok: color-mix(in srgb, var(--success-color, #43a047) 75%, var(--fd-t1));
   --fd-near: color-mix(in srgb, #7cb342 75%, var(--fd-t1));
   --fd-over: color-mix(in srgb, #ef6c00 80%, var(--fd-t1));
   --fd-ok-bg: color-mix(in srgb, var(--fd-ok) 16%, var(--fd-card));
   --fd-near-bg: color-mix(in srgb, var(--fd-near) 16%, var(--fd-card));
   --fd-over-bg: color-mix(in srgb, var(--fd-over) 16%, var(--fd-card));
+  --fd-ok-tx: color-mix(in srgb, var(--success-color, #43a047) 55%, var(--fd-t1));
+  /* near stops at 55% hue: 60% is only 4.2:1 on --fd-near-bg in the light theme */
+  --fd-near-tx: color-mix(in srgb, #7cb342 55%, var(--fd-t1));
+  --fd-over-tx: color-mix(in srgb, #ef6c00 55%, var(--fd-t1));
   --fd-attn: var(--warning-color, #ffa000);
   --fd-danger: var(--error-color, #db4437);
+  --fd-danger-tx: color-mix(in srgb, var(--fd-danger) 70%, var(--fd-t1));
   --fd-gold: #f9a825;
-  --fd-person-a: #00897b;
-  --fd-person-b: #c2185b;
-  --fd-person-c: #6d4c41;
-  --fd-person-d: #827717;
-  --fd-household: #6f8894;
+  /* Identity hues (#180) are mixed a fifth towards the text colour, like the status
+     hues, so dots and owner bars keep >= 3:1 against the card on dark themes too
+     (person B/C were 2.9 / 2.2:1 on #1c1c1c). The -fill variants sit behind white
+     text: the raw hue mixed towards black, >= 5.4:1 with white in every theme. */
+  --fd-person-a: color-mix(in srgb, #00897b 80%, var(--fd-t1));
+  --fd-person-b: color-mix(in srgb, #c2185b 80%, var(--fd-t1));
+  --fd-person-c: color-mix(in srgb, #6d4c41 80%, var(--fd-t1));
+  --fd-person-d: color-mix(in srgb, #827717 80%, var(--fd-t1));
+  --fd-household: color-mix(in srgb, #6f8894 80%, var(--fd-t1));
+  --fd-person-a-fill: color-mix(in srgb, #00897b 80%, #000);
+  --fd-person-b-fill: color-mix(in srgb, #c2185b 80%, #000);
+  --fd-person-c-fill: color-mix(in srgb, #6d4c41 80%, #000);
+  --fd-person-d-fill: color-mix(in srgb, #827717 80%, #000);
+  --fd-household-fill: color-mix(in srgb, #6f8894 80%, #000);
   --fd-household-bg: color-mix(in srgb, var(--fd-household) 18%, var(--fd-card));
   --fd-desktop: #7e57c2;
   --fd-desktop-bg: color-mix(in srgb, var(--fd-desktop) 14%, var(--fd-card));
+  /* The chip's text: the raw purple is 2.9:1 on its tint in the dark theme. */
+  --fd-desktop-tx: color-mix(in srgb, var(--fd-desktop) 70%, var(--fd-t1));
   --fd-r-card: 14px;
   /* One card (#154): the panel's .card follows a theme's ha-card settings when it sets them. */
   --fd-card-bg: var(--ha-card-background, var(--fd-card));
@@ -260,11 +306,13 @@ export const SHARED_CSS = `
   --fd-sh1: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
   --fd-sh2: 0 8px 24px rgba(16,24,40,.16);
   --fd-touch: 44px;
-  /* Text on an accent fill follows the theme (a light --primary-color gets dark text). */
+  /* Text on an accent fill follows the theme (a light --primary-color gets dark text);
+     it goes on --fd-a-fill, never on --fd-a500/--fd-a700. */
   --fd-on-accent: var(--text-primary-color, #fff);
   /* Text on a status fill (#154): the status hues are mixed towards the text colour,
      so they are dark on light themes and light on dark ones - the card colour is the
-     readable opposite in both. Person and household hues are fixed and dark: white. */
+     readable opposite in both. Person and household text goes on the -fill variants,
+     which are dark in every theme: white. */
   --fd-on-status: var(--fd-card);
   --fd-on-person: #fff;
   /* Modal backdrop behind sheets and dialogs (#154). */
@@ -289,8 +337,13 @@ export const SHARED_CSS = `
   font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, Roboto, system-ui, sans-serif));
   color: var(--fd-t1);
 }
+/* The accent fill mixes away from the on-accent text where the browser can invert a
+   colour (relative colour syntax); elsewhere --fd-a-away stays black. */
+@supports (color: rgb(from red calc(255 - r) calc(255 - g) calc(255 - b))) {
+  :host { --fd-a-away: rgb(from var(--fd-on-accent) calc(255 - r) calc(255 - g) calc(255 - b)); }
+}
 .pos { color: var(--fd-ok); }
-.neg { color: var(--fd-over); }
+.neg { color: var(--fd-over-tx); }
 .neu { color: var(--fd-t2); }
 /* The one card (#154). Components only override spacing where they differ. */
 .card {
@@ -326,19 +379,19 @@ textarea:focus-visible,
 .btn {
   box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   min-height: var(--fd-touch); padding: 0 16px; border: 1px solid transparent; border-radius: var(--fd-r-pill);
-  background: var(--fd-a700); color: var(--fd-on-accent); font: inherit; font-weight: 500;
+  background: var(--fd-a-fill); color: var(--fd-on-accent); font: inherit; font-weight: 500;
   text-decoration: none; cursor: pointer;
   transition: background-color var(--fd-dur-fast) var(--fd-ease), border-color var(--fd-dur-fast) var(--fd-ease), transform var(--fd-dur-fast) var(--fd-ease);
 }
-.btn.ghost { background: transparent; color: var(--fd-a700); border-color: var(--fd-a100); }
+.btn.ghost { background: transparent; color: var(--fd-a-tx); border-color: var(--fd-a100); }
 .btn.text { background: transparent; color: var(--fd-t2); padding: 0 12px; }
-.btn.danger { background: transparent; color: var(--fd-danger); border-color: color-mix(in srgb, var(--fd-danger) 30%, var(--fd-card)); }
+.btn.danger { background: transparent; color: var(--fd-danger-tx); border-color: color-mix(in srgb, var(--fd-danger) 30%, var(--fd-card)); }
 .btn.sm { min-height: 36px; padding: 0 12px; font-size: var(--fd-fs-cap); }
 /* A small button keeps the 44px target where the pointer is a finger. */
 @media (pointer: coarse) { .btn.sm { min-height: var(--fd-touch); } }
 .btn:disabled { opacity: .5; cursor: default; }
 @media (hover: hover) {
-  .btn:not(:disabled):hover { background: color-mix(in srgb, var(--fd-a700) 86%, var(--fd-t1)); }
+  .btn:not(:disabled):hover { background: var(--fd-a-fill-hi); }
   .btn.ghost:not(:disabled):hover, .btn.text:not(:disabled):hover, .btn.danger:not(:disabled):hover {
     background: color-mix(in srgb, currentColor 8%, transparent);
   }
@@ -360,7 +413,7 @@ textarea:focus-visible,
   transition: background-color var(--fd-dur-fast) var(--fd-ease), border-color var(--fd-dur-fast) var(--fd-ease), transform var(--fd-dur-fast) var(--fd-ease);
 }
 .chip-btn[aria-pressed="true"], .chip-btn[aria-checked="true"], .chip-btn:has(> input:checked) {
-  background: var(--fd-a700); border-color: var(--fd-a700); color: var(--fd-on-accent);
+  background: var(--fd-a-fill); border-color: var(--fd-a-fill); color: var(--fd-on-accent);
 }
 .chip-btn[aria-pressed="true"]::before, .chip-btn[aria-checked="true"]::before, .chip-btn:has(> input:checked)::before {
   content: "✓"; flex: none;
@@ -369,7 +422,7 @@ textarea:focus-visible,
 @media (hover: hover) {
   .chip-btn:not(:disabled):hover { background: color-mix(in srgb, var(--fd-t1) 6%, transparent); }
   .chip-btn[aria-pressed="true"]:not(:disabled):hover, .chip-btn[aria-checked="true"]:not(:disabled):hover,
-  .chip-btn:has(> input:checked):hover { background: color-mix(in srgb, var(--fd-a700) 86%, var(--fd-t1)); }
+  .chip-btn:has(> input:checked):hover { background: var(--fd-a-fill-hi); }
 }
 .chip-btn:not(:disabled):active { transform: scale(.98); }
 @media (prefers-reduced-motion: reduce) {
@@ -611,6 +664,107 @@ if (!window.__fdTipClamp && typeof document !== "undefined") {
   }
 }
 
+// ---- keyboard and focus helpers (one implementation for every dialog) ----
+
+/** True when a key event comes from a text entry: Esc there belongs to the field. */
+function isTextTarget(ev) {
+  const el = ev && (ev.composedPath ? ev.composedPath()[0] : ev.target);
+  if (!el || el.nodeType !== 1) return false;
+  return /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || !!el.isContentEditable;
+}
+
+/** The focused element, followed through open shadow roots. */
+function deepActive(root) {
+  let a = (root || document).activeElement;
+  while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+  return a || null;
+}
+
+/** True when node sits inside container, also across shadow boundaries. */
+function deepContains(container, node) {
+  for (let n = node; n; n = n.parentNode || n.host) {
+    if (n === container) return true;
+  }
+  return false;
+}
+
+const _FOCUSABLE = 'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])';
+
+/** Visible, enabled tab stops of container in DOM order, including open shadow roots. */
+function focusables(container) {
+  const out = [];
+  const visit = (node) => {
+    for (const el of node.children || []) {
+      if (el.hidden || el.inert || el.getAttribute("aria-hidden") === "true") continue;
+      if (el.matches(_FOCUSABLE) && !el.disabled && el.getAttribute("tabindex") !== "-1"
+        && !(el.tagName === "INPUT" && el.type === "hidden") && el.getClientRects().length) out.push(el);
+      if (el.shadowRoot) visit(el.shadowRoot);
+      visit(el);
+    }
+  };
+  if (container) visit(container);
+  return out;
+}
+
+/** Focus rests on the container or an untabbable element ahead of the first tabbable one. */
+function _beforeFirst(act, first, tabbables) {
+  if (!act || tabbables.includes(act) || !act.getRootNode || act.getRootNode() !== first.getRootNode()) return false;
+  return !!(first.compareDocumentPosition(act) & Node.DOCUMENT_POSITION_PRECEDING);
+}
+
+/**
+ * Keep Tab inside an aria-modal container: wrap last -> first and
+ * (Shift) first -> last, and pull focus back in when it sits outside.
+ * Returns true when it moved focus itself.
+ */
+function trapTab(ev, container) {
+  if (!ev || ev.key !== "Tab" || !container || ev.ctrlKey || ev.metaKey || ev.altKey) return false;
+  const f = focusables(container);
+  if (!f.length) { ev.preventDefault(); return true; }
+  const act = deepActive(container.getRootNode ? container.getRootNode() : document);
+  const first = f[0], last = f[f.length - 1];
+  let to = null;
+  if (!deepContains(container, act)) to = ev.shiftKey ? last : first;
+  else if (ev.shiftKey && (act === first || _beforeFirst(act, first, f))) to = last;
+  else if (!ev.shiftKey && act === last) to = first;
+  if (!to) return false;
+  ev.preventDefault();
+  to.focus();
+  return true;
+}
+
+/**
+ * Selector of the control that has focus in root, so a full re-render can
+ * hand it back. attrs lists the identifying attributes; "a+b" means both
+ * together (an index alone is not unique, e.g. data-pot-acc+data-key).
+ */
+function focusKey(root, attrs) {
+  return keyOf(root && root.activeElement, attrs);
+}
+
+/** Selector that finds el's replacement after a re-render ("" when attrs cannot tell it). */
+function keyOf(el, attrs) {
+  if (!el || el.nodeType !== 1) return "";
+  const q = (v) => (window.CSS && CSS.escape ? CSS.escape(v) : String(v).replace(/["\\]/g, "\\$&"));
+  if (el.id) return `#${q(el.id)}`;
+  for (const spec of attrs || []) {
+    const names = spec.split("+");
+    if (names.every((n) => el.hasAttribute(n))) return names.map((n) => `[${n}="${q(el.getAttribute(n))}"]`).join("");
+  }
+  return "";
+}
+
+/** Focus the control behind key again; a gone or disabled one falls back to fallbackSel. */
+function restoreFocus(root, key, fallbackSel) {
+  if (!root || !key) return false;
+  let el = null;
+  try { el = root.querySelector(key); } catch (_) { el = null; }
+  if (!el || el.disabled) el = fallbackSel ? root.querySelector(fallbackSel) : null;
+  if (!el) return false;
+  el.focus({ preventScroll: true });
+  return true;
+}
+
 /**
  * Attach shared constants to window._fd so classic-script components
  * (loaded via add_extra_js_url without type="module") can access them.
@@ -642,6 +796,13 @@ window._fd = {
   getLabels,
   setLabels,
   INTEGRATION_PATH,
+  isTextTarget,
+  deepActive,
+  focusables,
+  trapTab,
+  focusKey,
+  keyOf,
+  restoreFocus,
   _hass: null,  // Set by panel shell: window._fd._hass = hass
 };
 

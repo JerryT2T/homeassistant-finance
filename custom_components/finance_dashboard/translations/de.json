@@ -60,11 +60,11 @@
   "services": {
     "refresh_accounts": {
       "name": "Konten aktualisieren",
-      "description": "Aktualisiert die Liste der verknüpften Bankkonten über Enable Banking. Zählt auf das Limit von Enable Banking (4 Abrufe pro Tag und Bank). Nur für Administratoren."
+      "description": "Aktualisiert die Liste der verknüpften Bankkonten über Enable Banking. Zählt auf das Limit der Bank von 4 Hintergrundabrufen pro Tag (PSD2); der geplante tägliche Abruf verbraucht davon bereits einen. Nur für Administratoren."
     },
     "refresh_transactions": {
       "name": "Transaktionen aktualisieren",
-      "description": "Ruft die neuesten Transaktionen aller verknüpften Konten ab. Zählt auf das Limit von Enable Banking (4 Abrufe pro Tag und Bank). Nur für Administratoren.",
+      "description": "Ruft die neuesten Transaktionen aller verknüpften Konten ab. Zählt auf das Limit der Bank von 4 Hintergrundabrufen pro Tag (PSD2); der geplante tägliche Abruf verbraucht davon bereits einen. Nur für Administratoren.",
       "fields": {
         "days": {
           "name": "Tage",
@@ -84,7 +84,7 @@
     },
     "get_transfer_plan": {
       "name": "Überweisungsplan abrufen",
-      "description": "Liefert den monatlichen Überweisungsplan: welcher Betrag zwischen welchen Konten bewegt wird und wie viel Taschengeld jeder Person übrig bleibt.",
+      "description": "Liefert den monatlichen Überweisungsplan: welcher Betrag zwischen welchen Konten bewegt wird und wie viel Taschengeld jeder Person übrig bleibt. Nur für Administratoren.",
       "fields": {
         "month": {
           "name": "Monat",
@@ -102,15 +102,15 @@
     },
     "get_monthly_summary": {
       "name": "Monatsübersicht abrufen",
-      "description": "Liefert die nach Kategorien gruppierten Ausgaben für einen Monat.",
+      "description": "Liefert die nach Kategorien gruppierten Ausgaben eines Einkommenszyklus (Gehalt bis Gehalt). Monat und Jahr wählen den Zyklus, den die Jahresansicht diesem Monat zuordnet.",
       "fields": {
         "month": {
           "name": "Monat",
-          "description": "Monatsnummer (1-12). Standard ist der aktuelle Monat."
+          "description": "Monatsnummer (1-12). Standard ist der aktuelle Zyklus."
         },
         "year": {
           "name": "Jahr",
-          "description": "Jahr. Standard ist das aktuelle Jahr."
+          "description": "Jahr des Monats (nur zusammen mit Monat). Standard ist das aktuelle Kalenderjahr."
         }
       }
     },
@@ -182,6 +182,10 @@
     "storage_corrupt": {
       "title": "Finance: Transaktions-Cache beschädigt",
       "description": "Die Cache-Datei `{storage_key}` konnte nicht gelesen werden ({error_class}). Die Integration wurde mit leerem Cache gestartet. Klicke auf „Aktualisieren“, um den Cache neu aufzubauen."
+    },
+    "storage_read_only": {
+      "title": "Finance: Gespeicherte Daten nicht lesbar",
+      "description": "Die gespeicherte Datei `{storage_key}` konnte nicht gelesen werden ({error_class}). Sie bleibt unverändert: Finance läuft ohne diese Daten und lehnt jede Änderung daran ab, damit nichts sie überschreibt. Prüfe die Datei und das Home-Assistant-Protokoll und starte Home Assistant dann neu."
     },
     "consent_expiring": {
       "title": "Finance: Bankverbindung läuft bald ab",
@@ -405,6 +409,9 @@
     },
     "credentials_missing": {
       "message": "Es sind keine Enable-Banking-Zugangsdaten gespeichert. Authentifiziere die Finance-Integration neu."
+    },
+    "storage_read_only": {
+      "message": "Nicht gespeichert: Die gespeicherte Datei {storage_key} konnte nicht gelesen werden und ist vor dem Überschreiben geschützt. Siehe den Reparaturhinweis."
     }
   }
 }

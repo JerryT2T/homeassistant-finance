@@ -186,12 +186,18 @@ class FinanceStatusChip extends HTMLElement {
 :host {
   display: inline-flex;
   --chip-bg: var(--card-background-color, #12121a);
-  --chip-bd: rgba(255,255,255,0.06);
+  --chip-bd: var(--divider-color, rgba(127,127,127,0.2));
   --chip-tx: var(--primary-text-color, #e0e0e0);
   --chip-tx2: var(--secondary-text-color, #9898a8);
   --chip-ac: var(--accent-color, #4ecca3);
-  --chip-dg: var(--fd-over);
-  --chip-wn: var(--fd-near);
+  /* A standalone Lovelace card: the panel's --fd-* tokens do not exist here. */
+  --chip-dg: var(--error-color, #db4437);
+  --chip-wn: var(--warning-color, #ffa000);
+  /* As 12px text the raw hues are 1.9:1 (warning, light theme) and 3.8:1 (error,
+     dark theme); mixed towards the text colour they reach >= 5:1 in both. */
+  --chip-ac-tx: color-mix(in srgb, var(--chip-ac) 50%, var(--chip-tx));
+  --chip-wn-tx: color-mix(in srgb, var(--chip-wn) 50%, var(--chip-tx));
+  --chip-dg-tx: color-mix(in srgb, var(--chip-dg) 70%, var(--chip-tx));
 }
 
 .chip {
@@ -215,21 +221,34 @@ class FinanceStatusChip extends HTMLElement {
 
 .chip.warn {
   cursor: pointer;
-  border-color: color-mix(in srgb, var(--fd-near) calc(0.5*100%), transparent);
-  background: color-mix(in srgb, var(--fd-near) calc(0.08*100%), transparent);
+  border-color: color-mix(in srgb, var(--chip-wn) 50%, transparent);
+  background: color-mix(in srgb, var(--chip-wn) 8%, transparent);
 }
-.chip.warn .label { color: var(--chip-wn); }
-.chip.warn .alert svg { color: var(--chip-wn); }
+.chip.warn .label { color: var(--chip-wn-tx); }
+.chip.warn .alert svg { color: var(--chip-wn-tx); }
 
 /* Clickable in error state */
 .chip.error {
   cursor: pointer;
-  border-color: color-mix(in srgb, var(--fd-over) calc(0.3*100%), transparent);
-  background: color-mix(in srgb, var(--fd-over) calc(0.06*100%), transparent);
+  border-color: color-mix(in srgb, var(--chip-dg) 30%, transparent);
+  background: color-mix(in srgb, var(--chip-dg) 6%, transparent);
 }
 .chip.error:hover {
-  border-color: color-mix(in srgb, var(--fd-over) calc(0.5*100%), transparent);
-  background: color-mix(in srgb, var(--fd-over) calc(0.1*100%), transparent);
+  border-color: color-mix(in srgb, var(--chip-dg) 50%, transparent);
+  background: color-mix(in srgb, var(--chip-dg) 10%, transparent);
+}
+
+/* The clickable states keep the 32px pill; an invisible 44px hit area around it gives
+   the project's touch target (--fd-touch) without moving the dashboard layout. */
+.chip[role="button"] { position: relative; }
+.chip[role="button"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 44px;
+  transform: translateY(-50%);
 }
 
 .chip[role="button"]:focus-visible {
@@ -285,14 +304,14 @@ class FinanceStatusChip extends HTMLElement {
 .check svg {
   width: 14px;
   height: 14px;
-  color: var(--chip-ac);
+  color: var(--chip-ac-tx);
 }
 
 /* Error icon */
 .alert svg {
   width: 14px;
   height: 14px;
-  color: var(--chip-dg);
+  color: var(--chip-dg-tx);
 }
 
 /* Text */
@@ -303,9 +322,9 @@ class FinanceStatusChip extends HTMLElement {
 }
 
 .chip.idle .label { color: var(--chip-tx2); }
-.chip.loading .label { color: var(--chip-ac); }
-.chip.success .label { color: var(--chip-ac); }
-.chip.error .label { color: var(--chip-dg); }
+.chip.loading .label { color: var(--chip-ac-tx); }
+.chip.success .label { color: var(--chip-ac-tx); }
+.chip.error .label { color: var(--chip-dg-tx); }
 
 /* Tooltip on error */
 .chip[title] { position: relative; }

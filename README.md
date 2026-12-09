@@ -2,7 +2,7 @@
 
 **Your personal finance command center — right inside Home Assistant.**
 
-**Version: 0.46.0**
+**Version: 0.47.0**
 
 > [!WARNING]
 > **Alpha — not recommended for use.** Finance is under active redesign. Features, data model and storage format may change without migration, and things may break. Do not rely on it for your real finances yet.
@@ -41,10 +41,10 @@ Finance Dashboard connects your bank accounts to Home Assistant via [Enable Bank
 - 📥 **History Import** — Older bookings from a CSV, XLSX or PDF bank statement (read locally)
 - 🔒 **Banking-Grade Security** — Fernet encryption, short-lived signed JWTs, session timeouts, audit trail
 - 📱 **Sidebar Panel** — Dedicated finance overview accessible from the HA sidebar, also for non-admin household members (aggregates only)
-- 🎴 **Lovelace Card** — Compact balance widget for any dashboard
+- 🎴 **Lovelace Cards** — Balance and transactions card, data-freshness status chip, split and remainder config, and drag-and-drop categorisation (admin only)
 - 🔄 **HACS Distribution** — Install and update through HACS
 - 🌍 **Multilingual** — English and German translations included
-- 🤖 **HA Automations** — Events for new transactions, exceeded budgets, notice deadlines and exceptions; services for refresh, balances, monthly summary and CSV export
+- 🤖 **HA Automations** — Events for new transactions, balance changes, exceeded budgets, new recurring payments, notice deadlines, exceptions, the weekly digest and points; services for refresh, balances, cycle summary and CSV export
 
 ## 🚀 Getting Started
 
@@ -69,11 +69,6 @@ HACS is the only supported install path. The integration is not yet in the HACS 
 Updates are offered by HACS whenever a new GitHub Release is published.
 
 > **Upgrading from the old companion add-on?** This repository no longer ships an add-on (app). If it is still listed under **Settings → Apps → App store → ⋮ → Repositories** (shown as `unknown`), remove it there.
-
-### Manual Installation
-
-1. Copy `custom_components/finance_dashboard/` to your HA `config/custom_components/` directory
-2. Restart Home Assistant
 
 The sidebar panel and the Lovelace cards ship inside the integration and load automatically — no Lovelace resource needs to be added.
 
@@ -111,9 +106,10 @@ made while you are *not* in session. Anything you trigger yourself (the
 capped. Opening the dashboard or pressing "Aktualisieren" never calls the bank;
 they only read or re-process stored data.
 
-The scheduled daily refresh (06:30) runs without
-a user session and does spend one of the four background fetches — as does a
-`refresh_transactions` service call from an automation.
+The scheduled daily refresh (06:30), the **Refresh** button entity on the
+device page and the `refresh_transactions` / `refresh_accounts` services run
+without a user session: each of them spends one of the bank's four background
+fetches. To fetch by hand, use "Neu importieren" in the panel instead.
 
 ### 4. Use in Automations
 
@@ -134,6 +130,40 @@ automation:
         data:
           message: "Budget exceeded: {{ trigger.event.data.category }}"
 ```
+
+| Event type | Fires when | Key fields |
+|---|---|---|
+| `finance_dashboard_transaction_new` | an import adds a booking | `amount`, `creditor`, `category`, `account_name` |
+| `finance_dashboard_balance_changed` | a balance moved by at least 1 EUR | `account_name`, `old_balance`, `new_balance`, `change` |
+| `finance_dashboard_budget_exceeded` | a category passes its limit in the income cycle | `category`, `limit`, `actual`, `overshoot` |
+| `finance_dashboard_recurring_detected` | a new recurring payment is confirmed | `creditor`, `amount`, `frequency` |
+| `finance_dashboard_notice_due` | a contract's notice deadline is within 30 days | `display_name`, `deadline`, `days_left`, `owner` |
+| `finance_dashboard_exception` | something looks off (large debit, double charge, missing salary, …) | `kind`, `person`, `merchant`, `amount`, `date` |
+| `finance_dashboard_weekly_digest` | once a week, when the digest is on | `week`, `status`, `top_changes`, `questions_open`, `text` |
+| `finance_dashboard_points_awarded` | every seventh question a person answers | `user_id`, `person`, `points`, `answered_total` |
+
+The full payloads are in [docs/dev/entities-and-services.md](docs/dev/entities-and-services.md#events).
+
+**Keep financial data out of the recorder.** Home Assistant's recorder stores
+every event with its payload in plain text, outside Finance's encryption. Add
+this to `configuration.yaml` to keep the events that carry amounts, balances or
+names out of the database:
+
+```yaml
+recorder:
+  exclude:
+    event_types:
+      - finance_dashboard_transaction_new
+      - finance_dashboard_balance_changed
+      - finance_dashboard_budget_exceeded
+      - finance_dashboard_recurring_detected
+      - finance_dashboard_notice_due
+      - finance_dashboard_exception
+      - finance_dashboard_weekly_digest
+```
+
+Excluded events still trigger your automations; they are only not written to
+the history.
 
 ## 🏗 Architecture
 

@@ -51,6 +51,7 @@ from ..const import (
     OPT_CATEGORY_OVERRIDES,
     OPT_WATER_RATIO,
     OWNER_SHARED,
+    STORAGE_KEY_BUDGET_PLAN,
     STORAGE_KEY_LEDGER,
     STORAGE_KEY_TRANSFER_OVERRIDES,
 )
@@ -59,6 +60,7 @@ from ..fetch_budget import FetchBudget
 from ..household import HouseholdMember, HouseholdModel, model_from_plan, override_fractions
 from ..pots import Pot, PotStore
 from ..counted import counted_transactions, is_income_line, movement_reasons, net_counted
+from ..iban_mask import iban_last4
 from ..household_summary import (
     OWNER_OPEN,
     Classifier,
@@ -72,6 +74,7 @@ from ..household_summary import (
 from ..labels import apply_contract_categories, contract_categories
 from ..ownership import account_kind, apply_owner_set, clean_card_owners, owner_set_label
 from ..plan_match import assign_positions
+from ..storage_guard import check_writable
 from ..tx_dates import effective_date_str, effective_day
 from ..transfer_detector import (
     apply_overrides,
@@ -292,18 +295,33 @@ class FinanceDashboardManager(
         self._credential_manager = CredentialManager(self._hass)
         await self._credential_manager.async_initialize()
 
-        from ..merchants import MerchantMemory
+        from ..merchants import STORAGE_KEY_MERCHANTS, MerchantMemory
 
         self._memory = MerchantMemory(self._hass)
         try:
             await self._memory.async_load()
-        except Exception:
-            _LOGGER.exception("Merchant memory unreadable — starting empty")
+        except Exception as exc:
+            # The memory runs empty and refuses every save: the first answer
+            # must not overwrite every learned rule (the file is kept).
+            _LOGGER.exception("Merchant memory unreadable — starting empty, the file is kept")
+            self._raise_storage_corrupt_issue(
+                STORAGE_KEY_MERCHANTS, type(exc).__name__, translation_key="storage_read_only"
+            )
+        else:
+            self._clear_storage_corrupt_issue(STORAGE_KEY_MERCHANTS)
         self._categorizer = TransactionCategorizer(memory=self._memory)
 
         # Load the budget plan. A read failure must not block startup — the
-        # store falls back to an empty plan and the UI prompts for an import.
+        # store falls back to an empty, read-only plan (the file is kept).
         await self._plan_store.async_load()
+        if not getattr(self._plan_store, "writable", True):
+            self._raise_storage_corrupt_issue(
+                STORAGE_KEY_BUDGET_PLAN,
+                str(getattr(self._plan_store, "load_error", "") or "Exception"),
+                translation_key="storage_read_only",
+            )
+        else:
+            self._clear_storage_corrupt_issue(STORAGE_KEY_BUDGET_PLAN)
         await self._pot_store.async_load()
 
         # Two-layer storage, encrypted with the credential manager's key.
@@ -342,6 +360,7 @@ class FinanceDashboardManager(
             await self._migrate_plaintext_cache(legacy)
 
         await self._async_migrate_ledger_ids()
+        await self._async_scope_booking_answers()
 
         # Processing changed since the ledger was written -> rebuild it from
         # the raw archive (no bank call).  Failure keeps the old ledger.
@@ -404,7 +423,7 @@ class FinanceDashboardManager(
             except ValueError:
                 self._last_refresh = None
         # Cached balances survive restart so the UI shows something at once.
-        self._balances = meta.get("balances") or {}
+        self._balances = dict(meta.get("balances") or {})
         # Rebuild the balance-change baseline, otherwise the first refresh
         # after every restart fires fd_balance_changed for every account.
         for acc_id, data in self._balances.items():
@@ -417,12 +436,52 @@ class FinanceDashboardManager(
                 )
             except (TypeError, ValueError, IndexError, AttributeError):
                 continue
+        self._prune_cached_balances()
         stats = meta.get("last_refresh_stats")
         if isinstance(stats, dict):
             self._last_refresh_stats = stats
         # Budget counters and per-bank blocks must survive a restart —
         # otherwise bouncing HA would reset the day's background budget.
         self._budget.load(meta.get("bank_budget"))
+
+    def _prune_cached_balances(self) -> None:
+        """Keep cached balances only for uids of currently linked accounts.
+
+        Enable Banking issues a fresh uid per session, so after a re-link the
+        old uid's entry would be summed next to the new one, and a removed
+        bank's entries would stay in the totals forever.  A stale entry whose
+        IBAN belongs to a linked account that has no entry of its own moves to
+        that account's uid (newest stale entry wins); any other is dropped.
+        Demo balances are left alone.
+        """
+        if self._demo_mode:
+            return
+        linked = [a for a in self._accounts if isinstance(a, dict) and a.get("id")]
+        ids = {a["id"] for a in linked}
+        by_iban = {
+            iban: a["id"] for a in linked if (iban := normalize_iban(a.get("iban")))
+        }
+        kept = {uid: v for uid, v in self._balances.items() if uid in ids}
+        previous = {
+            uid: v for uid, v in self._previous_balances.items() if uid in ids
+        }
+        # Later insertions are newer: walk newest first so they win.
+        for uid, entry in reversed(list(self._balances.items())):
+            if uid in ids or not isinstance(entry, dict):
+                continue
+            target = by_iban.get(normalize_iban(entry.get("iban")))
+            if target and target not in kept:
+                kept[target] = entry
+                if uid in self._previous_balances and target not in previous:
+                    previous[target] = self._previous_balances[uid]
+        if len(kept) != len(self._balances) or set(kept) != set(self._balances):
+            _LOGGER.debug(
+                "Cached balances pruned to linked accounts (%d -> %d)",
+                len(self._balances),
+                len(kept),
+            )
+        self._balances = kept
+        self._previous_balances = previous
 
     async def async_shutdown(self) -> None:
         """Clean shutdown — persist cache, clear sensitive data from memory."""
@@ -883,6 +942,7 @@ class FinanceDashboardManager(
         """Parse a workbook in the executor and replace the plan with it."""
         from ..spreadsheet_import import parse_workbook
 
+        check_writable(self._plan_store)
         plan, report = await self._hass.async_add_executor_job(parse_workbook, source)
         await self._plan_store.async_save(plan)
         _LOGGER.info(
@@ -900,6 +960,7 @@ class FinanceDashboardManager(
         ``PositionExistsError`` when the owner already has that name. See
         ``BudgetPlan.edit_position``.
         """
+        check_writable(self._plan_store)  # before the cached plan is edited
         plan = await self._plan_store.async_load()
         position = plan.edit_position(data)
         await self._plan_store.async_save(plan)
@@ -907,6 +968,7 @@ class FinanceDashboardManager(
 
     async def async_delete_cost_position(self, position_id: str) -> bool:
         """Delete a cost position by id."""
+        check_writable(self._plan_store)
         plan = await self._plan_store.async_load()
         removed = plan.remove_position(position_id)
         if removed:
@@ -921,6 +983,7 @@ class FinanceDashboardManager(
         """
         from ..budget_plan import IncomeEntry
 
+        check_writable(self._plan_store)
         plan = await self._plan_store.async_load()
         current = plan.income.get(str(data.get("person") or ""))
         entry = IncomeEntry.from_dict({**(current.to_dict() if current else {}), **data})
@@ -1004,7 +1067,7 @@ class FinanceDashboardManager(
                     "key": account_key(acc),
                     "name": str(acc.get("custom_name") or acc.get("name") or institution),
                     "institution": institution,
-                    "iban_last4": iban[-4:] if iban else "",
+                    "iban_last4": iban_last4(iban),
                     "owner": owner_set["owner"],
                     "household": owner_set["household"],
                     "owner_kind": account_kind(acc),

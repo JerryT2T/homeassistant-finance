@@ -23,9 +23,13 @@ on the derived booking as `_owner_override` and replaces the account default in
 
 ## Home payload additions (`GET /api/finance_dashboard/home`, unchanged URL)
 
-- `questions_open` (int, 0..10): merchants asked this calendar week = open "other"
-  booked expenses of the cycle, not in a transfer chain, grouped per merchant,
-  capped at `10 - answered_this_week`.
+- `questions_open` (int): `build_home` counts the merchants asked this calendar
+  week = open "other" booked expenses of the cycle, not in a transfer chain,
+  grouped per merchant, capped at `10 - answered_this_week`. For an admin the
+  endpoint replaces it with the whole household queue of `GET /questions`
+  (refund, transfer, contract and merchant cards,
+  `manager._questions.merge_question_queue`), so the Start badge and the page
+  agree; the weekly digest names the same number. Members' badge is hidden.
 - `questions_total` (int): total merchants still waiting (backlog).
 - `did_you_know` never reports category `other`.
 

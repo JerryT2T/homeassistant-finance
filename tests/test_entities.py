@@ -8,6 +8,7 @@ HA >= 2026.3 and is listed in the hand-off notes.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 
@@ -520,3 +521,93 @@ def test_monthly_summary_reports_a_real_zero_balance():
     ent = sensor_mod.MonthlySummarySensor(c, FakeEntry(c.manager, c))
     assert ent.native_value == 0
     assert ent.extra_state_attributes["month"] == 5
+
+
+# -- admin gate on config entities (select / number) ----------------------------
+
+
+class _GateEntry:
+    """entry.options for a select, without a config entry registry."""
+
+    entry_id = "entry1"
+
+    def __init__(self, options=None):
+        self.options = dict(options or {})
+
+
+def _gated(entity, user_id, users):
+    """Wire hass + context the way HA's entity service handler does."""
+    from types import SimpleNamespace
+
+    def _update(entry, *, options):
+        entry.options = options
+
+    entity.hass = SimpleNamespace(
+        auth=_FakeAuth(users),
+        config_entries=SimpleNamespace(async_update_entry=_update),
+    )
+    entity._context = SimpleNamespace(user_id=user_id)
+    entity.async_write_ha_state = lambda: None
+
+
+_USERS = {
+    "kid": SimpleNamespace(is_admin=False),
+    "adm": SimpleNamespace(is_admin=True),
+}
+
+
+@pytest.mark.asyncio
+async def test_split_model_select_refuses_a_non_admin():
+    """select.select_option is open to every user; the split model is an admin setting."""
+    from homeassistant.exceptions import Unauthorized
+
+    from custom_components.finance_dashboard.select import SplitModelSelect
+
+    entry = _GateEntry({"split_model": "proportional"})
+    sel = SplitModelSelect(entry)
+    _gated(sel, "kid", _USERS)
+    with pytest.raises(Unauthorized):
+        await sel.async_select_option("equal")
+    assert entry.options == {"split_model": "proportional"}
+    assert sel.current_option == "proportional"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("user_id", ["adm", None])
+async def test_split_model_select_applies_for_an_admin_or_an_automation(user_id):
+    from custom_components.finance_dashboard.select import RemainderModeSelect, SplitModelSelect
+
+    entry = _GateEntry({"split_model": "proportional"})
+    sel = SplitModelSelect(entry)
+    _gated(sel, user_id, _USERS)
+    await sel.async_select_option("equal")
+    assert entry.options["split_model"] == "equal"
+    rem = RemainderModeSelect(entry)
+    _gated(rem, user_id, _USERS)
+    await rem.async_select_option("equal_split")
+    assert entry.options["remainder_mode"] == "equal_split"
+
+
+@pytest.mark.asyncio
+async def test_budget_limit_number_refuses_a_non_admin():
+    """number.set_value is open to every user; set_budget_limit is admin only."""
+    from homeassistant.exceptions import Unauthorized
+
+    from custom_components.finance_dashboard.number import BudgetLimitNumber
+
+    num = BudgetLimitNumber(FakeEntry(FakeManager(), _coord()), "housing_cold")
+    _gated(num, "kid", _USERS)
+    with pytest.raises(Unauthorized):
+        await num.async_set_native_value(500)
+    assert num.native_value == 0.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("user_id", ["adm", None])
+async def test_budget_limit_number_applies_for_an_admin_or_an_automation(user_id):
+    from custom_components.finance_dashboard.number import BudgetLimitNumber
+
+    num = BudgetLimitNumber(FakeEntry(FakeManager(), _coord()), "housing_cold")
+    _gated(num, user_id, _USERS)
+    await num.async_set_native_value(500)
+    assert num.native_value == 500

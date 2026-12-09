@@ -37,11 +37,19 @@ handler resolves the loaded config entry at call time; with none (unloaded, disa
 setting up) it raises `ServiceValidationError` `not_loaded` and never reaches the manager. A
 shut-down manager also refuses to build a bank client. `toggle_demo`, `POST /demo/toggle` and
 the `demo_mode` option share `async_apply_demo_mode` (real-data backup, option persisted,
-applied live without a reload); `enable_total_balance_sensor` reloads the entry.
+applied live without a reload, serialised with imports and reprocesses on `_refresh_lock`;
+switching off re-derives from the ledger). In demo mode nothing reads the real ledger:
+`reprocess_data` and `POST /reprocess` answer `outcome`/`reason` `demo`/`demo_mode`, the derive
+step keeps the demo data, contracts use an in-memory store of their own, and
+`PUT /accounts/{key}/savings` returns 400 `demo_mode`; `enable_total_balance_sensor` reloads the entry.
 
 Admin-only (like `POST /refresh`): `refresh_accounts`, `refresh_transactions`,
 `categorize_transactions`, `set_budget_limit`, `export_csv`, `toggle_demo`, `import_spreadsheet`,
-`reprocess_data`, `get_transfer_plan` (like `GET /transfer_plan`) and the refresh button. A non-admin user gets `Unauthorized`; a call without a
+`reprocess_data`, `get_transfer_plan` (like `GET /transfer_plan`), the refresh button, the
+`split_model` / `remainder_mode` selects (like the split settings over HTTP) and the budget-limit
+numbers (like `set_budget_limit`). The entity actions run through core services that every user
+may call (`button.press`, `select.select_option`, `number.set_value`), so the entity checks the
+caller itself (`entity.AdminGatedEntityMixin`). A non-admin user gets `Unauthorized`; a call without a
 user (an automation or script, which only admins write) is allowed, as in Home Assistant's own
 admin services. One non-admin press would otherwise spend the budget the 06:30 run needs.
 
@@ -69,6 +77,19 @@ split, refresh errors as a count; `categories` and `last_refresh_stats` are not 
 `finance_dashboard_notice_due` (`contracts.py`) and `finance_dashboard_points_awarded`
 (`points_target.py`).
 
+| Event type | Fires | Payload |
+|---|---|---|
+| `finance_dashboard_transaction_new` | per booking a live fetch adds (scheduled refresh, user import, `refresh_transactions`, refresh button, setup) | `amount` (bank sign), `creditor`, `category`, `account_name` |
+| `finance_dashboard_balance_changed` | a live fetch moves an account's balance by at least 1 EUR against the last fetch | `account_name`, `old_balance`, `new_balance`, `change` |
+| `finance_dashboard_budget_exceeded` | a category's spending in the current income cycle passes its limit; once per category and cycle | `category`, `limit`, `actual`, `overshoot`, `overshoot_pct` |
+| `finance_dashboard_recurring_detected` | a newly confirmed detected series; once per series | `creditor` (display name), `amount` (plan or last amount, positive), `frequency` |
+| `finance_dashboard_notice_due` | a contract's notice deadline is within 30 days; once per deadline | `series_id`, `creditor`, `display_name`, `deadline`, `effective_end`, `days_left`, `owner` |
+| `finance_dashboard_exception` | an exception of an enabled kind (below); once per exception | `kind`, `person` (owner or `shared`), `merchant`, `amount` (left out for consent kinds), `date`; `price_increase` adds `previous`, `change_pct`, `special_termination` |
+| `finance_dashboard_weekly_digest` | once per ISO week when the digest is on | `week`, `status`, `top_changes` (`category`, `delta`), `questions_open`, `text` (German summary with the cycle's free amount) |
+| `finance_dashboard_points_awarded` | every seventh answered question (`merchants.POINT_EVERY`) | `user_id`, `person`, `points`, `answered_total` |
+
+No event carries an IBAN or account number.
+
 The notification pass (`notify.async_after_refresh`) runs after the scheduled daily refresh and
 after every user-triggered import (`POST /refresh`, the refresh button, `refresh_transactions`). It
 reads the cache the import just wrote and never calls the bank; every event is deduped. Exception
@@ -90,17 +111,35 @@ existing series, so an update does not announce every known contract.
 pass runs before the `notifications.enabled` gate, so they fire (and seed their markers in the
 contract store) with in-app notifications off. That switch gates the exceptions and the digest only.
 
-`budget_exceeded` (`budget_limits.py`) is checked once after the daily refresh, never from a
-summary, a GET or the coordinator, and also when in-app notifications are off. Spending is
+`budget_exceeded` (`budget_limits.py`) is checked in the notification pass after the scheduled
+refresh and after every user import, never from a GET, a summary or the coordinator, and also when
+in-app notifications are off. Spending is
 `household_summary.figures` over the current income cycle; it fires once per category per cycle
 (key `budget:{category}:{cycle_start}` in the notification store). The budget-limit numbers and
 `set_budget_limit` resolve the entity through the registry by unique id
 (`finance_dashboard_budget_{category}`), never by a built entity id: HA generates the id from the
 device and translation name, and the user may rename it. An unknown category is a
 `ServiceValidationError`.
-`transaction_new` carries amount, counterparty and account name, and the recorder stores events
-in plain text outside the Fernet boundary. To keep them out, add the event types to the recorder's
-`exclude: event_types`.
+**Recorder privacy.** The recorder stores every event with its payload in plain text, outside the
+Fernet boundary. Seven events carry amounts, balances, merchants or names; to keep them out of the
+database, exclude them:
+
+```yaml
+recorder:
+  exclude:
+    event_types:
+      - finance_dashboard_transaction_new
+      - finance_dashboard_balance_changed
+      - finance_dashboard_budget_exceeded
+      - finance_dashboard_recurring_detected
+      - finance_dashboard_notice_due
+      - finance_dashboard_exception
+      - finance_dashboard_weekly_digest
+```
+
+`points_awarded` carries no amount (only a user id, the person and a count); add it as well if the
+person's name should not be recorded. An excluded event still triggers automations: the exclusion
+only keeps it out of the history.
 
 ## HTTP endpoints (`api/`, all require HA auth)
 
@@ -123,11 +162,11 @@ to the last 4 digits everywhere. `tests/test_docs_routes.py` fails when a regist
 | GET | `/refresh_status` | all (reduced) | cache | Refresh snapshot; non-admins get the stats without free text |
 | POST | `/refresh` | admin | **bank** | User import; needs `{"trigger": "user_import"}` (else 400), attended with PSU headers |
 | POST | `/reprocess` | admin | write | "Aktualisieren": rebuild from the stored raw data, no bank call |
-| GET | `/freshness` | all (reduced) | cache | Data freshness, import log, monthly validity; non-admin: `as_of` / `last_import` |
+| GET | `/freshness` | all (reduced) | cache | Data freshness, import log, monthly validity; non-admin: `as_of` / `last_import` / `daily_refresh` |
 | GET | `/bank_status` | all | cache | Per-bank consent, fetch budget, block, last error (no IBANs, no bookings) |
 | GET | `/settings` | all | cache | Panel options (`show_household`) and `is_admin` |
 | GET, POST | `/transfer_chains` | admin | cache / write | Detected transfer chains; POST confirms or rejects one |
-| POST | `/demo/toggle` | admin | write | Switch demo mode |
+| POST | `/demo/toggle` | admin | write | Set demo mode to `{"enabled": bool}` (idempotent; no body flips, for older panels) |
 | GET | `/demo/data` | all | cache | A generated demo dataset (invented data) |
 | GET | `/budget_plan` | all (reduced) | cache | The plan for a month; non-admins get shared positions only |
 | GET | `/transfer_plan` | admin | cache | Transfer plan for a month |
@@ -192,8 +231,8 @@ to the last 4 digits everywhere. `tests/test_docs_routes.py` fails when a regist
 Home screen (`api/home.py`, `home.py`, `pots.py`, `cycle.py`):
 
 - `GET /home?horizon=today|week|cycle|year&view=person|household[&demo=1]` - cache read only, never a
-  bank call. The person comes from the logged-in HA user (account `ha_users`), never from a
-  parameter; without a mapping `view=person` degrades to `household`. Household view shows shared
+  bank call. The person comes from the logged-in HA user (account `ha_users`, matched by HA user id;
+  only a legacy entry without an id still matches by name), never from a parameter; without a mapping `view=person` degrades to `household`. Household view shows shared
   pots in full and every person only as totals (`persons[]`). Contract: see
   `docs/concepts/20261027-2210-finance-visual-round/briefs/home-api-contract.md`.
   Identity fields, present on every view: `person` = `{id, name, display_name}` | null (`id`/`name`
@@ -212,6 +251,10 @@ Home screen (`api/home.py`, `home.py`, `pots.py`, `cycle.py`):
   personal pots (also checked against the existing owner on update/delete, so a pot cannot be
   taken over). Ids are server-generated on create. `PUT` is a partial edit: a field the body leaves out
   (`account_key`, `account_keys`, `auto`, `carry_decisions`) keeps its stored value; one it sends, even `null`, wins. Pots are stored in `.storage/finance_dashboard_pots`.
+  Bounds: 200 pots in all, 30 own pots per non-admin person (400 `too many pots`), 20 account keys and
+  50 category keys of at most 64 characters per pot. A non-admin may bind a pot only to their own and
+  the shared accounts (identity keys; 403 otherwise), and `carry_decisions` in a non-admin body are
+  dropped (carry-over stays with the admin-only `POST /pots/carry`).
 - `GET|PUT /assignments` (`api/assignments.py`, admin only, 403 `admin_required`) - the "Personen & Konten"
   settings. GET returns `persons` (name + `ha_users`), `ha_users` (id, name, is_admin, `suggested`,
   `reason` person|active_user|system|inactive), `accounts` (`key`, name, institution, `iban_last4`,
@@ -332,7 +375,8 @@ categories, labels and persons, never amounts, IBANs, dates or bookings) and
 by the first analysis that gets a real AI answer). `manager/_questions.py` gates the categorisation
 pass on `async_granted(hass, "categorize")`.
 
-- `GET /setup/ai/consents` (admin) -> `{consents: {purpose: {granted, mode, granted_at, used_at}},
+- `GET /setup/ai/consents` (admin) -> `{consents: {purpose: {granted, reconsent, version, mode,
+  granted_at, used_at}},
   purposes: {purpose: {mode, pros: [i18n key x<=3], risks: [i18n key x<=3]}}}`.
 - `PUT /setup/ai/consents` (admin) body `{purpose, granted: bool}` -> same payload; unknown purpose
   or non-boolean -> 400 `invalid_body`.
@@ -369,15 +413,20 @@ duplicate check, AI prompt/answer parsing), `api/history_import.py` (endpoints),
 - `GET /history_import` -> `{allowed, accounts[{key,name,iban_masked}], batches[{id,at,method,count,first,last,account_key}], ai{usable,consented,remaining}}`.
 - `POST /history_import/preview` `{content_base64, account_key, use_ai?}` -> `{preview_id, method, summary{new,duplicate,overlap,invalid,total,window_start}, rows[{line,date,amount,counterparty,text,currency,status}], invalid[{line,reason,raw}]}`;
   or `{needs_ai: true, calls, ai}` when the layout is unreadable and `use_ai` is not set. Rows wait in memory
-  (30 min, max 3 previews), nothing is stored. Errors: `pdf_encrypted`, `pdf_no_text`, `too_large`, `unreadable`,
-  `consent_required`, `no_provider`, `budget_exhausted`, `unparsable`, `unknown_account`, `import_unavailable` (demo).
+  (30 min, max 3 previews), nothing is stored. Errors (400 `{error, detail}` unless noted): `empty`, `too_large`
+  (over 5 MB, or an xlsx too large once unpacked), `too_many_rows`, `too_many_columns`, `unreadable`,
+  `xlsx_unavailable`, `pdf_unavailable`, `pdf_encrypted`, `pdf_no_text`, `too_large_for_ai` (more than 12 AI
+  calls), `consent_required`, `no_provider`, `budget_exhausted`, `unknown_account`; `unparsable` and provider
+  errors 502; `import_unavailable` 409 (demo).
 - Row status: `duplicate` = the ledger already holds the same booking by the rule `reconcile_imports` uses (`import_match`: equal amount, dates within +-2 days, one normalised counterparty contained in the other, the counterparty read by sign (creditor of a debit, debtor of a credit); a missing counterparty only matches on the same day; one-to-one, nearest day first);
   `overlap` = inside the bank fetch window (last 90 days, `fetch_window_start`), so the bank's data wins; `new` = older. Only `new` is stored, re-classified against the ledger at commit.
 - `POST /history_import/commit` `{preview_id}` -> `{batch_id, added}` (`added` = rows the batch keeps after the commit's own `reconcile_imports`). Rows become ledger entries tagged
   `_source = "import:<batch_id>"`, `_ledger_id = imp:<batch>:<n>`; the ledger meta keeps `import_batches`.
   Imported rows survive `ingest` and the raw-archive rebuild (`merge_uncovered`) unless the bank wins afterwards: `Ledger.reconcile_imports` drops an imported row that a bank row covers (the preview's `import_match` rule; batch `count` falls, `removed_by_bank` rises). A bank row the commit's preview matched to a `duplicate` file row is kept in the batch's `covers` (ledger ids, never returned by the API) and covers no imported row, or it would swallow the `new` twin a day or two off. They do not move
   `last_booked_date` / `first_booked_date` (fetch window, backfill, plan wizard). Parsing runs in the executor; the one-time consent is spent before the AI call.
-- `POST /history_import/undo` `{batch_id}` removes the whole batch.
+- Commit errors: `preview_expired` 404 (older than 30 min or pushed out), `unknown_account` 400,
+  `nothing_to_import` 400 (no `new` row left), `import_unavailable` 409 (demo).
+- `POST /history_import/undo` `{batch_id}` removes the whole batch; an unknown id is 404 `unknown_batch`.
 - Frontend: `fd-history-import.js`, embedded as settings section `history`.
 
 Options flow (`init`): `raw_retention_days`, `show_household`, `demo_mode`,

@@ -135,7 +135,7 @@ Settings -> Konten (`fd-settings.js`) offers per account one person OR Haushalt 
 | `fd-toast {message, type}` | any | shell | toast host |
 | `fd-assignments-saved`, `fd-settings-saved`, `fd-pots-changed` | fd-settings, … | shell | reload Start |
 | `fd-plan-changed` | fd-budget-plan (after an admin saved or deleted a position or an income entry) | shell | re-read the plan subpage's actuals (`GET /household_summary`, cache read); the card re-reads the plan itself |
-| `fd-demo-toggle` | fd-home (not configured), settings | shell | `POST /demo/toggle`, Start reads `?demo=1` |
+| `fd-demo-toggle` | fd-home (first-run cards: no bank yet / not configured), settings › Erweitert, the shell's demo marker | shell | `POST /demo/toggle` with `{enabled: !demo}` (the state the button promises, never a blind flip); on 503 (no manager) or 403 (member) a view-only demo; Start reads `?demo=1`. The shell reads the persisted state once from `GET /refresh_status` (`demo_mode`, cache only) on load and after an import or reprocess, shows the "Beispieldaten" marker while it is on and hands `demo` to Start, settings and the demo-aware subpages |
 | `fd-categorize-requested` | (legacy) | shell | opens Fragen |
 | `fd-questions-all` | fd-questions | shell | categorise dialog (desktop) |
 

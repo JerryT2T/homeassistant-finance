@@ -14,11 +14,14 @@ Covers:
 
 from __future__ import annotations
 
+import pytest
+
 from custom_components.finance_dashboard.transfer_detector import (
     apply_overrides,
     detect_transfer_chains,
     enrich_transactions,
     get_effective_transactions,
+    transfer_questions,
 )
 
 # ---------------------------------------------------------------------------
@@ -458,3 +461,83 @@ class TestEnrichTransactions:
         assert by_id["orig-1"]["_refund_role"] == "original"
         assert by_id["ref-1"]["_refund_role"] == "refund"
         assert by_id["orig-1"]["_refund_pair_id"] == by_id["ref-1"]["_refund_pair_id"]
+
+
+# ---------------------------------------------------------------------------
+# Credit-card settlement: giro debit -> IBAN-less card account credit
+# ---------------------------------------------------------------------------
+
+
+def _card_accounts(institution: str) -> list[dict]:
+    return [
+        {"id": "giro", "name": "Anna Muster", "institution": institution, "iban": TEST_IBAN},
+        {"id": "card", "name": "Visa Card", "institution": institution},
+    ]
+
+
+def _settlement(creditor: str, remittance: str) -> list[dict]:
+    return [
+        _txn("giro-1", "giro", -812.40, date="2025-02-03", creditor=creditor,
+             remittance=remittance, account_name="Anna Muster"),
+        _txn("card-1", "card", 812.40, date="2025-02-04", account_name="Visa Card"),
+    ]
+
+
+def _linked(txns: list[dict], accounts: list[dict]) -> tuple[int, int]:
+    chains, _refunds = detect_transfer_chains(txns, accounts)
+    return len(chains), len(transfer_questions(txns, accounts))
+
+
+class TestCardSettlement:
+    """Pins how a card settlement pairs with the card account's credit."""
+
+    def test_creditor_naming_the_card_institution_links(self):
+        txns = _settlement("DKB AG", "Kreditkartenabrechnung 01/2025")
+        assert _linked(txns, _card_accounts("DKB")) == (1, 0)
+
+    def test_creditor_naming_the_holder_links(self):
+        txns = _settlement("Anna Muster", "Ausgleich")
+        assert _linked(txns, _card_accounts("DKB")) == (1, 0)
+
+    def test_issuer_naming_neither_without_a_keyword_stays_a_question(self):
+        txns = _settlement("LBB", "Abrechnung 01.2025")
+        assert _linked(txns, _card_accounts("Landesbank Berlin")) == (0, 1)
+
+    @pytest.mark.parametrize(
+        "remittance",
+        [
+            "Kreditkartenabrechnung 01/2025",
+            "KARTENABRECHNUNG VOM 31.01.",
+            "Ausgleich Kreditkarte 4711",
+            "VISA Card Abrechnung Januar",
+            "Mastercard Monatsabrechnung",
+        ],
+    )
+    def test_issuer_naming_neither_with_a_settlement_keyword_links(self, remittance):
+        txns = _settlement("LBB", remittance)
+        assert _linked(txns, _card_accounts("Landesbank Berlin")) == (1, 0)
+
+    def test_settlement_keyword_needs_an_iban_less_incoming_account(self):
+        accounts = _card_accounts("Landesbank Berlin")
+        accounts[1]["iban"] = "DE02120300000000202051"
+        txns = _settlement("LBB", "Kreditkartenabrechnung 01/2025")
+        assert _linked(txns, accounts) == (0, 1)
+
+    def test_settlement_keyword_needs_a_linked_incoming_account(self):
+        txns = _settlement("LBB", "Kreditkartenabrechnung 01/2025")
+        accounts = _card_accounts("Landesbank Berlin")[:1]
+        assert _linked(txns, accounts) == (0, 1)
+
+    def test_a_merchant_refund_on_the_card_is_no_settlement_leg(self):
+        txns = _settlement("LBB", "Kreditkartenabrechnung 01/2025")
+        txns[1]["debtorName"] = "Amazon EU"
+        assert _linked(txns, _card_accounts("Landesbank Berlin")) == (0, 1)
+
+    def test_a_rejected_settlement_link_counts_both_legs_again(self):
+        txns = _settlement("LBB", "Kreditkartenabrechnung 01/2025")
+        accounts = _card_accounts("Landesbank Berlin")
+        chains, refunds = detect_transfer_chains(txns, accounts)
+        enrich_transactions(txns, chains, refunds)
+        assert get_effective_transactions(txns) == []
+        apply_overrides(txns, {chains[0].chain_id: False})
+        assert len(get_effective_transactions(txns)) == 2

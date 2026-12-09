@@ -443,6 +443,9 @@ class FinanceDashboardAccountSavingsView(HomeAssistantView):
         manager = _get_manager(request.app["hass"])
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
+        if getattr(manager, "demo_mode", False) is True:
+            # the demo accounts must never be written into the entry
+            return self.json({"error": "demo_mode"}, status_code=400)
         try:
             body = await request.json()
         except ValueError:

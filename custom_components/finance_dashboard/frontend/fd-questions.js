@@ -235,7 +235,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .bar { display: flex; align-items: center; gap: 8px; min-height: var(--fd-touch); }
 .bar h2 { flex: 1; margin: 0; font-size: var(--fd-fs-title); font-weight: 500; }
-.ghost { min-height: var(--fd-touch); min-width: var(--fd-touch); padding: 0 14px; border: 0; border-radius: var(--fd-r-pill); background: transparent; color: var(--fd-a700); font-weight: 500; }
+.ghost { min-height: var(--fd-touch); min-width: var(--fd-touch); padding: 0 14px; border: 0; border-radius: var(--fd-r-pill); background: transparent; color: var(--fd-a-tx); font-weight: 500; }
 .ghost:hover { background: var(--fd-a50); }
 .prog { margin: 4px 0 12px; padding: 10px 12px; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh1); }
 .prog .row { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
@@ -263,7 +263,7 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .bk .flow { color: var(--fd-t1); overflow-wrap: anywhere; }
 .bk .l2 { color: var(--fd-t2); font-size: var(--fd-fs-cap); overflow-wrap: anywhere; margin-top: 2px; }
 .bk .l2.none { color: var(--fd-t2); font-style: italic; }
-.toggle { margin-top: 6px; min-height: var(--fd-touch); padding: 0; border: 0; background: transparent; color: var(--fd-a700); font-weight: 500; font-size: var(--fd-fs-body); }
+.toggle { margin-top: 6px; min-height: var(--fd-touch); padding: 0; border: 0; background: transparent; color: var(--fd-a-tx); font-weight: 500; font-size: var(--fd-fs-body); }
 .prompt { margin: 16px 0 8px; font-weight: 500; }
 .cats { display: grid; gap: 8px; }
 .cat { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 0 16px; border: 1px solid var(--fd-line); border-radius: 14px; background: var(--fd-sunk); text-align: left; font-size: var(--fd-fs-title); }
@@ -276,7 +276,7 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 @media (hover: hover) { .cat kbd { display: inline-block; } .cat:hover kbd, .cat:focus-visible kbd { opacity: 1; } }
 .picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-top: 8px; }
 .picker .cat { min-height: 48px; font-size: var(--fd-fs-sub); padding: 0 12px; }
-.more { margin-top: 8px; width: 100%; min-height: var(--fd-touch); border: 1px dashed var(--fd-line); border-radius: 14px; background: transparent; color: var(--fd-a700); font-weight: 500; }
+.more { margin-top: 8px; width: 100%; min-height: var(--fd-touch); border: 1px dashed var(--fd-line); border-radius: 14px; background: transparent; color: var(--fd-a-tx); font-weight: 500; }
 .more:hover { background: var(--fd-a50); }
 .sub { margin: 16px 0 6px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .seg { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -294,7 +294,7 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .center h3 { margin: 12px 0 6px; font-size: 20px; font-weight: 500; }
 .center p { margin: 0 auto 16px; max-width: 34ch; color: var(--fd-t2); }
 .big { font-size: 56px; line-height: 1; color: var(--fd-ok); }
-.primary { min-height: var(--fd-touch); padding: 0 22px; border: 0; border-radius: var(--fd-r-pill); background: var(--fd-a700); color: var(--fd-on-accent); font-weight: 500; }
+.primary { min-height: var(--fd-touch); padding: 0 22px; border: 0; border-radius: var(--fd-r-pill); background: var(--fd-a-fill); color: var(--fd-on-accent); font-weight: 500; }
 .primary:hover { background: var(--fd-a900); }
 .desk { display: none; margin-top: 10px; text-align: center; }
 @media (hover: hover) and (min-width: 900px) { .desk { display: block; } }
@@ -313,9 +313,9 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .hrow .m small { display: block; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .hrow .ch { flex: none; padding: 1px 10px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); font-size: var(--fd-fs-cap); font-weight: 500; white-space: nowrap; }
 .hrow .src { flex: none; min-width: 26px; padding: 1px 6px; border-radius: 6px; font-size: var(--fd-fs-cap); text-align: center; color: var(--fd-t2); border: 1px solid var(--fd-line); }
-.hrow .src.ai { color: var(--fd-a700); border-color: var(--fd-a300); }
+.hrow .src.ai { color: var(--fd-a-tx); border-color: var(--fd-a300); }
 .hsay { margin: 0 0 8px; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
-.hlist details summary { min-height: var(--fd-touch); display: flex; align-items: center; color: var(--fd-a700); font-weight: 500; cursor: pointer; }
+.hlist details summary { min-height: var(--fd-touch); display: flex; align-items: center; color: var(--fd-a-tx); font-weight: 500; cursor: pointer; }
 .load { padding: 40px; text-align: center; color: var(--fd-t2); }
 @media (prefers-reduced-motion: reduce) {
   .card, .meter > i { transition: none; }
@@ -324,6 +324,8 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 }
 `;
 
+// What identifies a control across _keepRender (window._fd.focusKey).
+const FOCUS_ATTRS = ["data-act", "data-rfpick", "data-rf", "data-reach", "data-owner", "data-tab", "data-hfilter", "data-cat", "data-ans"];
 const CONFETTI = ["#f9a825", "#00897b", "#c2185b", "#0277bd", "#7e57c2", "#ef6c00"];
 
 class FdQuestions extends HTMLElement {
@@ -338,6 +340,7 @@ class FdQuestions extends HTMLElement {
     this._i = 0;
     this._reach = "merchant";
     this._owner = "";
+    this._ownerTouched = false; // only an owner the user picked is sent
     this._more = false;
     this._details = true;
     this._busy = false;
@@ -406,7 +409,7 @@ class FdQuestions extends HTMLElement {
     this._render();
   }
 
-  _resetCard() { this._reach = "merchant"; this._owner = ""; this._more = false; this._msg = ""; this._rfOther = false; this._rfPick = new Set(); this._rfQuery = ""; }
+  _resetCard() { this._reach = "merchant"; this._owner = ""; this._ownerTouched = false; this._more = false; this._msg = ""; this._rfOther = false; this._rfPick = new Set(); this._rfQuery = ""; }
 
   /** Refund card (#119): "does this refund belong to <expense>?" with confirm / other / no. */
   _refundCardHtml() {
@@ -698,7 +701,7 @@ class FdQuestions extends HTMLElement {
       }
       if (t.dataset.ans) return this._answer(t.dataset.ans);
       if (t.dataset.reach) { this._reach = t.dataset.reach; return this._keepRender(); }
-      if (t.dataset.owner !== undefined) { this._owner = t.dataset.owner; return this._keepRender(); }
+      if (t.dataset.owner !== undefined) { this._owner = t.dataset.owner; this._ownerTouched = true; return this._keepRender(); }
       if (t.dataset.tab) {
         if (t.dataset.tab === "history") return this._openHistory();
         this._tab = "open";
@@ -752,11 +755,29 @@ class FdQuestions extends HTMLElement {
 
   /** Re-render without replaying the entrance animation. */
   _keepRender() {
+    const sh = this.shadowRoot;
+    const keep = window._fd.focusKey(sh, FOCUS_ATTRS);
     this._render();
-    this.shadowRoot.getElementById("card")?.classList.remove("enter");
+    sh.getElementById("card")?.classList.remove("enter");
+    if (keep && !sh.activeElement) window._fd.restoreFocus(sh, keep);
   }
 
   _key(e) {
+    if (this._celebrate) {
+      const box = this.shadowRoot.querySelector(".celebrate");
+      if (e.key === "Escape") {
+        // Esc closes the overlay the way its button does; it must not reach the
+        // panel and leave the questions page.
+        e.preventDefault();
+        e.stopPropagation();
+        const btn = this.shadowRoot.getElementById("celebrateBtn");
+        if (btn && btn.dataset.act === "continue") { this._celebrate = null; this._render(); }
+        else this._close();
+        return;
+      }
+      window._fd.trapTab(e, box);
+      return;
+    }
     if (this._state !== "ready" || this._tab !== "open" || !this._card || this._celebrate || this._busy) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const n = parseInt(e.key, 10);
@@ -784,7 +805,7 @@ class FdQuestions extends HTMLElement {
 
   _errText(e) {
     const code = e && ((e.body && e.body.error) || e.error);
-    const map = { unavailable: "questions.err_unavailable", admin_required: "questions.err_admin" };
+    const map = { unavailable: "questions.err_unavailable", admin_required: "questions.err_admin", storage_read_only: "questions.err_read_only" };
     return tr(map[code] || "questions.err");
   }
 
@@ -799,7 +820,10 @@ class FdQuestions extends HTMLElement {
     else if (c.type === "contract" || c.type === "price") body = { id: c.id, type: c.type, answer: category };
     else {
       body = { id: c.id, category, reach: this._reach };
-      if (this._owner || this._reach === "booking") body.owner = this._owner; // "" = like the account, clears an earlier booking owner
+      // Only a picked owner is sent: an untouched card keeps an earlier owner
+      // correction (booking and merchant reach alike); a click on "like the
+      // account" sends "" and clears it.
+      if (this._ownerTouched) body.owner = this._owner;
     }
     try {
       const r = await this._hass.callApi("POST", `${DOMAIN}/questions/answer`, body);

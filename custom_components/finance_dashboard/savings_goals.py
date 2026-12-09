@@ -131,9 +131,14 @@ async def async_remove_goal(hass: HomeAssistant, goal_id: str) -> bool:
     return True
 
 
+def goal_owner(goal: dict[str, Any]) -> str:
+    """``"shared"`` or the person a goal belongs to (missing owner = shared)."""
+    return str(goal.get("owner") or "shared")
+
+
 def _visible(goal: dict[str, Any], person: str | None) -> bool:
     """Household view: shared goals only. Person view: own plus shared."""
-    owner = goal.get("owner") or "shared"
+    owner = goal_owner(goal)
     return owner == "shared" or (bool(person) and owner == person)
 
 
@@ -211,11 +216,12 @@ def goal_progress(  # noqa: PLR0913
 ) -> list[dict[str, Any]]:
     """How the current cycle is going against each visible goal (pure).
 
-    ``fig`` is :func:`household_summary.figures` of the cycle ``window`` the
-    screen shows (the household's, or the person's own in the person view) -
-    the one counting rule; nothing here filters bookings. A shared goal reads the household: its category cap the
-    shared bucket, its savings rate the whole household's income and spending.
-    A person's goal reads that person's bucket.
+    ``fig`` is :func:`household_summary.figures` of the cycle ``window`` - the
+    one counting rule; nothing here filters bookings. A shared goal reads the
+    household: its category cap the shared bucket, its savings rate the whole
+    household's income and spending, so its ``window`` is the household's
+    cycle in every view. A person's goal reads that person's bucket over the
+    person's own cycle (the home passes each goal its owner's window).
 
     * ``category_cap``    spent vs. the cap, status by the pots' ±10 % rule
                           against the pro-rata cap of the elapsed days
@@ -236,7 +242,7 @@ def goal_progress(  # noqa: PLR0913
     for goal in goals:
         if not isinstance(goal, dict) or not _visible(goal, person):
             continue
-        owner = goal.get("owner") or "shared"
+        owner = goal_owner(goal)
         bucket = OWNER_SHARED if owner == "shared" else owner
         kind = goal.get("kind")
         if kind == "category_cap":

@@ -177,7 +177,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .newrow select { flex: 1 1 auto; min-width: 0; min-height: var(--fd-touch); padding: 0 8px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
 .newrow input { flex: 1 1 auto; min-width: 0; box-sizing: border-box; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); }
 .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-.err { margin-top: 8px; color: var(--fd-danger); font-size: var(--fd-fs-cap); }
+.err { margin-top: 8px; color: var(--fd-danger-tx); font-size: var(--fd-fs-cap); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 `;
 
@@ -654,12 +654,7 @@ class FdTransactions extends HTMLElement {
     if (!this._dlg) return;
     if (ev.key === "Escape") { ev.stopPropagation(); this._closeDialog(); return; }
     if (ev.key === "Enter" && ev.target.id === "newlb") { ev.preventDefault(); this._createLabel(); return; }
-    if (ev.key !== "Tab") return;
-    const f = [...this.shadowRoot.querySelectorAll("#dlg input, #dlg select, #dlg button:not([disabled])")];
-    if (!f.length) return;
-    const idx = f.indexOf(this.shadowRoot.activeElement);
-    if (ev.shiftKey && idx <= 0) { ev.preventDefault(); f[f.length - 1].focus(); }
-    else if (!ev.shiftKey && idx === f.length - 1) { ev.preventDefault(); f[0].focus(); }
+    window._fd.trapTab(ev, this.shadowRoot.getElementById("dlg"));
   }
 
   _onDlgClick(ev) {

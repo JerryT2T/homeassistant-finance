@@ -10,6 +10,7 @@ Pure functions; no I/O.
 
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
@@ -39,16 +40,53 @@ def _name_words(text: str) -> set[str]:
     return {w for raw in text.split() if (w := raw.replace(".", "").strip("-'"))}
 
 
+_TO_DIGRAPH = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
+_TO_BASE = str.maketrans({"ä": "a", "ö": "o", "ü": "u", "ß": "ss"})
+
+
+def _spellings(word: str) -> tuple[str, str]:
+    """A word under the two ways banks spell umlauts ("Müller": "mueller", "muller").
+
+    SEPA transliterates ("MUELLER JOERG"), some banks just drop the dots
+    ("MULLER JORG"). One folded form cannot meet both, so a word is compared
+    twice: once with digraphs, once with bare vowels. Only the umlaut itself
+    is folded, never a written "ae"/"oe"/"ue": "Michael" must not meet "Michal".
+    """
+    word = unicodedata.normalize("NFC", word.lower())
+    return word.translate(_TO_DIGRAPH), word.translate(_TO_BASE)
+
+
+def _folded(words: set[str] | frozenset[str]) -> tuple[set[str], set[str]]:
+    pairs = [_spellings(w) for w in words]
+    return {d for d, _b in pairs}, {b for _d, b in pairs}
+
+
+_BUSINESS_FOLDED = _folded(_BUSINESS_MARKERS)
+
+
+def _in(word: str, folded: tuple[set[str], set[str]]) -> bool:
+    """*word* equals one of *folded* under the same spelling."""
+    digraph, base = _spellings(word)
+    return digraph in folded[0] or base in folded[1]
+
+
 def is_own_name(creditor: str, own_names: set[str] | frozenset[str]) -> bool:
     """Every word of an own name appears in the creditor ("Jeremy Tim Treder").
 
     The remaining words may be a middle name or a title, but not a legal form
     or a business word: "Max Beispiel e.K." is a company, not Max's account.
+    Umlauts compare under both bank spellings (:func:`_spellings`), so the
+    SEPA "MUELLER JOERG" is Jörg Müller's own account too.
     """
     words = _name_words(creditor)
+    creditor_folded = _folded(words)
     for name in own_names:
         parts = _name_words(name) if name else set()
-        if parts and parts <= words and not (words - parts) & _BUSINESS_MARKERS:
+        if not parts or not all(_in(p, creditor_folded) for p in parts):
+            continue
+        parts_folded = _folded(parts)
+        rest = [w for w in words if not _in(w, parts_folded)]
+        if not any(_in(w, _BUSINESS_FOLDED) for w in rest):
             return True
     return False
 

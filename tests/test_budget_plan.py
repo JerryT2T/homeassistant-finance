@@ -381,6 +381,41 @@ class TestTransferPlan:
         assert not tp.balanced
         assert "joint" in tp.imbalances
 
+    def test_log_carries_no_account_label_person_or_amount(self, caplog):
+        """Log files leave the house in bug reports: reason codes only, at DEBUG."""
+        import logging
+
+        plan = BudgetPlan()
+        plan.set_income(IncomeEntry(person="A", deposit=0.0))
+        plan.upsert_position(
+            CostPosition(id="rent", name="Rent", owner=OWNER_SHARED, amount=1234.0)
+        )
+        model, shared = model_from_plan(
+            plan, MONTH, YEAR, split_mode=SPLIT_MODEL_POOLED_EQUAL
+        )
+        results = model.calculate_split(shared)
+        no_account_for_b = [
+            {"id": "a_main", "name": "A main", "person": "A", "type": "personal"},
+            {"id": "joint", "name": "Joint living costs", "person": "A", "type": "shared"},
+        ]
+        logger = "custom_components.finance_dashboard.transfer_plan"
+        with caplog.at_level(logging.DEBUG, logger=logger):
+            build_transfer_plan(plan, self.ACCOUNTS, MONTH, YEAR, split_results=results)
+            full = _plan()
+            full_model, full_shared = model_from_plan(
+                full, MONTH, YEAR, split_mode=SPLIT_MODEL_POOLED_EQUAL
+            )
+            build_transfer_plan(
+                full, no_account_for_b, MONTH, YEAR,
+                split_results=full_model.calculate_split(full_shared),
+            )
+        records = [r for r in caplog.records if r.name == logger]
+        assert records, "the imbalance and the unplaced amounts are still logged"
+        assert all(r.levelno == logging.DEBUG for r in records)
+        text = " ".join(r.getMessage() for r in records)
+        assert "Joint living costs" not in text and "1234" not in text
+        assert "EUR" not in text and "no_account_for_person" in text
+
 
 class TestSpreadsheetImportHelpers:
     """Parsing helpers that recover structure from prose and formulas."""

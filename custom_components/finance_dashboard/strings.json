@@ -60,11 +60,11 @@
   "services": {
     "refresh_accounts": {
       "name": "Refresh accounts",
-      "description": "Refresh the list of linked bank accounts from Enable Banking. Counts against Enable Banking's limit of 4 calls per day per bank. Admin only."
+      "description": "Refresh the list of linked bank accounts from Enable Banking. Counts against the bank's limit of 4 background fetches per day (PSD2); the scheduled daily refresh already uses one. Admin only."
     },
     "refresh_transactions": {
       "name": "Refresh transactions",
-      "description": "Fetch latest transactions for all linked accounts. Counts against Enable Banking's limit of 4 calls per day per bank. Admin only.",
+      "description": "Fetch latest transactions for all linked accounts. Counts against the bank's limit of 4 background fetches per day (PSD2); the scheduled daily refresh already uses one. Admin only.",
       "fields": {
         "days": {
           "name": "Days",
@@ -84,7 +84,7 @@
     },
     "get_transfer_plan": {
       "name": "Get transfer plan",
-      "description": "Return the monthly transfer choreography — which amount to move between which accounts, and each person's remaining pocket money.",
+      "description": "Return the monthly transfer choreography — which amount to move between which accounts, and each person's remaining pocket money. Admin only.",
       "fields": {
         "month": {
           "name": "Month",
@@ -102,15 +102,15 @@
     },
     "get_monthly_summary": {
       "name": "Get monthly summary",
-      "description": "Get spending summary grouped by category for a given month.",
+      "description": "Spending summary of one income cycle (salary to salary), grouped by category. Month and year pick the cycle the year view assigns to that month.",
       "fields": {
         "month": {
           "name": "Month",
-          "description": "Month number (1-12). Defaults to current month."
+          "description": "Month number (1-12). Defaults to the current cycle."
         },
         "year": {
           "name": "Year",
-          "description": "Year. Defaults to current year."
+          "description": "Year of the month (only used together with month). Defaults to the current calendar year."
         }
       }
     },
@@ -182,6 +182,10 @@
     "storage_corrupt": {
       "title": "Finance: Transaction Cache Corrupt",
       "description": "The transaction cache file `{storage_key}` could not be read ({error_class}). The integration has started with an empty cache. Trigger a manual refresh to repopulate the cache."
+    },
+    "storage_read_only": {
+      "title": "Finance: Stored data could not be read",
+      "description": "The stored file `{storage_key}` could not be read ({error_class}). It is kept unchanged: Finance runs without that data and refuses every change to it, so nothing overwrites it. Check the file and the Home Assistant log, then restart Home Assistant."
     },
     "consent_expiring": {
       "title": "Finance: bank connection expires soon",
@@ -405,6 +409,9 @@
     },
     "credentials_missing": {
       "message": "No Enable Banking credentials are stored. Re-authenticate the Finance integration."
+    },
+    "storage_read_only": {
+      "message": "Not saved: the stored file {storage_key} could not be read and is protected from being overwritten. See the repair notice."
     }
   }
 }

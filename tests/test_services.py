@@ -5,6 +5,7 @@ Runs against a fake service registry, so no running hass is needed.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 from types import SimpleNamespace
 
@@ -266,6 +267,7 @@ EXCEPTION_KEYS = (
     "import_failed",
     "unknown_category",
     "credentials_missing",
+    "storage_read_only",  # storage_guard: a save to an unreadable store
 )
 
 
@@ -289,7 +291,10 @@ def test_exception_messages_are_translated_with_the_same_placeholders() -> None:
     # the keys the code raises are exactly the translated ones
     source = "\n".join(
         f.read_text(encoding="utf-8")
-        for f in [pkg / "__init__.py", pkg / "button.py", pkg / "manager" / "__init__.py"]
+        for f in [
+            pkg / "__init__.py", pkg / "button.py", pkg / "manager" / "__init__.py",
+            pkg / "storage_guard.py",
+        ]
     )
     assert set(re.findall(r'translation_key="(\w+)"', source)) == set(EXCEPTION_KEYS)
 
@@ -430,12 +435,14 @@ class _DemoManager:
 
     def __init__(self) -> None:
         self.demo_mode = False
+        self._refresh_lock = asyncio.Lock()
         self._transactions = ["real-tx"]
         self._tx_by_account = {"a": ["real-tx"]}
         self._balances = {"a": 1}
         self._last_refresh = "yesterday"
         self._accounts = ["real-account"]
         self._recurring_patterns = ["rent"]
+        self._last_refresh_stats = {"outcome": "ok", "accounts": 1}
 
     def set_demo_mode(self, enabled):
         self.demo_mode = enabled
@@ -445,6 +452,7 @@ class _DemoManager:
             self._balances = {"d": 9}
             self._accounts = ["demo-account"]
             self._recurring_patterns = []
+            self._last_refresh_stats = {"outcome": "demo", "accounts": 3}
         else:
             self._transactions = []
             self._tx_by_account = {}
@@ -478,7 +486,75 @@ async def test_toggle_demo_service_persists_and_restores_the_real_data() -> None
     assert manager._accounts == ["real-account"]
     assert manager._recurring_patterns == ["rent"]
     assert manager._last_refresh == "yesterday"
+    # the demo run's stats go too: the refresh card shows the real last import
+    assert manager._last_refresh_stats == {"outcome": "ok", "accounts": 1}
     assert coordinator.refreshed == 2
+
+
+@pytest.mark.asyncio
+async def test_demo_toggle_waits_for_an_import_in_flight() -> None:
+    """A toggle during a refresh must not split it (real rows into the demo state)."""
+    from custom_components.finance_dashboard import async_apply_demo_mode
+
+    manager = _DemoManager()
+    entry = _entry(manager, None)
+    hass = SimpleNamespace(config_entries=_ConfigEntries([entry]))
+
+    await manager._refresh_lock.acquire()  # an import is running
+    task = asyncio.ensure_future(async_apply_demo_mode(hass, entry, manager, None, True))
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert not task.done() and manager.demo_mode is False
+    assert manager._transactions == ["real-tx"]
+    manager._refresh_lock.release()
+    await task
+    assert manager.demo_mode is True and manager._transactions == ["demo-tx"]
+
+
+@pytest.mark.asyncio
+async def test_demo_off_rederives_from_the_ledger() -> None:
+    from custom_components.finance_dashboard import async_apply_demo_mode
+
+    manager = _DemoManager()
+    entry = _entry(manager, None)
+    hass = SimpleNamespace(config_entries=_ConfigEntries([entry]))
+    rederived: list[bool] = []
+
+    async def _after_ledger_edit():
+        rederived.append(manager.demo_mode)
+
+    manager._ledger = object()
+    manager._after_ledger_edit = _after_ledger_edit
+    await async_apply_demo_mode(hass, entry, manager, None, True)
+    assert rederived == []
+    await async_apply_demo_mode(hass, entry, manager, None, False)
+    assert rederived == [False]  # after demo was switched off, never inside the demo
+
+
+class _ReprocessManager(_Manager):
+    def __init__(self, demo: bool) -> None:
+        super().__init__()
+        self.demo_mode = demo
+
+    async def async_reprocess_and_derive(self):
+        self.calls.append("reprocess")
+        return {"outcome": "demo" if self.demo_mode else "rebuilt", "transaction_count": 2}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("demo", [False, True])
+async def test_reprocess_service_takes_the_one_reprocess_path(demo) -> None:
+    """reprocess_data and "Aktualisieren" share the manager method (and its demo guard)."""
+    services = _Services()
+    manager = _ReprocessManager(demo)
+    coordinator = _Coordinator()
+    entry = _entry(manager, coordinator)
+    hass = SimpleNamespace(services=services, auth=_Auth(), config_entries=_ConfigEntries([entry]))
+    await _async_register_services(hass)
+    handler, _mode = services.handlers["reprocess_data"]
+    out = await handler(_call("adm"))
+    assert manager.calls == ["reprocess"]
+    assert out["outcome"] == ("demo" if demo else "rebuilt")
 
 
 def _listener_entry(options=None, accounts=None):

@@ -117,7 +117,11 @@ class Pot:
         raw_keys = data.get("category_keys") or []
         if not isinstance(raw_keys, list):
             raise ValueError("category_keys must be a list")
-        keys = list(dict.fromkeys(str(k).strip() for k in raw_keys if str(k).strip()))
+        keys = list(
+            dict.fromkeys(str(k).strip()[:MAX_KEY_LEN] for k in raw_keys if str(k).strip())
+        )
+        if len(keys) > MAX_CATEGORY_KEYS:
+            raise ValueError("too many category_keys")
         pot_id = str(data.get("id") or "").strip() or slugify_pot(name, owner)
         auto = data.get("auto")
         if auto is not None and auto not in POT_AUTO_KINDS:
@@ -137,6 +141,13 @@ class Pot:
 
 
 MAX_ACCOUNT_KEYS = 20
+# Bounds on what a pot write may store (a member may write their own pots):
+# categories are a short list of slugs, and the pot file must not grow without
+# limit. Unknown category keys stay allowed: stored pots use custom categories.
+MAX_CATEGORY_KEYS = 50
+MAX_KEY_LEN = 64
+MAX_POTS = 200
+MAX_PERSONAL_POTS = 30  # per person, for pots a non-admin creates
 
 
 def _clean_account_keys(raw: Any) -> list[str] | None:
@@ -231,6 +242,8 @@ class PotStore:
                 pot.carry_decisions = dict(existing.carry_decisions)
             self._pots[self._pots.index(existing)] = pot
         else:
+            if len(self._pots) >= MAX_POTS:
+                raise ValueError("too many pots")
             base, n = pot.id, 2
             while self.get(pot.id) is not None:
                 pot.id = f"{base}_{n}"
