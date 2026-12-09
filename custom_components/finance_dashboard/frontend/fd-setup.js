@@ -440,7 +440,8 @@ class FdSetup extends HTMLElement {
   _regionLabel() {
     const r = this._st.region || {};
     const name = (STATES.find(([c]) => c === r.state) || [])[1];
-    return name ? `${name}${r.postcode ? ` · ${window._fd.escHtml(String(r.postcode))}` : ""}` : tr("setup.status.skipped");
+    // plain text: the caller escapes it once
+    return name ? `${name}${r.postcode ? ` · ${String(r.postcode)}` : ""}` : tr("setup.status.skipped");
   }
 
   _doneBody() {
@@ -451,7 +452,7 @@ class FdSetup extends HTMLElement {
     const persons = (this._st.persons || []);
     const paydays = persons.filter((p) => p.payday).length;
     const rows = [
-      ["persons", persons.length ? persons.map((p) => this._dn(p)).join(", ") : mark("persons")],
+      ["persons", persons.length ? escHtml(persons.map((p) => this._dn(p)).join(", ")) : mark("persons")],
       ["accounts", mark("accounts")],
       ["payday", persons.length ? `${paydays} / ${persons.length}` : mark("payday")],
       ["region", escHtml(this._regionLabel())],

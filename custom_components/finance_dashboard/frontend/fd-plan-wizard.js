@@ -97,6 +97,7 @@ const FB = {
     "pw.goals.title": "Sparziele",
     "pw.goals.body": "Ein Betrag bis zu einem Datum, ein Limit für eine Kategorie, eine Sparquote oder eine Rücklage zum Auffüllen. Alles optional.",
     "pw.result.title": "Dein Plan im Überblick",
+    "pw.result.load_error": "Das Ergebnis konnte nicht geladen werden.",
     "pw.result.body": "Nicht alles muss verplant sein. Was übrig bleibt, wird pro Person automatisch zum Topf „Taschengeld“.",
     "pw.result.income": "Einkommen",
     "pw.result.fixed": "Fixkosten",
@@ -187,6 +188,7 @@ const FB = {
     "pw.goals.title": "Savings goals",
     "pw.goals.body": "An amount by a date, a cap for a category, a savings rate or a reserve to top up. All optional.",
     "pw.result.title": "Your plan at a glance",
+    "pw.result.load_error": "The result could not be loaded.",
     "pw.result.body": "Not everything has to be planned. What is left over becomes an automatic “Pocket money” pot per person.",
     "pw.result.income": "Income",
     "pw.result.fixed": "Fixed costs",
@@ -559,7 +561,8 @@ class FdPlanWizard extends HTMLElement {
     const { escHtml } = window._fd;
     const r = this._result;
     if (r === null) return `${this._head("result")}<p class="muted">…</p>`;
-    if (r === false) return `${this._head("result")}<div class="note">${escHtml(tr("pw.load_error"))}</div>`;
+    if (r === false) return `${this._head("result")}<div class="note" role="alert">${escHtml(tr("pw.result.load_error"))}</div>
+      <div class="acts"><button type="button" class="btn" data-a="reload_result">${escHtml(tr("pw.retry"))}</button></div>`;
     const neg = Number(r.left_over) < 0;
     const sum = (label, v, cls = "") => `<div class="sum ${cls}"><span>${escHtml(label)}</span><span>${escHtml(money(v))}</span></div>`;
     let html = `${this._head("result")}
@@ -657,6 +660,7 @@ class FdPlanWizard extends HTMLElement {
   _action(a) {
     if (a === "close") this._close(false);
     else if (a === "retry") { this._loadFailed = false; this._load(); }
+    else if (a === "reload_result") this._enter();
     else if (a === "restart") this._restart();
     else if (a === "back") this._go(this._idx - 1);
     else if (a === "skip") this._advance("skipped");
@@ -770,6 +774,9 @@ class FdPlanWizard extends HTMLElement {
     } catch (e) {
       this._fail(this._errText(e));
       this._unbusy();
+      // a partly failed fixed-cost save already dropped the accepted proposals: reload them,
+      // so the list does not stay on "…" (the accepted ones come back as already in the plan)
+      if (step === "fixed" && this._fixed === null) this._enter();
     }
   }
 
@@ -799,7 +806,10 @@ class FdPlanWizard extends HTMLElement {
         n += 1;
       } catch (e) {
         // the owner already has a position of that name: keep it, never overwrite it
-        if (!(e && e.body && e.body.error === "position_exists")) throw e;
+        if (!(e && e.body && e.body.error === "position_exists")) {
+          if (n) this._toast(tr("pw.fixed.accepted", { n }), "success"); // what was saved before the failure
+          throw e;
+        }
       }
     }
     if (loose.length) this._ideas.list = (this._ideas.list || []).filter((p) => !loose.includes(p));

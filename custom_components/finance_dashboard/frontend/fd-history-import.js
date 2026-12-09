@@ -27,6 +27,7 @@ const FB = {
     "hist.unavailable": "Im Demo-Modus oder ohne beschreibbaren Speicher nicht verfügbar.",
     "hist.no_accounts": "Verbinde zuerst ein Konto.",
     "hist.load_error": "Import konnte nicht geladen werden.",
+    "hist.retry": "Erneut versuchen",
     "hist.needs_ai.title": "Datei nicht lokal lesbar",
     "hist.needs_ai.body": "Die Spalten wurden nicht erkannt. Die KI kann die Datei lesen. Dafür wird ihr Inhalt (auch Beträge und Daten, IBANs vorher lokal maskiert) an deinen KI-Anbieter gesendet. Das braucht $calls Aufruf(e) deines Monatsbudgets, $left sind übrig.",
     "hist.needs_ai.go": "Zustimmen und mit KI lesen",
@@ -100,6 +101,7 @@ const FB = {
     "hist.unavailable": "Not available in demo mode or without writable storage.",
     "hist.no_accounts": "Connect an account first.",
     "hist.load_error": "The import could not be loaded.",
+    "hist.retry": "Try again",
     "hist.needs_ai.title": "File not readable locally",
     "hist.needs_ai.body": "The columns were not recognised. The AI can read the file. For that its content (including amounts and dates, IBANs masked locally first) is sent to your AI provider. It needs $calls call(s) of your monthly budget, $left left.",
     "hist.needs_ai.go": "Agree and read with AI",
@@ -349,7 +351,8 @@ class FdHistoryImport extends HTMLElement {
     const { escHtml } = window._fd;
     if (!this._isAdmin) { sh.innerHTML = ""; return; }
     let body;
-    if (this._loadFailed) body = `<p class="err" role="alert">${escHtml(tr("hist.load_error"))}</p>`;
+    if (this._loadFailed) body = `<p class="err" role="alert">${escHtml(tr("hist.load_error"))}</p>
+      <div class="acts"><button type="button" class="btn" data-retry>${escHtml(tr("hist.retry"))}</button></div>`;
     else if (!this._info) body = `<p class="muted" role="status">${escHtml(tr("hist.busy"))}</p>`;
     else body = this._body();
     const focus = this._focusKey();
@@ -365,7 +368,7 @@ class FdHistoryImport extends HTMLElement {
     const el = this.shadowRoot.activeElement;
     if (!el) return "";
     if (el.id) return `#${el.id}`;
-    for (const a of ["data-pick", "data-agree", "data-commit", "data-cancel"]) if (el.hasAttribute && el.hasAttribute(a)) return `[${a}]`;
+    for (const a of ["data-pick", "data-agree", "data-commit", "data-cancel", "data-retry"]) if (el.hasAttribute && el.hasAttribute(a)) return `[${a}]`;
     if (el.dataset && el.dataset.undo) return `[data-undo="${el.dataset.undo}"]`;
     return "";
   }
@@ -457,6 +460,7 @@ class FdHistoryImport extends HTMLElement {
       else if (t.hasAttribute("data-agree")) this._agreeAndRead();
       else if (t.hasAttribute("data-commit")) this._commit();
       else if (t.hasAttribute("data-cancel")) this._cancel();
+      else if (t.hasAttribute("data-retry")) { this._loadFailed = false; this._info = null; this._render(); this._load(); }
       else if (t.dataset.undo) this._undo(t.dataset.undo);
     });
     sh.addEventListener("focusout", (ev) => {
@@ -465,7 +469,11 @@ class FdHistoryImport extends HTMLElement {
           && !(ev.relatedTarget && ev.relatedTarget === ev.target)) { this._undoArm = ""; this._render(); }
     });
     sh.addEventListener("change", (ev) => {
-      if (ev.target.id === "hist-acc") { this._account = ev.target.value; this._preview = null; this._needsAi = null; }
+      if (ev.target.id === "hist-acc") {
+        // the preview and the AI block belong to the old account: drop them, and re-read a held file for the new one
+        this._account = ev.target.value; this._preview = null; this._needsAi = null; this._err = ""; this._done = "";
+        if (this._file) this._runPreview(false); else this._render();
+      }
       else if (ev.target.id === "hist-file") {
         const f = ev.target.files && ev.target.files[0];
         ev.target.value = "";

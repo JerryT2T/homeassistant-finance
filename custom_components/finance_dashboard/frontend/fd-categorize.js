@@ -7,7 +7,7 @@
  * and is stored as a merchant rule: it re-categorises the merchant's bookings
  * now and in future.
  *
- *   GET  finance_dashboard/transactions?category=other&limit=500
+ *   GET  finance_dashboard/transactions?category=other&limit=500&offset=N
  *        {transactions:[{merchant, creditor, debtor, description, amount, date,
  *          transfer_chain_id?, counted}], total}
  *   POST finance_dashboard/questions/answer {id: merchant, category, reach: "merchant"}
@@ -21,6 +21,7 @@
 
 const DOMAIN = "finance_dashboard";
 const LIMIT = 500; // the API's page maximum
+const MAX_PAGES = 20; // pages read in one load while a page holds nothing sortable (chain legs, uncounted)
 
 // Fallback texts until locales/*.json carry the cz.* keys.
 const FB = {
@@ -30,6 +31,7 @@ const FB = {
     "cz.loading": "Lade Buchungen…",
     "cz.error": "Buchungen konnten nicht geladen werden.",
     "cz.retry": "Erneut versuchen",
+    "cz.reload": "Neu laden",
     "cz.admin": "Nur Administratoren können Buchungen kategorisieren.",
     "cz.none": "Alle Buchungen sind kategorisiert.",
     "cz.more": "Es gibt noch $n weitere Buchungen in „Sonstiges“. Lade neu, wenn du diese zugeordnet hast.",
@@ -52,6 +54,7 @@ const FB = {
     "cz.loading": "Loading bookings…",
     "cz.error": "Bookings could not be loaded.",
     "cz.retry": "Try again",
+    "cz.reload": "Reload",
     "cz.admin": "Only administrators can categorise bookings.",
     "cz.none": "Every booking is categorised.",
     "cz.more": "$n more bookings are in “Other”. Reload once you have sorted these.",
@@ -138,13 +141,23 @@ class FdCategorize extends HTMLElement {
     const body = this.querySelector("#body");
     try {
       await window._fd.t("cz.title");
-      const data = await this._hass.callApi("GET", `${DOMAIN}/transactions?category=other&limit=${LIMIT}`);
-      if (!data || data.privacy === "aggregate_only") {
-        body.innerHTML = `<div class="fdc-none">${this._e(tr("cz.admin"))}</div>`;
-        return;
+      // A page can hold only bookings this card cannot sort (chain legs, uncounted movements):
+      // read on until there is something to show or nothing is left.
+      let offset = 0, total = 0, groups = [];
+      for (let page = 0; page < MAX_PAGES; page += 1) {
+        const data = await this._hass.callApi("GET", `${DOMAIN}/transactions?category=other&limit=${LIMIT}&offset=${offset}`);
+        if (!data || data.privacy === "aggregate_only") {
+          body.innerHTML = `<div class="fdc-none">${this._e(tr("cz.admin"))}</div>`;
+          return;
+        }
+        const txns = data.transactions || [];
+        total = Number(data.total || 0);
+        offset += txns.length;
+        groups = this._group(txns);
+        if (groups.length || !txns.length || offset >= total) break;
       }
-      this._groups = this._group(data.transactions || []);
-      this._rest = Math.max(0, Number(data.total || 0) - (data.transactions || []).length);
+      this._groups = groups;
+      this._rest = Math.max(0, total - offset);
       this._renderBody();
     } catch (err) {
       console.warn("fd-categorize: load failed", err);
@@ -175,10 +188,14 @@ class FdCategorize extends HTMLElement {
   _renderBody() {
     const body = this.querySelector("#body");
     const groups = this._groups || [];
+    const reload = `<button type="button" class="fdc-btn" data-act="retry">${this._e(tr("cz.reload"))}</button>`;
+    const more = this._rest ? `<div class="fdc-none" tabindex="-1">${this._e(tr("cz.more", { n: this._rest }))}<br>${reload}</div>` : "";
     if (!groups.length) {
-      body.innerHTML = `<div class="fdc-none">${this._e(tr("cz.none"))}</div>`;
+      // "all done" only when nothing is left beyond this page either
+      body.innerHTML = more || `<div class="fdc-none" tabindex="-1">${this._e(tr("cz.none"))}</div>`;
       return;
     }
+    const prevScroll = body.querySelector(".fdc-txns")?.scrollTop || 0;
     const eur = (v) => new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(v);
     const cats = this._cats();
     const opts = `<option value="">${this._e(tr("cz.pick"))}</option>${cats.map((c) => `<option value="${this._e(c)}">${this._e(window._fd.catLabel(c))}</option>`).join("")}`;
@@ -197,8 +214,10 @@ class FdCategorize extends HTMLElement {
     const targets = cats.map((c) => `<div class="fdc-cat" data-cat="${this._e(c)}">
   <div class="cat-label"><span class="cat-dot" style="background:${this._e(colors[c] || "var(--divider-color)")}"></span>${this._e(window._fd.catLabel(c))}</div>
   <div class="cat-count">${this._e(tr("cz.drop"))}</div></div>`).join("");
-    body.innerHTML = `<div class="fdc-grid"><div class="fdc-txns">${items}${this._rest ? `<p class="fdc-none">${this._e(tr("cz.more", { n: this._rest }))}</p>` : ""}</div>
+    body.innerHTML = `<div class="fdc-grid"><div class="fdc-txns">${items}${more}</div>
 <div class="fdc-cats" aria-hidden="true">${targets}</div></div>`;
+    const list = body.querySelector(".fdc-txns");
+    if (list) list.scrollTop = prevScroll; // a re-render must not jump the list back to the top
   }
 
   _wire() {
@@ -268,7 +287,17 @@ class FdCategorize extends HTMLElement {
     }
     this._renderBody();
     this._renderRules();
-    this.querySelector("select[data-pick]")?.focus();
+    this._focusAfter(i);
+  }
+
+  /** Keep the keyboard where the user was: the row now at index i (the next one), else the last, else the notice. */
+  _focusAfter(i) {
+    const sels = [...this.querySelectorAll("select[data-pick]")];
+    const sel = sels.find((el) => Number(el.dataset.pick) >= i) || sels[sels.length - 1];
+    const target = sel || this.querySelector('#body [data-act="retry"]') || this.querySelector("#body .fdc-none");
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    (target.closest(".fdc-txn") || target).scrollIntoView({ block: "nearest" });
   }
 
   _renderRules() {

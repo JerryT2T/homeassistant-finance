@@ -21,6 +21,7 @@
  */
 
 const CARD_REFRESH_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes
+const CARD_ERROR_RETRY_MS = 60 * 1000; // back-off after a failed (non-404) load
 
 class FinanceDashboardCard extends HTMLElement {
   constructor() {
@@ -125,9 +126,13 @@ class FinanceDashboardCard extends HTMLElement {
       }
       const link = this.content.querySelector("[data-fd-nav]");
       if (link && window._fd) link.addEventListener("click", (ev) => window._fd.navigate(link.getAttribute("href"), ev));
-    } catch {
+    } catch (e) {
+      // Only a 404 ("Not configured") means setup is missing; anything else (network, restart,
+      // a 500) is a load error, retried on the next hass update after about a minute.
+      const notConfigured = !!(e && e.status_code === 404);
+      if (!notConfigured) this._lastFetch = Date.now() - CARD_REFRESH_INTERVAL_MS + CARD_ERROR_RETRY_MS;
       this.content.innerHTML =
-        `<p style="color: var(--secondary-text-color);">${esc(tr("card.setup"))}</p>`;
+        `<p style="color: var(--secondary-text-color);"${notConfigured ? "" : ' role="alert"'}>${esc(tr(notConfigured ? "card.setup" : "card.error"))}</p>`;
     } finally {
       this._fetching = false;
     }
