@@ -327,6 +327,15 @@ async def test_pages_before_a_rate_limit_are_ingested_and_the_window_stays_open(
     assert mgr._fetch_date_from(KEY, None) > _day(60)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["pagination_loop", "page_limit"])
+async def test_a_looping_window_does_not_widen_every_later_fetch(reason):
+    client = PageClient(truncated=True, truncated_reason=reason)
+    mgr = _one_bank(client)
+    await mgr.async_refresh_transactions(days=60)
+    assert KEY not in mgr._ledger.meta.get("refetch_from", {})
+
+
 class BrokenOffClient(WindowClient):
     """``broken(span)`` breaks a window off after one old booking."""
 

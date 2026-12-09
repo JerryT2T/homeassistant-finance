@@ -506,7 +506,11 @@ class RefreshMixin:
             if uid not in hit_uids:
                 hit_uids.add(uid)
                 self._import_banks.append(bank["title"] or "Bank")
-            self._note_window(akey, date_from, complete=not txns.get("truncated_reason"))
+            reason = txns.get("truncated_reason")
+            # Only a transient break leaves a hole worth asking for again; a
+            # looping or over-long window would loop again, every day.
+            if reason in (None, "error"):
+                self._note_window(akey, date_from, complete=not reason)
 
         for bank in targets:
             bank_id = bank["bank_id"]
