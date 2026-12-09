@@ -19,13 +19,18 @@ Same booking means: equal amount in cents, and
   and amount tell the bookings apart.
 
 Matching is one-to-one: a ledger row covers one imported row, so two genuine
-identical payments a day apart are not both swallowed.  Pure module.
+identical payments a day apart are not both swallowed.  That holds across the
+two places too: a bank row the preview matched to a ``duplicate`` file row
+(never stored) is kept in the batch's ``covers`` and the ledger does not match
+it to another imported row.  Pure module.
 """
 
 from __future__ import annotations
 
 from datetime import date, timedelta
 from typing import Any
+
+from .text_norm import counterparty_name
 
 IMPORT_MATCH_DAYS = 2
 
@@ -36,8 +41,14 @@ def norm_party(value: Any) -> str:
 
 
 def tx_party(tx: dict[str, Any]) -> str:
-    """The normalised counterparty of a bank-shaped ledger booking."""
-    return norm_party(tx.get("creditorName") or tx.get("debtorName"))
+    """The normalised counterparty of a bank-shaped ledger booking.
+
+    Read by sign (``text_norm.counterparty_name``): the creditor of a debit,
+    the debtor of a credit.  Many banks put the account holder into a
+    credit's ``creditorName``; reading that would name a salary after the
+    holder while the file row names the employer, and the two never match.
+    """
+    return norm_party(counterparty_name(tx))
 
 
 def amount_cents(tx: dict[str, Any]) -> int | None:
@@ -59,7 +70,14 @@ def same_booking(day_a: date, party_a: str, day_b: date, party_b: str) -> bool:
 
 
 def match_one_to_one(items: list[tuple[date, str]], candidates: list[tuple[date, str]]) -> set[int]:
-    """Indices of *items* that one of *candidates* covers, each candidate used once.
+    """Indices of *items* that one of *candidates* covers, each candidate used once."""
+    return set(match_pairs(items, candidates))
+
+
+def match_pairs(
+    items: list[tuple[date, str]], candidates: list[tuple[date, str]]
+) -> dict[int, int]:
+    """``{item index: candidate index}`` of the covered *items*, each candidate used once.
 
     Both lists hold ``(day, party)`` of bookings with the same amount.  Pairs
     are taken nearest day first over the whole group, so a file row on the
@@ -70,7 +88,7 @@ def match_one_to_one(items: list[tuple[date, str]], candidates: list[tuple[date,
         by_day.setdefault(day, []).append(idx)
     parties = [norm_party(p) for _d, p in candidates]
     used: set[int] = set()
-    matched: set[int] = set()
+    matched: dict[int, int] = {}
     item_parties = [norm_party(p) for _d, p in items]
     for gap in range(IMPORT_MATCH_DAYS + 1):
         step = timedelta(days=gap)
@@ -89,6 +107,6 @@ def match_one_to_one(items: list[tuple[date, str]], candidates: list[tuple[date,
                 )
                 if hit is not None:
                     used.add(hit)
-                    matched.add(idx)
+                    matched[idx] = hit
                     break
     return matched

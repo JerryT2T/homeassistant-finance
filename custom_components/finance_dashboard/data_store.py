@@ -242,11 +242,16 @@ async def _migrate_ledger(old_major: int, old_minor: int, payload: Any) -> Any:
     return payload
 
 
-def _covered_imports(txs: list[dict[str, Any]]) -> set[int]:
+def _covered_imports(
+    txs: list[dict[str, Any]], held: frozenset[str] | set[str] = frozenset()
+) -> set[int]:
     """``id()`` of imported rows that a bank row on the same account covers.
 
     The rule is ``import_match``'s, the one the import preview applies too:
     a row the preview let in is never one this drops, and the other way round.
+    *held* are the ``_ledger_id`` of bank rows that already stand for a file
+    row the preview called a duplicate (a batch's ``covers``): that file row
+    was never stored, so such a bank row covers no other imported row.
     """
     bank: dict[int, list[tuple[date, str]]] = {}
     imported: dict[int, list[tuple[dict[str, Any], date]]] = {}
@@ -256,7 +261,7 @@ def _covered_imports(txs: list[dict[str, Any]]) -> set[int]:
             continue
         if t.get("_source"):
             imported.setdefault(cents, []).append((t, day))
-        elif t.get("_status") == "booked":
+        elif t.get("_status") == "booked" and t.get("_ledger_id") not in held:
             bank.setdefault(cents, []).append((day, tx_party(t)))
     gone: set[int] = set()
     for cents, rows in imported.items():
@@ -449,7 +454,19 @@ class Ledger:
 
     def import_batches(self) -> list[dict[str, Any]]:
         """Imported batches, newest first (ids, dates, counts - no booking values)."""
-        return [dict(b) for b in reversed(self.meta.get("import_batches") or [])]
+        return [
+            {k: v for k, v in b.items() if k != "covers"}
+            for b in reversed(self.meta.get("import_batches") or [])
+        ]
+
+    def _held_bank_rows(self, key: str) -> set[str]:
+        """Bank rows of *key* an import batch's duplicates already use up (``covers``)."""
+        return {
+            str(lid)
+            for b in self.meta.get("import_batches") or []
+            if b.get("account_key") == key
+            for lid in b.get("covers") or ()
+        }
 
     def add_import_batch(
         self, key: str, batch_id: str, txs: list[dict[str, Any]], info: dict[str, Any]
@@ -477,7 +494,9 @@ class Ledger:
         A bank row covers an imported one on the same account by the shared
         ``import_match`` rule: equal amount, booking dates within
         ``IMPORT_MATCH_DAYS``, one counterparty contained in the other (one
-        bank row covers one imported row).  The batch keeps its books straight: ``count`` falls and
+        bank row covers one imported row, and a bank row in a batch's
+        ``covers`` covers none: it already stands for a file row the preview
+        left out).  The batch keeps its books straight: ``count`` falls and
         ``removed_by_bank`` rises.  Returns how many imported rows were dropped.
         """
         dropped_total = 0
@@ -487,7 +506,7 @@ class Ledger:
             if not acct:
                 continue
             txs = acct.get("transactions") or []
-            gone = _covered_imports(txs)
+            gone = _covered_imports(txs, self._held_bank_rows(akey))
             if not gone:
                 continue
             acct["transactions"] = [t for t in txs if id(t) not in gone]
@@ -546,6 +565,10 @@ class Ledger:
                 taken.add(new)
                 renames.setdefault(key, {})[lid] = new
                 tx["_ledger_id"] = new
+        for b in self.meta.get("import_batches") or []:
+            moved = renames.get(str(b.get("account_key") or ""))
+            if moved and b.get("covers"):
+                b["covers"] = [moved.get(lid, lid) for lid in b["covers"]]
         return renames
 
     def first_booked_date(self, key: str) -> str | None:

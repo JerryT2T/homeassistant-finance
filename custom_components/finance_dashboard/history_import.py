@@ -41,7 +41,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from .const import DEFAULT_FETCH_DAYS
-from .import_match import amount_cents, match_one_to_one, tx_party
+from .import_match import amount_cents, match_pairs, tx_party
 from .number_parse import parse_amount
 from .tx_dates import effective_day
 
@@ -688,26 +688,71 @@ def validate_rows(
 # ---------------------------------------------------------------------------
 
 
-def _ledger_pool(ledger_txs: list[dict[str, Any]]) -> dict[int, list[tuple[date, str]]]:
-    """Booked ledger rows as ``{cents: [(day, party)]}`` for :func:`match_one_to_one`."""
-    pool: dict[int, list[tuple[date, str]]] = {}
+def _ledger_pool(
+    ledger_txs: list[dict[str, Any]],
+) -> dict[int, list[tuple[date, str, dict[str, Any]]]]:
+    """Booked ledger rows as ``{cents: [(day, party, tx)]}``."""
+    pool: dict[int, list[tuple[date, str, dict[str, Any]]]] = {}
     for t in ledger_txs:
         if t.get("_status", "booked") != "booked":
             continue
         cents, day = amount_cents(t), effective_day(t)
         if cents is None or day is None:
             continue
-        pool.setdefault(cents, []).append((day, tx_party(t)))
+        pool.setdefault(cents, []).append((day, tx_party(t), t))
     return pool
+
+
+def _duplicates(
+    rows: list[dict[str, Any]], ledger_txs: list[dict[str, Any]]
+) -> dict[int, dict[str, Any]]:
+    """``{row index: ledger booking}`` for each file row the ledger already holds."""
+    pool = _ledger_pool(ledger_txs)
+    groups: dict[int, list[int]] = {}
+    for idx, row in enumerate(rows):
+        groups.setdefault(round(row["amount"] * 100), []).append(idx)
+    out: dict[int, dict[str, Any]] = {}
+    for cents, members in groups.items():
+        items = [(date.fromisoformat(rows[i]["date"]), rows[i]["counterparty"]) for i in members]
+        candidates = pool.get(cents, [])
+        pairs = match_pairs(items, [(day, party) for day, party, _t in candidates])
+        out.update({members[i]: candidates[c][2] for i, c in pairs.items()})
+    return out
 
 
 def rows_to_commit(
     preview_rows: list[dict[str, Any]], ledger_txs: list[dict[str, Any]], *, window_start: str | None
 ) -> list[dict[str, Any]]:
     """The previewed rows that are still ``new`` against the ledger as it is now."""
+    return commit_plan(preview_rows, ledger_txs, window_start=window_start)[0]
+
+
+def commit_plan(
+    preview_rows: list[dict[str, Any]],
+    ledger_txs: list[dict[str, Any]],
+    *,
+    window_start: str | None,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """The rows still ``new`` now, and the bank rows the file's duplicates use up.
+
+    The second list holds the ``_ledger_id`` of every bank row a ``duplicate``
+    file row was matched to.  That file row is never stored, so the ledger
+    cannot see that the bank row already stands for it; the batch keeps the
+    ids (``covers``) and :meth:`data_store.Ledger.reconcile_imports` does not
+    match those bank rows to another imported row.  Without it one bank row
+    would cover two file rows: the duplicate at preview and the ``new`` row
+    a day or two off afterwards.
+    """
     bare = [{k: v for k, v in r.items() if k != "status"} for r in preview_rows]
     rows, _ = classify_rows(bare, ledger_txs, window_start=window_start)
-    return [r for r in rows if r["status"] == "new"]
+    covers = sorted(
+        {
+            str(t["_ledger_id"])
+            for t in _duplicates(bare, ledger_txs).values()
+            if not t.get("_source") and t.get("_ledger_id")
+        }
+    )
+    return [r for r in rows if r["status"] == "new"], covers
 
 
 def fetch_window_start(today: date) -> str:
@@ -732,14 +777,7 @@ def classify_rows(
     * ``new``: older than the fetch window.
     """
     bank_start = window_start
-    pool = _ledger_pool(ledger_txs)
-    groups: dict[int, list[int]] = {}
-    for idx, row in enumerate(rows):
-        groups.setdefault(round(row["amount"] * 100), []).append(idx)
-    duplicates: set[int] = set()
-    for cents, members in groups.items():
-        items = [(date.fromisoformat(rows[i]["date"]), rows[i]["counterparty"]) for i in members]
-        duplicates.update(members[i] for i in match_one_to_one(items, pool.get(cents, [])))
+    duplicates = _duplicates(rows, ledger_txs)
 
     out: list[dict[str, Any]] = []
     for idx, row in enumerate(rows):

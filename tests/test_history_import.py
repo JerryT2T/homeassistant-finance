@@ -584,3 +584,80 @@ def test_commit_reconciles_with_the_ledger_at_once():
     assert [t["creditorName"] for t in imported] == ["Verein"]
     assert ledger.import_batches()[0]["removed_by_bank"] == 1
     fake._after_ledger_edit.assert_awaited_once()
+
+
+def _bank_credit(tid: str, day: str, amount: str, *, creditor: str, debtor: str) -> dict:
+    return {
+        "transactionId": tid,
+        "bookingDate": day,
+        "transactionAmount": {"amount": amount, "currency": "EUR"},
+        "creditorName": creditor,
+        "debtorName": debtor,
+        "remittanceInformationUnstructured": "",
+    }
+
+
+def test_dkb_credit_is_a_duplicate_of_a_bank_credit_naming_the_holder():
+    # the bank puts the holder into a credit's creditorName, the payer into debtorName
+    ledger = Ledger(None)
+    salary = _bank_credit(
+        "s1", "2025-01-15", "2500.00", creditor="Erika Beispiel", debtor="Muster Arbeitgeber GmbH"
+    )
+    ledger.ingest("acc", [salary], [], date_from=None, truncated=True)
+    valid, _ = _parse(DKB_CSV.encode("utf-8-sig"))
+    out, _ = hi.classify_rows(valid, ledger.transactions("acc"), window_start=WINDOW)
+    assert [r["status"] for r in out] == ["duplicate", "new"]
+
+
+def test_ledger_reconciles_an_imported_credit_with_a_bank_credit_naming_the_holder():
+    ledger = Ledger(None)
+    row = _file_row(1, "2025-01-15", 2500.0, "Muster Arbeitgeber GmbH")
+    ledger.add_import_batch("acc", "cr", hi.to_ledger_transactions([row], "cr"), hi.batch_summary([row]))
+    salary = _bank_credit(
+        "s1", "2025-01-15", "2500.00", creditor="Erika Beispiel", debtor="Muster Arbeitgeber GmbH"
+    )
+    ledger.ingest("acc", [salary], [], date_from=None, truncated=True)
+    assert not [t for t in ledger.transactions("acc") if t.get("_source")]
+    assert ledger.import_batches()[0]["removed_by_bank"] == 1
+
+
+def test_committed_new_row_survives_the_bank_row_its_twin_used_up():
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from custom_components.finance_dashboard.manager._persistence import PersistenceMixin
+
+    ledger = _old_bank_ledger(("2025-01-08", "-4.50", "Kiosk"))
+    rows = [_file_row(1, "2025-01-06", -4.5, "Kiosk"), _file_row(2, "2025-01-08", -4.5, "Kiosk")]
+    previewed, _ = hi.classify_rows(rows, ledger.transactions("acc"), window_start=WINDOW)
+    assert [r["status"] for r in previewed] == ["new", "duplicate"]
+
+    new, covers = hi.commit_plan(previewed, ledger.transactions("acc"), window_start=WINDOW)
+    assert [r["date"] for r in new] == ["2025-01-06"]
+    assert covers == ["id:o0"]
+    info = {**hi.batch_summary(new), "covers": covers}
+    fake = SimpleNamespace(_ledger=ledger, _after_ledger_edit=AsyncMock())
+
+    async def run() -> int:
+        fake._refresh_lock = asyncio.Lock()
+        return await PersistenceMixin.async_commit_history_import(
+            fake, "acc", "k1", hi.to_ledger_transactions(new, "k1"), info
+        )
+
+    assert asyncio.run(run()) == 1
+    # the bank re-delivers its row later: still the twin's, the imported row stays
+    again = {
+        "transactionId": "o0", "bookingDate": "2025-01-08",
+        "transactionAmount": {"amount": "-4.50", "currency": "EUR"}, "creditorName": "Kiosk",
+        "remittanceInformationUnstructured": "",
+    }
+    ledger.ingest("acc", [again], [], date_from=None, truncated=True)
+    assert ledger.reconcile_imports() == 0
+    kept = [t["bookingDate"] for t in ledger.transactions("acc") if t.get("_source")]
+    assert kept == ["2025-01-06"]
+    batch = ledger.import_batches()[0]
+    assert batch["count"] == 1 and "covers" not in batch  # ledger ids never leave the store
+    # undo releases the bank row again
+    assert ledger.remove_import_batch("k1") == 1
+    assert ledger._held_bank_rows("acc") == set()

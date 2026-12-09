@@ -240,7 +240,9 @@ class PersistenceMixin:
 
         The ledger reconciles right away: a row a bank row already covers is
         dropped now, not counted twice until the next fetch runs ``ingest``.
-        The preview applies the same rule, so this is a safety net.  Returns
+        The preview applies the same rule, so this is a safety net; the bank
+        rows the preview's duplicates used up (``info["covers"]``) take no
+        part in it, or they would swallow a row the preview let in.  Returns
         how many rows the batch keeps.
         """
         async with self._refresh_lock:
