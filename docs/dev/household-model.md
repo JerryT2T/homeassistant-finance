@@ -58,7 +58,6 @@ classification, so `figures` and `home.py` can never disagree. The chain:
 A confidence of 85 or more counts as done without asking. The derive step stamps the inputs on each
 booking (`_account_household_use`, `_owner_override` + `_owner_scope` booking|merchant,
 `_series_owner`, `_ai_tendency`, `_household_categories`); the plan position is matched at read time.
-The old card-suffix signal is not built: with at most one person per account it has nothing to decide.
 
 Settlement (`household_settle.settlement_balances`): from the counted, netted bookings, personal spend
 paid from a `{H}` account is owed to the household by that person; household spend paid from a `{P}` or
@@ -108,9 +107,10 @@ month (`window_of_month` over `windows_of_year`); the payload's `period` says wh
 - Pots (`pots.py`) accrue `cycle_budget / days_in_cycle` per day inside this cycle; unspent days
   carry forward, nothing crosses the cycle boundary. Status uses the +-10 % rule.
 
-## Income and bonus detection (planned)
+## Bonus detection (planned)
 
-- Salary tolerance window of +-5 days for income detection.
+The +-5-day salary tolerance is built (see "Income cycle" above); bonus handling is not:
+
 - Income >= 15% above the 3-month average triggers an HA notification for confirmation
   (threshold configurable). A confirmed bonus goes to pocket money, not into the monthly
   balance/split calculation.

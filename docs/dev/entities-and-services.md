@@ -7,9 +7,11 @@ Read this before adding or changing entities, services, events or HTTP endpoints
 - Devices: one per bank, one per account (`entity.py`).
 - Sensors per account: balance (with bank logo, IBAN masked), available balance, last update.
 - Sensors per bank: consent valid-until, consent state, budget used, blocked-until, last error.
-- Button per bank: refresh (attended path).
-- Aggregates: `total_balance` (optional), `monthly_summary`; per-person budget sensors.
-- Number per category: budget limit. Select: split model.
+- Button: one `refresh` button on the main device (`button.py`, admin only). A press has no HTTP
+  request behind it, so it is a *background* fetch: it spends one of each bank's 4 daily slots and
+  skips a bank that is blocked or spent. The panel's "Neu importieren" is the attended path.
+- Aggregates: `total_balance` (optional), `monthly_summary`. There are no per-person sensors.
+- Number per category: budget limit. Selects: `split_model` and `remainder_mode` (`select.py`).
 - Unique ids go through `account_identity.py` (IBAN-based), never the raw uid.
 - Balance history is imported as long-term statistics (`balance_statistics.py`).
 
@@ -76,11 +78,90 @@ in plain text outside the Fernet boundary. To keep them out, add the event types
 
 ## HTTP endpoints (`api/`, all require HA auth)
 
-Cache reads: `/balances`, `/transactions`, `/export.csv` (admin; the list's filter as a CSV download built in memory, no file), `/summary`, `/refresh_status`, bank status, settings.
-Live: `/refresh`. Plan: `/budget_plan`, `/transfer_plan`, `/plan_vs_actual`, `/benchmark`, plan
-position/income/import, `/budget_plan/upload` (admin; base64 `.xlsx`, max 5 MB, parsed in memory)
-and `/budget_plan/import_url` (admin; Google Sheets link shared "anyone with the link" — only the
-sheet id is taken, the export URL on `docs.google.com` is built in `sheet_source.py`). Demo: toggle + data. IBANs are truncated to the last 4 digits.
+Every route lives under `/api/finance_dashboard` and is registered in `api/__init__.py`. Access: `all` = every
+authenticated user, `all (reduced)` = non-admins get a reduced or own-data-only answer, `admin` = 403
+`admin_required` otherwise. Kind: `cache` reads stored data only, `write` changes stored data, never a bank
+call; **bank** is the one live Enable Banking call, **AI** a call to the opt-in AI provider (per-purpose
+consent, monthly budget), **sheet** the user-triggered Google Sheets export download. IBANs are truncated
+to the last 4 digits everywhere. `tests/test_docs_routes.py` fails when a registered route is missing here.
+
+### Route index
+
+| Method | Path | Access | Kind | Purpose |
+|---|---|---|---|---|
+| GET | `/balances` | all (reduced) | cache | Balances; non-admins see their own and shared accounts, IBAN last 4 only |
+| GET | `/transactions` | all (reduced) | cache | Admin: filtered, paged rows with `counted`, `movement`, owner fields; non-admin: aggregates |
+| GET | `/export.csv` | admin | cache | The list's filter as a CSV download built in memory (no file) |
+| GET | `/summary` | all (reduced) | cache | Counted figures of one income cycle; non-admin: aggregates only |
+| GET | `/household_summary` | all (reduced) | cache | Cycle summary (`?cycle=current|previous`); other persons as totals |
+| GET | `/refresh_status` | all (reduced) | cache | Refresh snapshot; non-admins get the stats without free text |
+| POST | `/refresh` | admin | **bank** | User import; needs `{"trigger": "user_import"}` (else 400), attended with PSU headers |
+| POST | `/reprocess` | admin | write | "Aktualisieren": rebuild from the stored raw data, no bank call |
+| GET | `/freshness` | all (reduced) | cache | Data freshness, import log, monthly validity; non-admin: `as_of` / `last_import` |
+| GET | `/bank_status` | all | cache | Per-bank consent, fetch budget, block, last error (no IBANs, no bookings) |
+| GET | `/settings` | all | cache | Panel options (`show_household`) and `is_admin` |
+| GET, POST | `/transfer_chains` | admin | cache / write | Detected transfer chains; POST confirms or rejects one |
+| POST | `/demo/toggle` | admin | write | Switch demo mode |
+| GET | `/demo/data` | all | cache | A generated demo dataset (invented data) |
+| GET | `/budget_plan` | all (reduced) | cache | The plan for a month; non-admins get shared positions only |
+| GET | `/transfer_plan` | admin | cache | Transfer plan for a month |
+| GET | `/plan_vs_actual` | all (reduced) | cache | Plan vs actual for one cycle; non-admins without `positions` |
+| GET | `/benchmark` | admin | cache | Benchmark comparisons from the bundled dataset |
+| POST, DELETE | `/budget_plan/position` | admin | write | Create / update / delete a cost position |
+| POST | `/budget_plan/income` | admin | write | Set one person's income entry |
+| POST | `/budget_plan/import` | admin | write | Import a workbook by path (inside `allowlist_external_dirs` or the config dir) |
+| POST | `/budget_plan/upload` | admin | write | Import an uploaded `.xlsx` (base64, max 5 MB, parsed in memory) |
+| POST | `/budget_plan/import_url` | admin | **sheet** | Import a Google Sheets link: xlsx export built from the sheet id (`sheet_source.py`) |
+| GET | `/home` | all (reduced) | cache | Home screen (`horizon`, `view`); see below |
+| POST, PUT, DELETE | `/pots` | all (reduced) | write | Pot CRUD; non-admins only their own personal pots |
+| POST | `/pots/carry` | admin | write | Accept / drop a pot's carry-over into the current week |
+| GET, PUT | `/assignments` | admin | cache / write | Persons & accounts settings |
+| GET, POST | `/contracts` | all (reduced) | cache / write | Contracts (non-admin: reduced aggregate view); POST adds one by hand (admin) |
+| GET, POST | `/contracts/query` | all (reduced) | cache / **AI** | GET: is the AI search offered; POST (admin): question -> filter spec |
+| PUT, DELETE | `/contracts/{series_id}` | admin | write | Edit a contract; DELETE only manual contracts |
+| POST | `/contract_overrides` | admin | write | Merge / split series, assign bookings |
+| GET | `/reserves` | all (reduced) | cache | Monthly reserves; pot coverage for admins only |
+| PUT | `/accounts/{key}/savings` | admin | write | Flag an account as savings account |
+| GET | `/questions` | admin | cache | Open question cards |
+| GET | `/questions/history` | admin | cache | Past categorisations |
+| POST | `/questions/answer` | admin | write | Answer a merchant, contract, price or transfer card |
+| GET, PUT | `/setup` | admin | cache / write | Setup wizard state; PUT also paydays, region, nicknames |
+| GET | `/setup/payday_suggestions` | admin | cache | Payday suggestions from booked salaries |
+| GET, POST | `/setup/pot_suggestions` | admin | cache / write | Pot suggestions; POST accepts a subset |
+| GET, PUT | `/setup/split` | admin | cache / write | Per-category split override (`category_overrides`) |
+| GET, POST | `/setup/plan_prefill` | admin | cache / write | Plan positions proposed from detected contracts; POST accepts |
+| GET, POST | `/setup/goals` | admin | cache / write | Savings goals |
+| DELETE | `/setup/goals/{goal_id}` | admin | write | Delete a savings goal |
+| GET, PUT | `/setup/points` | admin | cache / write | Optional helper entity incremented per awarded point |
+| GET, PUT | `/setup/ai` | admin | cache / write | AI provider, model, key (write-only), monthly budget |
+| POST | `/setup/ai/test` | admin | **AI** | One test call with a made-up merchant (counts as one call) |
+| GET, PUT | `/setup/ai/consents` | admin | cache / write | AI consent per purpose |
+| GET, PUT | `/plan_wizard` | admin | cache / write | Plan wizard state |
+| GET | `/plan_wizard/gate` | admin | cache | Enough full cycles of history for the wizard? (`ready`, `cycles`, `ready_from`) |
+| GET | `/plan_wizard/income_suggestions` | admin | cache | Income suggestions from booked salaries |
+| PUT | `/plan_wizard/income` | admin | write | Store the wizard's income step |
+| GET, POST | `/plan_wizard/fixed` | admin | cache / write | Fixed costs from detected contracts (same as `/setup/plan_prefill`) |
+| GET | `/plan_wizard/result` | admin | cache | Wizard result summary |
+| POST | `/plan_wizard/sheet_ideas` | admin | cache / **AI** / **sheet** | Sheet position names as ideas; AI only with `sheet_analysis` consent |
+| GET, POST | `/labels` | all (reduced) | cache / write | Label catalogue (all); POST adds an own label (admin) |
+| PUT, DELETE | `/labels/{label_id}` | admin | write | Rename / remove an own label |
+| PUT | `/transactions/{ledger_id}/labels` | admin | write | Set the own labels of one booking |
+| GET | `/refunds` | admin | cache | Open refund claims and proposals (#119) |
+| GET, PUT, DELETE | `/refunds/{ledger_id}` | admin | cache / write | One booking's refund state; PUT assigns, DELETE resets |
+| GET | `/history_import` | admin | cache | Accounts, batches and AI state for the history import |
+| POST | `/history_import/preview` | admin | cache / **AI** | Parse a statement file; AI only for an unreadable layout with `history_import` consent |
+| POST | `/history_import/commit` | admin | write | Store a preview's new rows |
+| POST | `/history_import/undo` | admin | write | Remove an import batch |
+| POST | `/ownership/correct` | admin | write | Owner correction for a booking or a merchant |
+| POST | `/ownership/series` | admin | write | Decide a recurring series' owner once |
+| GET, PUT | `/ownership/household-categories` | admin | cache / write | Categories treated as household on a `{P,H}` account |
+| POST | `/ownership/ai-review` | admin | **AI** | Category + tendency for merchants (categorisation consent, monthly budget) |
+| GET | `/review` | admin | cache | Reconciliation review steps |
+| GET | `/review/report` | admin | cache | Review report |
+| POST | `/review/start` | admin | write | Store the before-snapshot |
+| POST | `/review/confirm` | admin | write | Confirm a group (writes the rule) |
+| POST | `/review/ai` | admin | **AI** | AI review pass for the given groups |
+| POST | `/review/complete` | admin | write | Store `reviewed_at` and the seen groups |
 
 Home screen (`api/home.py`, `home.py`, `pots.py`, `cycle.py`):
 
