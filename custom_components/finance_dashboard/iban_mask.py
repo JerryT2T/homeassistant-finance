@@ -6,8 +6,10 @@ plain pattern like one long IBAN, so a greedy pattern also eats the next word
 pattern stays broad (an unspaced Malta IBAN ends in letters, a spaced one has
 letter-only groups), and the ISO 13616 checksum picks the real end: the
 longest prefix ending at a group boundary whose mod-97 check passes is
-masked, the rest of the text stays. When no prefix passes the whole candidate
-is masked, so privacy stays the default.
+masked, the rest of the text stays. When no prefix passes, the candidate is
+masked up to the first word that cannot be an IBAN group (letters only and
+longer than four, e.g. "Stadtwerke"), so privacy stays the default without
+eating the merchant behind a mistyped IBAN.
 
 Groups may be separated by one or two spaces or by a dash
 ("DE89-3704-0044-0532-0130-00"): all three are written in remittance text.
@@ -31,6 +33,8 @@ _MAX_LEN = 34
 # A candidate with no valid checksum is still masked from this length on (the
 # old pattern's minimum: country, check digits and three groups of three).
 _FALLBACK_MIN = 13
+_TOKEN = re.compile(r"[A-Z0-9]+", re.I)
+_GROUP_LEN = 4  # a spaced IBAN group never has more characters
 
 
 def _compact(text: str) -> str:
@@ -60,20 +64,35 @@ def _iban_end(candidate: str) -> int | None:
     return None
 
 
+def _fallback_end(candidate: str) -> int:
+    """End of a candidate without a valid checksum: before the first plain word.
+
+    A word of letters only that is longer than an IBAN group is never part of
+    the IBAN (the candidate pattern split "Stadtwerke" into groups). The first
+    token is the country code with what follows it and is never cut.
+    """
+    for i, token in enumerate(_TOKEN.finditer(candidate)):
+        if i and token.group(0).isalpha() and len(token.group(0)) > _GROUP_LEN:
+            return len(_SEPARATORS.sub(" ", candidate[: token.start()]).rstrip())
+    return len(candidate)
+
+
 def mask_ibans(text: str, placeholder: str = "[IBAN]") -> str:
     """Replace every IBAN in ``text`` with ``placeholder``; keep what follows it."""
     out: list[str] = []
     pos = 0
     while (match := _IBAN_CAND.search(text, pos)) is not None:
         out.append(text[pos : match.start()])
-        end = _iban_end(match.group(0))
+        candidate = match.group(0)
+        end = _iban_end(candidate)
+        cut = _fallback_end(candidate) if end is None else end
         if end is not None:
             out.append(placeholder)
             # scan on right behind the IBAN: the rest may start a second one
             pos = match.start() + end
-        elif len(_compact(match.group(0))) >= _FALLBACK_MIN:
+        elif len(_compact(candidate[:cut])) >= _FALLBACK_MIN:
             out.append(placeholder)
-            pos = match.end()
+            pos = match.start() + cut
         else:
             out.append(match.group(0))
             pos = match.end()

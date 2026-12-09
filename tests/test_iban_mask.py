@@ -118,3 +118,14 @@ def test_display_mask_shows_the_last_four_only() -> None:
     assert mask_iban("AB1", "Konto") == "Konto"
     assert iban_last4(None) == ""
     assert iban_last4("12") == ""
+
+
+@pytest.mark.parametrize("sep", SEPARATORS)
+def test_invalid_iban_is_masked_but_the_merchant_behind_it_stays(sep) -> None:
+    iban = sep.join(["DE00", "1234", "5678", "9012", "3456", "78"])
+    masked = mask_ibans(f"Umsatz an {iban} Stadtwerke 89,00")
+    assert masked == "Umsatz an [IBAN] Stadtwerke 89,00"
+
+
+def test_a_plain_word_never_makes_a_short_code_an_iban() -> None:
+    assert mask_ibans("KW12 Stadtwerke") == "KW12 Stadtwerke"
