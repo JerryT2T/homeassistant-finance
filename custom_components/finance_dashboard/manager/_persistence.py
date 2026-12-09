@@ -507,10 +507,11 @@ class PersistenceMixin:
         """One-off answers, series members, labels, manual refunds and assignments
         follow a new ledger id.
 
-        Raises :class:`StorageReadOnlyError` when the merchant memory could not
-        be read: it runs on an empty state then, so finding nothing to move
-        proves nothing, and the caller must keep the renames for a later
-        start.  The other stores still follow (moving a key is idempotent).
+        Raises :class:`StorageReadOnlyError` when the merchant memory or the
+        contract overrides could not be read: such a store runs on an empty
+        state then, so finding nothing to move proves nothing, and the caller
+        must keep the renames for a later start.  The other stores still
+        follow (moving a key is idempotent).
         """
         from ..contracts import async_get_store
         from ..labels import async_get_label_store
@@ -541,10 +542,13 @@ class PersistenceMixin:
         if changed:
             await refunds.async_save()
         structure = (await async_get_store(self._hass)).structure
-        if _rename_keys(structure.assignments, by_key):
+        structure_read_only = not getattr(structure, "writable", True)
+        if not structure_read_only and _rename_keys(structure.assignments, by_key):
             await structure.async_save()
         if memory_read_only:
             check_writable(memory)
+        if structure_read_only:  # its assignments follow at a start that can read the file
+            check_writable(structure)
 
     def _clear_storage_corrupt_issue(self, storage_key: str) -> None:
         """Drop the repair of a store that loads fine again (a persistent issue

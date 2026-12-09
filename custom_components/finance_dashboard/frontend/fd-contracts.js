@@ -161,6 +161,7 @@ const FB = {
     "ct.cancel": "Abbrechen",
     "ct.saved": "Vertrag gespeichert",
     "ct.save_failed": "Speichern fehlgeschlagen",
+    "ct.err.read_only": "Nicht gespeichert: Die gespeicherten Verträge konnten nicht gelesen werden und sind vor dem Überschreiben geschützt. Siehe den Reparaturhinweis.",
     "ct.cat.telecom": "Telekommunikation",
     "rs.title": "Rücklagen für jährliche Zahlungen",
     "rs.intro": "Seltene Zahlungen, auf den Monat verteilt. So liegt das Geld bereit, wenn sie fällig werden.",
@@ -330,6 +331,7 @@ const FB = {
     "ct.cancel": "Cancel",
     "ct.saved": "Contract saved",
     "ct.save_failed": "Saving failed",
+    "ct.err.read_only": "Not saved: the stored contracts could not be read and are protected from being overwritten. See the repair notice.",
     "ct.cat.telecom": "Telecom",
     "rs.title": "Reserves for yearly payments",
     "rs.intro": "Rare payments spread over the months, so the money is ready when they fall due.",
@@ -421,6 +423,8 @@ const CHECKLIST = [
 ];
 
 const TERM_FIELDS = ["min_term_months", "renewal_months", "notice_value", "notice_unit", "notice_reference"];
+
+const READ_ONLY = "storage_read_only"; // a write refused: the stored file could not be read
 
 function tr(key, vars = {}) {
   let s = window._fd.tSync(key, vars);
@@ -1323,11 +1327,16 @@ class FdContracts extends HTMLElement {
       // "Kein Vertrag" can be taken back for a few seconds (#158): the answer is reset to "not asked".
       else this._offerUndo(id, cand ? cand.display_name || cand.creditor : "");
     } catch (e) {
-      this._toast(tr("ct.review.failed"), "error");
+      this._toast(this._errText(e, "ct.review.failed"), "error");
     } finally {
       this._reviewing = null;
       this._render();
     }
+  }
+
+  /** The error text of a refused write: a contracts file that could not be read has its own (HTTP 409). */
+  _errText(err, key) {
+    return err && err.body && err.body.error === READ_ONLY ? tr("ct.err.read_only") : tr(key);
   }
 
   _offerUndo(id, name) {
@@ -1346,7 +1355,7 @@ class FdContracts extends HTMLElement {
       this._restored(u.id, await this._hass.callApi("PUT", `${DOMAIN}/contracts/${encodeURIComponent(u.id)}`, { review: null }));
       this._toast(tr("ct.review.restored"), "success");
     } catch (e) {
-      this._toast(tr("ct.review.failed"), "error");
+      this._toast(this._errText(e, "ct.review.failed"), "error");
     } finally {
       this._reviewing = null;
       this._render();
@@ -1400,7 +1409,7 @@ class FdContracts extends HTMLElement {
       this._restored(id, await this._hass.callApi("PUT", `${DOMAIN}/contracts/${encodeURIComponent(id)}`, { review: null }));
       this._toast(tr("ct.review.restored"), "success");
     } catch (e) {
-      d.error = tr("ct.review.failed");
+      d.error = this._errText(e, "ct.review.failed");
     }
     d.busy = null;
     this._render();
@@ -1701,7 +1710,8 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
       const field = { manual_duplicate: "#a-name", invalid_name: "#a-name", invalid_amount: "#a-amt", invalid_start: "#a-start" }[code];
       const known = code && tr(`ct.add.err.${code}`) !== `ct.add.err.${code}`;
       const detail = (err && err.body && err.body.detail) || code;
-      a.error = known ? tr(`ct.add.err.${code}`) : detail ? `${tr("ct.save_failed")}: ${detail}` : tr("ct.save_failed");
+      a.error = code === READ_ONLY ? tr("ct.err.read_only")
+        : known ? tr(`ct.add.err.${code}`) : detail ? `${tr("ct.save_failed")}: ${detail}` : tr("ct.save_failed");
       this._paintSheet();
       this.shadowRoot.querySelector(field || '[data-act="add-save"]')?.focus();
     }
@@ -1723,7 +1733,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
       this._reloadReserves();
     } catch (err) {
       s.saving = false;
-      s.error = tr("ct.save_failed");
+      s.error = this._errText(err, "ct.save_failed");
       this._paintSheet();
     }
   }
@@ -2005,7 +2015,8 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
     } catch (err) {
       s.structBusy = false;
       const code = err && err.body && err.body.error;
-      s.structError = code && tr(`ct.st.err.${code}`) !== `ct.st.err.${code}` ? tr(`ct.st.err.${code}`) : tr("ct.save_failed");
+      s.structError = code === READ_ONLY ? tr("ct.err.read_only")
+        : code && tr(`ct.st.err.${code}`) !== `ct.st.err.${code}` ? tr(`ct.st.err.${code}`) : tr("ct.save_failed");
       this._paintKeep(from);
     }
   }
@@ -2083,7 +2094,8 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
     } catch (err) {
       s.saving = false;
       const detail = (err && err.body && (err.body.detail || err.body.error)) || "";
-      s.error = detail ? `${tr("ct.save_failed")}: ${detail}` : tr("ct.save_failed");
+      s.error = err && err.body && err.body.error === READ_ONLY ? tr("ct.err.read_only")
+        : detail ? `${tr("ct.save_failed")}: ${detail}` : tr("ct.save_failed");
       this._paintSheet();
     }
   }

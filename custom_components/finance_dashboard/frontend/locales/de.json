@@ -544,6 +544,7 @@
   "ct.cancel": "Abbrechen",
   "ct.saved": "Vertrag gespeichert",
   "ct.save_failed": "Speichern fehlgeschlagen",
+  "ct.err.read_only": "Nicht gespeichert: Die gespeicherten Verträge konnten nicht gelesen werden und sind vor dem Überschreiben geschützt. Siehe den Reparaturhinweis.",
   "ct.cat.telecom": "Telekommunikation",
   "rs.title": "Rücklagen für jährliche Zahlungen",
   "rs.intro": "Seltene Zahlungen, auf den Monat verteilt. So liegt das Geld bereit, wenn sie fällig werden.",

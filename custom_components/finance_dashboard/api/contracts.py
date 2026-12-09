@@ -33,7 +33,8 @@ from ..labels import booking_key
 from ..recurring import PLAN_MODE_FIXED
 from ..pots import pot_coverage
 from ..household_summary import counted_transactions, pending_debits
-from ._helpers import _get_manager, is_admin
+from ..storage_guard import StorageReadOnlyError, check_writable
+from ._helpers import _get_manager, is_admin, read_only_response
 
 
 def _viewer(manager, request: web.Request) -> dict:
@@ -127,6 +128,10 @@ class FinanceDashboardContractsView(HomeAssistantView):
         if (bad := await _unknown_labels(request, body)) is not None:
             return bad
         store = await async_get_store(request.app["hass"])
+        try:
+            check_writable(store)
+        except StorageReadOnlyError as err:
+            return read_only_response(self, err)
         try:
             owners = getattr(manager, "_valid_owners", None)  # slim hosts: no owner check
             mid = store.add_manual(body, dt_util.now().date(), owners() if owners else None)
@@ -284,6 +289,11 @@ class FinanceDashboardContractView(HomeAssistantView):
         # "Kein Vertrag" series are known too: PUT {review: null} restores them (#158)
         dismissed: list = []
         store, contracts = await _contracts_for(request, manager, dismissed)
+        try:  # the edit and a dismissed target's merges are saved: both files must be writable
+            check_writable(store)
+            check_writable(getattr(store, "structure", None))
+        except StorageReadOnlyError as err:
+            return read_only_response(self, err)
         if not any(c["id"] == series_id for c in (*contracts, *dismissed)):
             return self.json({"error": "unknown_series"}, status_code=404)
         if (bad := await _unknown_labels(request, body)) is not None:
@@ -316,6 +326,11 @@ class FinanceDashboardContractView(HomeAssistantView):
         if not is_admin(request):
             return self.json({"error": "admin_required"}, status_code=403)
         store = await async_get_store(request.app["hass"])
+        try:  # the contract and its booking assignments go
+            check_writable(store)
+            check_writable(getattr(store, "structure", None))
+        except StorageReadOnlyError as err:
+            return read_only_response(self, err)
         if not store.remove_manual(series_id):
             return self.json({"error": "not_manual"}, status_code=404)
         await store.async_save()
@@ -347,6 +362,10 @@ class FinanceDashboardContractOverridesView(HomeAssistantView):
             return self.json({"error": "invalid_body", "detail": "Body must be a JSON object"}, status_code=400)
         store, contracts = await _contracts_for(request, manager)
         st = store.structure
+        try:
+            check_writable(st)
+        except StorageReadOnlyError as err:
+            return read_only_response(self, err)
         by_id = {c["id"]: c for c in contracts}
         action = body.get("action")
         try:

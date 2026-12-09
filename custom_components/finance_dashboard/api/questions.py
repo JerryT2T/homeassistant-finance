@@ -10,7 +10,7 @@ from homeassistant.util import dt as dt_util
 
 from ..const import DOMAIN
 from ..contracts import ContractError, answer_fields
-from ..manager._questions import QuestionError, merge_question_queue
+from ..manager._questions import QuestionError, merge_question_queue, require_writable
 from ..questions import (
     QUESTION_CONTRACT,
     QUESTION_PRICE,
@@ -73,6 +73,10 @@ async def _answer_contract_question(request: web.Request, manager, body: dict) -
         raise QuestionError("unavailable")
     sid = qid.split(":", 1)[1]
     store, contracts = await _contracts_for(request, manager)
+    # the answer is saved, a "Kein Vertrag" also drops its merges: refused
+    # before anything changes while a contracts file could not be read
+    require_writable(store)
+    require_writable(getattr(store, "structure", None))
     item = next((c for c in contracts if c["id"] == sid), None)
     # only a question that is open right now counts: a replay earns nothing
     open_ids = {q["id"] for q in open_contract_questions(contracts, dt_util.now().date())}

@@ -544,6 +544,7 @@
   "ct.cancel": "Cancel",
   "ct.saved": "Contract saved",
   "ct.save_failed": "Saving failed",
+  "ct.err.read_only": "Not saved: the stored contracts could not be read and are protected from being overwritten. See the repair notice.",
   "ct.cat.telecom": "Telecom",
   "rs.title": "Reserves for yearly payments",
   "rs.intro": "Rare payments spread over the months, so the money is ready when they fall due.",
