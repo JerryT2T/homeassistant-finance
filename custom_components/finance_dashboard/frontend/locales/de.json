@@ -168,6 +168,7 @@
   "home.year.leg_future": "kommt noch",
   "home.year.leg_nohist": "vor den Daten",
   "home.year.cyc_future": "kommt noch",
+  "home.year.cyc_merged": "im Nachbarzyklus enthalten",
   "home.year.cyc_nohist": "vor dem Start der Daten",
   "home.year.cyc_with": "$month: $spent von $budget, $status",
   "home.year.cyc_without": "$month: $spent ausgegeben, $status",

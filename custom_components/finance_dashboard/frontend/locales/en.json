@@ -168,6 +168,7 @@
   "home.year.leg_future": "still to come",
   "home.year.leg_nohist": "before the data",
   "home.year.cyc_future": "still to come",
+  "home.year.cyc_merged": "counted in the neighbouring cycle",
   "home.year.cyc_nohist": "before the data starts",
   "home.year.cyc_with": "$month: $spent of $budget, $status",
   "home.year.cyc_without": "$month: $spent spent, $status",

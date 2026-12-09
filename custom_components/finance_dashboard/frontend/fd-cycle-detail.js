@@ -88,6 +88,7 @@ const FB = {
     "cd.pva": "Haushaltsplan gegen Ist",
     "cd.pva.sub": "Zyklus $month",
     "cd.pva.total": "Geplant $plan · bisher $actual",
+    "cd.pva.total_closed": "Geplant $plan · Ist $actual",
     "cd.pva.ok": "passt",
     "cd.pva.near": "knapp",
     "cd.pva.over": "drüber",
@@ -147,6 +148,7 @@ const FB = {
     "cd.pva": "Household plan vs. actual",
     "cd.pva.sub": "Cycle $month",
     "cd.pva.total": "Planned $plan · so far $actual",
+    "cd.pva.total_closed": "Planned $plan · actual $actual",
     "cd.pva.ok": "on track",
     "cd.pva.near": "close",
     "cd.pva.over": "over",
@@ -292,7 +294,8 @@ class FdCycleDetail extends HTMLElement {
     try {
       const [sum, pva, plan, gate] = await Promise.all([
         call(`household_summary?cycle=${this._cycle}${person ? "&view=person" : ""}`),
-        person ? Promise.resolve(null) : call("plan_vs_actual").catch(() => null),
+        // The same cycle as the summary: the server picks the period, never the client.
+        person ? Promise.resolve(null) : call(`plan_vs_actual?cycle=${this._cycle}`).catch(() => null),
         call("budget_plan").catch(() => null),
         planGate(this._hass),
       ]);
@@ -403,10 +406,8 @@ ${empty ? `<p class="quiet">${e(tr("cd.empty"))} <button class="link" data-act="
     const restricted = s.privacy === "restricted" && !isPerson;
     const parts = [];
 
-    // Savings rate: never a number without income.
-    const sav = s.savings_rate != null
-      ? `${Math.round(s.savings_rate * (Math.abs(s.savings_rate) <= 1.5 ? 100 : 1))} %`
-      : null;
+    // Savings rate: never a number without income. The API always sends a fraction.
+    const sav = s.savings_rate != null ? `${Math.round(s.savings_rate * 100)} %` : null;
 
     // Fixed vs. variable (own figures; hidden when the API withholds the split).
     if (fixed != null && variable != null) {
@@ -455,6 +456,10 @@ ${empty ? `<p class="quiet">${e(tr("cd.empty"))} <button class="link" data-act="
     const planKnown = plan != null;
     if (!planKnown || plan.is_empty) {
       if (!planKnown && !pva) return "";
+      // The plan wizard is admin-only: its gate answers 403 (null) for everyone else.
+      if (!(this._hass && this._hass.user && this._hass.user.is_admin)) {
+        return `<p class="quiet">${e(tr("cd.plan.empty"))}</p>`;
+      }
       const g = this._gate;
       if (g && !g.ready) {
         return `<p class="quiet">${e(tr("cd.plan.empty"))} ${e(g.ready_from ? tr("cd.plan.gate", { date: window._fd.fmtDate(g.ready_from) }) : tr("cd.plan.gate_nodata"))}</p>`;
@@ -492,7 +497,7 @@ ${empty ? `<p class="quiet">${e(tr("cd.empty"))} <button class="link" data-act="
     };
     const un = pva.unmatched_positions || 0;
     return `<section class="card">${title}
-  <p class="quiet" style="margin:0 0 4px">${e(tr("cd.pva.total", { plan: eur(planTot), actual: eur(actTot) }))}</p>
+  <p class="quiet" style="margin:0 0 4px">${e(tr(pva.period && pva.period.selected === "previous" ? "cd.pva.total_closed" : "cd.pva.total", { plan: eur(planTot), actual: eur(actTot) }))}</p>
   ${cats.map(row).join("")}
   ${un > 0 ? `<p class="quiet">${e(tr("cd.pva.unmatched", { n: un }))}</p>` : ""}</section>`;
   }
