@@ -84,13 +84,14 @@ def merchant_key(tx: dict[str, Any]) -> str:
     every purchase through that processor would share one key and one answer.
     """
     counterparty = _counterparty(tx)
+    remit = remittance_text(tx, first_line_only=True)
     if is_processor_only(counterparty):
-        merchant = processor_merchant_text(remittance_text(tx, first_line_only=True))
-        tokens = _clean(merchant) if merchant else _clean(remittance_text(tx, first_line_only=True))[:3]
+        merchant = processor_merchant_text(remit)
+        tokens = _clean(merchant) if merchant else _clean(remit)[:3]
         return " ".join(tokens[:4])
     tokens = _clean(counterparty)
     if not tokens:
-        tokens = _clean(remittance_text(tx, first_line_only=True))[:3]
+        tokens = _clean(remit)[:3]
     return " ".join(tokens[:4])
 
 
