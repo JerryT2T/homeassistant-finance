@@ -449,3 +449,19 @@ def test_daily_refresh_schedule_reads_options() -> None:
     assert sched({"daily_refresh_enabled": False}) is None
     assert sched({"daily_refresh_hour": 30, "daily_refresh_minute": -5}) == (23, 0)
     assert sched({"daily_refresh_hour": "7", "daily_refresh_minute": 15}) == (7, 15)
+
+
+def test_pending_booking_and_expected_recurring_count_once() -> None:
+    from custom_components.finance_dashboard.home import _without_pending_twin  # noqa: PLC0415
+    from custom_components.finance_dashboard.pots import pot_projection  # noqa: PLC0415
+
+    pending = {"date": date(2026, 11, 15), "amount": 35.0, "label": "Gym", "category": "leisure"}
+    expected = {"date": date(2026, 11, 15), "amount": 35.0, "label": "gym ", "category": "leisure"}
+    other = {"date": date(2026, 11, 25), "amount": 35.0, "label": "Gym", "category": "leisure"}
+    unrelated = {"date": date(2026, 11, 15), "amount": 35.0, "label": "Netflix", "category": "leisure"}
+    kept = _without_pending_twin([expected, other, unrelated], [pending])
+    assert kept == [other, unrelated]  # a payment ten days later is a different one
+    future = [pending, *_without_pending_twin([expected], [pending])]
+    pot = Pot(id="fun", name="Fun", owner="Anna", category_keys=["leisure"], budget=150.0)
+    proj = pot_projection([pot], [{"cycle_budget": 150.0, "spent": 0.0, "per_day_typical": 0.0}], future, date(2026, 11, 30))
+    assert proj["upcoming"] == 35.0

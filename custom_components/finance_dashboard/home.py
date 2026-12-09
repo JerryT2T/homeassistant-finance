@@ -256,6 +256,9 @@ def _expense(b: dict[str, Any]) -> bool:
     return not b.get("is_income", b["bank_amount"] > 0) and b["bank_amount"] != 0
 
 
+_PENDING_TWIN_DAYS = 5
+
+
 def _upcoming_recurring(
     patterns: list[dict[str, Any]],
     owner_by_creditor: dict[str, str],
@@ -291,6 +294,26 @@ def _upcoming_recurring(
                     }
                 )
     return out
+
+
+def _without_pending_twin(
+    expected: list[dict[str, Any]], pending: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Drop an expected recurring cost its pending booking already stands for.
+
+    Same creditor, a close amount and a pending date within
+    :data:`_PENDING_TWIN_DAYS` of the due day: one payment, counted once.
+    """
+    def twin(e: dict[str, Any]) -> bool:
+        name = str(e.get("label") or "").strip().lower()
+        return bool(name) and any(
+            str(b.get("label") or "").strip().lower() == name
+            and abs(b["date"] - e["date"]).days <= _PENDING_TWIN_DAYS
+            and abs(b["amount"] - e["amount"]) <= max(1.0, 0.1 * abs(e["amount"]))
+            for b in pending
+        )
+
+    return [e for e in expected if not twin(e)]
 
 
 def _pot_bookings(pot: Pot, bookings: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -957,11 +980,14 @@ def build_home(  # noqa: PLR0912, PLR0915
         for b in all_bookings
         if b["pending"] and _expense(b) and b["bank_amount"] < 0 and (scope_owner is None or b["owner"] == scope_owner)
     ]
-    future += [
-        r
-        for r in _upcoming_recurring(recurring or [], owner_by_creditor, today, end)
-        if scope_owner is None or r["owner"] == scope_owner
-    ]
+    future += _without_pending_twin(
+        [
+            r
+            for r in _upcoming_recurring(recurring or [], owner_by_creditor, today, end)
+            if scope_owner is None or r["owner"] == scope_owner
+        ],
+        future,
+    )
     if view == "household":
         # Other persons' items stay private: only shared ones carry a label.
         future = [b for b in future if b["owner"] == POT_OWNER_SHARED]
