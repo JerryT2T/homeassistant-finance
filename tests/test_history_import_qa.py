@@ -228,3 +228,155 @@ def test_one_preview_at_a_time():
     hass = MagicMock()
     hass.data = {}
     assert api._preview_lock(hass) is api._preview_lock(hass)
+
+
+# --- AI gates of the preview: consent, provider, budget, admin --------------
+
+
+class _JsonView:
+    def json(self, data, status_code=200):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(data=data, status=status_code)
+
+
+class _PreviewRequest:
+    def __init__(self, hass, body, admin=True):
+        self.app = {"hass": hass}
+        self._body = body
+        self._admin = admin
+
+    def get(self, key, default=None):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(is_admin=self._admin) if key == "hass_user" else default
+
+    async def json(self):
+        return self._body
+
+
+@pytest.fixture
+def preview(monkeypatch):
+    """The preview view with a file the local reader cannot map (AI needed)."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    from custom_components.finance_dashboard.api import history_import as api
+
+    state = SimpleNamespace(chunks=2, consented=True, usable=True, remaining=50, order=[])
+    manager = SimpleNamespace(
+        history_import_allowed=lambda: True,
+        history_accounts=lambda: [{"key": "acc"}],
+        history_ledger_transactions=lambda _key: [],
+        _credential_manager=None,
+    )
+
+    async def status(_hass, _manager):
+        return {"consented": state.consented, "usable": state.usable, "remaining": state.remaining}
+
+    async def mark_used(_hass, purpose):
+        state.order.append(("consent", purpose))
+
+    async def extract(_hass, **kw):
+        state.order.append(("send", len(kw["prompts"])))
+        return ["[]"] * len(kw["prompts"]), None
+
+    state.mark_used = AsyncMock(side_effect=mark_used)
+    state.extract = AsyncMock(side_effect=extract)
+    monkeypatch.setattr(api, "_get_manager", lambda _hass: manager)
+    monkeypatch.setattr(api, "_ai_status", status)
+    monkeypatch.setattr(api.hi, "parse_upload", lambda _data: (object(), [], None))
+    monkeypatch.setattr(api.hi, "ai_chunks", lambda _table: ["chunk"] * state.chunks)
+    monkeypatch.setattr(api.ai_consent, "async_mark_used", state.mark_used)
+    monkeypatch.setattr(api.ai_provider, "async_extract_history", state.extract)
+
+    class View(_JsonView, api.FinanceDashboardHistoryImportPreviewView):
+        pass
+
+    def post(body, admin=True):
+        import asyncio
+
+        hass = MagicMock()
+        hass.data = {}
+        hass.async_add_executor_job = AsyncMock(side_effect=lambda fn, *args: fn(*args))
+        full = {"content_base64": "eA==", "account_key": "acc", **body}
+        request = _PreviewRequest(hass, full, admin)
+        return asyncio.run(View().post(request))
+
+    state.post = post
+    return state
+
+
+def _nothing_sent(state) -> bool:
+    return state.mark_used.await_count == 0 and state.extract.await_count == 0
+
+
+def test_preview_without_use_ai_only_reports_the_calls(preview):
+    resp = preview.post({})
+    assert resp.status == 200
+    assert resp.data["needs_ai"] is True and resp.data["calls"] == 2
+    assert resp.data["preview_id"] is None
+    assert _nothing_sent(preview)
+
+
+@pytest.mark.parametrize(
+    ("consented", "usable", "remaining", "error"),
+    [
+        (False, True, 50, "consent_required"),
+        (True, False, 50, "no_provider"),
+        (True, True, 1, "budget_exhausted"),  # 2 chunks, 1 call left
+    ],
+)
+def test_preview_refuses_before_anything_leaves(preview, consented, usable, remaining, error):
+    preview.consented, preview.usable, preview.remaining = consented, usable, remaining
+    resp = preview.post({"use_ai": True})
+    assert resp.status == 400 and resp.data == {"error": error}
+    assert _nothing_sent(preview)
+
+
+def test_preview_is_admin_only(preview):
+    resp = preview.post({"use_ai": True}, admin=False)
+    assert resp.status == 403
+    assert _nothing_sent(preview)
+
+
+def test_preview_spends_the_consent_before_it_sends(preview):
+    resp = preview.post({"use_ai": True})
+    assert resp.status == 200 and resp.data["method"] == "ai"
+    assert preview.order == [("consent", "history_import"), ("send", 2)]
+
+
+def test_extract_history_refuses_up_front_when_the_budget_cannot_cover_all_calls():
+    import asyncio
+    from unittest.mock import AsyncMock, patch
+
+    from custom_components.finance_dashboard import ai_provider as ai
+
+    today = date(2026, 11, 1)
+    cfg = ai.merge_config(
+        {"provider": "ha", "budget_cap": 5, "usage": {"month": ai.month_key(today), "calls": 3}}
+    )
+    load, save, ask = AsyncMock(return_value=cfg), AsyncMock(), AsyncMock()
+    with (
+        patch.object(ai, "async_load_config", load),
+        patch.object(ai, "async_save_config", save),
+        patch.object(ai, "_ask_raw", ask),
+    ):
+        out = asyncio.run(
+            ai.async_extract_history(
+                None, credentials=None, prompts=["a", "b", "c"], max_tokens=10,
+                today=today, usable=True,
+            )
+        )
+        assert out == (None, "budget_exhausted")
+        assert ask.await_count == 0 and save.await_count == 0
+        assert cfg["usage"]["calls"] == 3
+
+        load.reset_mock()
+        out = asyncio.run(
+            ai.async_extract_history(
+                None, credentials=None, prompts=["a"], max_tokens=10, today=today, usable=False,
+            )
+        )
+        assert out == (None, "no_provider")
+        assert load.await_count == 0 and ask.await_count == 0
