@@ -266,6 +266,7 @@ EXCEPTION_KEYS = (
     "import_failed",
     "unknown_category",
     "credentials_missing",
+    "storage_read_only",  # storage_guard: a save to an unreadable store
 )
 
 
@@ -289,7 +290,10 @@ def test_exception_messages_are_translated_with_the_same_placeholders() -> None:
     # the keys the code raises are exactly the translated ones
     source = "\n".join(
         f.read_text(encoding="utf-8")
-        for f in [pkg / "__init__.py", pkg / "button.py", pkg / "manager" / "__init__.py"]
+        for f in [
+            pkg / "__init__.py", pkg / "button.py", pkg / "manager" / "__init__.py",
+            pkg / "storage_guard.py",
+        ]
     )
     assert set(re.findall(r'translation_key="(\w+)"', source)) == set(EXCEPTION_KEYS)
 
