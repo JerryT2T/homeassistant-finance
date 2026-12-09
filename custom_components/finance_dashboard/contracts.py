@@ -178,6 +178,10 @@ class Contract:
         out["settlements"] = list(self.settlements) if self.settlements else None
         return out
 
+    def is_empty(self) -> bool:
+        """True when no field holds a user answer (e.g. a "Kein Vertrag" taken back)."""
+        return all(getattr(self, f) is None for f in self._FIELDS)
+
     def apply(self, data: dict[str, Any]) -> None:
         """Validate and apply a partial update. Raises ``ContractError``."""
         unknown = set(data) - set(self._FIELDS)
@@ -718,8 +722,9 @@ def build_contracts(
             if dismissed is not None:
                 dismissed.append(dismissed_view(s, stored))
             continue
-        if s.get("candidate") and stored is not None:
-            # confirmed, or edited by the user: a contract, whatever the score says
+        if s.get("candidate") and stored is not None and not stored.is_empty():
+            # confirmed, or edited by the user: a contract, whatever the score says.
+            # An empty record (an answer taken back, #158) stays a candidate.
             s = {**s, "candidate": False}
         out.append(_contract_view({**s, "source": SOURCE_DETECTED}, store.get(s["id"]), today))
     manual = getattr(store, "manual", {})

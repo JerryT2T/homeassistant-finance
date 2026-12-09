@@ -281,8 +281,10 @@ class FinanceDashboardContractView(HomeAssistantView):
                 {"error": "invalid_body", "detail": "Body must be a JSON object"},
                 status_code=400,
             )
-        store, contracts = await _contracts_for(request, manager)
-        if not any(c["id"] == series_id for c in contracts):
+        # "Kein Vertrag" series are known too: PUT {review: null} restores them (#158)
+        dismissed: list = []
+        store, contracts = await _contracts_for(request, manager, dismissed)
+        if not any(c["id"] == series_id for c in (*contracts, *dismissed)):
             return self.json({"error": "unknown_series"}, status_code=404)
         if (bad := await _unknown_labels(request, body)) is not None:
             return bad
@@ -294,7 +296,12 @@ class FinanceDashboardContractView(HomeAssistantView):
                 raise ContractError("manual_needs_amount", "A manual contract keeps a fixed amount")
         except ContractError as err:
             return self.json({"error": err.code, "detail": err.detail}, status_code=400)
-        store.contracts[series_id] = contract
+        if contract.is_empty():
+            # nothing left of the user's answers: the series is detected afresh
+            # (a restored candidate goes back to "Prüfen", not into the list)
+            store.contracts.pop(series_id, None)
+        else:
+            store.contracts[series_id] = contract
         await store.async_save()
         if contract.review == REVIEW_NOT_CONTRACT and store.structure.merges.pop(series_id, None):
             await store.structure.async_save()  # its merged sources come back on their own
