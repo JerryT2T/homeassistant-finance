@@ -16,12 +16,12 @@ import logging
 from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
 from .coordinator import FinanceDashboardCoordinator
-from .entity import FinanceMainEntity
+from .entity import AdminGatedEntityMixin, FinanceMainEntity
 from .runtime import get_runtime
 
 _LOGGER = logging.getLogger(__name__)
@@ -39,7 +39,7 @@ async def async_setup_entry(
     async_add_entities([RefreshButton(runtime.coordinator, entry)])
 
 
-class RefreshButton(FinanceMainEntity, ButtonEntity):
+class RefreshButton(AdminGatedEntityMixin, FinanceMainEntity, ButtonEntity):
     """Fetch fresh balances and transactions (background, spends budget)."""
 
     _attr_translation_key = "refresh"
@@ -54,6 +54,7 @@ class RefreshButton(FinanceMainEntity, ButtonEntity):
         return True
 
     async def async_press(self) -> None:
+        # Only admins spend the bank's budget, as on ``POST /refresh``.
         await self._async_require_admin()
         manager = self.coordinator.manager
         if manager.demo_mode:
@@ -70,15 +71,3 @@ class RefreshButton(FinanceMainEntity, ButtonEntity):
         from .notify import async_after_refresh
 
         await async_after_refresh(self.hass, manager)  # cache only, deduped, never raises
-
-    async def _async_require_admin(self) -> None:
-        """Only admins spend the bank's budget, as on ``POST /refresh``.
-
-        A press without a user (an automation or a script) is allowed.
-        """
-        user_id = getattr(self._context, "user_id", None)
-        if not user_id:
-            return
-        user = await self.hass.auth.async_get_user(user_id)
-        if user is None or not user.is_admin:
-            raise Unauthorized(context=self._context, user_id=user_id)

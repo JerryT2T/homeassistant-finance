@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -101,6 +102,26 @@ async def async_bank_layout(manager: Any, entry: ConfigEntry) -> list[BankLayout
             layout.append(legacy)
         legacy.accounts.extend(orphans)
     return layout
+
+
+class AdminGatedEntityMixin:
+    """Entity actions only an admin may take, as on the matching API and service.
+
+    The core services behind entities (``button.press``, ``select.select_option``,
+    ``number.set_value``) are open to every HA user. HA sets the caller's
+    context on the entity before it runs the action, so the action checks it.
+    A call without a user (an automation, a script, or a service of this
+    integration forwarding an already admin-checked call) is allowed.
+    """
+
+    async def _async_require_admin(self) -> None:
+        context = getattr(self, "_context", None)
+        user_id = getattr(context, "user_id", None)
+        if not user_id:
+            return
+        user = await self.hass.auth.async_get_user(user_id)  # type: ignore[attr-defined]
+        if user is None or not user.is_admin:
+            raise Unauthorized(context=context, user_id=user_id)
 
 
 class FinanceMainEntity(CoordinatorEntity[FinanceDashboardCoordinator]):

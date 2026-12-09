@@ -41,7 +41,11 @@ applied live without a reload); `enable_total_balance_sensor` reloads the entry.
 
 Admin-only (like `POST /refresh`): `refresh_accounts`, `refresh_transactions`,
 `categorize_transactions`, `set_budget_limit`, `export_csv`, `toggle_demo`, `import_spreadsheet`,
-`reprocess_data`, `get_transfer_plan` (like `GET /transfer_plan`) and the refresh button. A non-admin user gets `Unauthorized`; a call without a
+`reprocess_data`, `get_transfer_plan` (like `GET /transfer_plan`), the refresh button, the
+`split_model` / `remainder_mode` selects (like the split settings over HTTP) and the budget-limit
+numbers (like `set_budget_limit`). The entity actions run through core services that every user
+may call (`button.press`, `select.select_option`, `number.set_value`), so the entity checks the
+caller itself (`entity.AdminGatedEntityMixin`). A non-admin user gets `Unauthorized`; a call without a
 user (an automation or script, which only admins write) is allowed, as in Home Assistant's own
 admin services. One non-admin press would otherwise spend the budget the 06:30 run needs.
 
