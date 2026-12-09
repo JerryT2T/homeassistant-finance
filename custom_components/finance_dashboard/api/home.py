@@ -73,6 +73,14 @@ class FinanceDashboardHomeView(HomeAssistantView):
                 year_inputs = await manager.async_year_inputs(is_admin=is_admin(request))
             except Exception:  # noqa: BLE001 - the year renders without the extras
                 _LOGGER.debug("Year inputs unavailable", exc_info=True)
+        goals = None
+        if horizon == "cycle" and not (want_demo or getattr(manager, "demo_mode", False) is True):
+            try:
+                from ..savings_goals import async_get_goals
+
+                goals = await async_get_goals(hass)
+            except Exception:  # noqa: BLE001 - the home renders without goal progress
+                _LOGGER.debug("Savings goals unavailable", exc_info=True)
         return self.json(
             manager.get_home(
                 person=person,
@@ -81,6 +89,7 @@ class FinanceDashboardHomeView(HomeAssistantView):
                 demo=want_demo,
                 include_recent=is_admin(request),  # individual bookings: admin only
                 year_inputs=year_inputs,
+                goals=goals,
             )
         )
 

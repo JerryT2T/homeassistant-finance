@@ -478,6 +478,35 @@ def _did_you_know(scope_bookings: list[dict[str, Any]], cycle: tuple[date, date]
     }
 
 
+def _goal_rows(  # noqa: PLR0913
+    goals: list[dict[str, Any]],
+    transactions: list[dict[str, Any]],
+    *,
+    plan: BudgetPlan | None,
+    recurring: list[dict[str, Any]] | None,
+    plan_people: list[str],
+    persons: list[dict[str, Any]] | None,
+    today: date,
+    person: str | None,
+    reserves: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Savings-goal progress of the current cycle (one counting rule).
+
+    The window is ``household_summary.cycle_windows``' current one and the
+    figures are ``household_summary.figures`` over it; ``transactions`` are
+    already counted and netted, pending ones stay out.
+    """
+    from .household_summary import Classifier, cycle_windows, figures
+    from .savings_goals import goal_progress
+
+    booked = [t for t in transactions if t.get("_status", "booked") == "booked"]
+    window = cycle_windows(booked, today, persons)[0][0]
+    if window is None:
+        return []
+    fig = figures(booked, window, Classifier(plan, recurring, None, plan_people))
+    return goal_progress(goals, fig, window, today, person=person, reserves=reserves)
+
+
 def _display_name(person: str, persons: list[dict[str, Any]] | None) -> str:
     """Nickname of a person (``display_name``), falling back to the stable ``name``."""
     for cfg in persons or []:
@@ -586,6 +615,7 @@ def build_home(  # noqa: PLR0912, PLR0915
     include_recent: bool = False,
     refund_allocations: dict[str, dict[str, float]] | None = None,
     year_inputs: dict[str, Any] | None = None,
+    goals: list[dict[str, Any]] | None = None,
     refresh_schedule: tuple[int, int] | None = (
         DEFAULT_DAILY_REFRESH_HOUR,
         DEFAULT_DAILY_REFRESH_MINUTE,
@@ -859,6 +889,12 @@ def build_home(  # noqa: PLR0912, PLR0915
                 income = plan.income_net(person) if person else plan.income_net_total()
             covered = income >= fixed
         out["fixed_costs_covered"] = covered
+
+    if horizon == "cycle" and goals:
+        out["goals"] = _goal_rows(
+            goals, transactions, plan=plan, recurring=recurring, plan_people=plan_people,
+            persons=persons_cfg, today=today, person=person, reserves=reserves,
+        )
 
     if view == "household" and horizon in ("cycle", "year"):
         # F1: who owes whom between the persons and the household this cycle.

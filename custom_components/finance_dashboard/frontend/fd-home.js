@@ -1167,6 +1167,37 @@ class FdHome extends HTMLElement {
     return `<div style="margin:0 0 12px"><span class="chip ${d.fixed_costs_covered ? "st-ok" : "st-near"}">${d.fixed_costs_covered ? "✓ " : ""}${this._t(d.fixed_costs_covered ? "home.cycle.fixed_ok" : "home.cycle.fixed_no")}</span></div>`;
   }
 
+  /** Savings goals of this cycle: one compact row each (server figures, one counting rule). */
+  _goals(d) {
+    const goals = d.goals || [];
+    if (!goals.length) return "";
+    const cls = { good: "st-ok", knapp: "st-near", over: "st-over" };
+    const m = (v) => this._m(v, false);
+    const rows = goals.map((g) => {
+      let detail = "";
+      let value = "";
+      if (g.kind === "category_cap") {
+        const cat = (window._fd.CAT_LABELS || {})[g.category] || g.category || "";
+        detail = this._t("home.goals.cap", { category: cat, spent: m(g.spent), cap: m(g.cap) });
+      } else if (g.kind === "savings_rate") {
+        detail = g.rate_percent === null || g.rate_percent === undefined
+          ? this._t("home.goals.rate_none", { target: g.target_percent })
+          : this._t("home.goals.rate", { rate: g.rate_percent, target: g.target_percent });
+      } else if (g.kind === "target_by_date") {
+        detail = this._t("home.goals.target", { monthly: m(g.monthly), date: g.target_date ? window._fd.fmtDate(g.target_date) : "–", n: g.months_left ?? "–" });
+        value = m(g.target_amount);
+      } else if (g.kind === "reserve_topup") {
+        detail = g.pot_balance === null || g.pot_balance === undefined
+          ? this._t("home.goals.reserve", { monthly: m(g.monthly) })
+          : this._t("home.goals.reserve_pot", { monthly: m(g.monthly), pot: g.pot_name || "", balance: m(g.pot_balance) });
+      }
+      const st = g.status ? this._t(`home.goals.st.${g.kind === "savings_rate" && g.status === "over" ? "under" : g.status}`) : "";
+      const right = st ? `<span class="chip ${cls[g.status] || ""}">${this._e(st)}</span>` : `<em style="color:var(--fd-t1)">${this._e(value)}</em>`;
+      return `<div class="pot ${cls[g.status] || "st-ok"}"><i aria-hidden="true"></i><span><b>${this._e(g.name)}</b><small class="muted">${this._e(detail)}</small></span>${right}</div>`;
+    }).join("");
+    return `<section class="card"><div class="h"><span>${this._t("home.goals.title")}</span></div>${rows}</section>`;
+  }
+
   _dyk(d) {
     const k = d.did_you_know;
     if (!k) return "";
@@ -1200,7 +1231,7 @@ class FdHome extends HTMLElement {
   _cycle_(d) {
     // H1 · Held oben, Kassenbuch darunter: hero, then ledger | Als Nächstes + Einrichten.
     // fd-cycle-detail sits under the grid on mobile (desktop: analysis cards below, see _sideHtml).
-    return this._hero(d) + this._settle(d) + this._fixed(d)
+    return this._hero(d) + this._settle(d) + this._fixed(d) + this._goals(d)
       + `<div class="hl-grid"><div class="hl-main">${this._ledger(d)}</div><div class="hl-side">${this._next(d)}${this._strip(d)}</div></div>`
       + (this._wide ? "" : `<div id="cdslot"></div>`);
   }

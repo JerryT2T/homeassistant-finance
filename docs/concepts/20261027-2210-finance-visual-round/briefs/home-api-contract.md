@@ -34,6 +34,12 @@ Per horizon:
 - `cycle` and `year`: `next` (top 3 of `{date,label,amount,pending}`) + `next_total` (for "mehr anzeigen"),
   `did_you_know` (`null` | `{key, params, text}`; rule-based, `text` is English fallback), `reserves`,
   `fixed_costs_covered` (`bool|null`; null without a budget plan).
+- `cycle` only, when savings goals exist: `goals[]` (household view: shared goals; person view: own plus
+  shared), each `{id, name, kind, owner}` plus per kind: `category_cap {category, cap, spent, status}`
+  (status good|knapp|over by the ±10 % rule against the pro-rata cap), `savings_rate {target_percent,
+  rate_percent|null, status|null}`, `target_by_date {target_amount, target_date, months_left, monthly}`,
+  `reserve_topup {monthly, pot_name|null, pot_balance|null}`. Figures are `household_summary.figures` over
+  the current `cycle_windows` window (`savings_goals.goal_progress`).
 - `year` adds `year: {cycles[{start,end,status,current}], vs_last_year{available, spent, spent_last_year, delta}, benchmark{available:false, reason}}`
   (`benchmark` is the marked placeholder for inflation/purchasing power comparison, no runtime fetch).
 

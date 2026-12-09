@@ -1161,11 +1161,13 @@ class FinanceDashboardManager(
         include_questions: bool = False,
         include_recent: bool = False,
         year_inputs: dict[str, Any] | None = None,
+        goals: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Home-screen payload from cached data. Never contacts a bank.
 
         ``year_inputs`` (horizon year only, from ``async_year_inputs``):
         contracts, benchmark teaser and review state the pure year view needs.
+        ``goals`` (horizon cycle): the stored savings goals, for their progress.
         """
         from ..home import build_home, daily_refresh_schedule
 
@@ -1197,6 +1199,7 @@ class FinanceDashboardManager(
             person=person,
             view=view,
             horizon=horizon,
+            goals=goals,
             year_inputs=(
                 {
                     "ledger_earliest": earliest_booked_by_key(getattr(self, "_ledger", None)),
