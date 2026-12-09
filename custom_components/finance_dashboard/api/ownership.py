@@ -13,7 +13,7 @@ from homeassistant.components.http import HomeAssistantView
 
 from ..const import DOMAIN
 from ..manager._questions import QuestionError
-from ._helpers import _get_manager, admin_denied
+from ._helpers import _get_manager, admin_denied, question_error_response
 
 
 async def _body(request: web.Request) -> dict | None:
@@ -31,7 +31,7 @@ class _OwnershipView(HomeAssistantView):
         return _get_manager(request.app["hass"])
 
     def _bad(self, err: QuestionError) -> web.Response:
-        return self.json({"error": err.code, "detail": err.detail}, status_code=400)
+        return question_error_response(self, err)
 
 
 class FinanceDashboardOwnerCorrectView(_OwnershipView):

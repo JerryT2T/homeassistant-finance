@@ -128,7 +128,7 @@ Fernet encryption, decryption and parsing run in the executor. The on-disk envel
 - **Unreadable plain stores** (`storage_guard.py`): a budget plan or merchant memory whose file
   cannot be read (OS error, file from a newer version) runs on an empty in-memory state, refuses
   every save with `StorageReadOnlyError` (checked before anything is edited; HTTP 409
-  `storage_read_only`) and raises a `storage_read_only` repair; the AI pass is skipped meanwhile. The file is kept.
+  `storage_read_only` on the plan, question, owner and review endpoints alike) and raises a `storage_read_only` repair; the AI pass is skipped meanwhile. The file is kept.
 - **History backfill**: the first attended fetch of an account per bank session requests
   `HISTORY_BACKFILL_DAYS` (3650 → 730 → 365 → 90, stepping down on HTTP 400/422). Background fetches
   never backfill (each rejected window would spend the 4/day cap). Later fetches are incremental.

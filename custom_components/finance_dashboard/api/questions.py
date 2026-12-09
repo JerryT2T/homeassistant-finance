@@ -16,7 +16,7 @@ from ..questions import (
     QUESTION_PRICE,
     open_contract_questions,
 )
-from ._helpers import _get_manager, is_admin
+from ._helpers import _get_manager, is_admin, question_error_response
 from .refunds import load_refund_inputs
 
 _LOGGER = logging.getLogger(__name__)
@@ -132,7 +132,7 @@ class FinanceDashboardQuestionAnswerView(_AdminView):
             try:
                 return self.json(await _answer_contract_question(request, manager, body))
             except QuestionError as err:
-                return self.json({"error": err.code, "detail": err.detail}, status_code=400)
+                return question_error_response(self, err)
         try:
             result = await manager.async_answer_question(
                 question_id=body.get("id"),
@@ -144,5 +144,5 @@ class FinanceDashboardQuestionAnswerView(_AdminView):
                 user_id=request["hass_user"].id,
             )
         except QuestionError as err:
-            return self.json({"error": err.code, "detail": err.detail}, status_code=400)
+            return question_error_response(self, err)
         return self.json(result)

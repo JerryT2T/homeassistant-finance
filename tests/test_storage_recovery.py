@@ -378,3 +378,43 @@ async def test_a_readable_memory_and_plan_clear_an_old_read_only_repair() -> Non
         STORAGE_KEY_MERCHANTS,
         STORAGE_KEY_BUDGET_PLAN,
     }
+
+
+@pytest.mark.parametrize("module", ["ownership", "review"])
+def test_question_endpoints_answer_409_for_a_read_only_store(module) -> None:
+    """One store state, one status: like the plan paths, not a 400 bad request."""
+    import importlib
+
+    from custom_components.finance_dashboard.manager._questions import QuestionError
+    from tests.test_admin_gating import _FakeJsonMixin
+
+    mod = importlib.import_module(f"custom_components.finance_dashboard.api.{module}")
+    base = mod._OwnershipView if module == "ownership" else mod._ReviewView
+    view = base()
+    view.json = _FakeJsonMixin().json
+    resp = view._bad(QuestionError("storage_read_only", "finance_dashboard_merchants"))
+    assert resp._status == 409 and resp._data["error"] == "storage_read_only"
+    resp = view._bad(QuestionError("unknown_question"))
+    assert resp._status == 400 and resp._data["error"] == "unknown_question"
+
+
+@pytest.mark.asyncio
+async def test_question_answer_view_answers_409_for_a_read_only_store() -> None:
+    from custom_components.finance_dashboard.api.questions import (
+        FinanceDashboardQuestionAnswerView,
+    )
+    from custom_components.finance_dashboard.manager._questions import QuestionError
+    from tests.test_admin_gating import _FakeJsonMixin, _make_request
+
+    view = FinanceDashboardQuestionAnswerView()
+    view.json = _FakeJsonMixin().json
+    manager = MagicMock()
+    manager.async_answer_question = AsyncMock(side_effect=QuestionError("storage_read_only"))
+    req = _make_request(is_admin=True)
+    req.json = AsyncMock(return_value={"id": "kiosk", "category": "food"})
+    req.__getitem__ = MagicMock(return_value=MagicMock(id="u1"))
+    with patch(
+        "custom_components.finance_dashboard.api.questions._get_manager", return_value=manager
+    ):
+        resp = await view.post(req)
+    assert resp._status == 409 and resp._data["error"] == "storage_read_only"
