@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 from datetime import date
 from typing import Any
 
@@ -123,18 +124,24 @@ def sanitize(text: str, limit: int) -> str:
     return " ".join(text.split())[:limit]
 
 
-# Both spellings of a German letter: SEPA text is mostly transliterated
-# ("MUELLER JOERG", "WEISS"), the configured name mostly not ("Müller").
+# Every spelling of a German letter: SEPA text is mostly transliterated
+# ("MUELLER JOERG", "WEISS") or has the umlaut dropped by a character-set
+# conversion ("MULLER JORG"); the configured name mostly is neither ("Müller").
 _TRANSLIT = {
-    "ä": "(?:ä|ae)", "ae": "(?:ä|ae)",
-    "ö": "(?:ö|oe)", "oe": "(?:ö|oe)",
-    "ü": "(?:ü|ue)", "ue": "(?:ü|ue)",
+    "ä": "(?:ä|ae|a)", "ae": "(?:ä|ae|a)",
+    "ö": "(?:ö|oe|o)", "oe": "(?:ö|oe|o)",
+    "ü": "(?:ü|ue|u)", "ue": "(?:ü|ue|u)",
     "ß": "(?:ß|ss)", "ss": "(?:ß|ss)",
 }
 
 
+def _nfc(text: str) -> str:
+    """Composed form, so a decomposed "u + combining diaeresis" is one ``ü``."""
+    return unicodedata.normalize("NFC", text)
+
+
 def _name_regex(name: str) -> str:
-    """One lower-cased name as a regex that matches either spelling of ä/ö/ü/ß."""
+    """One lower-cased name as a regex that matches every spelling of ä/ö/ü/ß."""
     out: list[str] = []
     i = 0
     while i < len(name):
@@ -157,11 +164,12 @@ def _name_regex(name: str) -> str:
 def _name_pattern(names: Any) -> re.Pattern[str] | None:
     """One whole-word, case-insensitive pattern for every name, longest first.
 
-    "Müller" also matches "MUELLER" and "mueller" also matches "Müller", so a
-    transliterated remittance never carries a household name out.
+    "Müller" also matches "MUELLER" and "MULLER", and "mueller" also matches
+    "Müller", so a transliterated remittance never carries a household name
+    out. The text must be NFC-normalised before matching (:func:`_nfc`).
     """
     words = {
-        " ".join(str(n).lower().split())
+        " ".join(_nfc(n).lower().split())
         for n in names or ()
         if isinstance(n, str)
     }
@@ -175,7 +183,7 @@ def _name_pattern(names: Any) -> re.Pattern[str] | None:
 def mask_names(text: str, names: Any) -> str:
     """Replace the household's own names with ``[NAME]`` (whole words only)."""
     pattern = _name_pattern(names)
-    return pattern.sub(NAME_PLACEHOLDER, text) if pattern else text
+    return pattern.sub(NAME_PLACEHOLDER, _nfc(text)) if pattern else text
 
 
 def build_payload(merchant: str, remittance: str, *, names: Any = ()) -> dict[str, str]:
@@ -188,7 +196,7 @@ def build_payload(merchant: str, remittance: str, *, names: Any = ()) -> dict[st
     pattern = _name_pattern(names)
 
     def _clean(text: str, limit: int) -> str:
-        text = str(text or "")
+        text = _nfc(str(text or ""))
         if pattern is not None:
             text = pattern.sub(NAME_PLACEHOLDER, text)
         return sanitize(text, limit)

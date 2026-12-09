@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import unicodedata
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -243,6 +244,15 @@ def test_payload_masks_transliterated_names() -> None:
     assert upper["remittance"] == "Miete [NAME] [NAME]"
     mixed = ai.build_payload("X", "Miete Joerg Mueller", names=names)["remittance"].lower()
     assert "joerg" not in mixed and "mueller" not in mixed
+    # umlaut dropped by a character-set conversion
+    dropped = ai.build_payload("X", "Miete MULLER JORG", names=names)
+    assert dropped["remittance"] == "Miete [NAME] [NAME]"
+    # decomposed umlaut (NFD) in the text and in the configured name
+    nfd = unicodedata.normalize("NFD", "Miete Müller Jörg")
+    assert ai.build_payload("X", nfd, names=names)["remittance"] == "Miete [NAME] [NAME]"
+    assert ai.mask_names("Miete Müller", {unicodedata.normalize("NFD", "müller")}) == (
+        "Miete [NAME]"
+    )
     # either direction: the configured spelling may be the transliterated one
     assert ai.mask_names("WEISS Taschengeld", {"weiß"}) == "[NAME] Taschengeld"
     assert ai.mask_names("Müller", {"mueller"}) == "[NAME]"
