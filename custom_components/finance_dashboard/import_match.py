@@ -14,12 +14,15 @@ Same booking means: equal amount in cents, and
 
 * both counterparties known: dates at most ``IMPORT_MATCH_DAYS`` apart (a
   card payment's booking day and the statement's day differ) and one
-  normalised name contains the other ("REWE" / "REWE Markt GmbH");
+  canonical name (``text_norm.canonical_name``: umlauts transliterated,
+  punctuation and legal forms dropped) contains the other ("REWE" /
+  "REWE Markt GmbH", "Bäckerei Müller" / "BAECKEREI MUELLER");
 * a counterparty missing on either side: the same day, since then only date
   and amount tell the bookings apart.
 
-Matching is one-to-one: a ledger row covers one imported row, so two genuine
-identical payments a day apart are not both swallowed.  That holds across the
+Matching is one-to-one and maximum: a ledger row covers one imported row, so
+two genuine identical payments a day apart are not both swallowed, and the
+pairing does not depend on the order the rows are listed in.  That holds across the
 two places too: a bank row the preview matched to a ``duplicate`` file row
 (never stored) is kept in the batch's ``covers`` and the ledger does not match
 it to another imported row.  Pure module.
@@ -27,17 +30,24 @@ it to another imported row.  Pure module.
 
 from __future__ import annotations
 
+import unicodedata
 from datetime import date, timedelta
 from typing import Any
 
-from .text_norm import counterparty_name
+from .text_norm import canonical_name, counterparty_name
 
 IMPORT_MATCH_DAYS = 2
 
 
 def norm_party(value: Any) -> str:
-    """Counterparty compared case- and whitespace-insensitively."""
-    return " ".join(str(value or "").lower().split())
+    """Counterparty key, spelling-independent (``text_norm.canonical_name``).
+
+    Case, whitespace, punctuation, umlaut transliteration ("Müller" /
+    "MUELLER"), decomposed accents and legal forms do not tell two bookings
+    apart; the containment check in :func:`same_booking` runs on these keys.
+    NFC first, so a decomposed "u" + diaeresis (PDF text) folds like "ü".
+    """
+    return canonical_name(unicodedata.normalize("NFC", str(value or "")))
 
 
 def tx_party(tx: dict[str, Any]) -> str:
@@ -79,34 +89,71 @@ def match_pairs(
 ) -> dict[int, int]:
     """``{item index: candidate index}`` of the covered *items*, each candidate used once.
 
-    Both lists hold ``(day, party)`` of bookings with the same amount.  Pairs
-    are taken nearest day first over the whole group, so a file row on the
-    exact day gets the ledger row even when a row a day off is listed before it.
+    Both lists hold ``(day, party)`` of bookings with the same amount.  The
+    result is a maximum one-to-one matching: as many items as possible are
+    covered, whatever order the lists come in (a newest-first statement must
+    not leave one of two equal card payments unmatched).  Nearer days win:
+    pairs are found on the exact day first, then one day off, then two, each
+    stage only adding pairs, so a file row on the exact day gets the ledger
+    row even when a row a day off is listed before it.
     """
+    item_keys = [(day, norm_party(p)) for day, p in items]
+    cand_keys = [(day, norm_party(p)) for day, p in candidates]
     by_day: dict[date, list[int]] = {}
-    for idx, (day, _party) in enumerate(candidates):
-        by_day.setdefault(day, []).append(idx)
-    parties = [norm_party(p) for _d, p in candidates]
-    used: set[int] = set()
-    matched: dict[int, int] = {}
-    item_parties = [norm_party(p) for _d, p in items]
-    for gap in range(IMPORT_MATCH_DAYS + 1):
-        step = timedelta(days=gap)
-        for idx, (day, _party) in enumerate(items):
-            if idx in matched:
-                continue
-            party = item_parties[idx]
-            for c_day in (day - step, day + step) if gap else (day,):
-                hit = next(
-                    (
-                        c
-                        for c in by_day.get(c_day, ())
-                        if c not in used and same_booking(c_day, parties[c], day, party)
-                    ),
-                    None,
-                )
-                if hit is not None:
-                    used.add(hit)
-                    matched[idx] = hit
-                    break
-    return matched
+    for c, (day, _party) in enumerate(cand_keys):
+        by_day.setdefault(day, []).append(c)
+    # every possible pair, each item's candidates nearest day first
+    edges: list[list[tuple[int, date, str, int]]] = []
+    for day, party in item_keys:
+        found = []
+        for gap in range(-IMPORT_MATCH_DAYS, IMPORT_MATCH_DAYS + 1):
+            c_day = day + timedelta(days=gap)
+            for c in by_day.get(c_day, ()):
+                if same_booking(c_day, cand_keys[c][1], day, party):
+                    found.append((abs(gap), c_day, cand_keys[c][1], c))
+        edges.append(sorted(found))
+    order = sorted(range(len(items)), key=lambda i: (item_keys[i][0], item_keys[i][1], i))
+    item_of: dict[int, int] = {}
+    cand_of: dict[int, int] = {}
+    for stage in range(IMPORT_MATCH_DAYS + 1):
+        adj = [[e[3] for e in found if e[0] <= stage] for found in edges]
+        for root in order:
+            if root not in cand_of and adj[root]:
+                _augment(root, adj, item_of, cand_of)
+    return {i: cand_of[i] for i in sorted(cand_of)}
+
+
+def _augment(
+    root: int, adj: list[list[int]], item_of: dict[int, int], cand_of: dict[int, int]
+) -> bool:
+    """Grow the matching by one along an augmenting path from *root* (iterative)."""
+    parent: dict[int, int] = {}
+    seen: set[int] = set()
+    stack = [root]
+    pos = {root: 0}
+    while stack:
+        item = stack[-1]
+        if pos[item] >= len(adj[item]):
+            stack.pop()
+            continue
+        cand = adj[item][pos[item]]
+        pos[item] += 1
+        if cand in seen:
+            continue
+        seen.add(cand)
+        parent[cand] = item
+        holder = item_of.get(cand)
+        if holder is not None:
+            stack.append(holder)
+            pos[holder] = 0
+            continue
+        # free candidate: flip the path back to the root
+        while True:
+            item = parent[cand]
+            previous = cand_of.get(item)
+            item_of[cand] = item
+            cand_of[item] = cand
+            if item == root:
+                return True
+            cand = previous  # type: ignore[assignment]
+    return False

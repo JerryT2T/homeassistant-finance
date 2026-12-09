@@ -715,3 +715,109 @@ def test_committed_new_row_survives_the_bank_row_its_twin_used_up():
     # undo releases the bank row again
     assert ledger.remove_import_batch("k1") == 1
     assert ledger._held_bank_rows("acc") == set()
+
+
+# ---------------------------------------------------------------------------
+# import_match: order-independent maximum matching, spelling-independent names
+# ---------------------------------------------------------------------------
+
+
+def _d(month: int, day: int) -> date:
+    return date(2025, month, day)
+
+
+def test_crossed_card_payments_match_both_rows_newest_first():
+    from custom_components.finance_dashboard.import_match import match_pairs
+
+    # two equal card payments, each booked a day after the purchase; DKB lists newest first
+    pairs = match_pairs(
+        [(_d(3, 3), "cafe"), (_d(3, 1), "cafe")], [(_d(3, 2), "cafe"), (_d(3, 4), "cafe")]
+    )
+    assert len(pairs) == 2
+    assert len(set(pairs.values())) == 2
+
+
+def test_match_size_does_not_depend_on_the_order():
+    from itertools import permutations
+
+    from custom_components.finance_dashboard.import_match import match_pairs
+
+    items = [(_d(3, 3), "cafe"), (_d(3, 1), "cafe")]
+    candidates = [(_d(3, 2), "cafe"), (_d(3, 4), "cafe")]
+    sizes = {
+        len(match_pairs(list(i), list(c)))
+        for i in permutations(items)
+        for c in permutations(candidates)
+    }
+    assert sizes == {2}
+
+
+def test_exact_day_still_wins_over_a_row_listed_first():
+    from custom_components.finance_dashboard.import_match import match_pairs
+
+    items = [(_d(1, 11), "kiosk"), (_d(1, 10), "kiosk")]
+    assert match_pairs(items, [(_d(1, 10), "kiosk")]) == {1: 0}
+
+
+def test_newest_first_statement_does_not_double_count_end_to_end():
+    ledger = _old_bank_ledger(("2025-03-02", "-4.50", "Cafe"), ("2025-03-04", "-4.50", "Cafe"))
+    rows = [_file_row(1, "2025-03-03", -4.5, "Cafe"), _file_row(2, "2025-03-01", -4.5, "Cafe")]
+    out, _ = hi.classify_rows(rows, ledger.transactions("acc"), window_start=WINDOW)
+    assert [r["status"] for r in out] == ["duplicate", "duplicate"]
+    new, covers = hi.commit_plan(out, ledger.transactions("acc"), window_start=WINDOW)
+    assert new == []
+    assert covers == ["id:o0", "id:o1"]
+    assert ledger.reconcile_imports() == 0
+    assert len(ledger.transactions("acc")) == 2
+
+
+@pytest.mark.parametrize(
+    ("file_party", "bank_party"),
+    [
+        ("Bäckerei Müller", "BAECKEREI MUELLER"),
+        ("Müller", "Mu\u0308ller"),  # precomposed vs decomposed (PDF text)
+        ("PayPal (Europe) S.à r.l. et Cie, S.C.A.", "PAYPAL EUROPE S.A.R.L. ET CIE S.C.A"),
+        ("Bäckerei Müller", "BÃ¤ckerei MÃ¼ller"),  # legacy ledger rows stored before #126
+    ],
+)
+def test_spelling_variants_of_one_payee_are_a_duplicate(file_party, bank_party):
+    ledger = _old_bank_ledger(("2025-01-10", "-12.80", bank_party))
+    out, _ = hi.classify_rows(
+        [_file_row(1, "2025-01-10", -12.8, file_party)], ledger.transactions("acc"), window_start=WINDOW
+    )
+    assert out[0]["status"] == "duplicate"
+
+
+def test_ledger_reconciles_a_transliterated_payee_like_the_preview():
+    ledger = Ledger(None)
+    row = _file_row(1, "2025-01-10", -12.8, "BAECKEREI MUELLER")
+    batch = hi.to_ledger_transactions([row], "u1")
+    ledger.add_import_batch("acc", "u1", batch, hi.batch_summary([row]))
+    bank = {
+        "transactionId": "b",
+        "bookingDate": "2025-01-10",
+        "transactionAmount": {"amount": "-12.80", "currency": "EUR"},
+        "creditorName": "Bäckerei Müller",
+        "remittanceInformationUnstructured": "",
+    }
+    ledger.ingest("acc", [bank], [], date_from=None, truncated=True)
+    assert [t["creditorName"] for t in ledger.transactions("acc")] == ["Bäckerei Müller"]
+    assert ledger.import_batches()[0]["removed_by_bank"] == 1
+
+
+def test_other_payee_same_day_and_amount_stays_new():
+    ledger = _old_bank_ledger(("2025-01-10", "-12.80", "Rewe"))
+    out, _ = hi.classify_rows(
+        [_file_row(1, "2025-01-10", -12.8, "Edeka")], ledger.transactions("acc"), window_start=WINDOW
+    )
+    assert out[0]["status"] == "new"
+
+
+def test_two_genuine_payments_a_day_apart_still_match_one_to_one():
+    ledger = _old_bank_ledger(("2025-01-10", "-4.50", "Bäckerei Müller"))
+    rows = [
+        _file_row(1, "2025-01-10", -4.5, "BAECKEREI MUELLER"),
+        _file_row(2, "2025-01-11", -4.5, "BAECKEREI MUELLER"),
+    ]
+    out, _ = hi.classify_rows(rows, ledger.transactions("acc"), window_start=WINDOW)
+    assert [r["status"] for r in out] == ["duplicate", "new"]
