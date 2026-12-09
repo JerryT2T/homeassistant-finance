@@ -229,6 +229,34 @@ async def test_diagnostics_redacts_card_numbers_nicknames_and_error_text():
     stats_out = result["manager"]["last_refresh_stats"]
     assert stats_out == {"outcome": "partial", "accounts": 1, "error_count": 2}
 
+
+@pytest.mark.asyncio
+async def test_diagnostics_never_leaks_person_names_used_as_option_keys():
+    from custom_components.finance_dashboard import diagnostics
+
+    entry = SimpleNamespace(
+        entry_id="e1",
+        data={"accounts": [ACCOUNT]},
+        options={
+            "raw_retention_days": 400,
+            "category_overrides": {"wohnen": {"Anna": 60, "Ben": 40}},
+            "custom_ratios": {"Anna": 50, "Ben": 50},
+        },
+        subentries={},
+        runtime_data=None,
+    )
+    hass = SimpleNamespace(data={"finance_dashboard": {"e1": _DiagManager()}})
+    result = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    dumped = json.dumps(result, default=str)
+
+    for name in ("Anna", "Ben"):
+        assert name not in dumped, name
+    options = result["entry"]["options"]
+    # The structure stays useful for support: which areas are overridden, how many shares.
+    assert options["category_overrides_summary"] == {"wohnen": 2}
+    assert options["custom_ratios_count"] == 2
+    assert options["raw_retention_days"] == 400
+
 # -- options flow -------------------------------------------------------------
 
 

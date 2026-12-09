@@ -39,6 +39,11 @@ TO_REDACT = {
     "owner_name",
     "display_name",
     "card_owners",  # {last card digits: person name}
+    # {person name: pct} and {life area: {person name: pct}}: key redaction never
+    # rewrites keys, so these are summarised in _options first; listed here as
+    # the second line of defence.
+    "custom_ratios",
+    "category_overrides",
     "identification",  # account or card number of an IBAN-less account
     "benchmark_postcode",  # a location
     "uid",
@@ -73,13 +78,33 @@ TO_REDACT = {
 }
 
 
+def _options(entry: ConfigEntry) -> dict[str, Any]:
+    """Return the entry options with every person-name key summarised away.
+
+    ``async_redact_data`` replaces values, never keys, so a mapping keyed by a
+    person's name would leak that name. Life-area keys are a fixed enum and stay.
+    """
+    options = dict(entry.options)
+    overrides = options.get("category_overrides")
+    if isinstance(overrides, dict):
+        options["category_overrides_summary"] = {
+            str(area): len(shares) for area, shares in overrides.items() if isinstance(shares, dict)
+        }
+        options.pop("category_overrides")
+    ratios = options.get("custom_ratios")
+    if isinstance(ratios, dict):
+        options["custom_ratios_count"] = len(ratios)
+        options.pop("custom_ratios")
+    return options
+
+
 def _collect(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
     manager = get_manager(hass, entry)
     data: dict[str, Any] = {
         "version": VERSION,
         "entry": {
             "data": dict(entry.data),
-            "options": dict(entry.options),
+            "options": _options(entry),
             "subentries": [
                 {"type": s.subentry_type, "data": dict(s.data)}
                 for s in (getattr(entry, "subentries", None) or {}).values()
