@@ -255,11 +255,11 @@ class QuestionsMixin:
             raise QuestionError("invalid_category")
         if reach not in (REACH_BOOKING, REACH_MERCHANT):
             raise QuestionError("invalid_reach")
-        if owner is not None and (not isinstance(owner, str) or owner not in self._valid_owners()):
+        if owner not in (None, "") and (not isinstance(owner, str) or owner not in self._valid_owners()):
             raise QuestionError("invalid_owner")
 
         if reach == REACH_MERCHANT:
-            mem.learn_merchant(question_id, category, owner)
+            mem.learn_merchant(question_id, category, owner or None)
         else:
             lids = [
                 tx["_ledger_id"]

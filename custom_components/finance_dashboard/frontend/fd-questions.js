@@ -799,7 +799,7 @@ class FdQuestions extends HTMLElement {
     else if (c.type === "contract" || c.type === "price") body = { id: c.id, type: c.type, answer: category };
     else {
       body = { id: c.id, category, reach: this._reach };
-      if (this._owner) body.owner = this._owner;
+      if (this._owner || this._reach === "booking") body.owner = this._owner; // "" = like the account, clears an earlier booking owner
     }
     try {
       const r = await this._hass.callApi("POST", `${DOMAIN}/questions/answer`, body);

@@ -259,10 +259,13 @@ class MerchantMemory:
                 bookings.pop(ledger_id, None)
 
     def learn_booking(self, ledger_id: str, category: str, owner: str | None = None) -> None:
-        """One-off category answer; an earlier owner stays unless ``owner`` is given."""
+        """One-off category answer; an earlier owner stays unless ``owner`` is given.
+
+        ``owner=""`` is the explicit "like the account" choice and clears it.
+        """
         prev = self._data["bookings"].get(ledger_id) or {}
         rule: dict[str, Any] = {"category": category}
-        kept = owner or prev.get("owner")
+        kept = prev.get("owner") if owner is None else owner
         if kept:
             rule["owner"] = kept
         self._store_booking(ledger_id, rule)

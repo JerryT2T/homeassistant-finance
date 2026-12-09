@@ -449,3 +449,10 @@ def test_forget_merchant_removes_only_that_rule() -> None:
     assert mem.forget_merchant("rossmann") is False
     assert mem.resolve(_tx("Rossmann")) is None
     assert mem.resolve(_tx("Aldi"))["category"] == "food"
+
+
+def test_booking_answer_with_explicit_account_owner_clears_the_earlier_owner() -> None:
+    mem = MerchantMemory(store=FakeStore())
+    mem.set_booking_owner("L1", "Anna")
+    mem.learn_booking("L1", "food", "")
+    assert mem.booking_rule({"_ledger_id": "L1"}) == {"category": "food"}

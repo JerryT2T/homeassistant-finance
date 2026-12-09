@@ -150,7 +150,7 @@ class FinanceDashboardQuestionAnswerView(_AdminView):
                 question_id=body.get("id"),
                 category=body.get("category"),
                 reach=body.get("reach"),
-                owner=body.get("owner") or None,
+                owner=body["owner"] if body.get("owner") == "" else (body.get("owner") or None),
                 choice=body.get("choice"),
                 expenses=body.get("expenses"),
                 user_id=request["hass_user"].id,
