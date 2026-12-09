@@ -324,6 +324,8 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 }
 `;
 
+// What identifies a control across _keepRender (window._fd.focusKey).
+const FOCUS_ATTRS = ["data-act", "data-rfpick", "data-rf", "data-reach", "data-owner", "data-tab", "data-hfilter", "data-cat", "data-ans"];
 const CONFETTI = ["#f9a825", "#00897b", "#c2185b", "#0277bd", "#7e57c2", "#ef6c00"];
 
 class FdQuestions extends HTMLElement {
@@ -753,8 +755,11 @@ class FdQuestions extends HTMLElement {
 
   /** Re-render without replaying the entrance animation. */
   _keepRender() {
+    const sh = this.shadowRoot;
+    const keep = window._fd.focusKey(sh, FOCUS_ATTRS);
     this._render();
-    this.shadowRoot.getElementById("card")?.classList.remove("enter");
+    sh.getElementById("card")?.classList.remove("enter");
+    if (keep && !sh.activeElement) window._fd.restoreFocus(sh, keep);
   }
 
   _key(e) {

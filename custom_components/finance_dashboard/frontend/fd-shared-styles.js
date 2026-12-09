@@ -680,8 +680,12 @@ function trapTab(ev, container) {
  * together (an index alone is not unique, e.g. data-pot-acc+data-key).
  */
 function focusKey(root, attrs) {
-  const el = root && root.activeElement;
-  if (!el) return "";
+  return keyOf(root && root.activeElement, attrs);
+}
+
+/** Selector that finds el's replacement after a re-render ("" when attrs cannot tell it). */
+function keyOf(el, attrs) {
+  if (!el || el.nodeType !== 1) return "";
   const q = (v) => (window.CSS && CSS.escape ? CSS.escape(v) : String(v).replace(/["\\]/g, "\\$&"));
   if (el.id) return `#${q(el.id)}`;
   for (const spec of attrs || []) {
@@ -738,6 +742,7 @@ window._fd = {
   focusables,
   trapTab,
   focusKey,
+  keyOf,
   restoreFocus,
   _hass: null,  // Set by panel shell: window._fd._hass = hass
 };

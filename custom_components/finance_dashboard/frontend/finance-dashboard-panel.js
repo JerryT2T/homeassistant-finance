@@ -61,6 +61,10 @@ const SUBPAGES = {
 /** Subpages that read sample data themselves (?demo=1) while the demo is on. */
 const DEMO_AWARE = new Set(["freshness", "benchmark", "review"]);
 
+// What identifies a layer's opener once a reload re-rendered its container
+// (window._fd.keyOf): Start's data-act, Settings' data-adv, the subpages' data-act.
+const OPENER_ATTRS = ["data-act+data-section", "data-act+data-target", "data-act", "data-adv"];
+
 class FinanceDashboardPanel extends HTMLElement {
   constructor() {
     super();
@@ -324,21 +328,55 @@ ${SHARED_CSS}
     }
   }
 
-  /** Give focus back to the control that opened a layer; the page title when it is gone. */
-  _returnFocus(opener) {
-    if (opener && opener.isConnected && typeof opener.focus === "function" && !opener.disabled) {
-      opener.focus({ preventScroll: true });
-      if (window._fd.deepActive() === opener) return;
-    }
-    this._focusTitle();
+  /** The control that is opening a layer: the node, its root and a key for its replacement. */
+  _opener() {
+    const el = window._fd.deepActive();
+    if (!el || el === document.body) return null;
+    const root = el.getRootNode ? el.getRootNode() : null;
+    return { el, root, key: window._fd.keyOf(el, OPENER_ATTRS) };
   }
 
-  /** Re-read the open subpage (after a wizard, a dialog or the same target again). */
+  /**
+   * Give focus back to the control that opened a layer; the page title when it
+   * is gone. Closing a layer starts reloads that re-render the opener's
+   * container, so this runs again once `settled` (those reloads) resolves and
+   * then finds the opener's replacement by its key. A user who moved focus in
+   * the meantime keeps it.
+   */
+  _returnFocus(opener, settled) {
+    const placed = this._focusOpener(opener);
+    if (!settled) return;
+    Promise.resolve(settled).catch(() => {}).then(() => {
+      const now = window._fd.deepActive();
+      const lost = !now || now === document.body || !now.isConnected;
+      if (!lost && now !== placed) return; // the user moved on
+      if (opener && now === opener.el) return;
+      this._focusOpener(opener);
+    });
+  }
+
+  /** Focus the opener (or its re-rendered replacement), else the page title; returns what got focus. */
+  _focusOpener(opener) {
+    const ok = (el) => el && el.isConnected && typeof el.focus === "function" && !el.disabled;
+    let el = opener ? opener.el : null;
+    if (!ok(el) && opener && opener.key && opener.root && opener.root.querySelector) {
+      try { el = opener.root.querySelector(opener.key); } catch (_) { el = null; }
+    }
+    if (ok(el)) {
+      el.focus({ preventScroll: true });
+      if (window._fd.deepActive() === el) return el;
+    }
+    this._focusTitle();
+    return window._fd.deepActive();
+  }
+
+  /** Re-read the open subpage (after a wizard, a dialog or the same target again); resolves once it has painted. */
   _reloadSub() {
     const el = this._subEl;
-    if (!el) return;
-    el.reload?.();
-    if (this._sub === "plan") this._feedPlanActuals(el);
+    if (!el) return Promise.resolve();
+    const done = [el.reload?.()];
+    if (this._sub === "plan") done.push(this._feedPlanActuals(el));
+    return Promise.allSettled(done);
   }
 
   _closeSub() {
@@ -426,14 +464,14 @@ ${SHARED_CSS}
     if (sh.querySelector("fd-setup") || !this._hass) return;
     const wiz = document.createElement("fd-setup");
     wiz.hass = this._hass;
-    const opener = window._fd.deepActive();
+    const opener = this._opener();
     wiz.addEventListener("fd-setup-close", () => {
       wiz.remove();
       window._fd.invalidatePersons?.(); // the wizard can add or rename persons
       const home = sh.querySelector("fd-home");
-      if (home) { home._wizard = undefined; home.reload?.(); }
-      this._reloadSub();
-      this._returnFocus(opener);
+      if (home) home._wizard = undefined;
+      // Focus goes back now and again once the reloads have re-rendered the opener.
+      this._returnFocus(opener, Promise.allSettled([home?.reload?.(), this._reloadSub()]));
     });
     sh.append(wiz);
     wiz.shadowRoot?.querySelector("h2, button")?.focus();
@@ -445,13 +483,11 @@ ${SHARED_CSS}
     if (sh.querySelector("fd-plan-wizard") || !this._hass) return;
     const wiz = document.createElement("fd-plan-wizard");
     wiz.hass = this._hass;
-    const opener = window._fd.deepActive();
+    const opener = this._opener();
     wiz.addEventListener("fd-plan-wizard-close", () => {
       wiz.remove();
       const home = sh.querySelector("fd-home");
-      if (home) home.reload?.();
-      this._reloadSub();
-      this._returnFocus(opener);
+      this._returnFocus(opener, Promise.allSettled([home?.reload?.(), this._reloadSub()]));
     });
     sh.append(wiz);
     wiz.shadowRoot?.querySelector("h2, button")?.focus();
@@ -476,8 +512,8 @@ ${SHARED_CSS}
     const card = document.createElement("fd-categorize");
     card.setConfig?.({});
     card.hass = this._hass;
-    const opener = window._fd.deepActive();
-    const done = () => { wrap.remove(); this._reloadSub(); this._returnFocus(opener); };
+    const opener = this._opener();
+    const done = () => { wrap.remove(); this._returnFocus(opener, this._reloadSub()); };
     close.addEventListener("click", done);
     wrap.addEventListener("click", (e) => { if (e.target === wrap) done(); });
     wrap.addEventListener("keydown", (e) => {

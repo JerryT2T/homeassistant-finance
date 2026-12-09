@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND = ROOT / "custom_components" / "finance_dashboard" / "frontend"
@@ -194,15 +198,68 @@ def test_wizards_keep_focus_across_rerenders() -> None:
     assert '"data-pot-acc+data-key"' in _src("fd-plan-wizard.js")
 
 
+def _block(src: str, pattern: str) -> str:
+    m = re.search(pattern, src, re.S | re.M)
+    assert m is not None, pattern
+    return m.group(0)
+
+
 def test_panel_returns_focus_to_the_opener_of_a_layer() -> None:
     shell = _src("finance-dashboard-panel.js")
     for method in ("_openSetup", "_openPlanWizard", "_openCategorize"):
         m = re.search(rf"\n  {method}\(\) \{{(.*?)\n  \}}\n", shell, re.S)
         assert m is not None, method
         body = m.group(1)
-        assert "const opener = window._fd.deepActive()" in body, method
-        assert "this._returnFocus(opener)" in body, method
-    assert re.search(r"^  _returnFocus\(opener\) \{", shell, re.M)
+        assert "const opener = this._opener()" in body, method
+        # focus goes back again once the reloads the close started have painted
+        settle = r"this\._returnFocus\(opener, (Promise\.allSettled\(\[|this\._reloadSub\(\))"
+        assert re.search(settle, body), method
+        assert "this._reloadSub();" not in body, method
+    sub = _block(shell, r"^  _reloadSub\(\) \{.*?^  \}$")
+    assert "return Promise.allSettled(done)" in sub
+
+
+def test_rerenders_keep_keyboard_focus() -> None:
+    """A repaint after a reload must not drop focus to <body> (#keyboard-focus)."""
+    home = _block(_src("fd-home.js"), r"^  _paint\(dir\) \{.*?^  \}$")
+    assert "window._fd.focusKey(sh, FOCUS_ATTRS)" in home
+    assert home.index("focusKey") < home.index("main.innerHTML")
+    assert "if (keep && !sh.activeElement) window._fd.restoreFocus(sh, keep)" in home
+    q = _block(_src("fd-questions.js"), r"^  _keepRender\(\) \{.*?^  \}$")
+    assert q.index("focusKey") < q.index("this._render()")
+    assert "window._fd.restoreFocus(sh, keep)" in q
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
+def test_return_focus_survives_the_reload_that_rerenders_the_opener() -> None:
+    """Run the panel's real _opener/_returnFocus/_focusOpener against a fake DOM."""
+    shell = _src("finance-dashboard-panel.js")
+    shared = _src("fd-shared-styles.js")
+    parts = [
+        _block(shared, r"^function keyOf\(el, attrs\) \{.*?^\}$"),
+        _block(shell, r"^const OPENER_ATTRS = .*?;$"),
+        "class P {",
+        *(
+            _block(shell, rf"^  {m}\(.*?\) \{{.*?^  \}}$")
+            for m in ("_opener", "_returnFocus", "_focusOpener")
+        ),
+        "}",
+    ]
+    harness = (Path(__file__).parent / "fixtures" / "focus_return_harness.js").read_text("utf-8")
+    script = "\n".join([*parts, harness])
+    done = subprocess.run(
+        ["node", "-e", script],
+        capture_output=True, text=True, encoding="utf-8", check=True, timeout=60,
+    )
+    got = {r["name"]: r for r in json.loads(done.stdout)}
+    # Start: the opener gets focus at once and its replacement after the repaint
+    assert got["home"]["placedOpener"] and got["home"]["onReplacement"]
+    # Questions: the opener is gone at once (loading state): title first, then the replacement
+    assert got["questions"]["placedTitle"] and got["questions"]["onReplacement"]
+    # a user who moved focus during the reload keeps it
+    assert got["moved"]["onOther"] and not got["moved"]["onReplacement"]
+    # nothing identifies the opener: no replacement is guessed (the fake title is gone too)
+    assert not got["nokey"]["onReplacement"] and got["nokey"]["onBody"]
 
 
 def test_categorize_select_does_not_save_while_arrowing() -> None:

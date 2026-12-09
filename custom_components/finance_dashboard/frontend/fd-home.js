@@ -37,6 +37,10 @@ const INSIGHT_KEY = "fd_home_dismissed_insights";
 const INSIGHT_KEEP = 50;
 const SUGGEST_SKIP = { has: (k) => k === "other" || k === "transfers" || String(k).startsWith("income") };
 const CONTRACT_CATS = new Set(["housing_cold", "housing_warm", "media", "finance", "health"]);
+// What identifies a control across a repaint (window._fd.focusKey): a repaint
+// after a reload must not drop keyboard focus to <body>.
+const FOCUS_ATTRS = ["data-act+data-id+data-do", "data-act+data-id", "data-act+data-k", "data-act+data-target",
+  "data-act+data-section", "data-act+data-i", "data-act+data-kind", "data-act", "data-v", "data-h"];
 // Person colours come from the shared palette (identity only, #180).
 const PERSON_COLORS = (window._fd && window._fd.MEMBER_COLORS) || ["var(--fd-person-a)", "var(--fd-person-b)"];
 
@@ -707,6 +711,7 @@ class FdHome extends HTMLElement {
     if (!this._rendered) return;
     const sh = this.shadowRoot;
     const d = this._current();
+    const keep = window._fd.focusKey(sh, FOCUS_ATTRS);
     sh.getElementById("fresh").innerHTML = this._freshHtml();
     sh.getElementById("center").innerHTML = this._pillHtml();
     sh.getElementById("right").innerHTML = this._rightHtml();
@@ -725,6 +730,7 @@ class FdHome extends HTMLElement {
     this._hydrateChips();
     this._paintSide();
     this._paintToggle();
+    if (keep && !sh.activeElement) window._fd.restoreFocus(sh, keep);
   }
 
   _paintSide() {
