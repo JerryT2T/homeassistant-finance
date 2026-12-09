@@ -2,7 +2,7 @@
 
 **Your personal finance command center — right inside Home Assistant.**
 
-**Version: 0.43.2**
+**Version: 0.45.0**
 
 > [!WARNING]
 > **Alpha — not recommended for use.** Finance is under active redesign. Features, data model and storage format may change without migration, and things may break. Do not rely on it for your real finances yet.
@@ -32,15 +32,19 @@ Finance Dashboard connects your bank accounts to Home Assistant via [Enable Bank
 
 ## ✨ Features
 
-- 🏦 **Live Banking Data** — Connect European banks via the Enable Banking PSD2 API (free restricted mode for your own accounts)
-- 📊 **Auto-Categorization** — Transactions are automatically classified (housing, food, transport, subscriptions, etc.)
-- 👥 **Multi-Person Households** — Configurable budget split models for any number of household members
-- 🔒 **Banking-Grade Security** — Fernet encryption, token rotation, session timeouts, full audit trail
-- 📱 **Sidebar Panel** — Dedicated finance overview accessible from the HA sidebar
+- 🏦 **Live Banking Data** — Connect European banks via the Enable Banking PSD2 API (free restricted mode for your own accounts); one scheduled refresh per day plus imports you trigger yourself, no polling
+- 🏠 **Home View** — Today, week, income cycle and year at a glance, with virtual pots and a "free to spend" figure per person
+- 🧾 **Budget Plan** — Cost positions with an owner and income per person, compared against the real bookings (plan vs. actual); import from an `.xlsx` workbook or a Google Sheets link
+- 📑 **Contracts** — Recurring payments of any interval detected as contracts, with payment history, notice deadlines and an optional AI search
+- 📊 **Categorisation** — Rules plus a learned merchant memory; an optional AI tail (Home Assistant AI first, or your own xAI / Anthropic / OpenAI key) with per-purpose consent and a monthly call budget
+- 👥 **Multi-Person Households** — Account owners, ownership corrections and rules, configurable split models for any number of household members
+- 📥 **History Import** — Older bookings from a CSV, XLSX or PDF bank statement (read locally)
+- 🔒 **Banking-Grade Security** — Fernet encryption, short-lived signed JWTs, session timeouts, audit trail
+- 📱 **Sidebar Panel** — Dedicated finance overview accessible from the HA sidebar, also for non-admin household members (aggregates only)
 - 🎴 **Lovelace Card** — Compact balance widget for any dashboard
 - 🔄 **HACS Distribution** — Install and update through HACS
 - 🌍 **Multilingual** — English and German translations included
-- 🤖 **HA Automations** — Expose services for balance checks, transaction refresh, and monthly summaries
+- 🤖 **HA Automations** — Events for new transactions, exceeded budgets, notice deadlines and exceptions; services for refresh, balances, monthly summary and CSV export
 
 ## 🚀 Getting Started
 
@@ -107,21 +111,28 @@ made while you are *not* in session. Anything you trigger yourself (the
 capped. Opening the dashboard or pressing "Aktualisieren" never calls the bank;
 they only read or re-process stored data.
 
-The scheduled daily refresh (`daily_refresh_hour`, default 06:30) runs without
+The scheduled daily refresh (06:30) runs without
 a user session and does spend one of the four background fetches — as does a
 `refresh_transactions` service call from an automation.
 
 ### 4. Use in Automations
 
+The built-in daily refresh already fetches once a day; do not add a second
+scheduled `refresh_transactions` call, it would spend another of the bank's
+four background fetches. Its time is fixed at 06:30 and cannot be changed from
+the UI yet. Build your automations on the events the integration fires instead:
+
 ```yaml
-# Refresh transactions daily
+# Notify when a category exceeds its budget in the current income cycle
 automation:
-  - alias: "Daily Finance Refresh"
+  - alias: "Finance budget exceeded"
     trigger:
-      - platform: time
-        at: "08:00:00"
+      - platform: event
+        event_type: finance_dashboard_budget_exceeded
     action:
-      - service: finance_dashboard.refresh_transactions
+      - service: notify.notify
+        data:
+          message: "Budget exceeded: {{ trigger.event.data.category }}"
 ```
 
 ## 🏗 Architecture
@@ -165,14 +176,14 @@ Finance Dashboard follows banking-grade security practices:
 | Layer | Protection |
 |-------|-----------|
 | **Credential Storage** | Fernet symmetric encryption (AES-128-CBC + HMAC) in HA `.storage/` |
-| **Token Management** | Auto-rotation before expiry, forced re-auth after 90 days |
+| **Token Management** | A short-lived (60 s) RS256-signed JWT per request, RSA key only in memory; bank consent at most 180 days, re-auth after 90 |
 | **Session Security** | 30-minute inactivity timeout |
 | **Data Display** | IBANs masked to last 4 digits in all API responses |
 | **Audit Trail** | Every credential operation logged (event type + timestamp only) |
 | **API Security** | All endpoints require HA Bearer token authentication |
 | **Git Safety** | `.gitignore` blocks all runtime data, credentials, and tokens |
 | **Bank Data at Rest** | Raw bank responses and the transaction ledger are Fernet-encrypted in `.storage/` |
-| **Network** | HTTPS-only communication with Enable Banking; no telemetry |
+| **Network** | HTTPS only. Enable Banking; the opt-in AI provider you chose (api.x.ai, api.anthropic.com or api.openai.com), only with that purpose's consent; the Google Sheets export on docs.google.com when you import a plan from a link. No telemetry |
 
 **No financial data is ever stored in git, logs, or configuration files.**
 

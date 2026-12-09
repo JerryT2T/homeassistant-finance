@@ -290,3 +290,19 @@ def test_demo_data_speaks_only_life_areas():
     assert {t["cat"] for t in demo._TRANSACTION_TEMPLATES} <= allowed  # noqa: SLF001
     assert {t["category"] for t in demo._RECURRING_TEMPLATES} <= allowed  # noqa: SLF001
     assert {k for p in demo.DEMO_POTS for k in p["category_keys"]} <= allowed
+
+
+def test_const_taxonomy_is_life_areas():
+    """const.py aliases life_areas.py: one taxonomy, not two copies (#112)."""
+    from custom_components.finance_dashboard import const, life_areas
+    from custom_components.finance_dashboard.number import CATEGORY_ICONS
+
+    assert const.CATEGORY_HOUSING_COLD == life_areas.HOUSING_COLD
+    assert const.CATEGORY_OTHER == life_areas.OTHER
+    assert const.CATEGORY_TRANSFERS == life_areas.TRANSFERS
+    assert DEFAULT_CATEGORIES == [*LIFE_AREAS, life_areas.OTHER]
+    assert const.INCOME_CATEGORIES == list(INCOME_AREAS)
+    # payment buckets are set by the categorizer, never budgeted
+    assert not set(life_areas.PAYMENT_BUCKETS) & set(DEFAULT_CATEGORIES)
+    # every budgetable area has a budget-limit icon
+    assert set(DEFAULT_CATEGORIES) <= set(CATEGORY_ICONS)

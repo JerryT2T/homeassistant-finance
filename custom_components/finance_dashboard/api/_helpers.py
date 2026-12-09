@@ -1,6 +1,6 @@
 """Shared helpers for Finance API endpoints.
 
-Provides manager lookup, setup client factory and institution cache
+Provides manager lookup, the setup client factory and access helpers
 used across multiple view modules.
 """
 
@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from ..const import DOMAIN
+from ..tx_dates import parse_utc
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,18 +36,6 @@ def _get_manager(hass: HomeAssistant):
         if isinstance(val, FinanceDashboardManager):
             return val
     return None
-
-
-def _parse_utc_dt(ts: str) -> datetime:
-    """Parse an ISO timestamp as UTC-aware datetime.
-
-    If the parsed datetime is naive (no tzinfo), UTC is assumed.
-    This guards against mixed naive/aware comparisons (F3).
-    """
-    dt = datetime.fromisoformat(ts)
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=UTC)
-    return dt
 
 
 async def _get_setup_client(hass: HomeAssistant, *, enforce_rate_limit: bool = True):
@@ -86,17 +75,16 @@ async def _get_setup_client(hass: HomeAssistant, *, enforce_rate_limit: bool = T
         domain_data = hass.data.get(DOMAIN, {})
         global_rl = domain_data.get(_GLOBAL_RATE_LIMIT_KEY)
         if global_rl:
-            try:
-                rl_dt = _parse_utc_dt(global_rl)
-                now = datetime.now(UTC)
-                if rl_dt > now:
-                    raise RateLimitExceeded(
-                        f"API rate-limited until {rl_dt.isoformat()} "
-                        "— bitte morgen erneut versuchen."
-                    )
-            except (ValueError, TypeError):
+            # Naive timestamps count as UTC: no mixed naive/aware comparison (F3).
+            rl_dt = parse_utc(global_rl)
+            if rl_dt is None:
                 # Corrupt timestamp — clear it and proceed
                 domain_data.pop(_GLOBAL_RATE_LIMIT_KEY, None)
+            elif rl_dt > datetime.now(UTC):
+                raise RateLimitExceeded(
+                    f"API rate-limited until {rl_dt.isoformat()} "
+                    "— bitte morgen erneut versuchen."
+                )
 
     # --- Credentials ---
     from ..credential_manager import CredentialManager
@@ -114,77 +102,6 @@ async def _get_setup_client(hass: HomeAssistant, *, enforce_rate_limit: bool = T
         credentials["private_key_pem"],
         session=async_get_clientsession(hass),
     )
-
-
-# ---------------------------------------------------------------------------
-# Institution catalog cache
-# ---------------------------------------------------------------------------
-# The DE bank list changes rarely but the wizard is useless without it.
-# Persisting it means an Enable Banking outage degrades the wizard to a
-# stale list instead of an empty one.
-
-
-def _institution_store(hass: HomeAssistant):
-    """Return the Store holding the cached institution catalog."""
-    from homeassistant.helpers.storage import Store
-
-    from ..const import STORAGE_KEY_INSTITUTIONS, STORAGE_VERSION
-
-    domain_data = hass.data.setdefault(DOMAIN, {})
-    store = domain_data.get("_institution_store")
-    if store is None:
-        store = Store(hass, STORAGE_VERSION, STORAGE_KEY_INSTITUTIONS)
-        domain_data["_institution_store"] = store
-    return store
-
-
-async def async_load_cached_institutions(hass: HomeAssistant) -> tuple[list, str | None]:
-    """Load the cached catalog.
-
-    Returns:
-        ``(institutions, cached_at_iso)``.  Empty list + None when no usable
-        cache exists.
-    """
-    try:
-        data = await _institution_store(hass).async_load()
-    except Exception:
-        _LOGGER.warning("Institution cache unreadable — ignoring it")
-        return [], None
-
-    if not isinstance(data, dict):
-        return [], None
-    institutions = data.get("institutions") or []
-    if not isinstance(institutions, list) or not institutions:
-        return [], None
-    return institutions, data.get("cached_at")
-
-
-async def async_save_cached_institutions(hass: HomeAssistant, institutions: list) -> None:
-    """Persist a freshly fetched catalog. Never raises."""
-    if not institutions:
-        return
-    try:
-        await _institution_store(hass).async_save(
-            {
-                "institutions": institutions,
-                "cached_at": datetime.now(UTC).isoformat(),
-            }
-        )
-    except Exception:
-        _LOGGER.debug("Could not persist institution cache", exc_info=True)
-
-
-def _cache_is_fresh(cached_at: str | None) -> bool:
-    """True when the cache timestamp is within the configured TTL."""
-    if not cached_at:
-        return False
-    from ..const import INSTITUTION_CACHE_TTL_HOURS
-
-    try:
-        age = datetime.now(UTC) - _parse_utc_dt(cached_at)
-    except (ValueError, TypeError):
-        return False
-    return age.total_seconds() < INSTITUTION_CACHE_TTL_HOURS * 3600
 
 
 # ---------------------------------------------------------------------------

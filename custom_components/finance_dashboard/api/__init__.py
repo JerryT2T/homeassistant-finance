@@ -34,6 +34,7 @@ from .contracts import (
 from .data import (
     FinanceDashboardBalanceView,
     FinanceDashboardBankStatusView,
+    FinanceDashboardExportView,
     FinanceDashboardSettingsView,
     FinanceDashboardSummaryView,
     FinanceDashboardTransactionsView,
@@ -87,6 +88,7 @@ from .setup import (
     FinanceDashboardPointsView,
     FinanceDashboardPotSuggestionsView,
     FinanceDashboardSetupView,
+    FinanceDashboardSplitView,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -101,6 +103,7 @@ __all__ = [  # noqa: RUF022  # grouped by category, not alphabetical
     "FinanceDashboardBankStatusView",
     "FinanceDashboardSettingsView",
     "FinanceDashboardTransactionsView",
+    "FinanceDashboardExportView",
     "FinanceDashboardSummaryView",
     "FinanceDashboardTransferChainsView",
     # Budget plan (migrated spreadsheet model)
@@ -152,6 +155,7 @@ async def async_register_api(hass: HomeAssistant) -> None:
     """Register all Finance HTTP API endpoints."""
     hass.http.register_view(FinanceDashboardBalanceView())
     hass.http.register_view(FinanceDashboardTransactionsView())
+    hass.http.register_view(FinanceDashboardExportView())
     hass.http.register_view(FinanceDashboardSummaryView())
     hass.http.register_view(FinanceDashboardRefreshStatusView())
     hass.http.register_view(FinanceDashboardRefreshTriggerView())
@@ -194,6 +198,7 @@ async def async_register_api(hass: HomeAssistant) -> None:
     hass.http.register_view(FinanceDashboardGoalsView())
     hass.http.register_view(FinanceDashboardGoalView())
     hass.http.register_view(FinanceDashboardPointsView())
+    hass.http.register_view(FinanceDashboardSplitView())
     hass.http.register_view(FinanceDashboardAiView())
     hass.http.register_view(FinanceDashboardAiTestView())
     hass.http.register_view(FinanceDashboardPlanWizardView())

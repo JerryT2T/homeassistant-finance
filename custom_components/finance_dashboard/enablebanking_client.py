@@ -27,7 +27,7 @@ import aiohttp
 import jwt
 from cryptography.hazmat.primitives import serialization
 
-from .const import ENABLEBANKING_BASE_URL, TRANSACTION_MAX_PAGES, VERSION
+from .const import ENABLEBANKING_BASE_URL, TRANSACTION_MAX_PAGES
 from .text_norm import repair_mojibake
 
 # Type alias for optional injected session
@@ -271,13 +271,14 @@ class EnableBankingClient:
         return {"session_id": session_id, "accounts": accounts}
 
     async def async_get_account_details(
-        self, account_id: str, psu_ip: str | None = None
+        self, account_id: str, psu_ip: str | None = None, psu_ua: str | None = None
     ) -> dict[str, Any]:
         """Get account metadata.
 
         Args:
             account_id: Enable Banking account ID.
             psu_ip: Optional PSU IP address from the originating user request.
+            psu_ua: Optional User-Agent of that same request.
 
         Returns:
             Dict normalized to GoCardless format:
@@ -286,7 +287,7 @@ class EnableBankingClient:
         # Enable Banking has no bare /accounts/{id} resource (404); the
         # metadata lives under /details, with the IBAN nested in account_id.
         result = await self._async_request(
-            "GET", f"/accounts/{account_id}/details", psu_ip=psu_ip, psu_ua=self._PSU_UA
+            "GET", f"/accounts/{account_id}/details", psu_ip=psu_ip, psu_ua=psu_ua
         )
         acct = result if "iban" in result or "account_id" in result else result.get("account", result)
         account_ref = acct.get("account_id")
@@ -301,9 +302,6 @@ class EnableBankingClient:
             }
         }
 
-    # Canonical PSU user-agent for user-triggered live calls.
-    # Set once at class level so all instances share the same string.
-    _PSU_UA: str = f"HomeAssistant-Finance-Dashboard/{VERSION}"
     # Pagination follows continuation_key until the bank stops sending one.
     # The only bound is a loop guard against a misbehaving ASPSP.
     _MAX_TRANSACTION_PAGES: int = TRANSACTION_MAX_PAGES
@@ -313,6 +311,7 @@ class EnableBankingClient:
         account_id: str,
         psu_ip: str | None = None,
         on_response: Callable[[str, int, Any], None] | None = None,
+        psu_ua: str | None = None,
     ) -> list[dict[str, Any]]:
         """Get account balances.
 
@@ -322,6 +321,7 @@ class EnableBankingClient:
         Args:
             account_id: Enable Banking account ID.
             psu_ip: Optional PSU IP address from the originating user request.
+            psu_ua: Optional User-Agent of that same request.
 
         Returns:
             List normalized to GoCardless format:
@@ -331,7 +331,7 @@ class EnableBankingClient:
             "GET",
             f"/accounts/{account_id}/balances",
             psu_ip=psu_ip,
-            psu_ua=self._PSU_UA,
+            psu_ua=psu_ua,
         )
         if on_response:
             on_response("balances", 200, result)
@@ -344,6 +344,8 @@ class EnableBankingClient:
         date_to: str | None = None,
         psu_ip: str | None = None,
         on_response: Callable[[str, int, Any], None] | None = None,
+        *,
+        psu_ua: str | None = None,
     ) -> dict[str, Any]:
         """Get account transactions.
 
@@ -352,6 +354,7 @@ class EnableBankingClient:
             date_from: Start date (YYYY-MM-DD, optional).
             date_to: End date (YYYY-MM-DD, optional).
             psu_ip: Optional PSU IP address from the originating user request.
+            psu_ua: Optional User-Agent of that same request.
 
         Returns:
             Dict normalized to GoCardless format:
@@ -393,7 +396,7 @@ class EnableBankingClient:
                 "GET",
                 f"/accounts/{account_id}/transactions{query}",
                 psu_ip=psu_ip,
-                psu_ua=self._PSU_UA,
+                psu_ua=psu_ua,
             )
             pages += 1
             if on_response:
@@ -673,9 +676,9 @@ class EnableBankingClient:
             psu_ip: Optional PSU IP address (from request context).  Sent as
                 ``Psu-Ip-Address`` header when provided.  Omitted otherwise —
                 never invent a value.
-            psu_ua: Optional PSU user-agent string.  Defaults to the
-                integration's canonical UA when not explicitly overridden.
-                Sent as ``Psu-User-Agent`` for user-triggered live calls only.
+            psu_ua: Optional User-Agent of the PSU's own request.  Sent as
+                ``Psu-User-Agent`` only together with ``psu_ip``; there is no
+                default — never invent a value.
         """
         jwt_token = self._generate_jwt()
         headers = {

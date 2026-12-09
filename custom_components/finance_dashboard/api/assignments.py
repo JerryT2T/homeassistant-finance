@@ -9,7 +9,7 @@ from ..account_identity import account_key
 from ..const import DOMAIN
 from ..manager import AssignmentError
 from ..plan_wizard import earliest_booked_by_key
-from ._helpers import _get_manager
+from ._helpers import _get_manager, is_admin
 
 
 class FinanceDashboardAssignmentsView(HomeAssistantView):
@@ -19,11 +19,6 @@ class FinanceDashboardAssignmentsView(HomeAssistantView):
     name = f"api:{DOMAIN}:assignments"
     requires_auth = True
 
-    @staticmethod
-    def _is_admin(request: web.Request) -> bool:
-        user = request.get("hass_user")
-        return bool(user and user.is_admin)
-
     async def get(self, request: web.Request) -> web.Response:
         """Return persons, HA users, accounts (IBAN last 4 only) and plan persons.
 
@@ -31,7 +26,7 @@ class FinanceDashboardAssignmentsView(HomeAssistantView):
         ``household`` (bool, a person account also used for the household) and
         ``owner_kind`` (open | person | person_household | household).
         """
-        if not self._is_admin(request):
+        if not is_admin(request):
             return self.json({"error": "admin_required"}, status_code=403)
         hass = request.app["hass"]
         manager = _get_manager(hass)
@@ -56,7 +51,7 @@ class FinanceDashboardAssignmentsView(HomeAssistantView):
 
     async def put(self, request: web.Request) -> web.Response:
         """Validate and persist the assignments; returns the GET payload."""
-        if not self._is_admin(request):
+        if not is_admin(request):
             return self.json({"error": "admin_required"}, status_code=403)
         hass = request.app["hass"]
         manager = _get_manager(hass)

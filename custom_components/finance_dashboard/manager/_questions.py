@@ -15,13 +15,12 @@ from homeassistant.util import dt as dt_util
 
 from ..const import CATEGORY_OTHER, DEFAULT_CATEGORIES, DOMAIN
 from ..merchants import POINT_EVERY, _counterparty, merchant_key
-from ..points_target import EVENT_POINTS_AWARDED, async_award, person_of_user
+from ..points_target import async_award, person_of_user
 from ..refund_matcher import QUESTION_PREFIX, refund_questions
 from ..transfer_detector import transfer_questions
 
 _LOGGER = logging.getLogger(__name__)
 
-EVENT_POINTS = EVENT_POINTS_AWARDED
 _SLUG = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _FALLBACK_SUGGESTIONS = ("groceries", "leisure", "media")
 _NOT_SUGGESTED = (CATEGORY_OTHER, "transfers")
@@ -126,6 +125,7 @@ class QuestionsMixin:
         from ..ai_consent import async_granted
         from ..contracts import is_own_name, own_account_names
         from ..counted import counted_transactions
+        from ..own_accounts import household_name_tokens
 
         mem = self._memory
         if not await async_granted(self._hass, "categorize"):
@@ -159,6 +159,8 @@ class QuestionsMixin:
             *(r.get("category") for r in mem.known_merchants().values()),
         ]
         categories = list(dict.fromkeys(c for c in known if c and c not in ai.NEVER_AI))
+        # Never a person's name in the payload (security rule 6).
+        names = household_name_tokens(getattr(self, "persons", None), self._accounts)
         learned = 0
         for cand in candidates:
             today = dt_util.now().date()
@@ -175,6 +177,7 @@ class QuestionsMixin:
                 remittance=cand["remittance"],
                 categories=categories,
                 today=today,
+                names=names,
             )
             if (
                 category

@@ -88,6 +88,10 @@ def _parse_month_key(value: str | None) -> tuple[int, int] | None:
     return (year, month)
 
 
+class PositionExistsError(ValueError):
+    """A new position would replace one the household already has."""
+
+
 def actual_amount_to_plan_sign(bank_amount: float) -> float:
     """Convert a bank transaction amount to the plan's sign convention.
 
@@ -375,13 +379,52 @@ class BudgetPlan:
 
     def upsert_position(self, position: CostPosition) -> CostPosition:
         """Insert or replace a position by id, keeping list order stable."""
+        self._ensure_person(position.owner)  # also on replace: the owner may be new
         for idx, existing in enumerate(self.positions):
             if existing.id == position.id:
                 self.positions[idx] = position
                 return position
         self.positions.append(position)
-        self._ensure_person(position.owner)
         return position
+
+    def edit_position(self, data: dict[str, Any]) -> CostPosition:
+        """Create or update a position from a possibly partial body.
+
+        - ``id`` of a stored position: the body is merged over the stored
+          fields, so an edit that only sends the amount keeps ``suspended``,
+          ``debit_account``, the validity bounds and the note. The id never
+          changes, even on a rename or an owner change.
+        - ``id`` not stored: created under that id (callers that mint their
+          own ids, such as the setup proposals).
+        - no ``id``: a new position. The same name for the same owner is
+          refused with :class:`PositionExistsError` instead of silently
+          replacing it; a slug still held by a renamed position gets a suffix.
+        """
+        position_id = str(data.get("id") or "").strip()
+        current = next((p for p in self.positions if p.id == position_id), None)
+        if current is not None:
+            merged = {**current.to_dict(), **data, "id": current.id}
+        else:
+            merged = dict(data)
+        position = CostPosition.from_dict(merged)
+        if not position.name:
+            raise ValueError("A cost position needs a name")
+        start = _parse_month_key(position.valid_from) if position.valid_from else None
+        end = _parse_month_key(position.valid_until) if position.valid_until else None
+        if (position.valid_from and start is None) or (position.valid_until and end is None):
+            raise ValueError("Validity bounds must be YYYY-MM")
+        if start and end and start > end:
+            raise ValueError("valid_from must not lie after valid_until")
+        if current is None and not position_id:
+            name = position.name.casefold()
+            if any(p.owner == position.owner and p.name.casefold() == name for p in self.positions):
+                raise PositionExistsError("position_exists")
+            taken = {p.id for p in self.positions}
+            base, n = position.id, 2
+            while position.id in taken:
+                position.id = f"{base}_{n}"
+                n += 1
+        return self.upsert_position(position)
 
     def remove_position(self, position_id: str) -> bool:
         """Remove a position by id. Returns True when something was removed."""

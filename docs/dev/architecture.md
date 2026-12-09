@@ -38,12 +38,18 @@ custom_components/finance_dashboard/
 ## Refresh and rate limit (per bank)
 
 `fetch_budget.py` holds the budget per bank (ASPSP), never global:
-- Background calls (no PSU headers) are counted per account per UTC day; the scheduled daily
-  refresh may use at most `SCHEDULED_BACKGROUND_SHARE` of the limit.
+- Background calls (no PSU headers) are counted per account per local day; the scheduled daily
+  refresh may use at most `SCHEDULED_BACKGROUND_SHARE` of the limit. That share is counted on its
+  own (`scheduled_today`): an earlier button press or service call does not cancel the daily
+  refresh, only the bank's whole limit does. A second scheduled run on the same day is skipped
+  quietly (`scheduled_done`, not reported as a rate limit).
 - Attended calls (PSU headers from a real request) are uncapped, never gated on a block, only
-  debounced (`ATTENDED_DEBOUNCE_SECONDS`).
-- A 429 blocks that bank's background access for `RATE_LIMIT_BACKOFF_HOURS` (6h); other banks are
-  unaffected. State is persisted across restarts.
+  debounced (`ATTENDED_DEBOUNCE_SECONDS`). `Psu-Ip-Address` is the request's remote address and
+  `Psu-User-Agent` the request's own `User-Agent` header (dropped when absent or malformed); the
+  integration never sends a UA of its own.
+- A 429 blocks that bank's background access for `RATE_LIMIT_BACKOFF_HOURS` (6h; 15 min after an
+  attended 429; `Retry-After` when sent); other banks are unaffected. A later 429 only ever
+  extends a running block, never shortens it. State is persisted across restarts.
 
 Flow: "Neu importieren" button / service -> `POST /api/finance_dashboard/refresh` ->
 `manager.async_refresh_transactions()` (lock-guarded) -> balances + transactions per bank in one
@@ -59,7 +65,7 @@ enforces this; the frontend is not trusted to behave.
 | Trigger | Calls the bank? | Notes |
 |---|---|---|
 | "Neu importieren" (`POST /refresh` with body `{"trigger": "user_import"}`, admin) | yes, attended | A POST without that body is rejected with HTTP 400 `explicit_trigger_required` before any client is built |
-| `refresh_transactions` / `refresh_accounts` service, refresh button entity | yes | Explicit user/automation action; no PSU IP -> background, capped |
+| `refresh_transactions` / `refresh_accounts` service, refresh button entity | yes | Explicit user/automation action; no PSU IP -> background, capped (both go through `fetch_budget`; `refresh_accounts` merges details into the stored record, so the account key never moves) |
 | Setup bootstrap (config flow, setup wizard) | yes, attended | Part of connecting a bank |
 | Scheduled daily refresh (`daily_refresh_*`) | yes, background | Exactly one per day |
 | Panel open, page views, every HTTP GET | never | Cache reads only |

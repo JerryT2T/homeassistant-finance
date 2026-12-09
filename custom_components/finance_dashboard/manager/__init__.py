@@ -29,8 +29,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
-from datetime import UTC, datetime
+from datetime import date, datetime
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -39,15 +38,17 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from ..account_identity import account_key, normalize_iban
-from ..budget_plan import BudgetPlan, BudgetPlanStore, CostPosition
+from ..budget_plan import BudgetPlan, BudgetPlanStore
 from ..const import (
     BENCHMARK_METRIC_SOURCES,
+    DEFAULT_CATEGORIES,
     DEFAULT_SPLIT_MODEL,
     DEFAULT_WATER_BENCHMARK,
     DOMAIN,
     ENABLEBANKING_RATE_LIMIT_DAILY,
     OPT_BENCHMARK_POSTCODE,
     OPT_BENCHMARK_STATE,
+    OPT_CATEGORY_OVERRIDES,
     OPT_WATER_RATIO,
     OWNER_SHARED,
     STORAGE_KEY_LEDGER,
@@ -55,10 +56,11 @@ from ..const import (
 )
 from ..data_store import Ledger, StorageDecryptError
 from ..fetch_budget import FetchBudget
-from ..household import HouseholdMember, HouseholdModel, model_from_plan
+from ..household import HouseholdMember, HouseholdModel, model_from_plan, override_fractions
 from ..pots import Pot, PotStore
 from ..counted import counted_transactions, is_income_line, movement_reasons, net_counted
 from ..household_summary import (
+    OWNER_OPEN,
     Classifier,
     cycle_windows,
     figures,
@@ -83,6 +85,27 @@ from ._refresh import RefreshMixin
 from ._review import ReviewMixin
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _merge_account_details(account: dict[str, Any], details: dict[str, Any]) -> dict[str, Any]:
+    """The stored record with the bank's fresh metadata laid over it.
+
+    Only non-empty ``iban``, ``name``, ``currency`` and ``product`` are taken
+    from the bank; the holder's name (``ownerName``) is never stored.  The key
+    is pinned before anything changes, so a record that had none keeps the
+    identity it was known under.
+    """
+    merged = {**account, "key": account_key(account)}
+    for field in ("iban", "name", "currency", "product"):
+        value = details.get(field)
+        if value:
+            merged[field] = value
+    return merged
+
+
+def _iso_or_none(value: datetime | None) -> str | None:
+    """ISO string of a datetime, or None — never ``None.isoformat()``."""
+    return value.isoformat() if value else None
 
 
 def _refund_allocations(manager: Any) -> dict[str, dict[str, float]]:
@@ -143,7 +166,6 @@ class FinanceDashboardManager(
         self._transactions: list[dict[str, Any]] = []
         self._balances: dict[str, Any] = {}
         self._last_refresh: datetime | None = None
-        self._rate_limited_until: datetime | None = None
         self._transfer_override_store = Store(hass, 1, STORAGE_KEY_TRANSFER_OVERRIDES)
         self._transfer_overrides: dict[str, bool] = {}
         self._contract_categories: dict[str, str] = {}
@@ -194,9 +216,6 @@ class FinanceDashboardManager(
             untils = [budget.blocked_until(b) for b in bank_ids]
             if all(untils):
                 return max(untils)
-            return None
-        if self._rate_limited_until and dt_util.now() < self._rate_limited_until:
-            return self._rate_limited_until
         return None
 
     @property
@@ -439,39 +458,66 @@ class FinanceDashboardManager(
     # ------------------------------------------------------------------
 
     async def async_refresh_accounts(self) -> list[dict[str, Any]]:
-        """Refresh account list from Enable Banking."""
+        """Refresh account metadata (IBAN, name) from Enable Banking.
+
+        Reached only from the ``refresh_accounts`` service, which has no
+        request context: no PSU headers, so every call is *background* and
+        goes through the fetch budget like a background refresh — a blocked,
+        spent or expired bank is skipped, each account counts one call, and a
+        429 backs the bank off.
+
+        The bank's details are merged into the stored record, never rebuilt
+        from them: ``key``, ``identification``, ``institution_id`` and every
+        assignment survive, so the account key (entity identity) cannot move.
+        """
+        from ..enablebanking_client import RateLimitExceeded
+
         if self._demo_mode:
             return self._accounts
         client = await self._async_get_client()
         if not client:
             return []
 
-        refreshed = []
-        for account in self._accounts:
-            acc_id = account.get("id")
-            if not acc_id:
+        updates: dict[int, dict[str, Any]] = {}
+        for bank in await self._async_bank_targets():
+            bank_id = bank["bank_id"]
+            if self._consent_state(bank["valid_until"]) == "expired":
+                self._budget.record_error(bank_id, "consent_expired")
                 continue
-            try:
-                details = await client.async_get_account_details(acc_id)
-                acc_data = details.get("account", {})
-                acc_data["id"] = acc_id
-                # Preserve assignment info from config
-                acc_data["type"] = account.get("type", "personal")
-                acc_data["person"] = account.get("person", "")
-                acc_data["household_use"] = bool(account.get("household_use"))
-                acc_data["ha_users"] = account.get("ha_users", [])
-                if account.get("card_owners"):
-                    acc_data["card_owners"] = dict(account["card_owners"])
-                acc_data["custom_name"] = account.get("custom_name", "")
-                acc_data["savings"] = bool(account.get("savings"))
-                acc_data["institution"] = account.get("institution", "")
-                acc_data["logo"] = account.get("logo", "")
-                refreshed.append(acc_data)
-            except Exception:
-                _LOGGER.warning("Failed to refresh account %s", acc_id)
-                refreshed.append(account)
+            decision = self._budget.decide(bank_id, attended=False)
+            if not decision.allowed:
+                _LOGGER.info(
+                    "Account refresh of bank %s skipped (%s)", bank_id[:8], decision.reason
+                )
+                continue
+            for account in bank["accounts"]:
+                acc_id = account.get("id")
+                if not acc_id:
+                    continue
+                self._budget.record_attempt(bank_id, account_key(account), attended=False)
+                try:
+                    details = await client.async_get_account_details(acc_id)
+                except RateLimitExceeded as rle:
+                    until = self._budget.block(
+                        bank_id, retry_after_seconds=rle.retry_after_seconds, attended=False
+                    )
+                    self._budget.record_error(bank_id, "rate_limited")
+                    _LOGGER.warning(
+                        "Rate limit hit for bank %s — blocked until %s", bank_id[:8], until
+                    )
+                    break  # only THIS bank stops
+                except Exception as exc:
+                    _LOGGER.warning("Failed to refresh account %s", str(acc_id)[:8])
+                    self._budget.record_error(bank_id, type(exc).__name__)
+                    continue
+                updates[id(account)] = _merge_account_details(
+                    account, (details or {}).get("account") or {}
+                )
+                self._budget.record_success(bank_id)
 
-        self._accounts = refreshed
+        if updates:
+            self.async_set_accounts([updates.get(id(a), a) for a in self._accounts])
+        await self._persist_transactions()  # budget state survives a restart
         await self._credential_manager._audit_log("accounts_refreshed")
         return self._accounts
 
@@ -510,14 +556,17 @@ class FinanceDashboardManager(
     ) -> tuple[tuple[date, date], int, int, dict[str, Any]]:
         """``(window, month, year, period)``: the same income cycle the panel shows.
 
-        No selection is the current cycle; a month stands for the cycle holding
-        its 15th. ``month`` / ``year`` name the plan month that goes with it.
+        No selection is the current cycle; a month stands for the cycle the
+        year view shows for it (``windows_of_year``). ``month`` / ``year``
+        name the plan month that goes with it.
         """
         now = dt_util.now()
         if month and not 1 <= month <= 12:  # noqa: PLR2004
             month = None
         if month:
-            windows, rule, anchor = window_of_month(txs, month, year or now.year, self.persons)
+            windows, rule, anchor = window_of_month(
+                txs, month, year or now.year, self.persons, now.date()
+            )
         else:
             windows, rule, anchor = cycle_windows(txs, now.date(), self.persons)
         window = windows[0]
@@ -583,7 +632,7 @@ class FinanceDashboardManager(
         household = None
         try:
             household = self._compute_household(
-                monthly_txns, total_expenses, target_month, target_year
+                monthly_txns, total_expenses, target_month, target_year, fig=result
             )
         except Exception:
             _LOGGER.exception("Household computation failed — skipping")
@@ -594,12 +643,6 @@ class FinanceDashboardManager(
         # Fixed vs variable costs
         fixed_total = result["fixed"]
         variable_total = result["variable"]
-
-        # Budget exceeded check — must not crash the coordinator
-        try:
-            self._check_budget_limits(category_totals)
-        except Exception:
-            _LOGGER.exception("Budget limit check failed — skipping")
 
         return {
             "month": target_month,
@@ -636,9 +679,7 @@ class FinanceDashboardManager(
             "fixed_costs": round(fixed_total, 2),
             "variable_costs": round(variable_total, 2),
             "last_refresh": (self._last_refresh.isoformat() if self._last_refresh else None),
-            "rate_limited_until": (
-                self._rate_limited_until.isoformat() if self.rate_limited_until else None
-            ),
+            "rate_limited_until": _iso_or_none(self.rate_limited_until),
             "last_refresh_stats": dict(self._last_refresh_stats),
             "is_refreshing": self._refresh_in_flight,
         }
@@ -673,18 +714,42 @@ class FinanceDashboardManager(
         _LOGGER.info("Re-categorized %d transactions", len(self._transactions))
 
     async def async_set_budget_limit(self, category: str, limit: float) -> None:
-        """Set a budget limit for a category via the Number entity."""
-        entity_id = f"number.fd_budget_{category}"
-        state = self._hass.states.get(entity_id)
-        if state is not None:
-            await self._hass.services.async_call(
-                "number",
-                "set_value",
-                {"entity_id": entity_id, "value": limit},
-            )
-            _LOGGER.info("Budget limit for %s set to %.2f", category, limit)
-        else:
-            _LOGGER.warning("Budget entity %s not found", entity_id)
+        """Set a category's budget limit through its Number entity.
+
+        The entity is found by unique id: HA generates its entity id from the
+        device and translation name, and the user may rename it.
+        """
+        from homeassistant.exceptions import ServiceValidationError
+
+        from ..budget_limits import budget_limit_entity_id
+
+        entity_id = (
+            budget_limit_entity_id(self._hass, category)
+            if category in DEFAULT_CATEGORIES
+            else None
+        )
+        if entity_id is None:
+            raise ServiceValidationError(f"Unknown budget category: {category}")
+        await self._hass.services.async_call(
+            "number",
+            "set_value",
+            {"entity_id": entity_id, "value": limit},
+            blocking=True,
+        )
+        _LOGGER.info("Budget limit for %s set", category)
+
+    async def async_cycle_spending(self) -> tuple[str, dict[str, float]]:
+        """``(cycle_start, spent per category)`` of the current income cycle.
+
+        Cache only; the same figures the monthly summary shows (#169).
+        """
+        effective = await self._net_matched_refunds()
+        window, _month, _year, _period = self._period(effective)
+        result = figures(effective, window, self._classifier())
+        spent: dict[str, float] = {}
+        for (_owner, category), amount in result["categories"].items():
+            spent[category] = spent.get(category, 0.0) + amount
+        return window[0].isoformat(), spent
 
     async def async_export_csv(
         self,
@@ -692,12 +757,12 @@ class FinanceDashboardManager(
         date_to: str | None = None,
         categories: list[str] | None = None,
     ) -> str:
-        """Export transactions as CSV file."""
+        """Export the ledger as a short-lived CSV file (cache only, see ``export``)."""
         from ..export import async_export_csv
 
         return await async_export_csv(
             self._hass,
-            self._transactions,
+            self,
             date_from=date_from,
             date_to=date_to,
             categories=categories,
@@ -732,9 +797,7 @@ class FinanceDashboardManager(
             "last_refresh": (self._last_refresh.isoformat() if self._last_refresh else None),
             "cache_age_seconds": cache_age_seconds,
             "cache_is_stale": cache_is_stale,
-            "rate_limited_until": (
-                self._rate_limited_until.isoformat() if self.rate_limited_until else None
-            ),
+            "rate_limited_until": _iso_or_none(self.rate_limited_until),
             "stats": dict(self._last_refresh_stats),
             "account_count": len(self._accounts),
             "transaction_count": len(self._transactions),
@@ -759,12 +822,19 @@ class FinanceDashboardManager(
         """The current budget plan (empty until imported or entered)."""
         return self._plan_store.plan
 
-    def _split_options(self) -> tuple[str, str, dict[str, float]]:
-        """Split configuration from the config entry options."""
+    def _split_options(
+        self,
+    ) -> tuple[str, str, dict[str, float], dict[str, dict[str, float]]]:
+        """Split configuration from the config entry options.
+
+        The fourth value is the category-level override as fractions
+        (``{life_area: {person: 0.6}}``); the option stores percentages.
+        """
         return (
             self._entry.options.get("split_model", DEFAULT_SPLIT_MODEL),
             self._entry.options.get("remainder_mode", "none"),
             self._entry.options.get("custom_ratios", {}) or {},
+            override_fractions(self._entry.options.get(OPT_CATEGORY_OVERRIDES)),
         )
 
     async def async_import_spreadsheet(self, path: str) -> dict[str, Any]:
@@ -800,12 +870,15 @@ class FinanceDashboardManager(
         return report.to_dict()
 
     async def async_set_cost_position(self, data: dict[str, Any]) -> dict[str, Any]:
-        """Create or update a single cost position."""
+        """Create or update a single cost position.
+
+        A body with a stored id is a partial edit (missing fields keep their
+        stored value); a body without one is a new position and raises
+        ``PositionExistsError`` when the owner already has that name. See
+        ``BudgetPlan.edit_position``.
+        """
         plan = await self._plan_store.async_load()
-        position = CostPosition.from_dict(data)
-        if not position.name:
-            raise ValueError("A cost position needs a name")
-        plan.upsert_position(position)
+        position = plan.edit_position(data)
         await self._plan_store.async_save(plan)
         return position.to_dict()
 
@@ -1051,6 +1124,13 @@ class FinanceDashboardManager(
     async def async_save_pot(self, data: dict[str, Any], *, replace: bool) -> dict[str, Any]:
         """Create (``replace=False``) or replace a pot. Raises ``ValueError``/``KeyError``."""
         # Server-side id on create, never client-chosen.
+        if replace:
+            # A PUT is a partial edit: a field the client leaves out (the sheet
+            # never sends account_key/account_keys/auto) keeps its stored value;
+            # a field it sends, even an explicit null, wins.
+            existing = self._pot_store.get(str(data.get("id") or ""))
+            if existing is not None:
+                data = {**existing.to_dict(), **data}
         pot = Pot.from_dict({**data, "id": data.get("id") if replace else ""})
         saved = await self._pot_store.async_upsert(pot, replace_existing=replace)
         return saved.to_dict()
@@ -1081,13 +1161,18 @@ class FinanceDashboardManager(
         include_questions: bool = False,
         include_recent: bool = False,
         year_inputs: dict[str, Any] | None = None,
+        goals: list[dict[str, Any]] | None = None,
+        insight_inputs: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Home-screen payload from cached data. Never contacts a bank.
 
         ``year_inputs`` (horizon year only, from ``async_year_inputs``):
         contracts, benchmark teaser and review state the pure year view needs.
+        ``goals`` (horizon cycle): the stored savings goals, for their progress.
+        ``insight_inputs`` (household cycle, from ``async_home_insight_inputs``):
+        contracts and benchmark rows for the "Wusstest du schon?" hint.
         """
-        from ..home import build_home
+        from ..home import build_home, daily_refresh_schedule
 
         now = dt_util.now()
         if demo or self._demo_mode:
@@ -1111,9 +1196,14 @@ class FinanceDashboardManager(
             banks=banks,
             as_of=self._last_refresh,
             now=now,
+            refresh_schedule=daily_refresh_schedule(
+                getattr(getattr(self, "_entry", None), "options", None)
+            ),
             person=person,
             view=view,
             horizon=horizon,
+            goals=goals,
+            insight_inputs=insight_inputs,
             year_inputs=(
                 {
                     "ledger_earliest": earliest_booked_by_key(getattr(self, "_ledger", None)),
@@ -1200,7 +1290,7 @@ class FinanceDashboardManager(
         target_year = year or now.year
         plan = self.budget_plan
 
-        split_mode, remainder_mode, custom_ratios = self._split_options()
+        split_mode, remainder_mode, custom_ratios, overrides = self._split_options()
         model, shared_costs = model_from_plan(
             plan,
             target_month,
@@ -1208,6 +1298,7 @@ class FinanceDashboardManager(
             split_mode=split_mode,
             remainder_mode=remainder_mode,
             custom_ratios=custom_ratios,
+            category_overrides=overrides,
         )
         results = model.calculate_split(shared_costs)
 
@@ -1284,7 +1375,7 @@ class FinanceDashboardManager(
         target_year = year or now.year
         plan = self.budget_plan
 
-        split_mode, remainder_mode, custom_ratios = self._split_options()
+        split_mode, remainder_mode, custom_ratios, overrides = self._split_options()
         model, shared_costs = model_from_plan(
             plan,
             target_month,
@@ -1292,6 +1383,7 @@ class FinanceDashboardManager(
             split_mode=split_mode,
             remainder_mode=remainder_mode,
             custom_ratios=custom_ratios,
+            category_overrides=overrides,
         )
         results = model.calculate_split(shared_costs)
 
@@ -1575,6 +1667,7 @@ class FinanceDashboardManager(
         total_expenses: float,
         month: int | None = None,
         year: int | None = None,
+        fig: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         """Build household split data for the monthly summary.
 
@@ -1593,7 +1686,7 @@ class FinanceDashboardManager(
             now = dt_util.now()
             target_month = month or now.month
             target_year = year or now.year
-            split_mode, remainder_mode, custom_ratios = self._split_options()
+            split_mode, remainder_mode, custom_ratios, overrides = self._split_options()
             model, shared_costs = model_from_plan(
                 plan,
                 target_month,
@@ -1601,6 +1694,7 @@ class FinanceDashboardManager(
                 split_mode=split_mode,
                 remainder_mode=remainder_mode,
                 custom_ratios=custom_ratios,
+                category_overrides=overrides,
             )
             results = model.calculate_split(shared_costs)
             return {
@@ -1625,81 +1719,78 @@ class FinanceDashboardManager(
                 "source": "plan",
             }
 
-        return self._household_from_transactions(monthly_txns)
+        if fig is None:
+            days = [d for t in monthly_txns if (d := effective_day(t)) is not None]
+            window = (min(days), max(days)) if days else None
+            fig = figures(monthly_txns, window, self._classifier()) if window else None
+        return self._household_from_transactions(fig)
 
     def _household_from_transactions(
         self,
-        monthly_txns: list[dict[str, Any]],
+        fig: dict[str, Any] | None,
     ) -> dict[str, Any] | None:
-        """Estimate the household split from transactions alone.
+        """Estimate the household split from the cycle's figures alone.
 
-        Used only before a budget plan exists. Ownership is inferred from the
-        debited account, which is an approximation — the plan replaces it.
+        Used only before a budget plan exists. ``fig`` is
+        ``household_summary.figures`` of the cycle, so income follows
+        ``counted.is_income_line`` (a shop credit or refund is no income) and
+        every expense's owner the one chain (correction, merchant rule, account
+        default), the same numbers as the household summary. Unassigned
+        (``open``) spending stays out of the split.
         """
-        # Build person map from account config
-        persons: dict[str, dict[str, Any]] = {}
+        persons: dict[str, list[str]] = {}
         for acc in self._accounts:
             person = acc.get("person", "")
-            if not person:
-                continue
-            if person not in persons:
-                persons[person] = {
-                    "income": 0.0,
-                    "individual_costs": 0.0,
-                    "account_ids": [],
-                    "acc_type": acc.get("type", "personal"),
-                }
-            persons[person]["account_ids"].append(acc.get("id", ""))
+            if person:
+                persons.setdefault(person, []).append(acc.get("id", ""))
+        owners: dict[str, dict[str, float]] = dict((fig or {}).get("owners") or {})
+        for owner in owners:
+            if owner not in (OWNER_SHARED, OWNER_OPEN):
+                persons.setdefault(owner, [])
 
         if not persons:
             return None
 
-        # Sum income and costs per person from their transactions
-        shared_costs = 0.0
-        shared_cost_items: list[dict[str, Any]] = []
-
-        for txn in monthly_txns:
-            amount = float(txn.get("transactionAmount", {}).get("amount", 0))
-            acc_type = txn.get("_account_type", "personal")
-            person = txn.get("_account_person", "")
-            category = txn.get("category", "other")
-
-            if acc_type == "shared":
-                # Shared account — costs are split among all members
-                if amount < 0:
-                    shared_costs += abs(amount)
-                    shared_cost_items.append(
-                        {
-                            "category": category,
-                            "amount": amount,
-                        }
-                    )
-            elif person and person in persons:
-                if amount > 0:
-                    persons[person]["income"] += amount
-                else:
-                    persons[person]["individual_costs"] += abs(amount)
+        net_shared = owners.get(OWNER_SHARED, {}).get("expenses", 0.0)
+        shared_costs = max(0.0, net_shared)
+        # Every shared category with its sign: a refund netted into a category
+        # lowers that category's share, so the items add up to ``shared_costs``
+        # exactly (the per-category figures sum to the owner's expenses). When
+        # the shared side nets to a credit, ``shared_costs`` is clamped to 0 and
+        # no category split applies.
+        shared_cost_items: list[dict[str, Any]] = (
+            [
+                {"category": category, "amount": spent}
+                for (owner, category), spent in ((fig or {}).get("categories") or {}).items()
+                if owner == OWNER_SHARED
+            ]
+            if net_shared > 0
+            else []
+        )
 
         # Build HouseholdMembers
         members = []
-        for name, data in persons.items():
+        for name, account_ids in persons.items():
+            row = owners.get(name, {})
+            income = max(0.0, row.get("income", 0.0))
             members.append(
                 HouseholdMember(
                     name=name,
-                    net_income=data["income"],
-                    gross_income=data["income"],
-                    individual_costs=data["individual_costs"],
-                    account_ids=data["account_ids"],
+                    net_income=income,
+                    gross_income=income,
+                    individual_costs=max(0.0, row.get("expenses", 0.0)),
+                    account_ids=account_ids,
                 )
             )
 
-        split_mode, remainder_mode, custom_ratios = self._split_options()
+        split_mode, remainder_mode, custom_ratios, overrides = self._split_options()
 
         model = HouseholdModel(
             members=members,
             split_mode=split_mode,
             remainder_mode=remainder_mode,
             custom_ratios=custom_ratios,
+            category_overrides=overrides,
         )
 
         results = model.calculate_split(shared_costs, shared_cost_items or None)
@@ -1724,27 +1815,3 @@ class FinanceDashboardManager(
             "spielgeld_total": round(sum(r.spielgeld for r in results), 2),
             "source": "transactions",
         }
-
-    def _check_budget_limits(self, category_totals: dict[str, float]) -> None:
-        """Check if any category exceeds its budget limit and fire events."""
-        from ..events import fire_budget_exceeded
-
-        for category, amount in category_totals.items():
-            if amount >= 0:
-                continue  # Only check expense categories
-            actual = abs(amount)
-            entity_id = f"number.fd_budget_{category}"
-            state = self._hass.states.get(entity_id)
-            if state is None:
-                continue
-            try:
-                limit = float(state.state)
-            except (ValueError, TypeError):
-                continue
-            if limit > 0 and actual > limit:
-                fire_budget_exceeded(
-                    self._hass,
-                    category=category,
-                    limit=limit,
-                    actual=actual,
-                )

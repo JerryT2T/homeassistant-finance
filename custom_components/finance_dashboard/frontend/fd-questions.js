@@ -35,7 +35,8 @@
 const DOMAIN = "finance_dashboard";
 const WEEK_CAP = 10;
 const RF_SHOWN = 7; // refund pick list: rows shown at once, the rest via search
-const PERSON_COLORS = ["var(--fd-person-a)", "var(--fd-person-b)", "#ef6c00", "#5e35b1", "#6d4c41"];
+// Person colours come from the one list (#154/#180), so a person has the same colour on every page.
+const PERSON_COLORS = (window._fd && window._fd.MEMBER_COLORS) || ["var(--fd-person-a)", "var(--fd-person-b)"];
 
 const FB = {
   de: {
@@ -229,42 +230,43 @@ function tr(key, vars = {}) {
 
 const CSS = `
 :host { display: block; }
-.root { color: var(--fd-t1); font-size: 14px; line-height: 1.4; max-width: 560px; margin: 0 auto; padding: 8px 12px 24px; box-sizing: border-box; }
+.root { color: var(--fd-t1); font-size: var(--fd-fs-sub); line-height: 1.4; max-width: 560px; margin: 0 auto; padding: 8px 12px 24px; box-sizing: border-box; }
 button { font: inherit; color: inherit; cursor: pointer; }
 button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .bar { display: flex; align-items: center; gap: 8px; min-height: var(--fd-touch); }
-.bar h2 { flex: 1; margin: 0; font-size: 18px; font-weight: 500; }
+.bar h2 { flex: 1; margin: 0; font-size: var(--fd-fs-title); font-weight: 500; }
 .ghost { min-height: var(--fd-touch); min-width: var(--fd-touch); padding: 0 14px; border: 0; border-radius: var(--fd-r-pill); background: transparent; color: var(--fd-a700); font-weight: 500; }
 .ghost:hover { background: var(--fd-a50); }
 .prog { margin: 4px 0 12px; padding: 10px 12px; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh1); }
-.prog .row { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--fd-t2); }
+.prog .row { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .prog .row b { color: var(--fd-t1); font-weight: 500; white-space: nowrap; }
 .meter { height: 8px; margin-top: 8px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); overflow: hidden; }
-.meter > i { display: block; height: 100%; border-radius: inherit; background: var(--fd-a500); transition: width .5s ease; }
+/* Progress grows by transform, not width: no layout work per frame (#152). */
+.meter > i { display: block; width: 100%; height: 100%; background: var(--fd-a500); transform-origin: left center; transition: transform var(--fd-dur-slow) var(--fd-ease); }
 .pips { display: flex; gap: 4px; margin-top: 6px; }
 .pips i { flex: 1; height: 4px; border-radius: 2px; background: var(--fd-sunk); }
 .pips i.on { background: var(--fd-a500); }
 .stage { position: relative; touch-action: pan-y; }
-.card { margin: 0; padding: 18px 16px 12px; border-radius: 20px; box-shadow: var(--fd-sh2); transition: transform .25s ease, opacity .25s ease; user-select: none; }
+.card { margin: 0; padding: 18px 16px 12px; border-radius: 20px; box-shadow: var(--fd-sh2); transition: transform var(--fd-dur) var(--fd-ease), opacity var(--fd-dur) var(--fd-ease); user-select: none; }
 .card.leave { opacity: 0; transform: translateX(-60px) rotate(-3deg); }
-.card.enter { animation: enter .3s ease; }
+.card.enter { animation: enter var(--fd-dur-slow) var(--fd-ease); }
 @keyframes enter { from { opacity: 0; transform: translateY(14px) scale(.98); } to { opacity: 1; transform: none; } }
-.cnt { font-size: 12px; color: var(--fd-t2); }
+.cnt { font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .merchant { margin: 2px 0 4px; font-size: 22px; font-weight: 500; overflow-wrap: anywhere; }
-.facts { color: var(--fd-t2); font-size: 13px; }
+.facts { color: var(--fd-t2); font-size: var(--fd-fs-body); }
 .facts b { color: var(--fd-t1); font-weight: 500; }
-.hist { margin-top: 4px; color: var(--fd-t2); font-size: 12.5px; }
+.hist { margin-top: 4px; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .bk { margin: 10px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--fd-line); }
-.bk li { padding: 8px 0; border-bottom: 1px solid var(--fd-line); font-size: 13px; }
+.bk li { padding: 8px 0; border-bottom: 1px solid var(--fd-line); font-size: var(--fd-fs-body); }
 .bk .l1 { display: flex; justify-content: space-between; gap: 8px; }
 .bk .l1 b { font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bk .flow { color: var(--fd-t1); overflow-wrap: anywhere; }
-.bk .l2 { color: var(--fd-t2); font-size: 12px; overflow-wrap: anywhere; margin-top: 2px; }
-.bk .l2.none { color: var(--fd-t3); font-style: italic; }
-.toggle { margin-top: 6px; min-height: var(--fd-touch); padding: 0; border: 0; background: transparent; color: var(--fd-a700); font-weight: 500; font-size: 13px; }
+.bk .l2 { color: var(--fd-t2); font-size: var(--fd-fs-cap); overflow-wrap: anywhere; margin-top: 2px; }
+.bk .l2.none { color: var(--fd-t2); font-style: italic; }
+.toggle { margin-top: 6px; min-height: var(--fd-touch); padding: 0; border: 0; background: transparent; color: var(--fd-a700); font-weight: 500; font-size: var(--fd-fs-body); }
 .prompt { margin: 16px 0 8px; font-weight: 500; }
 .cats { display: grid; gap: 8px; }
-.cat { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 0 16px; border: 1px solid var(--fd-line); border-radius: 14px; background: var(--fd-sunk); text-align: left; font-size: 16px; }
+.cat { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 0 16px; border: 1px solid var(--fd-line); border-radius: 14px; background: var(--fd-sunk); text-align: left; font-size: var(--fd-fs-title); }
 .cat:hover:not(:disabled) { border-color: var(--fd-a300); background: var(--fd-a50); }
 .cat:active:not(:disabled) { transform: scale(.985); }
 .cat:disabled { opacity: .6; cursor: default; }
@@ -273,21 +275,21 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .cat kbd { margin-left: auto; display: none; min-width: 20px; padding: 1px 6px; border: 1px solid var(--fd-line); border-radius: 6px; background: var(--fd-card); color: var(--fd-t2); font-size: var(--fd-fs-cap); line-height: 16px; text-align: center; opacity: 0; transition: opacity .15s .4s; }
 @media (hover: hover) { .cat kbd { display: inline-block; } .cat:hover kbd, .cat:focus-visible kbd { opacity: 1; } }
 .picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-top: 8px; }
-.picker .cat { min-height: 48px; font-size: 14px; padding: 0 12px; }
+.picker .cat { min-height: 48px; font-size: var(--fd-fs-sub); padding: 0 12px; }
 .more { margin-top: 8px; width: 100%; min-height: var(--fd-touch); border: 1px dashed var(--fd-line); border-radius: 14px; background: transparent; color: var(--fd-a700); font-weight: 500; }
 .more:hover { background: var(--fd-a50); }
-.sub { margin: 16px 0 6px; font-size: 12.5px; color: var(--fd-t2); }
+.sub { margin: 16px 0 6px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .seg { display: flex; flex-wrap: wrap; gap: 6px; }
 .seg button { min-height: var(--fd-touch); padding: 0 14px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: var(--fd-card); }
 .bk .cat { width: 100%; height: auto; padding: 8px 10px; text-align: left; display: block; }
 .bk .cat[aria-pressed=true] { background: var(--fd-a100); border-color: var(--fd-a500); }
-.rfq { width: 100%; box-sizing: border-box; min-height: var(--fd-touch); margin-top: 8px; padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 12px; background: var(--fd-card); color: var(--fd-t1); font: inherit; font-size: 14px; }
+.rfq { width: 100%; box-sizing: border-box; min-height: var(--fd-touch); margin-top: 8px; padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 12px; background: var(--fd-card); color: var(--fd-t1); font: inherit; font-size: var(--fd-fs-sub); }
 .rfq:focus { outline: 2px solid var(--fd-a500); outline-offset: 1px; }
-.rfmore { margin: 8px 0 0; color: var(--fd-t2); font-size: 12px; }
+.rfmore { margin: 8px 0 0; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .seg button[aria-pressed=true] { background: var(--fd-a100); border-color: var(--fd-a500); font-weight: 500; }
 .seg .pd { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
-.foot { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; gap: 8px; color: var(--fd-t2); font-size: 12px; }
-.msg { margin: 12px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--fd-over-bg); font-size: 13px; }
+.foot { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; gap: 8px; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
+.msg { margin: 12px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--fd-over-bg); font-size: var(--fd-fs-body); }
 .center { text-align: center; padding: 36px 16px; border-radius: 20px; background: var(--fd-card); box-shadow: var(--fd-sh1); }
 .center h3 { margin: 12px 0 6px; font-size: 20px; font-weight: 500; }
 .center p { margin: 0 auto 16px; max-width: 34ch; color: var(--fd-t2); }
@@ -305,14 +307,14 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 @keyframes fall { to { transform: translateY(110vh) rotate(540deg); } }
 .tabs { margin: 0 0 10px; }
 .hlist { padding: 4px 14px; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh1); }
-.hrow { display: flex; align-items: center; gap: 8px; padding: 9px 0; border-bottom: 1px solid var(--fd-line); font-size: 13.5px; }
+.hrow { display: flex; align-items: center; gap: 8px; padding: 9px 0; border-bottom: 1px solid var(--fd-line); font-size: var(--fd-fs-body); }
 .hrow:last-child { border-bottom: 0; }
 .hrow .m { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .hrow .m small { display: block; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
-.hrow .ch { flex: none; padding: 1px 10px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.hrow .ch { flex: none; padding: 1px 10px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); font-size: var(--fd-fs-cap); font-weight: 500; white-space: nowrap; }
 .hrow .src { flex: none; min-width: 26px; padding: 1px 6px; border-radius: 6px; font-size: var(--fd-fs-cap); text-align: center; color: var(--fd-t2); border: 1px solid var(--fd-line); }
 .hrow .src.ai { color: var(--fd-a700); border-color: var(--fd-a300); }
-.hsay { margin: 0 0 8px; color: var(--fd-t2); font-size: 12.5px; }
+.hsay { margin: 0 0 8px; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .hlist details summary { min-height: var(--fd-touch); display: flex; align-items: center; color: var(--fd-a700); font-weight: 500; cursor: pointer; }
 .load { padding: 40px; text-align: center; color: var(--fd-t2); }
 @media (prefers-reduced-motion: reduce) {
@@ -371,6 +373,9 @@ class FdQuestions extends HTMLElement {
   }
 
   get _isAdmin() { return !!(this._hass && this._hass.user && this._hass.user.is_admin); }
+
+  /** Subpage contract: the panel calls reload() after the categorise dialog closes. */
+  reload() { return this.load(); }
 
   async load() {
     if (!this._hass) return;
@@ -502,7 +507,7 @@ class FdQuestions extends HTMLElement {
     const week = Math.min(m.week_answered, WEEK_CAP);
     return `<div class="prog" aria-live="polite">
   <div class="row"><span>${left === 1 ? tr("questions.progress_point_one") : tr("questions.progress_point", { n: left })}</span><b>★ ${tr("questions.points", { n: m.points })}</b></div>
-  <div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="${every}" aria-valuenow="${into}"><i style="width:${(into / every) * 100}%"></i></div>
+  <div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="${every}" aria-valuenow="${into}"><i style="transform:scaleX(${Math.max(0, Math.min(1, into / every))})"></i></div>
   <div class="row" style="margin-top:8px"><span>${tr("questions.progress_week", { n: week, m: WEEK_CAP })}</span></div>
   <div class="pips" aria-hidden="true">${Array.from({ length: WEEK_CAP }, (_, k) => `<i class="${k < week ? "on" : ""}"></i>`).join("")}</div>
 </div>`;
@@ -587,7 +592,7 @@ class FdQuestions extends HTMLElement {
   ${people.length ? `<div class="sub">${tr("questions.owner")}</div>
   <div class="seg" role="group" aria-label="${tr("questions.owner")}">
     <button data-owner="" aria-pressed="${this._owner === ""}">${tr("questions.owner_none")}</button>
-    ${people.map((p, n) => `<button data-owner="${escHtml(p)}" aria-pressed="${this._owner === p}"><span class="pd" style="background:${PERSON_COLORS[n % 5]}"></span>${escHtml(p)}</button>`).join("")}
+    ${people.map((p, n) => `<button data-owner="${escHtml(p)}" aria-pressed="${this._owner === p}"><span class="pd" style="background:${PERSON_COLORS[n % PERSON_COLORS.length]}"></span>${escHtml(p)}</button>`).join("")}
     <button data-owner="shared" aria-pressed="${this._owner === "shared"}"><span class="pd" style="background:var(--fd-household)"></span>${tr("questions.owner_shared")}</button>
   </div>` : ""}
   ${this._msg ? `<div class="msg" role="alert">${escHtml(this._msg)}</div>` : ""}

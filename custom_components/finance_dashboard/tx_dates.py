@@ -3,11 +3,14 @@
 Some sources deliver no booking date at all: PayPal's own lines carry only
 the transaction date. ``bookingDate`` stays untouched (it is part of the
 ledger fingerprint); readers that need *a* date use :func:`effective_day`.
+
+:func:`parse_utc` is the one reader for the ISO timestamps the integration
+stores itself (fetch times, blocks, consent ends).
 """
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 
 _DATE_FIELDS = ("bookingDate", "valueDate", "transactionDate", "bookingDateTime")
@@ -20,6 +23,17 @@ def _to_date(value: Any) -> date | None:
         return date.fromisoformat(str(value)[:10])
     except (TypeError, ValueError):
         return None
+
+
+def parse_utc(value: Any) -> datetime | None:
+    """An ISO timestamp as an aware datetime; naive means UTC. None when unusable."""
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
 def effective_day(tx: dict[str, Any]) -> date | None:

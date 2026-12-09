@@ -19,7 +19,8 @@ Ownership of an expense: account owner (person / `shared` / `open` = unassigned)
 ```
 cycle: { label: "Zyklus", selected: "current"|"previous", start, end, day, days,
          rule: "household_7_day"|"calendar_fallback", anchor: person|null,
-         previous_start, previous_end }          # the comparison cycle (null = unknown)
+         previous_start, previous_end,           # the comparison cycle (null = unknown)
+         previous_available: bool }              # a cycle before the current one is known
 income, expenses, surplus, fixed, variable       # selected cycle
 savings_rate: number|null                        # (income-expenses)/income; null while income == 0
 income_pending: bool                             # known recurring income still due in this cycle (current only)
@@ -32,6 +33,8 @@ privacy: "full"|"restricted", as_of
 ```
 
 UI rule: show `savings_rate: null` as "-" (never -786 %); with `income_pending` show "Gehalt erwartet am <date>".
+
+`previous_available: false` (only the first salary is known, no cycle before it): `cycle=previous` answers with the current cycle and `selected: "current"`, never the current figures under the previous label. The UI disables its "previous" choice.
 
 ## Visibility
 

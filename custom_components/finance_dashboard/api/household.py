@@ -7,7 +7,7 @@ from homeassistant.components.http import HomeAssistantView
 
 from ..const import DOMAIN
 from ..household_summary import CYCLES
-from ._helpers import _get_manager
+from ._helpers import _get_manager, is_admin
 from .refunds import load_refund_inputs
 
 
@@ -31,12 +31,12 @@ class FinanceDashboardHouseholdSummaryView(HomeAssistantView):
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
         user = request.get("hass_user")
-        is_admin = bool(user and user.is_admin)
+        admin = is_admin(request)
         person = manager.resolve_person(user)
         # An admin who is a person sees the person view only on request.
-        if is_admin and request.query.get("view") != "person":
+        if admin and request.query.get("view") != "person":
             person = None
         await load_refund_inputs(request.app["hass"])  # manual allocations + labels (#119)
         return self.json(
-            manager.get_household_summary(cycle=cycle, person=person, is_admin=is_admin)
+            manager.get_household_summary(cycle=cycle, person=person, is_admin=admin)
         )

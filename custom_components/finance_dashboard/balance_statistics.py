@@ -24,6 +24,7 @@ from homeassistant.core import HomeAssistant
 from .account_identity import account_key
 from .balances import amount_of, pick_balance
 from .const import STATISTICS_SOURCE
+from .tx_dates import parse_utc
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -33,14 +34,6 @@ _NON_ID = re.compile(r"[^a-z0-9_]")
 def statistic_id_for(key: str) -> str:
     """``finance_dashboard:balance_<sanitized identity key>``."""
     return f"{STATISTICS_SOURCE}:balance_{_NON_ID.sub('_', str(key).lower())}"
-
-
-def _parse(value: Any) -> datetime | None:
-    try:
-        dt = datetime.fromisoformat(str(value))
-    except (TypeError, ValueError):
-        return None
-    return (dt if dt.tzinfo else dt.replace(tzinfo=UTC)).astimezone(UTC)
 
 
 def hourly_points(
@@ -55,7 +48,8 @@ def hourly_points(
     snapshots: dict[datetime, list[dict[str, Any]]] = {}
     currency = ""
     for point in history:
-        at = _parse(point.get("at"))
+        at = parse_utc(point.get("at"))
+        at = at.astimezone(UTC) if at else None
         if at is None:
             continue
         currency = point.get("currency") or currency

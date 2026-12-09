@@ -22,6 +22,7 @@ from datetime import date
 from typing import Any
 
 from .life_areas import INSURER as _INSURANCE
+from .text_norm import remittance_text
 
 KIND_CONTRACT = "contract"
 KIND_SUBSCRIPTION = "subscription"
@@ -70,10 +71,7 @@ SUBSCRIPTION_DEFAULTS = (1, 1, 0, "days")  # monthly, cancelable any time
 def _texts(rows: list[tuple[date, float, dict[str, Any]]]) -> list[str]:
     out = []
     for _day, _amount, t in rows:
-        text = str(t.get("remittanceInformationUnstructured") or "")
-        if not text:
-            text = " ".join(str(a) for a in t.get("remittanceInformationUnstructuredArray") or [])
-        out.append(f"{text} {t.get('creditorName') or ''}")
+        out.append(f"{remittance_text(t)} {t.get('creditorName') or ''}")
     return out
 
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+from .counted import amount_of
 from .tx_dates import effective_day
 
 LOG_LIMIT = 100
@@ -77,10 +78,6 @@ def _num(value: Any) -> float | None:
         return None
 
 
-def _amount(tx: dict[str, Any]) -> float:
-    return _num((tx.get("transactionAmount") or {}).get("amount")) or 0.0
-
-
 def _day(value: Any) -> date | None:
     try:
         return date.fromisoformat(str(value)[:10])
@@ -136,7 +133,7 @@ def monthly_validity(
         for t in acct.get("transactions") or []:
             d = effective_day(t)
             if d and t.get("_status", "booked") == "booked":
-                booked.append((d, _amount(t)))
+                booked.append((d, amount_of(t)))
         points = _booked_points(acct.get("balances") or [])
         days = [d for d, _ in booked] + [d for d, _ in points]
         if not days:
@@ -193,7 +190,7 @@ def derivation_check(
         return [t for t in txs if t.get("_status", "booked") == "booked"]
 
     def cents(txs: list[dict[str, Any]]) -> int:
-        return sum(round(_amount(t) * 100) for t in txs)
+        return sum(round(amount_of(t) * 100) for t in txs)
 
     ledger_b, derived = booked(ledger_txs), booked(derived_txs)
     transfers: list[dict[str, Any]] = []
@@ -206,7 +203,7 @@ def derivation_check(
             transfers.append(t)
         else:
             cat = t.get("category") or "other"
-            by_cat[cat] = by_cat.get(cat, 0) + round(_amount(t) * 100)
+            by_cat[cat] = by_cat.get(cat, 0) + round(amount_of(t) * 100)
     parts = sum(by_cat.values()) + cents(transfers)
     ledger_total, derived_total = cents(ledger_b), cents(derived)
     return {
@@ -248,3 +245,25 @@ def build_freshness(
         "derivation": check,
         "data_quality": data_quality or [],
     }
+
+
+# Refresh-stat fields that carry no name: the ``errors`` list holds free text
+# with account names, bank names and raw exception text, so only its length
+# leaves the panel's own status endpoint.
+_PUBLIC_STAT_KEYS = (
+    "outcome",
+    "accounts",
+    "transactions",
+    "new",
+    "duration_ms",
+    "started_at",
+    "finished_at",
+)
+
+
+def public_refresh_stats(stats: dict[str, Any] | None) -> dict[str, Any]:
+    """Refresh stats without the free-text errors (sensor attributes, diagnostics)."""
+    stats = stats or {}
+    out = {k: stats[k] for k in _PUBLIC_STAT_KEYS if k in stats}
+    out["error_count"] = len(stats.get("errors") or [])
+    return out

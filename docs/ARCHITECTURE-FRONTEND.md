@@ -53,8 +53,8 @@ Horizons (person view = own items only; household view = shared pots + persons a
 
 | Horizon | Main column |
 |---|---|
-| Heute | coloured "noch frei" figure (no status chip), meter of what is left, today's spend, per day; "Deine/Gemeinsame Töpfe" with "+" and up to two suggestion chips when empty; persons totals in the household view |
-| Woche | verdict band, carry-over "+x € aus KW nn mitgenommen", day bars vs. the Soll line, thin dashed zero-carry line, day amounts for past days only, "wird diese Woche noch abgebucht" |
+| Heute | coloured "noch frei" figure with the verdict pill of the Zyklus hero (Gut dabei / Knapp im Rahmen / Über dem Rahmen; none without a budget or income to judge by), meter of what is left, today's spend, per day; "Deine/Gemeinsame Töpfe" with "+", one sentence on what a pot is and up to two suggestion chips (or "+ Neuer Topf") when empty; persons totals in the household view |
+| Woche | verdict band with the same verdict pill, carry-over "+x € aus KW nn mitgenommen", day bars vs. the Soll line, thin dashed zero-carry line, day amounts for past days only, "wird diese Woche noch abgebucht" |
 | Zyklus | **hero** (free money = budget − spent until cycle end, verdict pill + distance to the Soll line, bar from 0 to the budget with one dashed line = today's Soll, labelled with the day above and the Soll amount below; ONE row of three KPI tiles under a scope label ("Deine Töpfe", "Dein Budget aus dem Haushaltsplan", "Deine Konten", household variants); household with pots: shared pots + each person's own pots; ⓘ flips to the cycle rule), Fixkosten gedeckt or "Plan fehlt", then two columns: **ledger** of the last 14 days by day (`recent` in `/home`, admin only; link "Alle Buchungen" to fd-transactions) and Als Nächstes (top 3 + mehr) + one **Einrichten · N offen** strip (hidden on phones unless a blocker) replacing the setup cards; fd-cycle-detail under the grid (mobile, as a named-scope list, not a second tile row) or in the desktop cards below; when the hero already shows the same scope (person view without pots or plan) fd-cycle-detail gets `nostrip` and is left out on phones |
 | Jahr | Jan–Dec status squares of the calendar year ("keine Daten" for empty months), vs. Vorjahr, entries Verträge · Vergleich · Haushaltsplan |
 
@@ -64,8 +64,10 @@ else `GET household_summary?cycle=current[&view=person]` — the viewer's own ow
 household totals (household view): income − expenses, Soll-Linie over the cycle, "Gehalt erwartet am …" while
 income is pending.
 
-A setup card sits *above* the content only while something is missing: wizard not completed (admin: CTA;
-member: calm note), no bank connected, or accounts unassigned (→ Einstellungen › accounts).
+Setup lives in the one **Einrichten · N offen** strip on Heute, Woche and Zyklus (#178): wizard not completed,
+accounts unassigned (→ Einstellungen › accounts), no pots yet. A full setup card above the content remains only
+for the blocking case — no bank connected (wizard CTA while it is open, else "Bank verbinden"). Empty cards
+(Rücklagen, Töpfe) say in one sentence what they would show and offer their one action.
 
 Desktop side column (`@container ≥ 760 px`, purple ◆ marker):
 
@@ -89,7 +91,9 @@ Desktop side column (`@container ≥ 760 px`, purple ◆ marker):
 | `back`, `settings-closed` | closes the subpage |
 
 Opening a subpage pushes a history entry `#sub=<target>`; browser back and the header's back button close it, and
-a reload with the hash reopens it. Esc closes it too. Legacy close events `fd-questions-close` and
+a reload with the hash reopens it. Esc closes it too. A subpage opened by the user fades up (`#viewSub.enter`), its
+body reserves 60vh so the loading state does not shift the page, focus lands on its title, and closing it scrolls
+Start back to where it was. Legacy close events `fd-questions-close` and
 `fd-freshness-back` are honoured.
 
 The Haushaltsplan subpage gets its actuals from `GET /household_summary` (mapped onto the `data` shape
@@ -113,9 +117,9 @@ transaction list.
 
 One tap-to-correct component for "whose is this booking?". Used in the transaction list; Jahr and the review reuse it unchanged.
 
-- Properties: `ledgerId` (attr `ledger-id`), `owner` (`"shared"` | person name | `""`), `source` (`correction|merchant_rule|plan|series|category|ai|account`), `confidence` (0-100), `merchant` (enables "für alle von X merken" = reach `merchant`), `persons` (names or `{name, display_name}`; default read once from `GET /assignments`), `hass`, `editable` (default `hass.user.is_admin`; read-only label otherwise), `compact`.
+- Properties: `ledgerId` (attr `ledger-id`), `owner` (`"shared"` | person name | `""`), `source` (`correction|merchant_rule|plan|series|category|ai|account`), `confidence` (0-100), `merchant` (enables "für alle von X merken" = reach `merchant`), `persons` (names or `{name, display_name}`; default: an admin chip reads them from `GET /assignments` as soon as `hass` is set, one request shared by every chip; `window._fd.invalidatePersons()` drops that list after persons change), `hass`, `editable` (default `hass.user.is_admin`; read-only label otherwise), `compact`.
 - Events: `fd-owner-changed` `{ledgerId, owner, reach, merchant}` (owner `null` = back to automatic; the host re-fetches), `fd-toast`.
-- Backend: `POST /ownership/correct {ledger_id, owner, reach}`. Keyboard: Enter/Space opens, `1..n` pick, Esc closes; below 600 px the popover is a bottom sheet.
+- Backend: `POST /ownership/correct {ledger_id, owner, reach}`. Keyboard: Enter/Space opens, `1..n` pick, Esc closes; below 520 px (the shared phone breakpoint) the popover is a bottom sheet; clicks inside it do not reach a clickable host row.
 - Needed payload fields per booking: `ledger_id`, `owner`, `owner_source`, `owner_confidence`.
 
 Settings -> Konten (`fd-settings.js`) offers per account one person OR Haushalt (or Offen) plus the toggle "Auch für den Haushalt genutzt" for a person, and an editor for the household categories (`/ownership/household-categories`).
@@ -130,6 +134,7 @@ Settings -> Konten (`fd-settings.js`) offers per account one person OR Haushalt 
 | `fd-reprocess-requested` | fd-freshness | shell | Aktualisieren (`POST /reprocess`) |
 | `fd-toast {message, type}` | any | shell | toast host |
 | `fd-assignments-saved`, `fd-settings-saved`, `fd-pots-changed` | fd-settings, … | shell | reload Start |
+| `fd-plan-changed` | fd-budget-plan (after an admin saved or deleted a position or an income entry) | shell | re-read the plan subpage's actuals (`GET /household_summary`, cache read); the card re-reads the plan itself |
 | `fd-demo-toggle` | fd-home (not configured), settings | shell | `POST /demo/toggle`, Start reads `?demo=1` |
 | `fd-categorize-requested` | (legacy) | shell | opens Fragen |
 | `fd-questions-all` | fd-questions | shell | categorise dialog (desktop) |
@@ -171,6 +176,21 @@ the same `?v=<VERSION>` query for cache-busting.
   subpages (`:host([sub])`).
 - Colours follow the role table in fd-shared-styles (#180); status hues come from HA's `--success-color` /
   `--warning-color` / `--error-color` where HA has one, mixed towards the text colour for contrast.
+  Persons always come from `MEMBER_COLORS` (no component keeps its own list). Text on a status fill uses
+  `--fd-on-status` (the card colour, the readable opposite of the theme-mixed hue in light and dark themes), text
+  on a person or household fill `--fd-on-person`; sheet and dialog backdrops use `--fd-scrim`.
+- Buttons: `.btn` (`.ghost`, `.text`, `.danger`, `.sm`) for actions and `.chip-btn` for choices (pick-one with
+  `role="radio"`/`aria-checked`, pick-many with `aria-pressed` or a `<label>` around a checkbox). A chip is 44 px,
+  keeps one font weight and shows its selection as a fill plus a check, never as a faint tint alone (#153).
+- Type scale (#181): `--fd-fs-cap` 12 / `-body` 13 / `-sub` 14 / `-title` 16 / `-hero` 30 px. A component that
+  includes SHARED_CSS uses the tokens for every text size below 20 px; larger display numbers, emoji and
+  illustrations may stay literal, and a text-sized glyph keeps its literal with `/* icon */` on the line.
+  `scripts/check_type_scale.py` (run by `tests/test_design_system.py`) enforces it. Captions use `--fd-t2`;
+  `--fd-t3` is for decoration (chevrons, empty dots), never for text. Caption contrast of `--fd-t2` on `--fd-card`,
+  computed from Home Assistant's default theme values: light `#727272` on `#ffffff` = 4.8:1, dark `#9b9b9b` on
+  `#1c1c1c` = 6.1:1 (the stand-alone fallback `#5b6470` on white = 6.0:1); all pass WCAG AA 4.5:1.
+- Motion (#152): durations and easing come from `--fd-dur-fast/--fd-dur/--fd-dur-slow` and `--fd-ease`; progress
+  bars grow by `transform`, not `width`; the global `prefers-reduced-motion` rule in SHARED_CSS stops the rest.
 
 ## Security
 

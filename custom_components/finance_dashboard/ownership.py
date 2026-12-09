@@ -63,7 +63,6 @@ CONFIDENCE_PERSON_DEFAULT = 50  # a {P,H} booking nothing recognised: guessed as
 CONFIDENCE_AUTO = 85  # at or above: counts as done without asking
 
 SCOPE_BOOKING = "booking"
-SCOPE_MERCHANT = "merchant"
 
 # Sensible defaults: what a household buys together. Configurable (MerchantMemory).
 DEFAULT_HOUSEHOLD_CATEGORIES = (CATEGORY_HOUSING_COLD, CATEGORY_HOUSING_WARM, CATEGORY_GROCERIES)

@@ -8,6 +8,7 @@
 * ``GET/POST /api/finance_dashboard/setup/goals``              savings goals (list / add)
 * ``DELETE /api/finance_dashboard/setup/goals/{goal_id}``      remove a goal
 * ``GET/PUT /api/finance_dashboard/setup/points``              points hand-off helper
+* ``GET/PUT /api/finance_dashboard/setup/split``               per-category split override
 * ``GET/PUT /api/finance_dashboard/setup/ai``                  AI provider, key, budget, results
 * ``POST /api/finance_dashboard/setup/ai/test``                one test call (made-up merchant)
 """
@@ -24,10 +25,20 @@ from .. import points_target as pts
 from .. import savings_goals as goals_mod
 from .. import setup_wizard as wiz
 from ..account_identity import account_key
-from ..const import DEFAULT_CATEGORIES, DOMAIN, OPT_BENCHMARK_POSTCODE, OPT_BENCHMARK_STATE
+from ..const import (
+    DEFAULT_CATEGORIES,
+    DEFAULT_SPLIT_MODEL,
+    DOMAIN,
+    OPT_BENCHMARK_POSTCODE,
+    OPT_BENCHMARK_STATE,
+    OPT_CATEGORY_OVERRIDES,
+    SPLIT_MODEL_POOLED_EQUAL,
+)
 from ..contracts import async_get_store as async_get_contract_store
 from ..contracts import build_contracts, own_account_names
+from ..household import validate_category_overrides
 from ..household_summary import counted_transactions, pending_debits
+from ..life_areas import LIFE_AREAS
 from ..merchants import POINT_EVERY
 from ..pots import Pot
 from ._helpers import _get_manager, admin_denied
@@ -245,6 +256,70 @@ class FinanceDashboardPotSuggestionsView(HomeAssistantView):
 
 def _valid_owners(manager) -> set[str]:
     return {str(p.get("name")) for p in manager.persons if p.get("name")}
+
+
+def _split_persons(manager) -> list[str]:
+    """Persons a category share may name: the household's and the plan's."""
+    plan = getattr(manager, "budget_plan", None)
+    names = set(_valid_owners(manager)) | set(getattr(plan, "persons", None) or [])
+    return sorted(names)
+
+
+def _split_payload(manager) -> dict:
+    options = _options(manager)
+    model = options.get("split_model", DEFAULT_SPLIT_MODEL)
+    return {
+        "split_model": model,
+        # pooled_equal pays shared costs from the pool: a per-category share has no effect
+        "applies": model != SPLIT_MODEL_POOLED_EQUAL,
+        "persons": _split_persons(manager),
+        "categories": list(LIFE_AREAS),
+        "category_overrides": options.get(OPT_CATEGORY_OVERRIDES) or {},
+    }
+
+
+class FinanceDashboardSplitView(HomeAssistantView):
+    """Per-category split override ``{life_area: {person: pct}}`` (entry option).
+
+    Config only: the split is recomputed from the cache on the next read.
+    """
+
+    url = f"/api/{DOMAIN}/setup/split"
+    name = f"api:{DOMAIN}:setup_split"
+    requires_auth = True
+
+    async def get(self, request: web.Request) -> web.Response:
+        if (denied := admin_denied(self, request)) is not None:
+            return denied
+        manager = _get_manager(request.app["hass"])
+        if not manager:
+            return self.json({"error": "Not configured"}, status_code=404)
+        return self.json(_split_payload(manager))
+
+    async def put(self, request: web.Request) -> web.Response:
+        """Body ``{"category_overrides": {...}}``; replaces the whole mapping."""
+        if (denied := admin_denied(self, request)) is not None:
+            return denied
+        hass = request.app["hass"]
+        manager = _get_manager(hass)
+        if not manager:
+            return self.json({"error": "Not configured"}, status_code=404)
+        body = await _body(request)
+        if body is None or "category_overrides" not in body:
+            return self.json({"error": "invalid_body"}, status_code=400)
+        try:
+            overrides = validate_category_overrides(
+                body["category_overrides"], _split_persons(manager)
+            )
+        except ValueError as err:
+            return self.json(
+                {"error": "invalid_category_overrides", "detail": str(err)}, status_code=400
+            )
+        hass.config_entries.async_update_entry(
+            manager._entry,  # noqa: SLF001
+            options={**manager._entry.options, OPT_CATEGORY_OVERRIDES: overrides},  # noqa: SLF001
+        )
+        return self.json(_split_payload(manager))
 
 
 class FinanceDashboardPlanPrefillView(HomeAssistantView):

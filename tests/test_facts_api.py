@@ -226,3 +226,21 @@ async def test_transactions_category_filter_and_merchant_key():
     for row in rows:
         assert row["merchant"] == merchant_key(by_date[row["date"]])
     assert m.live_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_transactions_pending_filter():
+    """#182: the "Vorgemerkt" chip asks for bookings the bank has not booked yet."""
+    view = api_data.FinanceDashboardTransactionsView
+    m = _Manager()
+    m._txs[0]["_status"] = "pending"
+    m._txs[1]["_status"] = "booked"
+
+    resp = await _call(view, _request(True, {"status": "pending", "limit": "500"}), m)
+    assert resp.data["total"] == 1
+    assert [t["status"] for t in resp.data["transactions"]] == ["pending"]
+
+    # unknown values filter nothing; no status parameter is the whole list
+    assert (await _call(view, _request(True, {"status": "nonsense"}), m)).data["total"] == 10
+    assert (await _call(view, _request(True, {}), m)).data["total"] == 10
+    assert m.live_calls == 0

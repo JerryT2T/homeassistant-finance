@@ -315,26 +315,19 @@ function tr(key, vars = {}) {
 
 const CSS = `
 :host { display: block; }
-.root { container: rv / inline-size; overflow-wrap: anywhere; color: var(--fd-t1); font-size: 13px; line-height: 1.4; }
+.root { container: rv / inline-size; overflow-wrap: anywhere; color: var(--fd-t1); font-size: var(--fd-fs-body); line-height: 1.4; }
 button { font: inherit; color: inherit; cursor: pointer; }
 button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
-h2 { margin: 0; font-size: 18px; font-weight: 500; }
-h3 { margin: 0 0 4px; font-size: 15px; font-weight: 500; }
-h4 { margin: 12px 0 4px; font-size: 12px; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; color: var(--fd-t2); }
+h2 { margin: 0; font-size: var(--fd-fs-title); font-weight: 500; }
+h3 { margin: 0 0 4px; font-size: var(--fd-fs-sub); font-weight: 500; }
+h4 { margin: 12px 0 4px; font-size: var(--fd-fs-cap); font-weight: 500; letter-spacing: .04em; text-transform: uppercase; color: var(--fd-t2); }
 .muted { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .msg { padding: 28px 12px; text-align: center; color: var(--fd-t2); }
-.b { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--fd-touch); padding: 0 16px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: transparent; font-weight: 500; }
-.b:hover { border-color: var(--fd-a500); }
-.b.pri { background: var(--fd-a700); border-color: var(--fd-a700); color: var(--fd-on-accent); }
-.b.pri:hover { filter: brightness(1.08); }
-.b[disabled] { opacity: .55; cursor: default; }
-.b.sm { min-height: 36px; padding: 0 12px; font-size: 12.5px; }
-@media (pointer: coarse) { .b.sm { min-height: var(--fd-touch); } }
 
 /* stepper */
 .stepper { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .stepper li { display: contents; }
-.stp { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px 0 6px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: var(--fd-card); font-size: 12.5px; }
+.stp { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px 0 6px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: var(--fd-card); font-size: var(--fd-fs-cap); }
 .stp .n { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: var(--fd-sunk); font-size: var(--fd-fs-cap); font-weight: 600; }
 .stp.cur { border-color: var(--fd-a500); background: var(--fd-a50); color: var(--fd-a900); font-weight: 500; }
 .stp.cur .n { background: var(--fd-a700); color: var(--fd-on-accent); }
@@ -348,11 +341,11 @@ h4 { margin: 12px 0 4px; font-size: 12px; font-weight: 500; letter-spacing: .04e
 .sh .rec { margin-top: 6px; font-weight: 500; color: var(--fd-a900); }
 .sh .st { margin-top: 2px; color: var(--fd-t2); }
 .ai { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--fd-card); border: 1px solid var(--fd-a300); }
-.ai .tx { flex: 1 1 220px; min-width: 0; font-size: 12px; color: var(--fd-t2); }
-.ai .b { flex: none; }
-.aimsg { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--fd-sunk); font-size: 12px; }
+.ai .tx { flex: 1 1 220px; min-width: 0; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
+.ai .btn { flex: none; }
+.aimsg { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--fd-sunk); font-size: var(--fd-fs-cap); }
 .aimsg.warn { background: var(--fd-near-bg); }
-.aimsg .b { margin-top: 6px; }
+.aimsg .btn { margin-top: 6px; }
 
 /* groups */
 .grps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
@@ -361,7 +354,7 @@ h4 { margin: 12px 0 4px; font-size: 12px; font-weight: 500; letter-spacing: .04e
 .grp.hl { border-color: var(--fd-near); box-shadow: 0 0 0 2px var(--fd-near-bg); }
 .gh { all: unset; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; width: 100%; cursor: pointer; border-radius: 8px; }
 .gh:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
-.gh .nm { font-weight: 500; font-size: 14px; min-width: 0; }
+.gh .nm { font-weight: 500; font-size: var(--fd-fs-sub); min-width: 0; }
 .gh .am { font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .gh .chev { color: var(--fd-t3); margin-left: 6px; display: inline-block; transition: transform .15s; }
 .gh[aria-expanded="true"] .chev { transform: rotate(90deg); }
@@ -374,39 +367,36 @@ h4 { margin: 12px 0 4px; font-size: 12px; font-weight: 500; letter-spacing: .04e
 .pill.ai { display: inline-flex; margin: 0; padding: 0 8px; border: 0; background: var(--fd-a100); color: var(--fd-a900); }
 .act { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .pick { margin-top: 8px; padding: 10px; border-radius: 10px; background: var(--fd-sunk); }
-.pick .q { font-size: 12px; font-weight: 500; margin-bottom: 6px; }
+.pick .q { font-size: var(--fd-fs-cap); font-weight: 500; margin-bottom: 6px; }
 .opts { display: flex; flex-wrap: wrap; gap: 6px; }
-.opts .b { min-height: 40px; }
 .bk { margin-top: 8px; border-top: 1px solid var(--fd-line); }
 .bk[hidden], .pick[hidden] { display: none; }
 .bk ul { list-style: none; margin: 0; padding: 0; }
-.bk li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; padding: 6px 0; border-bottom: 1px solid var(--fd-line); font-size: 12.5px; }
+.bk li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; padding: 6px 0; border-bottom: 1px solid var(--fd-line); font-size: var(--fd-fs-cap); }
 .bk li:last-child { border-bottom: 0; }
 .bk .d { color: var(--fd-t2); font-size: var(--fd-fs-cap); white-space: nowrap; }
 .bk .l { min-width: 0; }
 .bk .a { font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .bk .c { grid-column: 2 / -1; }
-details.autos > summary { cursor: pointer; min-height: var(--fd-touch); display: flex; align-items: center; font-weight: 500; font-size: 13px; color: var(--fd-t2); }
+details.autos > summary { cursor: pointer; min-height: var(--fd-touch); display: flex; align-items: center; font-weight: 500; font-size: var(--fd-fs-body); color: var(--fd-t2); }
 .nav { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin: 12px 0 24px; }
 
 /* check */
 .crit { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
 .crit li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 4px 10px; padding: 8px 10px; border-radius: 10px; background: var(--fd-sunk); }
-.crit .ic { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; }
-.crit .ok .ic, .crit li.ok .ic { background: var(--fd-ok); color: #fff; }
-.crit li.bad .ic { background: var(--fd-near); color: #fff; }
+.crit .ic { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: var(--fd-fs-body); }
+.crit .ok .ic, .crit li.ok .ic { background: var(--fd-ok); color: var(--fd-on-status); }
+.crit li.bad .ic { background: var(--fd-near); color: var(--fd-on-status); }
 .crit .w { font-size: var(--fd-fs-cap); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--fd-t2); }
 .crit li.ok .w { color: color-mix(in srgb, var(--fd-ok) 72%, var(--fd-t1)); }
 .crit li.bad .w { color: color-mix(in srgb, var(--fd-near) 72%, var(--fd-t1)); }
-.crit .why { font-size: 12px; color: var(--fd-t2); }
+.crit .why { font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
-.tabs .b { min-height: 36px; font-size: 12.5px; padding: 0 12px; }
-.tabs .b[aria-pressed="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); }
 .figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 6px 0; }
 .fig { padding: 8px 10px; border-radius: 10px; background: var(--fd-sunk); }
-.fig .v { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.fig .v { font-size: var(--fd-fs-title); font-weight: 600; font-variant-numeric: tabular-nums; }
 .fig .k { font-size: var(--fd-fs-cap); color: var(--fd-t2); }
-.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.tbl { width: 100%; border-collapse: collapse; font-size: var(--fd-fs-cap); }
 .tbl th { text-align: left; font-weight: 500; color: var(--fd-t2); font-size: var(--fd-fs-cap); padding: 4px 6px; }
 .tbl td { padding: 6px; border-top: 1px solid var(--fd-line); }
 .tbl .r, .tbl th.r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -438,6 +428,9 @@ class FdReview extends HTMLElement {
     this._done = null;          // reviewed_at after "Abschließen"
     this._persons = [];
     this._started = false;
+    this._seq = 0;              // newest load/refresh; older answers are dropped
+    // On the shadow root itself, which outlives every render: registered once.
+    this.shadowRoot.addEventListener("fd-owner-changed", () => this._refresh());
   }
 
   get hass() { return this._hass; }
@@ -460,6 +453,7 @@ class FdReview extends HTMLElement {
 
   async load() {
     if (!this._hass) return;
+    const seq = ++this._seq;
     await window._fd.t("review.title");
     this._state = "loading";
     this._render();
@@ -471,6 +465,7 @@ class FdReview extends HTMLElement {
       await this._hass.callApi("POST", this._q("review/start"), {});
       let res = await this._hass.callApi("GET", this._q("review"));
       if (res && res.reviewed_at) res = await this._hass.callApi("GET", this._q("review", "since=last"));
+      if (seq !== this._seq) return;
       this._data = res;
       const s = res.start_step;
       const idx = typeof s === "number" ? s : STEPS.indexOf(s);
@@ -488,8 +483,11 @@ class FdReview extends HTMLElement {
 
   /** Re-read the groups after a booking-level correction, keeping position and expanded groups. */
   async _refresh() {
+    if (this._state !== "ok") return; // a running load() reads everything anyway
+    const seq = ++this._seq;
     try {
       const res = await this._hass.callApi("GET", this._q("review"));
+      if (seq !== this._seq) return;
       this._data = res;
       this._render();
     } catch (e) { console.warn("fd-review: refresh failed:", e); }
@@ -552,7 +550,7 @@ class FdReview extends HTMLElement {
     let body;
     if (this._state === "loading") body = `<div class="msg" role="status">${e(tr("review.loading"))}</div>`;
     else if (this._state === "denied") body = `<div class="msg">${e(tr("review.denied"))}</div>`;
-    else if (this._state === "error") body = `<div class="msg">${e(tr("review.error"))}<br><br><button type="button" class="b pri" id="retry">${e(tr("review.retry"))}</button></div>`;
+    else if (this._state === "error") body = `<div class="msg">${e(tr("review.error"))}<br><br><button type="button" class="btn" id="retry">${e(tr("review.retry"))}</button></div>`;
     else body = this._body();
     const head = this.hasAttribute("embedded") ? "" : `<fd-subpage-header title="${e(tr("review.title"))}"></fd-subpage-header>`;
     // keep the scroll position through re-renders (a confirm must not jump the page)
@@ -591,15 +589,15 @@ class FdReview extends HTMLElement {
     const unclear = this._openGroups(step);
     const aiBox = AI_STEPS.has(id) ? this._aiBox(id, unclear.length) : "";
     const bulk = unclear.length > 1 && id !== "links" && unclear.every((g) => this._hasValue(id, g))
-      ? `<button type="button" class="b sm" data-all="${id}">${e(tr("review.confirm_all", { n: unclear.length }))}</button>` : "";
+      ? `<button type="button" class="btn ghost sm" data-all="${id}">${e(tr("review.confirm_all", { n: unclear.length }))}</button>` : "";
     const list = open.length ? `<ul class="grps">${open.map((g) => this._group(id, g)).join("")}</ul>` : `<p class="muted">${e(tr("review.empty"))}</p>`;
     const autoList = autos.length ? `<details class="autos"><summary>${e(tr("review.auto", { n: c.auto }))}</summary><ul class="grps">${autos.map((g) => this._group(id, g)).join("")}</ul></details>` : "";
     const last = this._i === STEPS.length - 1;
     return `<section class="card sh"><h2>${e(tr("review.step." + id))}</h2><p class="muted" style="margin:4px 0 0">${e(tr("review.hint." + id))}</p>
       <div class="rec">${e(rec)}</div><div class="st">${e(status)}</div>${aiBox}</section>
       ${bulk ? `<div class="act" style="margin:0 0 8px">${bulk}</div>` : ""}${list}${autoList}
-      <div class="nav"><button type="button" class="b" data-go="-1" ${this._i === 0 ? "disabled" : ""}>${e(tr("review.prev"))}</button>
-      <button type="button" class="b${c.open ? "" : " pri"}" data-go="1">${e(tr(c.open ? "review.next" : (open.length || autos.length ? "review.next" : "review.skip")))}${last ? "" : " ›"}</button></div>`;
+      <div class="nav"><button type="button" class="btn ghost" data-go="-1" ${this._i === 0 ? "disabled" : ""}>${e(tr("review.prev"))}</button>
+      <button type="button" class="btn${c.open ? " ghost" : ""}" data-go="1">${e(tr(c.open ? "review.next" : (open.length || autos.length ? "review.next" : "review.skip")))}${last ? "" : " ›"}</button></div>`;
   }
 
   _aiBox(id, n) {
@@ -607,10 +605,10 @@ class FdReview extends HTMLElement {
     let msg = "";
     if (this._ai && this._ai.step === id) {
       msg = `<div class="aimsg${this._ai.warn ? " warn" : ""}" role="status">${e(this._ai.text)}${this._ai.consent
-        ? `<br><button type="button" class="b sm" data-ai-settings>${e(tr("review.ai_settings"))}</button>` : ""}</div>`;
+        ? `<br><button type="button" class="btn ghost sm" data-ai-settings>${e(tr("review.ai_settings"))}</button>` : ""}</div>`;
     }
     return `<div class="ai"><div class="tx">${e(n ? tr("review.ai_sub", { n }) : tr("review.ai_none_open"))}</div>
-      <button type="button" class="b pri" data-ai="${id}" ${n && !this._aiBusy ? "" : "disabled"} ${this._aiBusy ? 'aria-busy="true"' : ""}>${this._aiBusy ? e(tr("review.ai_busy")) : "✦ " + e(tr("review.ai"))}</button></div>${msg}`;
+      <button type="button" class="btn" data-ai="${id}" ${n && !this._aiBusy ? "" : "disabled"} ${this._aiBusy ? 'aria-busy="true"' : ""}>${this._aiBusy ? e(tr("review.ai_busy")) : "✦ " + e(tr("review.ai"))}</button></div>${msg}`;
   }
 
   /** Whether the group already carries a value to confirm in one tap. */
@@ -653,24 +651,24 @@ class FdReview extends HTMLElement {
     if (id === "links" && g.kind === "link") {
       // counted by the fixed rule: acknowledge only, there is no "no"
       if (g.confirmed) return `<div class="act"><span class="muted">✓ ${e(tr("review.confirmed"))}</span></div>`;
-      return `<div class="act"><button type="button" class="b sm pri" data-link="${gid}" data-v="1" ${dis}>${e(tr("review.ok"))}</button></div>`;
+      return `<div class="act"><button type="button" class="btn sm" data-link="${gid}" data-v="1" ${dis}>${e(tr("review.ok"))}</button></div>`;
     }
     if (id === "links") {
       if (g.confirmed) {
         return `<div class="act"><span class="muted">${e(tr(g.is_transfer === false ? "review.transfer_isnt" : "review.transfer_is"))}</span>
-          <button type="button" class="b sm" data-link="${gid}" data-v="${g.is_transfer === false ? "1" : "0"}" ${dis}>${e(tr("review.change"))}</button></div>`;
+          <button type="button" class="btn ghost sm" data-link="${gid}" data-v="${g.is_transfer === false ? "1" : "0"}" ${dis}>${e(tr("review.change"))}</button></div>`;
       }
-      return `<div class="act"><button type="button" class="b sm pri" data-link="${gid}" data-v="1" ${dis}>${e(tr("review.transfer_yes"))}</button>
-        <button type="button" class="b sm" data-link="${gid}" data-v="0" ${dis}>${e(tr("review.transfer_no"))}</button></div>`;
+      return `<div class="act"><button type="button" class="btn sm" data-link="${gid}" data-v="1" ${dis}>${e(tr("review.transfer_yes"))}</button>
+        <button type="button" class="btn ghost sm" data-link="${gid}" data-v="0" ${dis}>${e(tr("review.transfer_no"))}</button></div>`;
     }
     const what = id === "cat" ? this._catLabel(g.suggested_category || g.category) : this._ownerLabel(g.owner);
     const susp = id === "fixed" && g.plan_position
-      ? `<button type="button" class="b sm" data-susp="${gid}" data-v="${g.suspended ? "0" : "1"}" ${dis}>${e(tr(g.suspended ? "review.unsuspend" : "review.suspend"))}</button>` : "";
+      ? `<button type="button" class="btn ghost sm" data-susp="${gid}" data-v="${g.suspended ? "0" : "1"}" ${dis}>${e(tr(g.suspended ? "review.unsuspend" : "review.suspend"))}</button>` : "";
     if (g.confirmed) {
-      return `<div class="act"><span class="muted">✓ ${e(tr("review.confirmed"))}</span><button type="button" class="b sm" data-change="${gid}">${e(tr("review.change"))}</button>${susp}</div>`;
+      return `<div class="act"><span class="muted">✓ ${e(tr("review.confirmed"))}</span><button type="button" class="btn ghost sm" data-change="${gid}">${e(tr("review.change"))}</button>${susp}</div>`;
     }
-    return `<div class="act"><button type="button" class="b sm pri" data-confirm="${gid}" ${dis}>${e(busy ? tr("review.saving") : tr("review.confirm_as", { what }))}</button>
-      <button type="button" class="b sm" data-change="${gid}" ${dis}>${e(tr("review.change"))}</button>${susp}</div>`;
+    return `<div class="act"><button type="button" class="btn sm" data-confirm="${gid}" ${dis}>${e(busy ? tr("review.saving") : tr("review.confirm_as", { what }))}</button>
+      <button type="button" class="btn ghost sm" data-change="${gid}" ${dis}>${e(tr("review.change"))}</button>${susp}</div>`;
   }
 
   _picker(id, g) {
@@ -679,11 +677,11 @@ class FdReview extends HTMLElement {
     if (id === "cat") {
       const cats = Object.keys(window._fd.CAT_COLORS || {}).filter((c) => !c.startsWith("income_") && c !== "transfers");
       return `<div class="q">${e(tr("review.pick_cat"))}</div><div class="opts">${cats.map((c) =>
-        `<button type="button" class="b sm" data-set-cat="${gid}" data-v="${e(c)}">${e(this._catLabel(c))}</button>`).join("")}</div>`;
+        `<button type="button" class="btn ghost sm" data-set-cat="${gid}" data-v="${e(c)}">${e(this._catLabel(c))}</button>`).join("")}</div>`;
     }
     const owners = [SHARED, ...this._persons.map((p) => p.name)];
     return `<div class="q">${e(tr("review.pick_owner"))}</div><div class="opts">${owners.map((o) =>
-      `<button type="button" class="b sm" data-set-owner="${gid}" data-v="${e(o)}"><span class="pill own" style="--c:${this._ownerColor(o)};background:transparent;padding:0"><span class="dot"></span></span>${e(this._ownerLabel(o))}</button>`).join("")}</div>`;
+      `<button type="button" class="btn ghost sm" data-set-owner="${gid}" data-v="${e(o)}"><span class="pill own" style="--c:${this._ownerColor(o)};background:transparent;padding:0"><span class="dot"></span></span>${e(this._ownerLabel(o))}</button>`).join("")}</div>`;
   }
 
   _bookings(g) {
@@ -726,7 +724,7 @@ class FdReview extends HTMLElement {
       why = tr(`review.crit.${c.id}_fail`, vars);
     }
     const target = { accounts: "acc", open_ownership: "owner", transfers: "links", reconcile: "owner", plan: "fixed" }[c.id];
-    const jump = !c.ok && target ? `<button type="button" class="b sm" data-jump="${target}" data-ids="${e((c.group_ids || []).join("|"))}">${e(tr("review.jump"))}</button>` : "";
+    const jump = !c.ok && target ? `<button type="button" class="btn ghost sm" data-jump="${target}" data-ids="${e((c.group_ids || []).join("|"))}">${e(tr("review.jump"))}</button>` : "";
     return `<li class="${c.ok ? "ok" : "bad"}"><span class="ic" aria-hidden="true">${c.ok ? "✓" : "✗"}</span>
       <div><div>${e(name)}</div>${why ? `<div class="why">${e(why)}</div>` : ""}${jump}</div>
       <span class="w">${e(tr(c.ok ? "review.crit_ok" : "review.crit_fail"))}</span></li>`;
@@ -745,9 +743,9 @@ class FdReview extends HTMLElement {
     else report = this._reportCard(rep);
     const finish = this._done
       ? `<section class="card done-card"><h3>${e(tr("review.completed", { date: this._fmtDate(this._done) }))}</h3>
-         <div class="act"><button type="button" class="b pri" data-close>${e(tr("review.close"))}</button></div></section>`
-      : `<div class="nav"><button type="button" class="b" data-go="-1">${e(tr("review.prev"))}</button>
-         <button type="button" class="b pri" data-complete ${this._busy.has("complete") ? "disabled" : ""}>${e(tr("review.complete"))}</button></div>
+         <div class="act"><button type="button" class="btn" data-close>${e(tr("review.close"))}</button></div></section>`
+      : `<div class="nav"><button type="button" class="btn ghost" data-go="-1">${e(tr("review.prev"))}</button>
+         <button type="button" class="btn" data-complete ${this._busy.has("complete") ? "disabled" : ""}>${e(tr("review.complete"))}</button></div>
          <p class="muted" style="margin-top:-12px">${e(tr("review.complete_hint"))}</p>`;
     return `<section class="card sh"><h2>${e(tr("review.step.check"))}</h2>
       <div class="rec">${e(tr(ok ? "review.check_ok" : "review.check_open"))}</div>
@@ -774,7 +772,7 @@ class FdReview extends HTMLElement {
   _reportCard(rep) {
     const e = window._fd.escHtml;
     const tabs = `<div class="tabs" role="group" aria-label="${e(tr("review.report"))}">${TABS.map((t) =>
-      `<button type="button" class="b" data-tab="${t}" aria-pressed="${this._tab === t}">${e(tr("review.tab." + t))}</button>`).join("")}</div>`;
+      `<button type="button" class="chip-btn" data-tab="${t}" aria-pressed="${this._tab === t}">${e(tr("review.tab." + t))}</button>`).join("")}</div>`;
     return `<section class="card"><h3>${e(tr("review.report"))}</h3>${tabs}${this._tabBody(rep)}</section>`;
   }
 
@@ -864,7 +862,6 @@ class FdReview extends HTMLElement {
     on("[data-tab]", (el) => { this._tab = el.dataset.tab; this._render(); });
     on("[data-complete]", () => this._complete());
     on("[data-close]", () => this._nav({ target: "back" }));
-    sh.addEventListener("fd-owner-changed", () => this._refresh());
   }
 
   _nav(detail) { this.dispatchEvent(new CustomEvent("fd-navigate", { bubbles: true, composed: true, detail })); }

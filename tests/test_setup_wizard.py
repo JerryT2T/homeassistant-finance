@@ -209,6 +209,102 @@ def test_missing_salary_after_grace_and_confirmed_payday() -> None:
     assert notify.detect_missing_salary(txs, persons, date(2026, 4, 12)) == []
 
 
+def _salary_on(*days, owner="Anna"):
+    out = []
+    for d in days:
+        t = _salary(1, day=1, owner=owner)  # _tx builds an April date first
+        t["bookingDate"] = d.isoformat()
+        out.append(t)
+    return out
+
+
+def test_missing_salary_for_month_end_paydays() -> None:
+    """Payday 28: the overdue check used to stay in the calendar month and never fired."""
+    txs = _salary_on(date(2026, 1, 28), date(2026, 2, 28), date(2026, 3, 28))
+    persons = [{"name": "Anna"}]
+    # cycle: 28 Mar + typical 30 days -> due 27 Apr, ±5 days tolerance
+    assert notify.detect_missing_salary(txs, persons, date(2026, 4, 30)) == []
+    found = notify.detect_missing_salary(txs, persons, date(2026, 5, 3))
+    assert [(e["kind"], e["date"], e["person"]) for e in found] == [
+        ("missing_salary", "2026-04-27", "Anna")
+    ]
+    assert found[0]["merchant"] == "Employer GmbH" and found[0]["amount"] == 2500.0
+    # the id is per missed cycle: the same miss stays one alert
+    assert notify.detect_missing_salary(txs, persons, date(2026, 5, 10))[0]["id"] == found[0]["id"]
+    # an older miss is no news any more
+    assert notify.detect_missing_salary(txs, persons, date(2026, 6, 15)) == []
+    # the April salary arrived (a day late): nothing missing
+    paid = [*txs, *_salary_on(date(2026, 4, 29))]
+    assert notify.detect_missing_salary(paid, persons, date(2026, 5, 3)) == []
+
+
+def test_missing_salary_confirmed_payday_31_in_short_month() -> None:
+    txs = _salary_on(date(2025, 11, 28), date(2025, 12, 31), date(2026, 1, 30))
+    persons = [{"name": "Anna", "payday": {"day": 31, "confirmed": True}}]
+    assert notify.detect_missing_salary(txs, persons, date(2026, 3, 2)) == []  # within tolerance
+    found = notify.detect_missing_salary(txs, persons, date(2026, 3, 6))
+    assert [e["date"] for e in found] == ["2026-02-28"]
+
+
+def test_salary_paid_early_before_a_weekend_raises_nothing() -> None:
+    """Payday 1: paid on 31 Dec and on Friday 30 Jan / 27 Feb when the 1st is no workday."""
+    txs = _salary_on(
+        date(2025, 12, 1), date(2025, 12, 31), date(2026, 1, 30), date(2026, 2, 27)
+    )
+    confirmed = [{"name": "Anna", "payday": {"day": 1, "confirmed": True}}]
+    for persons in (confirmed, [{"name": "Anna"}]):
+        for today in (date(2026, 3, 9), date(2026, 3, 20)):
+            assert notify.detect_missing_salary(txs, persons, today) == []
+    # the April salary really is missing
+    found = notify.detect_missing_salary(txs, confirmed, date(2026, 4, 7))
+    assert [e["date"] for e in found] == ["2026-04-01"]
+
+
+def test_salary_paid_a_week_early_before_christmas_raises_nothing() -> None:
+    """Paid on 20 Dec against a usual 28th: too soon after November for a salary
+    event of its own, but it is December's salary, not a missing one."""
+    txs = _salary_on(
+        date(2025, 9, 28), date(2025, 10, 28), date(2025, 11, 28), date(2025, 12, 20)
+    )
+    confirmed = [{"name": "Anna", "payday": {"day": 28, "confirmed": True}}]
+    for persons in (confirmed, [{"name": "Anna"}]):
+        for today in (date(2026, 1, 3), date(2026, 1, 20)):
+            assert notify.detect_missing_salary(txs, persons, today) == []
+    # the January salary really is missing
+    found = notify.detect_missing_salary(txs, confirmed, date(2026, 2, 3))
+    assert [e["date"] for e in found] == ["2026-01-28"]
+    # without the early December credit, December is the missed one
+    found = notify.detect_missing_salary(txs[:-1], confirmed, date(2026, 1, 3))
+    assert [e["date"] for e in found] == ["2025-12-28"]
+
+
+def test_four_weekly_salary_is_due_by_its_rhythm_not_a_calendar_day() -> None:
+    txs = _salary_on(
+        date(2026, 1, 2), date(2026, 1, 30), date(2026, 2, 27), date(2026, 3, 27),
+        date(2026, 4, 24),
+    )
+    persons = [{"name": "Anna"}]
+    for today in (date(2026, 5, 4), date(2026, 5, 21), date(2026, 5, 26)):
+        assert notify.detect_missing_salary(txs, persons, today) == []
+    found = notify.detect_missing_salary(txs, persons, date(2026, 5, 28))
+    assert [e["date"] for e in found] == ["2026-05-22"]
+
+
+def test_varying_salary_is_still_watched() -> None:
+    """More than ±10 % apart: the old recurring guess found no pattern at all."""
+    txs = [
+        _salary(m, day=15, amount=a)
+        for m, a in ((1, 2400.0), (2, 2900.0), (3, 2500.0))
+    ]
+    found = notify.detect_missing_salary(txs, [{"name": "Anna"}], date(2026, 4, 22))
+    assert [e["kind"] for e in found] == ["missing_salary"]
+
+
+def test_two_salaries_are_no_rhythm_yet() -> None:
+    txs = _salary_on(date(2026, 2, 28), date(2026, 3, 28))
+    assert notify.detect_missing_salary(txs, [{"name": "Anna"}], date(2026, 5, 3)) == []
+
+
 def test_consent_exceptions() -> None:
     out = notify.consent_exceptions(
         [{"bank_id": "b", "title": "FakeBank", "consent_state": "expiring"},

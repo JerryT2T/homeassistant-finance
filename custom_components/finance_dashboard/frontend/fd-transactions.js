@@ -9,9 +9,13 @@
  *   <fd-transactions>   property: hass (required); attribute `embedded` = no own header
  *
  * Data (cache reads, never a bank call):
- *   GET finance_dashboard/transactions?q&account&limit&offset   admin only
+ *   GET finance_dashboard/transactions?q&account&status&category&limit&offset   admin only
+ *       (the quick filters: "Vorgemerkt" = status=pending, "Ohne Kategorie" = category=other;
+ *       the range line under the list then counts the filtered bookings)
  *       (non-admins get {privacy:"aggregate_only"} -> one quiet line, no rows)
  *   GET finance_dashboard/balances                              only the account names for the filter
+ *   GET /api/finance_dashboard/export.csv?q&account&status&category             admin only; "Exportieren" downloads the
+ *       current filter as CSV (built in memory server-side, no file is kept). Desktop only.
  * IBANs appear masked only (last 4 digits), as the API delivers them.
  *
  * Overflow: text column `min-width:0`, remittance wraps anywhere (max 2 lines), meta line
@@ -50,7 +54,13 @@ const FB = {
     "tx.error": "Transaktionen konnten nicht geladen werden.",
     "tx.retry": "Erneut versuchen",
     "tx.loading": "Wird geladen …",
-    "tx.desktop_only": "Die Transaktionsliste gibt es nur am Desktop.",
+    "tx.f.label": "Schnellfilter",
+    "tx.f.pending": "Vorgemerkt",
+    "tx.f.uncat": "Ohne Kategorie",
+    "tx.export": "Exportieren",
+    "tx.export_hint": "Gefilterte Buchungen als CSV herunterladen",
+    "tx.exporting": "Exportiert …",
+    "tx.export_failed": "Export fehlgeschlagen.",
   },
   en: {
     "tx.ct.ended": "ended",
@@ -75,7 +85,13 @@ const FB = {
     "tx.error": "Could not load transactions.",
     "tx.retry": "Try again",
     "tx.loading": "Loading …",
-    "tx.desktop_only": "The transaction list is available on desktop only.",
+    "tx.f.label": "Quick filters",
+    "tx.f.pending": "Pending",
+    "tx.f.uncat": "Uncategorised",
+    "tx.export": "Export",
+    "tx.export_hint": "Download the filtered bookings as CSV",
+    "tx.exporting": "Exporting …",
+    "tx.export_failed": "Export failed.",
   },
 };
 /*FB-END*/
@@ -91,27 +107,38 @@ function tr(key, vars = {}) {
 
 const CSS = `
 :host { display: block; min-width: 0; }
-.root { container: tx / inline-size; color: var(--fd-t1); font-size: 13px; line-height: 1.4; min-width: 0; }
+.root { container: tx / inline-size; color: var(--fd-t1); font-size: var(--fd-fs-body); line-height: 1.4; min-width: 0; }
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
-.muted { color: var(--fd-t2); font-size: 12px; }
+.muted { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .empty { padding: 24px 12px; text-align: center; color: var(--fd-t2); }
 .empty .btn { margin-top: 10px; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
 .filters input, .filters select { box-sizing: border-box; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); max-width: 100%; }
 .filters input { flex: 2 1 220px; min-width: 0; }
 .filters select { flex: 1 1 200px; min-width: 0; text-overflow: ellipsis; }
+.filters .btn { flex: 0 0 auto; }
+.exerr { flex: 1 0 100%; margin: 0; }
+.qf { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+.qf .chip-btn { font-size: var(--fd-fs-cap); }
+.exerr:empty { display: none; }
+@media (max-width: 1023px) { #export, .exerr { display: none; } }
 .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 0; }
 .row + .row { border-top: 1px solid var(--fd-line); }
 .row .l { min-width: 0; }
 .row .p { font-weight: 500; overflow-wrap: anywhere; }
 .row .oc { margin-top: 4px; }
-.row .d { color: var(--fd-t2); font-size: 12px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.row .m { grid-column: 1 / -1; min-width: 0; color: var(--fd-t2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The account's default owner: kept out of sight until the row is hovered or focused. */
+@media (hover: hover) {
+  .row .oc.dflt { visibility: hidden; }
+  .row:hover .oc.dflt, .row:focus-within .oc.dflt { visibility: visible; }
+}
+.row .d { color: var(--fd-t2); font-size: var(--fd-fs-cap); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.row .m { grid-column: 1 / -1; min-width: 0; color: var(--fd-t2); font-size: var(--fd-fs-cap); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .a { grid-column: 2; grid-row: 1; flex: none; text-align: right; white-space: nowrap; font-weight: 500; font-variant-numeric: tabular-nums; }
 .row .a.in { color: var(--fd-ok); }
-.chip { display: inline-flex; padding: 0 8px; border-radius: var(--fd-r-pill); font-size: 12px; font-weight: 500; background: var(--fd-sunk); color: var(--fd-t2); white-space: nowrap; }
+.chip { display: inline-flex; padding: 0 8px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-sunk); color: var(--fd-t2); white-space: nowrap; }
 @container tx (min-width: 760px) {
   .row { grid-template-columns: minmax(0, 1fr) minmax(0, 200px) auto; align-items: start; gap: 12px; }
   .row.noac { grid-template-columns: minmax(0, 1fr) auto; }
@@ -122,7 +149,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   .row.noac .a { grid-column: 2; }
   .row .lb { grid-column: 1 / -1; grid-row: 2; }
 }
-.day { margin: 14px 0 2px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--fd-t2); }
+.day { margin: 14px 0 2px; font-size: var(--fd-fs-cap); letter-spacing: .06em; text-transform: uppercase; color: var(--fd-t2); }
 .day:first-child { margin-top: 0; }
 .day + .row { border-top: 0; }
 .row.pend .p { font-style: italic; }
@@ -133,25 +160,24 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .row[data-i] { cursor: pointer; border-radius: 8px; }
 .row[data-i]:hover { background: var(--fd-sunk); }
 .row[data-i]:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: -2px; }
-.row .cat { color: var(--fd-t2); font-size: 12px; overflow-wrap: anywhere; }
+.row .cat { color: var(--fd-t2); font-size: var(--fd-fs-cap); overflow-wrap: anywhere; }
 .row .cat i { font-style: normal; opacity: .8; }
 .row .lb { grid-column: 1 / -1; min-width: 0; }
 .row .lb:empty { display: none; }
-.scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: rgba(0,0,0,.4); }
+.scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: var(--fd-scrim); }
 .dlg { box-sizing: border-box; width: min(480px, 100%); max-height: 90dvh; overflow: auto; padding: 16px; border-radius: 18px 18px 0 0; background: var(--fd-card); box-shadow: var(--fd-sh2); }
 @media (min-width: 520px) { .scrim { align-items: center; } .dlg { border-radius: 18px; } }
-.dlg h3 { margin: 0 0 2px; font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
-.dlg .sec { margin: 12px 0 4px; font-size: 12px; color: var(--fd-t2); }
+.dlg h3 { margin: 0 0 2px; font-size: var(--fd-fs-sub); font-weight: 500; overflow-wrap: anywhere; }
+.dlg .sec { margin: 12px 0 4px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .pick { display: flex; flex-wrap: wrap; gap: 6px; }
-.pick label { position: relative; display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); cursor: pointer; font-size: 12.5px; }
+.pick .chip-btn { font-size: var(--fd-fs-cap); }
 .pick input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
-.pick label:has(input:checked) { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); font-weight: 500; }
 .pick label:has(input:focus-visible) { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .newrow { display: flex; gap: 8px; margin-top: 8px; }
 .newrow select { flex: 1 1 auto; min-width: 0; min-height: var(--fd-touch); padding: 0 8px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
 .newrow input { flex: 1 1 auto; min-width: 0; box-sizing: border-box; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); }
 .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-.err { margin-top: 8px; color: var(--fd-danger); font-size: 12px; }
+.err { margin-top: 8px; color: var(--fd-danger); font-size: var(--fd-fs-cap); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 `;
 
@@ -166,7 +192,9 @@ class FdTransactions extends HTMLElement {
     this._tx = { items: [], total: 0, offset: 0 };
     this._status = "idle"; // idle | loading | ok | admin | error
     this._q = "";
+    this._quick = ""; // "" | "pending" | "uncat"
     this._account = "";
+    this._exporting = false;
     this._timer = null;
     this._seq = 0;
     this._built = false;
@@ -204,7 +232,32 @@ class FdTransactions extends HTMLElement {
     } catch (_) {
       this._accounts = [];
     }
+    this._paintAccounts();
     await this._load(0);
+  }
+
+  /** Account filter options; the select is built before the accounts arrive. */
+  _accountOptions() {
+    const { escHtml: e } = window._fd;
+    return `<option value="">${e(tr("tx.all_accounts"))}</option>`
+      + this._accounts.map((a) => `<option value="${e(a.account_key)}"${a.account_key === this._account ? " selected" : ""}>${e(a.account_name || a.id)} (${e(a.iban_masked || "****")})</option>`).join("");
+  }
+
+  /** Refill only the account select, so the search field keeps focus and its typed text. */
+  _paintAccounts() {
+    const sel = this.shadowRoot && this.shadowRoot.getElementById("acct");
+    if (!sel) return;
+    if (this._account && !this._accounts.some((a) => a.account_key === this._account)) this._account = "";
+    sel.innerHTML = this._accountOptions();
+    sel.value = this._account;
+  }
+
+  /** The current filter as query parameters (list and export read the same filter). */
+  _filterParams(params) {
+    if (this._q) params.set("q", this._q);
+    if (this._account) params.set("account", this._account);
+    if (this._quick === "pending") params.set("status", "pending");
+    if (this._quick === "uncat") params.set("category", "other");
   }
 
   async _load(offset) {
@@ -212,8 +265,7 @@ class FdTransactions extends HTMLElement {
     this._status = "loading";
     this._paintList();
     const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
-    if (this._q) params.set("q", this._q);
-    if (this._account) params.set("account", this._account);
+    this._filterParams(params);
     // Catalogue is fetched once (cached in the shared helper); chips need the custom names.
     const labelsP = window._fd.getLabels(this._hass).then((l) => { this._labels = l; });
     try {
@@ -247,11 +299,12 @@ class FdTransactions extends HTMLElement {
     <label class="sr" for="q">${e(tr("tx.search_label"))}</label>
     <input id="q" type="search" placeholder="${e(tr("tx.search"))}" autocomplete="off" value="${e(this._q)}">
     <label class="sr" for="acct">${e(tr("tx.account_label"))}</label>
-    <select id="acct">
-      <option value="">${e(tr("tx.all_accounts"))}</option>
-      ${this._accounts.map((a) => `<option value="${e(a.account_key)}"${a.account_key === this._account ? " selected" : ""}>${e(a.account_name || a.id)} (${e(a.iban_masked || "****")})</option>`).join("")}
-    </select>
+    <select id="acct">${this._accountOptions()}</select>
+    <button class="btn ghost" id="export" type="button" title="${e(tr("tx.export_hint"))}">${e(tr("tx.export"))}</button>
+    <p class="err exerr" id="exerr" role="status"></p>
   </div>
+  <div class="qf" role="group" aria-label="${e(tr("tx.f.label"))}">${["pending", "uncat"].map((k) =>
+    `<button type="button" class="chip-btn" data-quick="${k}" aria-pressed="${this._quick === k}">${e(tr("tx.f." + k))}</button>`).join("")}</div>
   <div id="list"></div>
 </div>`;
     }
@@ -266,8 +319,60 @@ class FdTransactions extends HTMLElement {
         this._account = ev.target.value;
         this._load(0);
       });
+      this.shadowRoot.getElementById("export").addEventListener("click", () => this._export());
+      this.shadowRoot.querySelectorAll("[data-quick]").forEach((b) => b.addEventListener("click", () => {
+        this._quick = this._quick === b.dataset.quick ? "" : b.dataset.quick;
+        this.shadowRoot.querySelectorAll("[data-quick]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.quick === this._quick)));
+        this._load(0);
+      }));
     }
     this._paintList();
+  }
+
+  /** Download the current filter as CSV (admin; the server builds it in memory). */
+  async _export() {
+    const btn = this.shadowRoot.getElementById("export");
+    const err = this.shadowRoot.getElementById("exerr");
+    if (this._exporting || !btn || !this._isAdmin) return;
+    this._exporting = true;
+    btn.disabled = true;
+    btn.textContent = tr("tx.exporting");
+    if (err) err.textContent = "";
+    const params = new URLSearchParams();
+    this._filterParams(params);
+    try {
+      const res = await this._hass.fetchWithAuth(`/api/${DOMAIN}/export.csv?${params}`);
+      if (!res.ok) throw new Error(String(res.status));
+      const blob = await res.blob();
+      const m = /filename="([\w.-]+)"/.exec(res.headers.get("Content-Disposition") || "");
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = m ? m[1] : "finance_export.csv";
+      a.rel = "noopener";
+      this.shadowRoot.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (_) {
+      if (err) err.textContent = tr("tx.export_failed");
+    } finally {
+      this._exporting = false;
+      btn.disabled = false;
+      btn.textContent = tr("tx.export");
+    }
+  }
+
+  /**
+   * Owner chip for one row (#182). A booking whose owner only comes from its account
+   * repeats the same chip on nearly every row, so it is left out; an admin on desktop
+   * still gets it on row hover / keyboard focus to correct it.
+   */
+  _ownerChip(x, idx) {
+    if (!x.ledger_id || x.counted === false || x.owner === undefined) return "";
+    const dflt = x.owner_source === "account";
+    if (dflt && !(this._isAdmin && this._desktop)) return "";
+    return `<div class="oc${dflt ? " dflt" : ""}"><fd-owner-chip data-i="${idx}"></fd-owner-chip></div>`;
   }
 
   /** Repaint only the list so the search field keeps focus while typing. */
@@ -308,7 +413,7 @@ class FdTransactions extends HTMLElement {
       const dh = x.date !== lastDay ? `<div class="day">${e(dayName(x.date))}</div>` : "";
       lastDay = x.date;
       return `${dh}<div class="row${multi ? "" : " noac"}${x.status && x.status !== "booked" ? " pend" : ""}"${open}>
-  <div class="l"><div class="p">${e(party)}${pend}</div><div class="d">${e(x.description)}</div>${cat}${x.ledger_id && x.counted !== false && x.owner !== undefined ? `<div class="oc"><fd-owner-chip data-i="${idx}"></fd-owner-chip></div>` : ""}</div>
+  <div class="l"><div class="p">${e(party)}${pend}</div><div class="d">${e(x.description)}</div>${cat}${this._ownerChip(x, idx)}</div>
   <div class="a ${n > 0 ? "in" : ""}">${e(fmtAmt(x))}</div>
   <div class="lb"><div class="lcs">${chips}</div></div>
   ${multi ? `<div class="m"><span class="ac">${e(x.account_name || "")}</span></div>` : ""}
@@ -336,7 +441,12 @@ class FdTransactions extends HTMLElement {
     });
     list.querySelectorAll(".row[data-i]").forEach((r) => {
       const open = () => this._openDialog(Number(r.dataset.i), r);
-      r.addEventListener("click", open);
+      // A click inside the owner chip (its popover, options, close, switch) is
+      // the correction itself, not a request to open the booking.
+      r.addEventListener("click", (ev) => {
+        if (ev.composedPath().some((n) => n.localName === "fd-owner-chip")) return;
+        open();
+      });
       r.addEventListener("keydown", (ev) => { if (ev.target.localName === "fd-owner-chip") return; if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(); } });
     });
   }
@@ -389,7 +499,7 @@ class FdTransactions extends HTMLElement {
     }
     const status = r.source === "manual" ? tr("rf.source_manual") : r.source === "auto" ? tr("rf.source_auto") : r.proposal ? tr("rf.proposal") : "";
     const pick = (r.candidates || []).length
-      ? r.candidates.map((c) => `<label><input type="checkbox" data-rf="${e(c.id)}"${d.rfSel.has(c.id) ? " checked" : ""}>${e(line(c))}</label>`).join("")
+      ? r.candidates.map((c) => `<label class="chip-btn"><input type="checkbox" data-rf="${e(c.id)}"${d.rfSel.has(c.id) ? " checked" : ""}>${e(line(c))}</label>`).join("")
       : `<span class="muted">${e(tr("rf.none"))}</span>`;
     return `<div class="sec" id="rfh">${e(tr("rf.title"))}</div>
   <div class="muted">${e(tr("rf.hint"))}${status ? " " + e(status) : ""}</div>
@@ -475,7 +585,7 @@ class FdTransactions extends HTMLElement {
   ${inh.length ? `<div class="sec">${e(tr("lb.from_contract"))}</div><div class="lcs">${labelChips(inh, this._labels, "inherited")}</div>` : ""}
   ${auto.length ? `<div class="sec">${e(tr("lb.auto"))}</div><div class="lcs">${labelChips(auto, this._labels, "auto")}</div>` : ""}
   <div class="sec" id="ownh">${e(tr("lb.own"))}</div>
-  <div class="pick" role="group" aria-labelledby="ownh">${pickable.length ? pickable.map((l) => `<label><input type="checkbox" data-lb="${e(l.id)}"${d.sel.has(l.id) ? " checked" : ""}>${e(labelName(l.id, this._labels))}</label>`).join("") : `<span class="muted">${e(tr("lb.none"))}</span>`}</div>
+  <div class="pick" role="group" aria-labelledby="ownh">${pickable.length ? pickable.map((l) => `<label class="chip-btn"><input type="checkbox" data-lb="${e(l.id)}"${d.sel.has(l.id) ? " checked" : ""}>${e(labelName(l.id, this._labels))}</label>`).join("") : `<span class="muted">${e(tr("lb.none"))}</span>`}</div>
   ${this._refundHtml(d)}
   <div class="sec"><label for="newlb">${e(tr("lb.new"))}</label></div>
   <div class="newrow"><input id="newlb" type="text" maxlength="40" autocomplete="off" placeholder="${e(tr("lb.new_ph"))}" value="${e(d.newName)}">

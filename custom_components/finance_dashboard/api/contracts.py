@@ -33,7 +33,7 @@ from ..labels import booking_key
 from ..recurring import PLAN_MODE_FIXED
 from ..pots import pot_coverage
 from ..household_summary import counted_transactions, pending_debits
-from ._helpers import _get_manager
+from ._helpers import _get_manager, is_admin
 
 
 def _viewer(manager, request: web.Request) -> dict:
@@ -45,27 +45,28 @@ def _viewer(manager, request: web.Request) -> dict:
     """
     resolve = getattr(manager, "resolve_person", None)
     me = resolve(request.get("hass_user")) if resolve else None
-    if not _is_admin(request):
+    if not is_admin(request):
         return {"me": me, "persons": [me] if me else []}
     persons = [str(p.get("name")) for p in getattr(manager, "persons", None) or [] if p.get("name")]
     return {"me": me, "persons": persons}
 
 
-def _is_admin(request: web.Request) -> bool:
-    user = request.get("hass_user")
-    return bool(user and user.is_admin)
-
-
-async def _contracts_for(request: web.Request, manager):
+async def _contracts_for(request: web.Request, manager, dismissed: list | None = None):
     """All expense contracts from the cache (never hits the bank).
 
     Only real expenses count: own transfers between household accounts
-    (whole chains, also their source leg) are not contracts.
+    (whole chains, also their source leg) are not contracts. A ``dismissed``
+    list collects the series answered "Kein Vertrag" (#158).
     """
     store = await async_get_store(request.app["hass"])
     txns = counted_transactions(manager._transactions, manager._accounts)  # noqa: SLF001
     txns += pending_debits(manager._transactions)  # noqa: SLF001
-    contracts = build_contracts(txns, store, own_names=own_account_names(manager._accounts))  # noqa: SLF001
+    contracts = build_contracts(
+        txns,
+        store,
+        own_names=own_account_names(manager._accounts),  # noqa: SLF001
+        dismissed=dismissed,
+    )
     await store.async_save_if_changed()
     remember = getattr(manager, "remember_contract_categories", None)
     if remember is not None:
@@ -74,7 +75,11 @@ async def _contracts_for(request: web.Request, manager):
 
 
 class FinanceDashboardContractsView(HomeAssistantView):
-    """Series + contract fields + derived deadlines, soonest deadline first."""
+    """Series + contract fields + derived deadlines, soonest deadline first.
+
+    ``?include=dismissed`` (admin) adds ``dismissed``: the series answered
+    "Kein Vertrag", so they can be restored with ``PUT {review: null}`` (#158).
+    """
 
     url = f"/api/{DOMAIN}/contracts"
     name = f"api:{DOMAIN}:contracts"
@@ -84,15 +89,21 @@ class FinanceDashboardContractsView(HomeAssistantView):
         manager = _get_manager(request.app["hass"])
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
-        _store, contracts = await _contracts_for(request, manager)
-        if _is_admin(request):
-            return self.json(
-                {
-                    "contracts": contracts,
-                    "totals": contract_totals(contracts),
-                    "viewer": _viewer(manager, request),
-                }
-            )
+        admin = is_admin(request)
+        want_dismissed = admin and request.query.get("include") == "dismissed"
+        dismissed: list | None = [] if want_dismissed else None
+        _store, contracts = await _contracts_for(request, manager, dismissed)
+        if admin:
+            body = {
+                "contracts": contracts,
+                "totals": contract_totals(contracts),
+                "viewer": _viewer(manager, request),
+            }
+            if dismissed is not None:
+                body["dismissed"] = sorted(
+                    dismissed, key=lambda d: str(d["display_name"]).casefold()
+                )
+            return self.json(body)
         person = manager.resolve_person(request.get("hass_user"))
         shown = [aggregate_view(c) for c in contracts if visible_to(c, person)]
         return self.json(
@@ -105,7 +116,7 @@ class FinanceDashboardContractsView(HomeAssistantView):
 
     async def post(self, request: web.Request) -> web.Response:
         """Add a contract by hand (#117 D, admin only) -> the new contract, 201."""
-        if not _is_admin(request):
+        if not is_admin(request):
             return self.json({"error": "admin_required"}, status_code=403)
         manager = _get_manager(request.app["hass"])
         if not manager:
@@ -233,7 +244,7 @@ class FinanceDashboardContractQueryView(HomeAssistantView):
         manager = _get_manager(hass)
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
-        if not _is_admin(request):  # the AI search is an admin feature (shared budget)
+        if not is_admin(request):  # the AI search is an admin feature (shared budget)
             return self.json({"available": False, "usable": False, "consented": False, "remaining": 0})
         return self.json({"available": True, **await _query_ai_status(hass, manager)})
 
@@ -243,7 +254,7 @@ class FinanceDashboardContractQueryView(HomeAssistantView):
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
         data, status = await run_contract_query(
-            hass, manager, await _json_body(request), is_admin=_is_admin(request)
+            hass, manager, await _json_body(request), is_admin=is_admin(request)
         )
         return self.json(data, status_code=status)
 
@@ -256,7 +267,7 @@ class FinanceDashboardContractView(HomeAssistantView):
     requires_auth = True
 
     async def put(self, request: web.Request, series_id: str) -> web.Response:
-        if not _is_admin(request):
+        if not is_admin(request):
             return self.json({"error": "admin_required"}, status_code=403)
         manager = _get_manager(request.app["hass"])
         if not manager:
@@ -270,8 +281,10 @@ class FinanceDashboardContractView(HomeAssistantView):
                 {"error": "invalid_body", "detail": "Body must be a JSON object"},
                 status_code=400,
             )
-        store, contracts = await _contracts_for(request, manager)
-        if not any(c["id"] == series_id for c in contracts):
+        # "Kein Vertrag" series are known too: PUT {review: null} restores them (#158)
+        dismissed: list = []
+        store, contracts = await _contracts_for(request, manager, dismissed)
+        if not any(c["id"] == series_id for c in (*contracts, *dismissed)):
             return self.json({"error": "unknown_series"}, status_code=404)
         if (bad := await _unknown_labels(request, body)) is not None:
             return bad
@@ -283,7 +296,12 @@ class FinanceDashboardContractView(HomeAssistantView):
                 raise ContractError("manual_needs_amount", "A manual contract keeps a fixed amount")
         except ContractError as err:
             return self.json({"error": err.code, "detail": err.detail}, status_code=400)
-        store.contracts[series_id] = contract
+        if contract.is_empty():
+            # nothing left of the user's answers: the series is detected afresh
+            # (a restored candidate goes back to "Prüfen", not into the list)
+            store.contracts.pop(series_id, None)
+        else:
+            store.contracts[series_id] = contract
         await store.async_save()
         if contract.review == REVIEW_NOT_CONTRACT and store.structure.merges.pop(series_id, None):
             await store.structure.async_save()  # its merged sources come back on their own
@@ -295,7 +313,7 @@ class FinanceDashboardContractView(HomeAssistantView):
 
     async def delete(self, request: web.Request, series_id: str) -> web.Response:
         """Delete a contract added by hand (#117 D); detected ones are answered "Kein Vertrag"."""
-        if not _is_admin(request):
+        if not is_admin(request):
             return self.json({"error": "admin_required"}, status_code=403)
         store = await async_get_store(request.app["hass"])
         if not store.remove_manual(series_id):
@@ -319,7 +337,7 @@ class FinanceDashboardContractOverridesView(HomeAssistantView):
     requires_auth = True
 
     async def post(self, request: web.Request) -> web.Response:
-        if not _is_admin(request):
+        if not is_admin(request):
             return self.json({"error": "admin_required"}, status_code=403)
         manager = _get_manager(request.app["hass"])
         if not manager:
@@ -395,7 +413,7 @@ class FinanceDashboardReservesView(HomeAssistantView):
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
         _store, contracts = await _contracts_for(request, manager)
-        if _is_admin(request):
+        if is_admin(request):
             coverage = pot_coverage(
                 manager.pots,
                 manager._accounts,  # noqa: SLF001
@@ -420,7 +438,7 @@ class FinanceDashboardAccountSavingsView(HomeAssistantView):
     requires_auth = True
 
     async def put(self, request: web.Request, key: str) -> web.Response:
-        if not _is_admin(request):
+        if not is_admin(request):
             return self.json({"error": "admin_required"}, status_code=403)
         manager = _get_manager(request.app["hass"])
         if not manager:

@@ -11,7 +11,9 @@ Supports:
   * ``proportional`` — shared costs split by income ratio
   * ``custom`` — manual percentages
 - Remainder split: no split (each keeps own) or equal distribution
-- Category-level split overrides (optional)
+- Category-level split overrides (optional): ``{life_area: {person: pct}}``
+  for the ratio modes (equal / proportional / custom); ``pooled_equal`` pays
+  shared costs from the pool and ignores them by design
 - Bonus detection and separation from regular income
 - Month cycle: calendar or salary-based per person
 
@@ -34,6 +36,7 @@ from typing import Any
 
 from .const import (
     DEFAULT_SPLIT_MODEL,
+    OWNER_SHARED,
     SPLIT_MODEL_CUSTOM,
     SPLIT_MODEL_EQUAL,
     SPLIT_MODEL_POOLED_EQUAL,
@@ -83,11 +86,6 @@ class SplitResult:
     # remains after shared costs, before their own individual costs.
     remainder_share: float = 0.0
 
-    @property
-    def total_deductions(self) -> float:
-        return self.shared_costs_share + self.individual_costs
-
-
 class HouseholdModel:
     """N-person household budget calculator.
 
@@ -103,6 +101,7 @@ class HouseholdModel:
         remainder_mode: str = "none",
         category_overrides: dict[str, dict[str, float]] | None = None,
         bonus_threshold: float = 0.15,
+        shared_cost_items: list[dict[str, Any]] | None = None,
     ) -> None:
         """Initialize the household model.
 
@@ -113,6 +112,8 @@ class HouseholdModel:
             remainder_mode: "none" (each keeps own) or "equal_split"
             category_overrides: {category: {person: pct}} optional per-category split
             bonus_threshold: Income increase % to trigger bonus detection (default 15%)
+            shared_cost_items: Default itemized shared costs ``[{category, amount}]``
+                (plan sign: expense positive) used when ``calculate_split`` gets none
         """
         self.members = members or []
         self.split_mode = split_mode
@@ -120,21 +121,7 @@ class HouseholdModel:
         self.remainder_mode = remainder_mode
         self.category_overrides = category_overrides or {}
         self.bonus_threshold = bonus_threshold
-
-    def add_member(self, member: HouseholdMember) -> None:
-        """Add a household member."""
-        self.members.append(member)
-
-    def remove_member(self, name: str) -> None:
-        """Remove a household member by name."""
-        self.members = [m for m in self.members if m.name != name]
-
-    def get_member(self, name: str) -> HouseholdMember | None:
-        """Get a member by name."""
-        for m in self.members:
-            if m.name == name:
-                return m
-        return None
+        self.shared_cost_items = shared_cost_items
 
     def calculate_split(
         self,
@@ -146,12 +133,16 @@ class HouseholdModel:
         Args:
             shared_costs: Total shared fixed costs for the month
             shared_cost_items: Optional itemized shared costs with categories
+                (plan sign: expense positive, a credit negative); defaults to
+                the items the model was built with
 
         Returns:
             List of SplitResult, one per member
         """
         if not self.members:
             return []
+        if shared_cost_items is None:
+            shared_cost_items = self.shared_cost_items
 
         # Calculate income ratios
         ratios = self._calculate_ratios()
@@ -295,12 +286,16 @@ class HouseholdModel:
         cost_items: list[dict[str, Any]],
         default_ratios: dict[str, float],
     ) -> dict[str, float]:
-        """Calculate per-category split with overrides."""
+        """Calculate per-category split with overrides.
+
+        Amounts keep their sign (plan sign): a shared credit lowers the share
+        like it lowers ``cost_shared``, so the shares still add up to it.
+        """
         shares: dict[str, float] = {m.name: 0 for m in self.members}
 
         for item in cost_items:
             category = item.get("category", "other")
-            amount = abs(float(item.get("amount", 0)))
+            amount = float(item.get("amount", 0))
 
             # Use category override if available, else default ratios
             ratios = self.category_overrides.get(category, default_ratios)
@@ -366,29 +361,6 @@ class HouseholdModel:
             ],
         }
 
-    @classmethod
-    def from_config(cls, config: dict[str, Any]) -> HouseholdModel:
-        """Create a HouseholdModel from stored configuration."""
-        members = []
-        for m_data in config.get("members", []):
-            members.append(
-                HouseholdMember(
-                    name=m_data["name"],
-                    month_cycle=m_data.get("month_cycle", "calendar"),
-                    salary_day=m_data.get("salary_day", 25),
-                    account_ids=m_data.get("account_ids", []),
-                )
-            )
-
-        return cls(
-            members=members,
-            split_mode=config.get("split_mode", DEFAULT_SPLIT_MODEL),
-            custom_ratios=config.get("custom_ratios", {}),
-            remainder_mode=config.get("remainder_mode", "none"),
-            category_overrides=config.get("category_overrides", {}),
-            bonus_threshold=config.get("bonus_threshold", 0.15),
-        )
-
 
 def model_from_plan(
     plan: Any,
@@ -397,6 +369,7 @@ def model_from_plan(
     split_mode: str = DEFAULT_SPLIT_MODEL,
     remainder_mode: str = "none",
     custom_ratios: dict[str, float] | None = None,
+    category_overrides: dict[str, dict[str, float]] | None = None,
 ) -> tuple[HouseholdModel, float]:
     """Build a household model from a :class:`~.budget_plan.BudgetPlan`.
 
@@ -406,7 +379,10 @@ def model_from_plan(
     happened to land on.
 
     Returns the model plus the month's net shared costs, ready to pass to
-    :meth:`HouseholdModel.calculate_split`.
+    :meth:`HouseholdModel.calculate_split`. The model carries the month's
+    shared positions as its default cost items, so a category override
+    (``category_overrides``, fractions per person) applies without the caller
+    passing them.
     """
     members = [
         HouseholdMember(
@@ -426,5 +402,68 @@ def model_from_plan(
         split_mode=split_mode,
         remainder_mode=remainder_mode,
         custom_ratios=custom_ratios or {},
+        category_overrides=category_overrides or {},
+        shared_cost_items=[
+            {"category": p.category, "amount": p.effective_amount(month, year)}
+            for p in plan.positions_for(OWNER_SHARED)
+            if p.is_active(month, year)
+        ],
     )
     return model, plan.cost_shared(month, year)
+
+
+OVERRIDE_TOLERANCE = 0.01  # percentage points a category's shares may miss 100 by
+
+
+def validate_category_overrides(raw: Any, persons: list[str]) -> dict[str, dict[str, float]]:
+    """``{life_area: {person: pct}}`` as stored in the entry options.
+
+    Keys must be life areas, persons must be known, every value 0-100 and each
+    category's shares must add up to 100 (±0.01). An empty mapping for a
+    category drops it. Raises ``ValueError`` with a short reason.
+    """
+    from .life_areas import LIFE_AREAS
+
+    if not isinstance(raw, dict):
+        raise ValueError("category_overrides must be an object")
+    known = set(persons)
+    out: dict[str, dict[str, float]] = {}
+    for category, shares in raw.items():
+        if category not in LIFE_AREAS:
+            raise ValueError(f"unknown category {category}")
+        if not isinstance(shares, dict):
+            raise ValueError(f"{category}: shares must be an object")
+        if not shares:
+            continue
+        clean: dict[str, float] = {}
+        for person, pct in shares.items():
+            if person not in known:
+                raise ValueError(f"{category}: unknown person")
+            if isinstance(pct, bool) or not isinstance(pct, int | float) or not 0 <= pct <= 100:
+                raise ValueError(f"{category}: share must be 0-100")
+            clean[person] = round(float(pct), 2)
+        if abs(sum(clean.values()) - 100) > OVERRIDE_TOLERANCE:
+            raise ValueError(f"{category}: shares must add up to 100")
+        out[category] = clean
+    return out
+
+
+def override_fractions(stored: Any) -> dict[str, dict[str, float]]:
+    """Stored percentages -> the fractions :class:`HouseholdModel` multiplies by.
+
+    Tolerant of a hand-edited option: anything malformed is skipped.
+    """
+    out: dict[str, dict[str, float]] = {}
+    if not isinstance(stored, dict):
+        return out
+    for category, shares in stored.items():
+        if not isinstance(shares, dict):
+            continue
+        row = {
+            str(p): float(v) / 100
+            for p, v in shares.items()
+            if isinstance(v, int | float) and not isinstance(v, bool)
+        }
+        if row:
+            out[str(category)] = row
+    return out

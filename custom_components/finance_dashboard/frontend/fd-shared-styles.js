@@ -176,7 +176,7 @@ export const MONTH_NAMES = [
  * Type floor (parity P11): no text below 12px; captions use --fd-t2.
  */
 export const SHARED_CSS = `
-.lc { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 8px; border: 1px solid transparent; border-radius: var(--fd-r-pill); font-size: 12px; font-weight: 500; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lc { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 8px; border: 1px solid transparent; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lc-own { background: var(--fd-a50); color: var(--fd-a900); }
 .lc-inherited { background: var(--fd-sunk); color: var(--fd-t2); }
 .lc-inherited .lc-pre { opacity: .75; font-weight: 400; }
@@ -262,6 +262,13 @@ export const SHARED_CSS = `
   --fd-touch: 44px;
   /* Text on an accent fill follows the theme (a light --primary-color gets dark text). */
   --fd-on-accent: var(--text-primary-color, #fff);
+  /* Text on a status fill (#154): the status hues are mixed towards the text colour,
+     so they are dark on light themes and light on dark ones - the card colour is the
+     readable opposite in both. Person and household hues are fixed and dark: white. */
+  --fd-on-status: var(--fd-card);
+  --fd-on-person: #fff;
+  /* Modal backdrop behind sheets and dialogs (#154). */
+  --fd-scrim: rgba(0, 0, 0, .4);
   /* Type scale (#181): caption is the floor, nothing smaller. */
   --fd-fs-cap: 12px;
   --fd-fs-body: 13px;
@@ -294,7 +301,7 @@ export const SHARED_CSS = `
 .card-h {
   padding: 14px 18px;
   border-bottom: 1px solid var(--fd-line);
-  font-size: 14px;
+  font-size: var(--fd-fs-sub);
   font-weight: 600;
   display: flex;
   justify-content: space-between;
@@ -327,6 +334,8 @@ textarea:focus-visible,
 .btn.text { background: transparent; color: var(--fd-t2); padding: 0 12px; }
 .btn.danger { background: transparent; color: var(--fd-danger); border-color: color-mix(in srgb, var(--fd-danger) 30%, var(--fd-card)); }
 .btn.sm { min-height: 36px; padding: 0 12px; font-size: var(--fd-fs-cap); }
+/* A small button keeps the 44px target where the pointer is a finger. */
+@media (pointer: coarse) { .btn.sm { min-height: var(--fd-touch); } }
 .btn:disabled { opacity: .5; cursor: default; }
 @media (hover: hover) {
   .btn:not(:disabled):hover { background: color-mix(in srgb, var(--fd-a700) 86%, var(--fd-t1)); }
@@ -338,6 +347,34 @@ textarea:focus-visible,
 @media (prefers-reduced-motion: reduce) {
   .btn { transition: none; }
   .btn:not(:disabled):active { transform: none; }
+}
+/* Choice chips (#153): the one definition for pick-one / pick-many buttons (and a
+   <label> wrapping a checkbox). A 44px target, one font weight so a selection never
+   reflows the row, and selected = filled + check, never a faint tint alone. */
+.chip-btn {
+  box-sizing: border-box; position: relative; display: inline-flex; align-items: center; gap: 6px;
+  max-width: 100%; min-height: var(--fd-touch); padding: 0 14px;
+  border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill);
+  background: transparent; color: var(--fd-t1); font: inherit; font-weight: 500; text-align: left;
+  cursor: pointer;
+  transition: background-color var(--fd-dur-fast) var(--fd-ease), border-color var(--fd-dur-fast) var(--fd-ease), transform var(--fd-dur-fast) var(--fd-ease);
+}
+.chip-btn[aria-pressed="true"], .chip-btn[aria-checked="true"], .chip-btn:has(> input:checked) {
+  background: var(--fd-a700); border-color: var(--fd-a700); color: var(--fd-on-accent);
+}
+.chip-btn[aria-pressed="true"]::before, .chip-btn[aria-checked="true"]::before, .chip-btn:has(> input:checked)::before {
+  content: "✓"; flex: none;
+}
+.chip-btn:disabled { opacity: .5; cursor: default; }
+@media (hover: hover) {
+  .chip-btn:not(:disabled):hover { background: color-mix(in srgb, var(--fd-t1) 6%, transparent); }
+  .chip-btn[aria-pressed="true"]:not(:disabled):hover, .chip-btn[aria-checked="true"]:not(:disabled):hover,
+  .chip-btn:has(> input:checked):hover { background: color-mix(in srgb, var(--fd-a700) 86%, var(--fd-t1)); }
+}
+.chip-btn:not(:disabled):active { transform: scale(.98); }
+@media (prefers-reduced-motion: reduce) {
+  .chip-btn { transition: none; }
+  .chip-btn:not(:disabled):active { transform: none; }
 }
 /* Suppress the legacy :focus ring when :focus-visible is supported to avoid
    a doubled outline on mouse clicks. */
@@ -361,7 +398,7 @@ a:focus:not(:focus-visible),
   content: attr(data-tip) attr(data-tip-info);
   position: absolute; left: 50%; top: calc(100% + 6px); transform: translateX(calc(-50% + var(--fd-tip-dx, 0px)));
   z-index: 30; width: max-content; max-width: 240px; padding: 5px 9px;
-  border-radius: 8px; font-size: 12px; font-weight: 400; line-height: 1.3;
+  border-radius: 8px; font-size: var(--fd-fs-cap); font-weight: 400; line-height: 1.3;
   white-space: normal; text-align: left; pointer-events: none;
   background: var(--fd-card); color: var(--fd-t1);
   border: 1px solid var(--fd-line); border-left: 3px solid var(--fd-a500);

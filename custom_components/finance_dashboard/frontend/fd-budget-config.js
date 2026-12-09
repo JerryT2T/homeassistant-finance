@@ -9,14 +9,27 @@
  *
  * Usage:
  *   type: custom:fd-budget-config
- *   split_entity: select.fd_split_model        # optional, this is the default
- *   remainder_entity: select.fd_remainder_mode # optional, this is the default
+ *   split_entity: select.finance_dashboard_split_model        # optional
+ *   remainder_entity: select.finance_dashboard_remainder_mode # optional
+ *
+ * Without an entity in the config the card finds the integration's own select
+ * in the entity registry (platform + translation key), so a renamed entity
+ * keeps working; the generated id is only the last fallback.
  */
 
 const ROWS = [
-  { key: "split_entity", fallback: "select.fd_split_model", label: "Split-Modell" },
-  { key: "remainder_entity", fallback: "select.fd_remainder_mode", label: "Restgeld-Modus" },
+  { key: "split_entity", translationKey: "split_model",
+    fallback: "select.finance_dashboard_split_model", label: "bc.split" },
+  { key: "remainder_entity", translationKey: "remainder_mode",
+    fallback: "select.finance_dashboard_remainder_mode", label: "bc.remainder" },
 ];
+
+function registryEntity(hass, translationKey) {
+  const entries = Object.values((hass && hass.entities) || {});
+  const hit = entries.find((e) => e && e.platform === "finance_dashboard"
+    && e.translation_key === translationKey && String(e.entity_id || "").startsWith("select."));
+  return hit ? hit.entity_id : null;
+}
 
 class FdBudgetConfig extends HTMLElement {
   setConfig(config) {
@@ -27,17 +40,22 @@ class FdBudgetConfig extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
+    if (!this._i18n) {
+      // Load the user's locale once; labels are looked up at render time.
+      this._i18n = true;
+      window._fd.t("bc.title").then(() => { this._sig = null; this._render(); });
+    }
     this._render();
   }
 
   _entityIds() {
     const c = this._config || {};
-    return ROWS.map((r) => c[r.key] || r.fallback);
+    return ROWS.map((r) => c[r.key] || registryEntity(this._hass, r.translationKey) || r.fallback);
   }
 
   _render() {
     if (!this._hass) return;
-    const { escHtml } = window._fd;
+    const { escHtml, tSync } = window._fd;
     const ids = this._entityIds();
     const states = ids.map((id) => this._hass.states[id]);
     // Re-render only when the entities actually changed — hass is set on
@@ -49,17 +67,20 @@ class FdBudgetConfig extends HTMLElement {
     const rows = ROWS.map((r, i) => {
       const st = states[i];
       if (!st) {
-        return `<div class="bcc-row"><span class="bcc-label">${escHtml(r.label)}</span>
-          <span class="bcc-missing">${escHtml(ids[i])} fehlt</span></div>`;
+        return `<div class="bcc-row"><span class="bcc-label">${escHtml(tSync(r.label))}</span>
+          <span class="bcc-missing">${escHtml(tSync("bc.missing", { entity: ids[i] }))}</span></div>`;
       }
+      // The options are stable slugs; the visible text is the entity's own
+      // state translation (entity.select.<key>.state.<slug>).
+      const text = (o) => (typeof this._hass.formatEntityState === "function" ? this._hass.formatEntityState(st, o) : o);
       const opts = (st.attributes.options || []).map((o) =>
-        `<option value="${escHtml(o)}"${o === st.state ? " selected" : ""}>${escHtml(o)}</option>`).join("");
-      return `<div class="bcc-row"><label class="bcc-label" for="s${i}">${escHtml(r.label)}</label>
+        `<option value="${escHtml(o)}"${o === st.state ? " selected" : ""}>${escHtml(text(o))}</option>`).join("");
+      return `<div class="bcc-row"><label class="bcc-label" for="s${i}">${escHtml(tSync(r.label))}</label>
         <select class="bcc-select" id="s${i}" data-entity="${escHtml(ids[i])}">${opts}</select></div>`;
     }).join("");
 
     this.innerHTML = `
-<ha-card header="Budget-Aufteilung">
+<ha-card header="${escHtml(tSync("bc.title"))}">
 <style>
   .bcc { padding: 0 16px 12px; font-size: 14px; }
   .bcc-row { display: flex; justify-content: space-between; align-items: center; gap: 12px;
@@ -76,10 +97,11 @@ class FdBudgetConfig extends HTMLElement {
 
     this.querySelectorAll("select[data-entity]").forEach((sel) => {
       sel.addEventListener("change", () => {
-        this._hass.callService("select", "select_option", {
+        // HA shows its own error toast; put the dropdown back on the value in effect.
+        Promise.resolve(this._hass.callService("select", "select_option", {
           entity_id: sel.dataset.entity,
           option: sel.value,
-        });
+        })).catch(() => { this._sig = null; this._render(); });
       });
     });
   }

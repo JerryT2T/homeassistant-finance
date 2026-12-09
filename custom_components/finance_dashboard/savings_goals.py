@@ -1,4 +1,4 @@
-"""Savings goals (product-concept § Goals and reserves) - data and validation only.
+"""Savings goals (product-concept § Goals and reserves): data, validation, progress.
 
 Four kinds, each with the fields it needs:
 
@@ -9,7 +9,8 @@ Four kinds, each with the fields it needs:
 
 All amounts are positive plan-side numbers (EUR). ``owner`` is ``shared`` or a
 person key. Goals live in their own HA Store (``.storage`` only, never git).
-Readers (home/household) use :func:`async_get_goals`.
+Readers (home/household) use :func:`async_get_goals`; :func:`goal_progress`
+reads one cycle's ``household_summary.figures`` (cache only).
 """
 
 from __future__ import annotations
@@ -128,3 +129,125 @@ async def async_remove_goal(hass: HomeAssistant, goal_id: str) -> bool:
         return False
     await _store(hass).async_save({"goals": kept})
     return True
+
+
+def _visible(goal: dict[str, Any], person: str | None) -> bool:
+    """Household view: shared goals only. Person view: own plus shared."""
+    owner = goal.get("owner") or "shared"
+    return owner == "shared" or (bool(person) and owner == person)
+
+
+def _cap_row(goal: dict[str, Any], fig: dict[str, Any], bucket: str, share: float) -> dict:
+    from .pots import status_for
+
+    cap = float(goal.get("cap_amount") or 0)
+    spent = float((fig.get("categories") or {}).get((bucket, goal.get("category")), 0.0))
+    return {
+        "category": goal.get("category"),
+        "cap": round(cap, 2),
+        "spent": round(spent, 2),
+        "status": status_for(spent, cap * share),
+    }
+
+
+def _rate_row(goal: dict[str, Any], fig: dict[str, Any], bucket: str | None) -> dict:
+    from .pots import KNAPP_TOLERANCE, STATUS_GOOD, STATUS_KNAPP, STATUS_OVER
+
+    scope = fig if bucket is None else (fig.get("owners") or {}).get(bucket) or {}
+    income, expenses = float(scope.get("income") or 0), float(scope.get("expenses") or 0)
+    target = float(goal.get("rate_percent") or 0)
+    rate = round((income - expenses) / income * 100, 1) if income > 0 else None
+    status = None
+    if rate is not None:
+        status = (
+            STATUS_GOOD if rate >= target
+            else STATUS_KNAPP if rate >= target * (1 - KNAPP_TOLERANCE)
+            else STATUS_OVER
+        )
+    return {"target_percent": target, "rate_percent": rate, "status": status}
+
+
+def _target_row(goal: dict[str, Any], today: date) -> dict:
+    from .plan_wizard import goal_monthly
+
+    try:
+        due: date | None = date.fromisoformat(str(goal.get("target_date")))
+    except ValueError:
+        due = None
+    months = max(0, (due.year - today.year) * 12 + due.month - today.month) if due else None
+    return {
+        "target_amount": round(float(goal.get("target_amount") or 0), 2),
+        "target_date": due.isoformat() if due else None,
+        "months_left": months,
+        "monthly": round(goal_monthly(goal, 0.0, today), 2),
+    }
+
+
+def _reserve_row(goal: dict[str, Any], reserves: list[dict[str, Any]]) -> dict:
+    ref = str(goal.get("reserve_id") or "").strip().lower()
+    pot = next(
+        (
+            r for r in reserves
+            if ref and ref in (str(r.get("id") or "").lower(), str(r.get("name") or "").lower())
+        ),
+        None,
+    )
+    return {
+        "monthly": round(float(goal.get("monthly_amount") or 0), 2),
+        "pot_name": pot.get("name") if pot else None,
+        "pot_balance": round(float(pot.get("balance") or 0), 2) if pot else None,
+    }
+
+
+def goal_progress(  # noqa: PLR0913
+    goals: list[dict[str, Any]],
+    fig: dict[str, Any],
+    window: tuple[date, date],
+    today: date,
+    *,
+    person: str | None = None,
+    reserves: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """How the current cycle is going against each visible goal (pure).
+
+    ``fig`` is :func:`household_summary.figures` of the cycle ``window`` from
+    ``household_summary.cycle_windows`` - the one counting rule; nothing here
+    filters bookings. A shared goal reads the household: its category cap the
+    shared bucket, its savings rate the whole household's income and spending.
+    A person's goal reads that person's bucket.
+
+    * ``category_cap``    spent vs. the cap, status by the pots' ±10 % rule
+                          against the pro-rata cap of the elapsed days
+    * ``savings_rate``    ``(income - expenses) / income`` vs. ``rate_percent``
+                          (None while the cycle has no income yet)
+    * ``target_by_date``  the monthly set-aside and the months left; no
+                          "saved so far" (nothing defines it)
+    * ``reserve_topup``   the monthly amount and the balance of the reserve pot
+                          named by ``reserve_id`` (id or name), when there is one
+    """
+    from .const import OWNER_SHARED
+
+    start, end = window
+    days = max(1, (end - start).days + 1)
+    share = min(days, max(1, (today - start).days + 1)) / days
+    out: list[dict[str, Any]] = []
+    for goal in goals:
+        if not isinstance(goal, dict) or not _visible(goal, person):
+            continue
+        owner = goal.get("owner") or "shared"
+        bucket = OWNER_SHARED if owner == "shared" else owner
+        kind = goal.get("kind")
+        if kind == "category_cap":
+            extra = _cap_row(goal, fig, bucket, share)
+        elif kind == "savings_rate":
+            extra = _rate_row(goal, fig, None if owner == "shared" else bucket)
+        elif kind == "target_by_date":
+            extra = _target_row(goal, today)
+        elif kind == "reserve_topup":
+            extra = _reserve_row(goal, reserves or [])
+        else:
+            continue
+        out.append(
+            {"id": goal.get("id"), "name": goal.get("name"), "kind": kind, "owner": owner, **extra}
+        )
+    return out

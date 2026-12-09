@@ -7,7 +7,7 @@ import asyncio
 from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -121,7 +121,6 @@ def _manager(transactions, *, accounts=ACCOUNTS, plan=None, persons=None, recurr
     mgr._last_refresh = None
     mgr._last_refresh_stats = {}
     mgr._refresh_in_flight = False
-    mgr._rate_limited_until = None
     mgr._contract_categories = {}
     mgr._transfer_overrides = {}
     return mgr
@@ -145,6 +144,25 @@ def _totals_of_all_views(transactions, accounts=ACCOUNTS):
     home = mgr.get_home(person=None, view="household", horizon="cycle")
     plan = mgr.get_plan_vs_actual()
     return summary, household, home, plan
+
+
+def test_status_and_summary_survive_every_bank_being_blocked(frozen):
+    # A household with one bank that got a 429: the summary and the refresh
+    # status read ``None.isoformat()`` and every entity went unavailable for
+    # the whole back-off.
+    from custom_components.finance_dashboard.fetch_budget import FetchBudget
+
+    mgr = _manager(list(SALARIES))
+    mgr._balances = {}
+    mgr._budget = FetchBudget()
+    mgr._bank_info = {"b1": {"title": "Bank"}}
+    until = mgr._budget.block("b1")
+    assert mgr.rate_limited_until == until
+    assert mgr.get_refresh_status()["rate_limited_until"] == until.isoformat()
+    assert _summary(mgr)["rate_limited_until"] == until.isoformat()
+    # one bank still fetchable -> nothing is reported as blocked
+    mgr._bank_info["b2"] = {"title": "Other"}
+    assert mgr.get_refresh_status()["rate_limited_until"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -276,7 +294,114 @@ def test_list_marks_the_bank_debit_and_adds_up_once():
     from custom_components.finance_dashboard.api.data import _list_totals
 
     txs = [tx("a1", -25, 10, "PayPal Europe S.a r.l."), pp_line(-25, 11, "Shop GmbH", cat="groceries")]
-    assert _list_totals(txs, movement_reasons(txs, ACCOUNTS)) == {"income": 0.0, "expenses": 25.0}
+    assert _list_totals(txs, txs, ACCOUNTS) == {"income": 0.0, "expenses": 25.0}
+    assert movement_reasons(txs, ACCOUNTS)[id(txs[0])] == MOVEMENT_PAYPAL
+
+
+def test_list_totals_net_a_settlement_credit_and_skip_undated_rows():
+    from custom_components.finance_dashboard.api.data import _list_totals
+
+    txs = [
+        tx("a1", -120, 3, "Stadtwerke", month=3, cat="housing_warm"),
+        tx("a1", 40, 20, "Stadtwerke", month=3, cat="income_refund"),
+    ]
+    assert _list_totals(txs, txs, ACCOUNTS) == {"income": 0.0, "expenses": 80.0}
+    undated = tx("a1", -99, 4, "Kiosk", cat="groceries")
+    undated.pop("bookingDate")
+    rows = [*txs, undated]
+    assert _list_totals(rows, rows, ACCOUNTS) == {"income": 0.0, "expenses": 80.0}
+    # A matched refund (refund matcher, #119) nets into its expense as well.
+    from custom_components.finance_dashboard.refund_matcher import ref_id
+
+    shoe = tx("a1", -60, 5, "Schuhhaus", cat="clothing")
+    back = tx("a1", 60, 9, "Retoure", cat="income_refund")
+    rows = [shoe, back]
+    allocations = {ref_id(back): {ref_id(shoe): 60.0}}
+    assert _list_totals(rows, rows, ACCOUNTS, allocations) == {"income": 0.0, "expenses": 0.0}
+
+
+def test_list_totals_net_over_the_whole_ledger_before_the_filter():
+    # The settlement credit is listed, its expense lies before the filter: the
+    # credit still lowers energy (as the summary counts it), it is no income.
+    from custom_components.finance_dashboard.api.data import _list_totals
+    from custom_components.finance_dashboard.household_summary import Classifier, figures
+    from custom_components.finance_dashboard.refund_matcher import ref_id
+
+    debit = tx("a1", -120, 3, "Stadtwerke", month=2, cat="housing_warm")
+    credit = tx("a1", 40, 20, "Stadtwerke", month=3, cat="income_refund")
+    txs = [debit, credit]
+    assert _list_totals(txs, [credit], ACCOUNTS) == {"income": 0.0, "expenses": -40.0}
+    march = figures(
+        net_counted(counted_transactions(txs, ACCOUNTS)),
+        (date(2026, 3, 1), date(2026, 3, 31)),
+        Classifier(None, None),
+    )
+    assert (march["income"], march["expenses"]) == (0.0, -40.0)
+
+    # A matched refund in March whose expense is in February nets into
+    # February: the March list shows neither, the February one the rest.
+    shoe = tx("a1", -60, 5, "Schuhhaus", month=2, cat="clothing")
+    back = tx("a1", 25, 9, "Retoure", month=3, cat="income_refund")
+    rows = [shoe, back]
+    allocations = {ref_id(back): {ref_id(shoe): 25.0}}
+    assert _list_totals(rows, [back], ACCOUNTS, allocations) == {"income": 0.0, "expenses": 0.0}
+    assert _list_totals(rows, [shoe], ACCOUNTS, allocations) == {"income": 0.0, "expenses": 35.0}
+
+
+def test_list_totals_equal_the_household_summary_over_its_cycle(frozen):
+    from custom_components.finance_dashboard.api.data import _list_totals
+
+    txs = [
+        *SALARIES,
+        *chain(tx("a1", -500, 3, "s"), tx("a2", 500, 3, "t")),
+        tx("a1", -200, 4, "Eigenes Sparkonto", cat="transfers"),
+        tx("a1", -19.9, 5, "PayPal"),
+        pp_line(-19.9, 5, "Spotify", cat="media"),
+        tx("a1", -60, 6, "Stadtwerke", cat="housing_warm"),
+        tx("a1", 15, 8, "Stadtwerke", cat="housing_warm"),
+        tx("s1", -80, 9, "REWE", cat="groceries"),
+    ]
+    household = _manager(txs).get_household_summary(is_admin=True)
+    start, end = household["cycle"]["start"], household["cycle"]["end"]
+    listed = [t for t in txs if start <= effective_date_str(t) <= end]
+    totals = _list_totals(txs, listed, ACCOUNTS)
+    assert totals == {"income": household["income"], "expenses": household["expenses"]}
+
+
+def test_home_totals_count_what_the_household_summary_counts(frozen):
+    # A debit filed under an income slug (a merchant rule) is still spending,
+    # and a detector refund whose original did not count nets against the
+    # expenses: home must not skip either by category.
+    txs = [
+        *SALARIES,
+        tx("a1", -50, 6, "Kiosk", cat="income_private"),
+        tx("a1", 20, 8, "Rueckbuchung", cat="income_refund", _refund_pair_id="x",
+           _refund_role="refund"),
+        tx("s1", -80, 9, "REWE", cat="groceries"),
+    ]
+    summary, household, home, _plan = _totals_of_all_views(txs)
+    assert home["totals"]["expenses"] == household["expenses"] == summary["total_expenses"] == 110
+    assert home["totals"]["income"] == household["income"] == 3000
+
+
+def test_household_split_without_a_plan_follows_the_counting_rule(frozen):
+    # No plan yet: a shop credit lowers the person's spending and is no income,
+    # and a booking the user marked shared counts as shared, not as Max's.
+    txs = [
+        *SALARIES,
+        tx("a1", -100, 5, "Modehaus", cat="shopping"),
+        tx("a1", 25, 6, "Modehaus", cat="shopping"),
+        tx("a2", -10, 5, "Baecker", cat="groceries", _owner_override="shared"),
+        tx("s1", -30, 3, "Kiosk", cat="groceries"),
+    ]
+    summary = _summary(_manager(txs))
+    household = summary["household"]
+    assert household["source"] == "transactions"
+    members = {m["person"]: m for m in household["members"]}
+    assert members["Anna"]["net_income"] == 3000
+    assert members["Anna"]["individual_costs"] == 75
+    assert members["Max"]["individual_costs"] == 0
+    assert household["total_shared_costs"] == 40
 
 
 # ---------------------------------------------------------------------------
@@ -548,6 +673,26 @@ def test_debit_to_own_name_or_iban_is_a_transfer():
 
 def test_a_business_with_a_holder_word_is_no_transfer():
     assert _categorizer().categorize(tx("a1", -5, 3, "Muster Gartenbau GmbH")) == "other"
+
+
+@pytest.mark.parametrize(
+    "name", ["Anna Muster Immobilien GmbH", "Max Beispiel e.K.", "Steuerberatung Max Beispiel"]
+)
+def test_a_business_carrying_the_full_holder_name_is_no_transfer(name):
+    assert not OwnAccounts.of(ACCOUNTS).matches(tx("a1", -5, 3, name))
+    assert _categorizer().categorize(tx("a1", -5, 3, name)) != "transfers"
+
+
+def test_income_from_the_holders_own_company_stays_income():
+    own = OwnAccounts.of(ACCOUNTS)
+    assert not own.matches(tx("a2", 3000, 3, "Max Beispiel GmbH"))
+    assert not own.matches(tx("a2", 3000, 3, "Max Beispiel (haftungsbeschränkt) UG"))
+
+
+def test_a_title_or_middle_name_is_still_the_holder():
+    own = OwnAccounts.of(ACCOUNTS)
+    for name in ("Dr. Anna Muster", "Anna Maria Muster", "Muster, Anna"):
+        assert own.matches(tx("a1", -500, 3, name)), name
 
 
 def test_only_the_counterparty_side_decides():
@@ -1190,3 +1335,88 @@ def test_same_size_bonus_off_payday_opens_no_cycle():
 def test_recent_payer_sets_the_level_not_an_old_small_one():
     rows = [*_regular(), *[(date(2024, m, 10), 200, "Alt") for m in range(1, 4)]]
     assert salary_starts(rows) == salary_starts(_regular())
+
+
+def test_household_name_tokens_cover_persons_nicknames_and_holders() -> None:
+    from custom_components.finance_dashboard.own_accounts import household_name_tokens
+
+    tokens = household_name_tokens(
+        [{"name": "Lisa Beispiel", "display_name": "Li"}, {"name": "Tom"}],
+        [{"name": "Max Muster Girokonto", "institution": "Testbank"}],
+    )
+    assert {"lisa beispiel", "lisa", "beispiel", "tom", "max", "muster"} <= tokens
+    # product words, bank names and two-letter nicknames name no one
+    assert not {"girokonto", "testbank", "li"} & tokens
+
+
+# ---------------------------------------------------------------------------
+# recurring patterns: counted bookings, named after the counterparty
+# ---------------------------------------------------------------------------
+
+
+async def test_recurring_patterns_leave_out_own_transfers(frozen):
+    """A savings order and a chained contribution are no cost and no income pending."""
+    rows = [
+        *SALARIES,
+        *[tx("a1", -800, 2, "Vermieter GmbH", month=m, cat="housing_cold") for m in (1, 2, 3)],
+        *[tx("a1", -500, 15, "Anna Muster", month=m, cat="transfers") for m in (1, 2, 3)],
+    ]
+    for m in (1, 2, 3):
+        rows += chain(
+            tx("a2", -300, 20, "Anna Muster und Max Beispiel", month=m),
+            tx("s1", 300, 20, "Max Beispiel", month=m),
+            chain_id=f"c{m}",
+        )
+    mgr = _manager(rows)
+    mgr._derive_from_ledger = lambda _overrides: rows
+    mgr._async_load_transfer_overrides = AsyncMock(return_value={})
+    mgr._async_refresh_contract_categories = AsyncMock()
+    mgr._persist_transactions = AsyncMock()
+    await mgr._after_ledger_edit()
+    names = {p["creditor"] for p in mgr._recurring_patterns}
+    assert "vermieter gmbh" in names and "acme gmbh" in names
+    assert not names & {"anna muster", "max beispiel", "anna muster und max beispiel"}
+    assert mgr.get_household_summary(is_admin=True)["income_pending"] is False
+
+
+def _holder_side_credits():
+    """A bank that fills the creditor of every credit with the account holder."""
+    out = []
+    for m in (1, 2, 3):
+        out.append(tx("a1", 3000, 1, "ACME GmbH", month=m, cat="income_work",
+                      creditorName="Anna Muster"))
+        out.append(tx("a1", 250, 10, "Familienkasse", month=m, cat="income_state",
+                      creditorName="Anna Muster"))
+    return out
+
+
+def test_recurring_income_is_named_after_the_payer_not_the_holder():
+    from custom_components.finance_dashboard.recurring import detect_recurring
+
+    patterns = detect_recurring(_holder_side_credits())
+    assert {p["creditor"]: p["average_amount"] for p in patterns} == {
+        "acme gmbh": 3000.0, "familienkasse": 250.0,
+    }
+
+
+def test_incoming_series_are_named_after_the_payer_and_debit_ids_stay():
+    from custom_components.finance_dashboard.recurring import detect_series, series_id
+
+    rent = [tx("a1", -800, 2, "Vermieter GmbH", month=m, cat="housing_cold",
+               debtorName="Anna Muster") for m in (1, 2, 3)]
+    series = detect_series([*_holder_side_credits(), *rent], today=date(2026, 3, 20))
+    by_name = {s["display_name"]: s for s in series}
+    assert {"ACME GmbH", "Familienkasse", "Vermieter GmbH"} <= set(by_name)
+    assert "Anna Muster" not in by_name
+    assert by_name["Vermieter GmbH"]["id"] == series_id("Vermieter GmbH", True)
+
+
+def test_counterparty_name_is_sign_aware():
+    from custom_components.finance_dashboard.text_norm import counterparty_name
+
+    credit = {"transactionAmount": {"amount": "5"}, "creditorName": "Holder", "debtorName": "Payer"}
+    debit = {"transactionAmount": {"amount": "-5"}, "creditorName": "Shop", "debtorName": "Holder"}
+    assert counterparty_name(credit) == "Payer" and counterparty_name(debit) == "Shop"
+    # the other side only when the counterparty side is empty
+    assert counterparty_name({"transactionAmount": {"amount": "5"}, "creditorName": "X"}) == "X"
+    assert counterparty_name({}) == ""

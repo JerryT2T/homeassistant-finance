@@ -226,10 +226,10 @@ const money = (n) => EUR.format(Number(n) || 0);
 
 const CSS = `
 :host { display: block; position: fixed; inset: 0; z-index: 60; background: var(--fd-page); overflow-y: auto; overscroll-behavior: contain; }
-.root { box-sizing: border-box; min-height: 100%; display: flex; flex-direction: column; color: var(--fd-t1); font-size: 14px; line-height: 1.45; container: wiz / inline-size; }
+.root { box-sizing: border-box; min-height: 100%; display: flex; flex-direction: column; color: var(--fd-t1); font-size: var(--fd-fs-sub); line-height: 1.45; container: wiz / inline-size; }
 button { font: inherit; color: inherit; cursor: pointer; }
 .top { display: flex; align-items: center; gap: 10px; padding: 10px 14px; max-width: 680px; width: 100%; box-sizing: border-box; margin: 0 auto; }
-.top .lbl { flex: 1; color: var(--fd-t2); font-size: 12px; }
+.top .lbl { flex: 1; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .dots { display: flex; gap: 6px; padding: 0 14px 4px; max-width: 680px; width: 100%; box-sizing: border-box; margin: 0 auto; list-style: none; }
 .dots li { flex: 1; height: 5px; border-radius: 3px; background: var(--fd-line); }
 .dots li.on { background: var(--fd-a300); }
@@ -237,20 +237,20 @@ button { font: inherit; color: inherit; cursor: pointer; }
 main { flex: 1; width: 100%; max-width: 680px; box-sizing: border-box; margin: 0 auto; padding: 8px 14px 96px; }
 .card { margin: 0; padding: 16px; }
 .card + .card { margin-top: 12px; }
-h2 { margin: 0 0 4px; font-size: 19px; font-weight: 500; outline: none; }
-h2.sub { font-size: 15px; }
-h3 { margin: 16px 0 2px; font-size: 15px; font-weight: 500; }
-.muted { color: var(--fd-t2); font-size: 12.5px; margin: 0 0 10px; }
+h2 { margin: 0 0 4px; font-size: var(--fd-fs-title); font-weight: 500; outline: none; }
+h2.sub { font-size: var(--fd-fs-sub); }
+h3 { margin: 16px 0 2px; font-size: var(--fd-fs-sub); font-weight: 500; }
+.muted { color: var(--fd-t2); font-size: var(--fd-fs-cap); margin: 0 0 10px; }
 .foot { position: sticky; bottom: 0; background: color-mix(in srgb, var(--fd-page) 92%, transparent); border-top: 1px solid var(--fd-line); padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px)); backdrop-filter: blur(6px); }
 .foot > div { max-width: 680px; margin: 0 auto; display: flex; align-items: center; gap: 8px; }
 .foot .sp { flex: 1; }
-.err { color: var(--fd-danger); font-size: 12.5px; margin: 8px 0 0; }
+.err { color: var(--fd-danger); font-size: var(--fd-fs-cap); margin: 8px 0 0; }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .row { display: flex; align-items: center; gap: 10px; min-height: var(--fd-touch); padding: 8px 0; flex-wrap: wrap; }
 .row + .row { border-top: 1px solid var(--fd-line); }
 .row .who { flex: 1 1 150px; min-width: 0; display: flex; flex-direction: column; }
 .row .who b { font-weight: 500; overflow-wrap: anywhere; }
-.row .who span { color: var(--fd-t2); font-size: 12px; }
+.row .who span { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .sw { box-sizing: border-box; flex: none; position: relative; width: 52px; height: 32px; border-radius: 16px; border: 1px solid var(--fd-line); background: var(--fd-sunk); padding: 0; }
 .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: var(--fd-t3); transition: transform .15s, background .15s; }
 .sw[aria-checked="true"] { background: var(--fd-a700); border-color: var(--fd-a700); }
@@ -264,11 +264,11 @@ input[type=number] { box-sizing: border-box; width: 100px; min-height: var(--fd-
 .chips button { flex: none; scroll-snap-align: start; min-height: 36px; padding: 0 12px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: transparent; max-width: 100%; }
 .chips button[aria-checked="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); font-weight: 500; }
 .chips .lb { display: block; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.note { padding: 12px; border-radius: 10px; background: var(--fd-sunk); color: var(--fd-t2); font-size: 13px; margin: 8px 0; }
+.note { padding: 12px; border-radius: 10px; background: var(--fd-sunk); color: var(--fd-t2); font-size: var(--fd-fs-body); margin: 8px 0; }
 .bad { padding: 12px; border-radius: 10px; background: var(--fd-sunk); color: var(--fd-danger); font-weight: 500; margin: 10px 0; }
 .imp { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
 .imp input[type=url] { box-sizing: border-box; flex: 1 1 220px; min-width: 0; min-height: var(--fd-touch); padding: 0 10px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
-.imp label { width: 100%; color: var(--fd-t2); font-size: 12.5px; }
+.imp label { width: 100%; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .cons ul { margin: 2px 0 8px; padding-left: 18px; }
 .cons .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .chip { display: inline-flex; align-items: center; padding: 1px 9px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-a50); color: var(--fd-a900); }
@@ -278,7 +278,7 @@ input[type=number] { box-sizing: border-box; width: 100px; min-height: var(--fd-
 .sum.neg span:last-child { color: var(--fd-over); }
 .sum span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
 .cmp { display: grid; grid-template-columns: 1fr auto auto; gap: 4px 14px; align-items: baseline; }
-.cmp .h { color: var(--fd-t2); font-size: 12px; text-align: right; }
+.cmp .h { color: var(--fd-t2); font-size: var(--fd-fs-cap); text-align: right; }
 .cmp .v { text-align: right; font-variant-numeric: tabular-nums; }
 .links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .msg { text-align: center; padding: 40px 14px; color: var(--fd-t2); max-width: 520px; margin: 0 auto; }
@@ -643,7 +643,9 @@ class FdPlanWizard extends HTMLElement {
       if (el.dataset.ideasFile !== undefined) { this._uploadIdeas(el.files && el.files[0]); el.value = ""; }
     });
     this.onkeydown = (ev) => {
-      if (ev.key === "Escape") this._close(false);
+      // Stop it here: the subpage underneath listens for Esc on the document
+      // and would close as well.
+      if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); this._close(false); }
       else if (ev.key === "Enter" && ev.composedPath()[0]?.dataset?.sheetUrl !== undefined) this._ideasFromUrl();
     };
   }
@@ -789,11 +791,16 @@ class FdPlanWizard extends HTMLElement {
       this._fixed = null;
     }
     for (const p of loose) {
-      await this._api("POST", "budget_plan/position", {
-        name: p.name, owner: p.owner === "shared" ? SHARED_PLAN_OWNER : p.owner, amount: Math.abs(Number(p.amount)),
-        kind: p.kind === "reserve" ? "buffer" : "fixed", ...(p.category ? { category: p.category } : {}),
-      });
-      n += 1;
+      try {
+        await this._api("POST", "budget_plan/position", {
+          name: p.name, owner: p.owner === "shared" ? SHARED_PLAN_OWNER : p.owner, amount: Math.abs(Number(p.amount)),
+          kind: p.kind === "reserve" ? "buffer" : "fixed", ...(p.category ? { category: p.category } : {}),
+        });
+        n += 1;
+      } catch (e) {
+        // the owner already has a position of that name: keep it, never overwrite it
+        if (!(e && e.body && e.body.error === "position_exists")) throw e;
+      }
     }
     if (loose.length) this._ideas.list = (this._ideas.list || []).filter((p) => !loose.includes(p));
     if (n) this._toast(tr("pw.fixed.accepted", { n }), "success");
@@ -829,7 +836,7 @@ class FdPlanWizard extends HTMLElement {
       el.setAttribute("role", "status");
       el.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:5;"
         + "max-width:min(360px,calc(100vw - 32px));padding:10px 16px;border-radius:12px;"
-        + "background:var(--fd-t1);color:var(--fd-card);font-size:14px;box-shadow:var(--fd-sh2);";
+        + "background:var(--fd-t1);color:var(--fd-card);font-size:var(--fd-fs-sub);box-shadow:var(--fd-sh2);";
       this.shadowRoot.appendChild(el);
     }
     el.textContent = message;

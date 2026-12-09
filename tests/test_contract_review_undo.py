@@ -21,3 +21,26 @@ def test_not_contract_answer_can_be_reset() -> None:
     c.apply({"review": None})
     (back,) = build_contracts(rows, store, today=today)
     assert back["id"] == sid
+
+
+def test_an_empty_stored_record_keeps_a_candidate_a_candidate() -> None:
+    """A "Kein Vertrag" taken back leaves no answer: the series is asked again."""
+    from custom_components.finance_dashboard.contracts import Contract
+    from tests.test_contracts import TODAY as T
+    from tests.test_contracts import blank_store as fresh
+    from tests.test_contracts import monthly as series
+
+    rows = series(
+        [-12.4, -13.1, -11.8], name="Cafe Bohne", start=date(2026, 3, 10), category="leisure",
+        remittanceInformationUnstructured="VISA Debitkarte",
+    )
+    store = fresh()
+    (cand,) = build_contracts(rows, store, today=T)
+    assert cand["candidate"]
+    store.contracts[cand["id"]] = Contract(series_id=cand["id"])
+    assert store.contracts[cand["id"]].is_empty()
+    (again,) = build_contracts(rows, store, today=T)
+    assert again["candidate"]
+    store.contracts[cand["id"]].apply({"review": "contract"})
+    (confirmed,) = build_contracts(rows, store, today=T)
+    assert not confirmed["candidate"]

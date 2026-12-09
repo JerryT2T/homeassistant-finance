@@ -188,6 +188,21 @@ def test_cycle_from_salary_income_pending_and_previous_comparison():
     prev = build(txs, cycle="previous", recurring=recurring)
     assert prev["cycle"]["selected"] == "previous"
     assert prev["cycle"]["end"] == "2026-03-29"
+    assert out["cycle"]["previous_available"] is True
+
+
+def test_previous_cycle_unknown_is_not_the_current_one_relabelled():
+    # Only one salary is known: there is no cycle before it. Asking for the
+    # previous one must not hand out the current figures under that label.
+    txs = [tx("a1", 3000, 10, "Employer"), tx("a3", -40, 12, "Market")]
+    cur = build(txs)
+    assert cur["cycle"]["start"] == "2026-04-10"
+    assert cur["cycle"]["previous_available"] is False
+    prev = build(txs, cycle="previous")
+    assert prev["cycle"]["selected"] == "current"
+    assert prev["cycle"]["previous_available"] is False
+    assert prev["cycle"]["start"] == cur["cycle"]["start"]
+    assert prev["cycle"]["day"] == cur["cycle"]["day"]  # still the running cycle
 
 
 def test_income_pending_when_salary_not_yet_in_calendar_cycle():

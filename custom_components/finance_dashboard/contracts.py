@@ -178,6 +178,10 @@ class Contract:
         out["settlements"] = list(self.settlements) if self.settlements else None
         return out
 
+    def is_empty(self) -> bool:
+        """True when no field holds a user answer (e.g. a "Kein Vertrag" taken back)."""
+        return all(getattr(self, f) is None for f in self._FIELDS)
+
     def apply(self, data: dict[str, Any]) -> None:
         """Validate and apply a partial update. Raises ``ContractError``."""
         unknown = set(data) - set(self._FIELDS)
@@ -610,13 +614,15 @@ def next_notice_deadline(
 ) -> tuple[date, date]:
     """Return ``(deadline, effective_end)`` of the next actionable notice."""
     renewal = max(1, renewal_months)
-    end = add_months(start, max(term_months, 0)) if term_months else add_months(start, renewal)
-    for _ in range(1200):
+    first = max(term_months, 0) if term_months else renewal
+    for k in range(1200):
+        # Every term end counts from the start, never from the previous end:
+        # a clamped Feb 28 must not pull a contract from the 31st onto the 28th.
+        end = add_months(start, first + k * renewal)
         effective = _end_of_month(end) if reference == REF_END_OF_MONTH else end
         deadline = _notice_delta_apply(effective, notice_value, notice_unit)
         if deadline >= today:
             return deadline, effective
-        end = add_months(end, renewal)
     return deadline, effective
 
 
@@ -670,13 +676,16 @@ def build_contracts(
     *,
     today: date | None = None,
     own_names: set[str] | frozenset[str] = frozenset(),
+    dismissed: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Expense series with contract fields and derived deadlines.
 
     Sorted by next notice deadline (soonest first); contracts without a
     deadline come last. ``own_names`` are the household's account holder
     names (normalised): a payment to one of them is an own transfer the
-    chain detector missed, never a contract.
+    chain detector missed, never a contract. A list passed as ``dismissed``
+    collects the series answered "Kein Vertrag" (see ``dismissed_view``),
+    so they can be listed and restored (#158).
     """
     today = today or date.today()
     structure = getattr(store, "structure", None)
@@ -709,9 +718,13 @@ def build_contracts(
             }
         stored = store.contracts.get(s["id"])
         if stored is not None and stored.review == REVIEW_NOT_CONTRACT:
-            continue  # "Kein Vertrag": never shown again (#130)
-        if s.get("candidate") and stored is not None:
-            # confirmed, or edited by the user: a contract, whatever the score says
+            # "Kein Vertrag": never in the list again (#130), only under "Ausgeblendete" (#158)
+            if dismissed is not None:
+                dismissed.append(dismissed_view(s, stored))
+            continue
+        if s.get("candidate") and stored is not None and not stored.is_empty():
+            # confirmed, or edited by the user: a contract, whatever the score says.
+            # An empty record (an answer taken back, #158) stays a candidate.
             s = {**s, "candidate": False}
         out.append(_contract_view({**s, "source": SOURCE_DETECTED}, store.get(s["id"]), today))
     manual = getattr(store, "manual", {})
@@ -727,6 +740,19 @@ def build_contracts(
         out.append(_contract_view(s, store.get(mid), today))
     out.sort(key=lambda c: (c["next_deadline"] is None, c["next_deadline"] or ""))
     return out
+
+
+def dismissed_view(series: dict[str, Any], contract: Contract) -> dict[str, Any]:
+    """A series answered "Kein Vertrag" as the restore list shows it: name and monthly amount."""
+    return {
+        "id": series["id"],
+        "creditor": series["creditor"],
+        "display_name": contract.display_name or series.get("display_name") or series["creditor"],
+        "category": contract.category or series.get("category"),
+        "interval": series.get("interval"),
+        "monthly_equivalent": round(float(series.get("annual_cost") or 0) / 12, 2),
+        "last_seen": series.get("last_seen"),
+    }
 
 
 _MONTHS = {"monthly": 1, "quarterly": 3, "half_yearly": 6, "yearly": 12}
@@ -1090,13 +1116,41 @@ async def async_fire_notice_due(
 ) -> int:
     """Fire ``finance_dashboard_notice_due`` for deadlines within 30 days.
 
-    Once per contract per deadline. Call from the daily refresh path after the
-    ledger is updated: ``await async_fire_notice_due(hass, effective_txns)``.
-    Cache-only: never talks to the bank. Returns the number of events fired.
+    Once per contract per deadline. Cache-only: never talks to the bank.
+    Returns the number of events fired. The refresh paths call
+    :func:`async_fire_contract_events`, which adds the recurring event.
     """
     store = await async_get_store(hass)
+    contracts = build_contracts(transactions, store, today=today, own_names=own_names)
+    before = set(store.notified)
+    fired = _fire_notice_due(hass, store, contracts)
+    await _save_notified(store, before, today)
+    return fired
+
+
+async def async_fire_contract_events(
+    hass: HomeAssistant,
+    transactions: list[dict[str, Any]],
+    *,
+    today: date | None = None,
+    own_names: set[str] | frozenset[str] = frozenset(),
+) -> dict[str, int]:
+    """Notice-due and recurring-detected events from one contract pass.
+
+    Call after the ledger is updated (daily refresh, user import). Cache-only.
+    """
+    store = await async_get_store(hass)
+    contracts = build_contracts(transactions, store, today=today, own_names=own_names)
+    before = set(store.notified)
+    notice = _fire_notice_due(hass, store, contracts)
+    recurring = _fire_recurring_detected(hass, store, contracts)
+    await _save_notified(store, before, today)
+    return {"notice_due": notice, "recurring_detected": recurring}
+
+
+def _fire_notice_due(hass: HomeAssistant, store: Any, contracts: list[dict[str, Any]]) -> int:
     fired = 0
-    for c in build_contracts(transactions, store, today=today, own_names=own_names):
+    for c in contracts:
         if not c["notice_due_soon"] or c["status"] == "ended" or c.get("candidate"):
             continue
         marker = f"{c['id']}|{c['next_deadline']}"
@@ -1116,14 +1170,67 @@ async def async_fire_notice_due(
         )
         store.notified.add(marker)
         fired += 1
-    if fired:
-        # forget markers of deadlines long gone so the set cannot grow forever
+    return fired
+
+
+RECURRING_MARKER = "recurring:"
+RECURRING_SEEDED = f"{RECURRING_MARKER}*"
+
+
+def _fire_recurring_detected(
+    hass: HomeAssistant, store: Any, contracts: list[dict[str, Any]]
+) -> int:
+    """``finance_dashboard_recurring_detected`` once per newly confirmed series.
+
+    Only detected, confirmed (non-candidate) series that are not ended count.
+    The first pass ever only remembers what already exists: an update must
+    not announce every contract the household has had for years.
+    """
+    from .events import fire_recurring_detected
+
+    seeded = RECURRING_SEEDED in store.notified
+    fired = 0
+    for c in contracts:
+        if (
+            c.get("candidate")
+            or c.get("status") == STATUS_ENDED
+            or c.get("source", SOURCE_DETECTED) != SOURCE_DETECTED
+        ):
+            continue
+        marker = f"{RECURRING_MARKER}{c['id']}"
+        if marker in store.notified:
+            continue
+        store.notified.add(marker)
+        if not seeded:
+            continue
+        amount = c.get("plan_amount")
+        if amount is None:
+            amount = c.get("last_amount") or 0.0
+        fire_recurring_detected(
+            hass,
+            str(c.get("display_name") or c.get("creditor") or ""),
+            abs(float(amount)),
+            str(c.get("interval") or "monthly"),
+        )
+        fired += 1
+    if not seeded:
+        store.notified.add(RECURRING_SEEDED)
+    return fired
+
+
+async def _save_notified(store: Any, before: set[str], today: date | None) -> None:
+    """Persist new markers (an event fired, or the recurring set was seeded)."""
+    if store.notified != before:
+        # forget markers of deadlines long gone so the set cannot grow forever;
+        # recurring markers carry no date and stay (one per series)
         cutoff = (today or date.today()).isoformat()
-        store.notified = {m for m in store.notified if m.split("|")[-1] >= cutoff}
+        store.notified = {
+            m for m in store.notified
+            if m.startswith(RECURRING_MARKER) or m.split("|")[-1] >= cutoff
+        }
         await store.async_save()
     else:
         await store.async_save_if_changed()
-    return fired
 
 
 # ---------------------------------------------------------------------------

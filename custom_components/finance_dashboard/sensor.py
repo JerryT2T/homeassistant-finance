@@ -12,7 +12,7 @@ Entities (all read the shared coordinator / manager cache — never the bank):
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, ClassVar
 
 from homeassistant.components.sensor import (
@@ -36,22 +36,14 @@ from .entity import (
     async_bank_layout,
     bank_device_info,
 )
+from .freshness import public_refresh_stats
 from .runtime import get_runtime
+from .tx_dates import parse_utc
 
 _LOGGER = logging.getLogger(__name__)
 
 # Cache-only platform: no entity ever talks to the bank.
 PARALLEL_UPDATES = 0
-
-
-def _parse_dt(value: Any) -> datetime | None:
-    if not value:
-        return None
-    try:
-        dt = datetime.fromisoformat(str(value))
-    except ValueError:
-        return None
-    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
 def classify_error(error: str | None) -> str:
@@ -282,7 +274,7 @@ class AccountLastUpdateSensor(_AccountEntity):
     def _latest(self) -> datetime | None:
         manager = self.coordinator.manager
         points = manager.get_balance_history(self._key)
-        stamps = [d for d in (_parse_dt(p.get("at")) for p in points) if d]
+        stamps = [d for d in (parse_utc(p.get("at")) for p in points) if d]
         return max(stamps) if stamps else None
 
     @property
@@ -334,7 +326,7 @@ class BankConsentValidUntilSensor(_BankEntity):
     @property
     def native_value(self) -> datetime | None:
         status = self._status()
-        return _parse_dt(status.get("consent_valid_until")) if status else None
+        return parse_utc(status.get("consent_valid_until")) if status else None
 
 
 class BankConsentStateSensor(_BankEntity):
@@ -378,7 +370,7 @@ class BankBlockedUntilSensor(_BankEntity):
     @property
     def native_value(self) -> datetime | None:
         status = self._status()
-        return _parse_dt(status.get("blocked_until")) if status else None
+        return parse_utc(status.get("blocked_until")) if status else None
 
 
 class BankLastErrorSensor(_BankEntity):
@@ -420,24 +412,45 @@ class TotalBalanceSensor(FinanceMainEntity, SensorEntity):
         self._attr_native_unit_of_measurement = entry.options.get("currency", "EUR")
         self._attr_suggested_display_precision = 2
 
-    def _amounts(self) -> dict[str, float]:
-        out: dict[str, float] = {}
+    def _items(self) -> list[tuple[str, float]]:
+        """``(label, balance)`` per account that reports one.
+
+        A list, not a dict keyed by the masked IBAN: cards and PayPal have no
+        IBAN, and two IBANs can share their last four digits. Keyed by label,
+        all but one of them silently dropped out of the total.
+        """
+        out: list[tuple[str, float]] = []
         for account in self._accounts:
-            iban = account.get("iban", "")
-            masked = f"****{iban[-4:]}" if len(iban) >= 4 else "?"
             amount = amount_of(pick_balance(_raw_balances(self.coordinator, account["id"])))
-            if amount is not None:
-                out[masked] = amount
+            if amount is None:
+                continue
+            iban = str(account.get("iban") or "")
+            label = (
+                f"****{iban[-4:]}"
+                if len(iban) >= 4
+                else str(account.get("custom_name") or account.get("name") or "?")
+            )
+            out.append((label, amount))
+        return out
+
+    def _amounts(self) -> dict[str, float]:
+        """Per-account balances for the attribute; a repeated label gets a suffix."""
+        out: dict[str, float] = {}
+        for label, amount in self._items():
+            key, n = label, 2
+            while key in out:
+                key, n = f"{label} ({n})", n + 1
+            out[key] = amount
         return out
 
     @property
     def available(self) -> bool:
-        return super().available and bool(self._amounts())
+        return super().available and bool(self._items())
 
     @property
     def native_value(self) -> float | None:
-        amounts = self._amounts()
-        return sum(amounts.values()) if amounts else None
+        items = self._items()
+        return sum(amount for _, amount in items) if items else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -450,6 +463,10 @@ class MonthlySummarySensor(FinanceMainEntity, SensorEntity):
     _attr_translation_key = "monthly_summary"
     _attr_device_class = SensorDeviceClass.MONETARY
     _attr_state_class = SensorStateClass.TOTAL
+    # State attributes are readable by every HA user and the recorder stores
+    # them in plain text, outside the Fernet boundary: aggregates only, and the
+    # per-category breakdown and refresh stats are not written to the database.
+    _unrecorded_attributes = frozenset({"categories", "last_refresh_stats"})
 
     def __init__(self, coordinator: FinanceDashboardCoordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator, entry)
@@ -466,7 +483,12 @@ class MonthlySummarySensor(FinanceMainEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Full summary plus refresh status (durable across page reloads)."""
+        """Summary aggregates plus refresh status (durable across page reloads).
+
+        No recurring list (payees and payers with their amounts) and no
+        per-person household split: those name people and go through the
+        person-scoped household API instead.
+        """
         if not self.coordinator.data:
             return {}
         summary = self.coordinator.data.get("summary", {})
@@ -480,11 +502,9 @@ class MonthlySummarySensor(FinanceMainEntity, SensorEntity):
             "year": summary.get("year", 0),
             "fixed_costs": summary.get("fixed_costs", 0),
             "variable_costs": summary.get("variable_costs", 0),
-            "household": summary.get("household"),
-            "recurring": summary.get("recurring", []),
             "last_refresh": summary.get("last_refresh"),
             "rate_limited_until": summary.get("rate_limited_until"),
-            "last_refresh_stats": status.get("stats", {}),
+            "last_refresh_stats": public_refresh_stats(status.get("stats")),
             "is_refreshing": status.get("is_refreshing", False),
             "cache_age_seconds": status.get("cache_age_seconds"),
             "cache_is_stale": status.get("cache_is_stale", False),

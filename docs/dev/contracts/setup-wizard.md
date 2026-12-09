@@ -140,6 +140,10 @@ All admin only, cache/config only. Errors are 400 `{error, detail}` unless noted
   Readers: `savings_goals.async_get_goals(hass)`.
 - `GET/PUT /setup/points` `{entity_id}` (`counter.*` / `input_number.*`, "" clears) -> `{entity_id, event,
   every, answered_total}`. Errors `invalid_entity, unknown_entity`. Finance keeps no points ledger.
+- `GET/PUT /setup/split` (admin): `{split_model, applies, persons, categories, category_overrides}`. PUT
+  `{category_overrides: {life_area: {person: pct}}}` replaces the whole mapping (entry option
+  `category_overrides`); every area's shares add up to 100 (±0.01), persons must be known, `{}` drops an area.
+  Error `invalid_category_overrides`. `applies` is false for `pooled_equal`, which ignores the override.
 - `GET/PUT /setup/ai`: PUT any of `provider (ha|xai|anthropic|openai), model, ha_agent, budget_cap (0-1000, default 100),
   api_key (write-only, "" removes), ai_opt_in`. Response: `{opt_in, provider, model, effective_model, ha_agent,
   has_key, budget {month, calls, cap, hard_cap, remaining}, cached_merchants, providers[]}`. The key is

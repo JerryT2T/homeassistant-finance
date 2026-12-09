@@ -62,11 +62,6 @@ PAYMENT_BUCKETS: tuple[str, ...] = (CASH, BANK_FEES, P2P)
 # Slugs the categorizer may write. Order matters nowhere but the UI.
 ALL_CATEGORIES: tuple[str, ...] = (*LIFE_AREAS, *PAYMENT_BUCKETS, *INCOME_AREAS, OTHER, TRANSFERS)
 
-# Areas whose spending is bound by a contract more often than not.
-CONTRACT_AREAS = frozenset({HOUSING_COLD, HOUSING_WARM, MEDIA, FINANCE})
-# Spending that recurs by habit, not by contract.
-EVERYDAY_AREAS = frozenset({GROCERIES, LEISURE})
-
 
 def is_income(category: str | None) -> bool:
     """Any income area (and the legacy ``income`` slug)."""

@@ -55,6 +55,7 @@ const FB = {
     "cd.scope.household": "Alle Konten des Haushalts",
     "cd.vs_prev": "$delta zum Vorzyklus",
     "cd.no_prev": "kein Vergleichszyklus",
+    "cd.no_prev_cycle": "Noch kein Vorzyklus bekannt",
     "cd.same": "wie im Vorzyklus",
     "cd.pending": "Gehalt erwartet am $date",
     "cd.pending_nodate": "Gehalt noch erwartet",
@@ -113,6 +114,7 @@ const FB = {
     "cd.scope.household": "All household accounts",
     "cd.vs_prev": "$delta vs. previous cycle",
     "cd.no_prev": "no comparison cycle",
+    "cd.no_prev_cycle": "No previous cycle known yet",
     "cd.same": "same as previous cycle",
     "cd.pending": "Salary expected on $date",
     "cd.pending_nodate": "Salary still expected",
@@ -180,16 +182,17 @@ function tr(key, vars = {}) {
 
 const CSS = `
 :host { display: block; min-width: 0; }
-.root { container: cd / inline-size; color: var(--fd-t1); font-size: 13px; line-height: 1.4; min-width: 0; overflow-wrap: anywhere; }
+.root { container: cd / inline-size; color: var(--fd-t1); font-size: var(--fd-fs-body); line-height: 1.4; min-width: 0; overflow-wrap: anywhere; }
 button { font: inherit; color: inherit; cursor: pointer; }
 button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .head { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; margin-bottom: 8px; }
-.head h3 { margin: 0; font-size: 15px; font-weight: 500; }
+.head h3 { margin: 0; font-size: var(--fd-fs-sub); font-weight: 500; }
 .sub, .lab { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .seg { display: inline-flex; max-width: 100%; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); overflow: hidden; }
 .seg button { min-height: 36px; padding: 0 12px; border: 0; background: transparent; white-space: nowrap; }
 .seg button:hover:not([aria-checked="true"]) { background: var(--fd-sunk); }
 .seg button[aria-checked="true"] { background: var(--fd-a50); color: var(--fd-a900); font-weight: 500; }
+.seg button:disabled { opacity: .5; cursor: default; background: transparent; }
 .strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .cell { min-width: 0; padding: 8px 10px; border-radius: 10px; background: var(--fd-sunk); }
 .cell .val { margin: 2px 0; font-size: clamp(13px, 4.7cqw, 24px); font-weight: 500; line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -200,9 +203,9 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 :host([layout="strip"]) .cell { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0 12px; padding: 8px 0; border-radius: 0; background: transparent; }
 :host([layout="strip"]) .cell + .cell { border-top: 1px solid var(--fd-line); }
 :host([layout="strip"]) .cell .lab { font-size: var(--fd-fs-body, 14px); color: var(--fd-t1); }
-:host([layout="strip"]) .cell .val { grid-row: 1 / span 2; grid-column: 2; margin: 0; font-size: 16px; text-align: right; }
+:host([layout="strip"]) .cell .val { grid-row: 1 / span 2; grid-column: 2; margin: 0; font-size: var(--fd-fs-title); text-align: right; }
 :host([layout="strip"]) .cell .dl { grid-column: 1; }
-.quiet { margin: 8px 0 0; color: var(--fd-t2); font-size: 12px; }
+.quiet { margin: 8px 0 0; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .link { display: inline-flex; align-items: center; min-height: var(--fd-touch); padding: 0 4px; border: 0; background: transparent; color: var(--fd-a700); font-weight: 500; }
 .dtag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-desktop-bg); color: var(--fd-desktop); white-space: nowrap; }
 .dtag::before { content: "\\25C6"; font-size: var(--fd-fs-cap); }
@@ -210,7 +213,7 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 @media (min-width: 1024px) { :host(:not([layout="strip"])) .dsk { display: block; } }
 :host([layout="full"]) .dsk { display: block; }
 .dsk .card { border: 1px dashed var(--fd-desktop); box-shadow: none; }
-.dsk h4 { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 0 0 8px; font-size: 14px; font-weight: 500; }
+.dsk h4 { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 0 0 8px; font-size: var(--fd-fs-sub); font-weight: 500; }
 .bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--fd-sunk); }
 .bar div { height: 100%; }
 .leg { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; }
@@ -294,6 +297,8 @@ class FdCycleDetail extends HTMLElement {
         planGate(this._hass),
       ]);
       if (seq !== this._seq) return;
+      // No cycle before the first salary: the backend answers with the current one.
+      if (sum && sum.cycle && sum.cycle.selected === "current") this._cycle = "current";
       this._sum = sum;
       this._pva = pva;
       this._plan = plan;
@@ -357,6 +362,7 @@ class FdCycleDetail extends HTMLElement {
     const fmtD = (iso) => (iso ? new Date(iso + "T00:00:00").toLocaleDateString(lang, { day: "numeric", month: "numeric" }) : "");
     const range = c.start && c.end ? `${fmtD(c.start)} – ${fmtD(c.end)}` : "";
     const isCur = (c.selected || this._cycle) === "current";
+    const noPrev = c.previous_available === false;
     const isPerson = this._view === "person";
     const titleTxt = isPerson ? (this._person ? `${this._person}` : tr("cd.title.person")) : tr("cd.title.household");
 
@@ -365,7 +371,7 @@ class FdCycleDetail extends HTMLElement {
     <div class="sub">${e(tr(isPerson ? "cd.scope.person" : "cd.scope.household"))} · ${e(tr("cd.cycle"))} ${e(range)}${isCur && c.day ? ` · ${e(tr("cd.day", { current: c.day, total: c.days }))}` : ""}</div></div>
   <div class="seg" role="radiogroup" aria-label="${e(tr("cd.cycle"))}">
     <button role="radio" data-cycle="current" aria-checked="${this._cycle === "current"}">${e(tr("cd.cycle.current"))}</button>
-    <button role="radio" data-cycle="previous" aria-checked="${this._cycle === "previous"}">${e(tr("cd.cycle.previous"))}</button>
+    <button role="radio" data-cycle="previous" aria-checked="${this._cycle === "previous"}"${noPrev ? ` disabled title="${e(tr("cd.no_prev_cycle"))}"` : ""}>${e(tr("cd.cycle.previous"))}</button>
   </div>
 </div>`;
 

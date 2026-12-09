@@ -13,7 +13,7 @@ from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 
 from ..const import DOMAIN
-from ._helpers import _get_manager
+from ._helpers import _get_manager, is_admin
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -29,9 +29,7 @@ class FinanceDashboardDemoToggleView(HomeAssistantView):
         """Toggle demo mode and return new state."""
         hass = request.app["hass"]
 
-        user = request.get("hass_user")
-        is_admin = user and user.is_admin if user else False
-        if not is_admin:
+        if not is_admin(request):
             return self.json(
                 {"error": "Admin access required"},
                 status_code=403,

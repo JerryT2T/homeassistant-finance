@@ -197,10 +197,13 @@ def test_tendency_and_household_categories() -> None:
 
 
 def test_prompt_and_parsing_carry_the_tendency_but_no_new_data() -> None:
-    payload = ai.build_payload("REWE Markt", "Einkauf 12,50 EUR Anna Muster")
+    payload = ai.build_payload(
+        "REWE Markt", "Einkauf 12,50 EUR Anna Muster", names={"anna", "muster"}
+    )
     assert set(payload) == {"merchant", "remittance"}
     prompt = ai.build_prompt(payload, ["groceries", "leisure"])
     assert "shared or personal" in prompt and "12,50" not in prompt
+    assert "Anna" not in prompt and "Muster" not in prompt
     assert ai.parse_tendency("groceries shared") == "shared"
     assert ai.parse_tendency("leisure, personal.") == "personal"
     assert ai.parse_tendency("groceries") is None

@@ -10,7 +10,7 @@ Handles:
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     pass
@@ -182,9 +182,12 @@ class PersistenceMixin:
             derived = self._derive_from_ledger(overrides)
             await self._async_refresh_contract_categories()
             try:
+                from ..counted import counted_transactions
                 from ..recurring import detect_recurring
 
-                self._recurring_patterns = detect_recurring(derived)
+                self._recurring_patterns = detect_recurring(
+                    counted_transactions(derived, self._accounts)
+                )
             except Exception:
                 _LOGGER.exception("Recurring detection failed — skipping")
             await self._persist_transactions()  # also saves the log entry
@@ -220,9 +223,12 @@ class PersistenceMixin:
         derived = self._derive_from_ledger(overrides)
         await self._async_refresh_contract_categories()
         try:
+            from ..counted import counted_transactions
             from ..recurring import detect_recurring
 
-            self._recurring_patterns = detect_recurring(derived)
+            self._recurring_patterns = detect_recurring(
+                counted_transactions(derived, self._accounts)
+            )
         except Exception:
             _LOGGER.exception("Recurring detection failed - skipping")
         await self._persist_transactions()

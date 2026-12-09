@@ -30,7 +30,7 @@ from .settlement import (
     is_usage_payee,
     split_settlements,
 )
-from .text_norm import canonical_name
+from .text_norm import canonical_name, counterparty_name, remittance_text
 from .tx_dates import effective_day
 
 _LOGGER = logging.getLogger(__name__)
@@ -72,7 +72,7 @@ def detect_recurring(
         if txn.get("_status") != "booked":
             continue
 
-        creditor = _normalize_name(txn.get("creditorName", "") or txn.get("debtorName", ""))
+        creditor = _normalize_name(counterparty_name(txn))
         if not creditor:
             continue
 
@@ -270,7 +270,7 @@ def _keep_known_apart(
 
 def _row_name(row: tuple[date, float, dict[str, Any]]) -> str:
     txn = row[2]
-    return _normalize_name(txn.get("creditorName", "") or txn.get("debtorName", ""))
+    return _normalize_name(counterparty_name(txn))
 
 
 def _names_first_seen(rows: list[tuple[date, float, dict[str, Any]]]) -> list[str]:
@@ -455,7 +455,7 @@ def detect_series(
         status = txn.get("_status")
         if status not in ("booked", "pending"):
             continue
-        raw = txn.get("creditorName", "") or txn.get("debtorName", "")
+        raw = counterparty_name(txn)
         day = effective_day(txn)
         if not _normalize_name(raw) or day is None:
             continue
@@ -652,7 +652,7 @@ def _assigned_entry(row) -> dict[str, Any]:
         "key": booking_key(txn),
         "date": row[0].isoformat(),
         "amount": round(row[1], 2),
-        "name": " ".join(str(txn.get("creditorName") or txn.get("debtorName") or "").split()),
+        "name": " ".join(counterparty_name(txn).split()),
     }
 
 
@@ -763,14 +763,6 @@ def contract_reference(remittance: str) -> str:
     return match.group(1).lower().rstrip("/-") if match else ""
 
 
-def _remittance(txn: dict[str, Any]) -> str:
-    text = str(txn.get("remittanceInformationUnstructured") or "")
-    if not text:
-        arr = txn.get("remittanceInformationUnstructuredArray") or []
-        text = " ".join(str(a) for a in arr)
-    return text
-
-
 REMITTANCE_SAMPLES = 3
 REMITTANCE_SAMPLE_LEN = 140
 
@@ -779,7 +771,7 @@ def _remittance_samples(txns: list[dict[str, Any]]) -> list[str]:
     """Distinct purpose texts of the latest bookings, for the contract search (#118)."""
     out: list[str] = []
     for txn in reversed(txns):
-        text = " ".join(_remittance(txn).split())[:REMITTANCE_SAMPLE_LEN]
+        text = " ".join(remittance_text(txn).split())[:REMITTANCE_SAMPLE_LEN]
         if text and text not in out:
             out.append(text)
         if len(out) >= REMITTANCE_SAMPLES:
@@ -846,7 +838,7 @@ def _whole_or_bands(rows, date_tol: int, amount_tol: float, tag: str = "", ref: 
     whole = _as_series(rows, date_tol, amount_tol)
     if whole:
         return [_Part(whole[0], whole[1], tag, ref)]
-    plain = [r for r in rows if not _FINITE_INSTALMENT.search(_remittance(r[2]))]
+    plain = [r for r in rows if not _FINITE_INSTALMENT.search(remittance_text(r[2]))]
     found = [
         _as_series(band, date_tol, amount_tol) for band in _amount_bands(plain, BAND_TOLERANCE)
     ]
@@ -909,7 +901,7 @@ def _forced_parts(rows, by_ref, date_tol: int, amount_tol: float, force: str) ->
         if rest:
             parts += _whole_or_bands(sorted(rest, key=lambda r: r[0]), date_tol, amount_tol, "#-")
         return parts if len(parts) >= 2 else []
-    plain = [r for r in rows if not _FINITE_INSTALMENT.search(_remittance(r[2]))]
+    plain = [r for r in rows if not _FINITE_INSTALMENT.search(remittance_text(r[2]))]
     parts = []
     for band in _amount_bands(plain, BAND_TOLERANCE):
         found = _as_series(band, date_tol, amount_tol)
@@ -924,7 +916,7 @@ def _series_parts(rows, date_tol: int, amount_tol: float, force: str | None = No
     a split mode the user chose for this payee."""
     by_ref: dict[str, list[tuple[date, float, dict[str, Any]]]] = defaultdict(list)
     for row in rows:
-        by_ref[contract_reference(_remittance(row[2]))].append(row)
+        by_ref[contract_reference(remittance_text(row[2]))].append(row)
     if force in SPLIT_MODES:
         forced = _forced_parts(rows, by_ref, date_tol, amount_tol, force)
         if forced:
@@ -953,7 +945,7 @@ def _settlements_per_part(parts, pool):
     refs = {p.ref: i for i, p in enumerate(parts) if p.ref}
     base = min(range(len(parts)), key=lambda i: (parts[i].rows[0][0], parts[i].tag))
     for row in pool:
-        out[refs.get(contract_reference(_remittance(row[2])), base)].append(row)
+        out[refs.get(contract_reference(remittance_text(row[2])), base)].append(row)
     return out
 
 
@@ -1054,7 +1046,7 @@ def _build_series(
 
     txns = [r[2] for r in rows]
     latest = txns[-1] if txns else {}
-    raw_name = latest.get("creditorName", "") or latest.get("debtorName", "")
+    raw_name = counterparty_name(latest) if latest else ""
     return {
         "id": sid,
         "creditor": name,
@@ -1138,7 +1130,7 @@ def _assign_pending(parts, pending):
         out[0] = list(pending)
         return out
     for row in pending:
-        ref = contract_reference(_remittance(row[2]))
+        ref = contract_reference(remittance_text(row[2]))
         pool = [i for i, p in enumerate(parts) if ref and p.ref == ref] or list(range(len(parts)))
         typical = {i: statistics.median(abs(r[1]) for r in parts[i].rows) for i in pool}
         dist = {i: abs(abs(row[1]) - typical[i]) for i in pool}

@@ -5,8 +5,9 @@ Rules (CLAUDE.md security rule 6, product-concept § AI categorisation):
 * opt-in only (``setup_wizard`` state ``ai_opt_in``); nothing is sent otherwise
 * provider: Home Assistant's own AI first (``ha``), or an own API key for xAI
   (Grok), Anthropic (Claude) or OpenAI (ChatGPT)
-* payload is ONLY merchant + remittance text - never amount, IBAN or date; the
-  remittance is scrubbed of IBAN-, date- and long-number-looking text first
+* payload is ONLY merchant + remittance text - never amount, IBAN, date or a
+  person's name; both are scrubbed of IBAN-, date-, amount- and long-number-
+  looking text, and the household's own names become ``[NAME]``, first
 * a user-set budget (default ``DEFAULT_CAP``, at most ``HARD_CAP``) of calls per
   calendar month (persisted, resets monthly);
   an attempt counts, a failed call is not retried
@@ -52,10 +53,33 @@ PROVIDERS: dict[str, tuple[str, str]] = {
 }
 KEYED = ("xai", "anthropic", "openai")
 
-_IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{3,4}){3,8}\b", re.I)
+_IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{3,4}){3,8}(?:\s\d{1,2})?\b", re.I)
 _DATE = re.compile(r"\b\d{1,4}[./-]\d{1,2}[./-]\d{1,4}\b")
 _LONG_NUM = re.compile(r"\d[\d.,\s]{4,}\d")
-_AMOUNT = re.compile(r"[-+]?\d+[.,]\d{2}\s?(?:eur|€)?", re.I)
+# A whole number, thousands groups included, so "1.234" is never cut to "4".
+_NUM = r"(?<![\w.,])[-+]?(?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d{1,2})?(?![.,]?\d)"
+_CURRENCY = r"(?:eur|euro|€)"
+# Any number next to a currency marker ("950 EUR", "EUR 45", "12,5 €")...
+_AMOUNT = re.compile(
+    rf"{_NUM}\s?{_CURRENCY}(?![a-z])|(?<![a-z]){_CURRENCY}\s?{_NUM}", re.I
+)
+# ...and any decimal number without one ("12,50", "1.234,56").
+_DECIMAL = re.compile(
+    r"(?<![\w.,])[-+]?(?:\d{1,3}(?:[.,]\d{3})+|\d+)[.,]\d{1,2}(?![.,]?\d)"
+)
+# Month/year ("10/2026", "03.26") and a month name with a year ("Oktober 2026").
+_MONTH_YEAR = re.compile(r"\b\d{1,2}[./-]\d{2,4}\b")
+_MONTH_NAME_YEAR = re.compile(
+    r"\b((?:jan(?:uar|uary)?|feb(?:ruar|ruary)?|m(?:ä|ae)rz|mar(?:ch)?|apr(?:il)?|mai|may"
+    r"|jun[ei]?|jul[iy]?|aug(?:ust)?|sep(?:t(?:ember)?)?|okt(?:ober)?|oct(?:ober)?"
+    r"|nov(?:ember)?|de[cz](?:ember)?)\.?)\s?(?:\d{4}|\d{2})\b",
+    re.I,
+)
+# Name particles that are no name on their own ("von", "van der").
+_NAME_STOPWORDS = frozenset(
+    {"von", "van", "der", "den", "del", "dos", "und", "vom", "zur", "ten", "ter"}
+)
+NAME_PLACEHOLDER = "[NAME]"
 
 
 class AiError(ValueError):
@@ -85,17 +109,55 @@ def month_key(today: date) -> str:
 
 
 def sanitize(text: str, limit: int) -> str:
-    """Strip IBANs, dates, amounts and long numbers; collapse whitespace; truncate."""
-    for pattern in (_IBAN, _DATE, _AMOUNT, _LONG_NUM):
+    """Strip IBANs, dates, amounts and long numbers; collapse whitespace; truncate.
+
+    Amounts go before IBANs: the spaced-IBAN pattern would otherwise swallow
+    "EUR 1234" behind an IBAN and leave ",56" of the amount behind.
+    """
+    for pattern in (_DATE, _AMOUNT, _DECIMAL, _IBAN, _MONTH_YEAR, _LONG_NUM):
         text = pattern.sub(" ", text)
+    text = _MONTH_NAME_YEAR.sub(lambda m: f"{m.group(1)} ", text)  # the month alone is no date
     return " ".join(text.split())[:limit]
 
 
-def build_payload(merchant: str, remittance: str) -> dict[str, str]:
-    """The ONLY data that ever leaves the system."""
+def _name_pattern(names: Any) -> re.Pattern[str] | None:
+    """One whole-word, case-insensitive pattern for every name, longest first."""
+    words = {
+        " ".join(str(n).lower().split())
+        for n in names or ()
+        if isinstance(n, str)
+    }
+    words = {w for w in words if len(w) >= 3 and w not in _NAME_STOPWORDS}
+    if not words:
+        return None
+    alts = [re.escape(w).replace(r"\ ", r"\s+") for w in sorted(words, key=len, reverse=True)]
+    return re.compile(rf"(?<!\w)(?:{'|'.join(alts)})(?!\w)", re.I)
+
+
+def mask_names(text: str, names: Any) -> str:
+    """Replace the household's own names with ``[NAME]`` (whole words only)."""
+    pattern = _name_pattern(names)
+    return pattern.sub(NAME_PLACEHOLDER, text) if pattern else text
+
+
+def build_payload(merchant: str, remittance: str, *, names: Any = ()) -> dict[str, str]:
+    """The ONLY data that ever leaves the system.
+
+    ``names`` are the household's own names and their parts
+    (:func:`own_accounts.household_name_tokens`); they are masked before
+    anything is truncated, so a name in a remittance never reaches a provider.
+    """
+    pattern = _name_pattern(names)
+
+    def _clean(text: str, limit: int) -> str:
+        text = str(text or "")
+        if pattern is not None:
+            text = pattern.sub(NAME_PLACEHOLDER, text)
+        return sanitize(text, limit)
+
     return {
-        "merchant": sanitize(merchant, MAX_MERCHANT),
-        "remittance": sanitize(remittance, MAX_REMITTANCE),
+        "merchant": _clean(merchant, MAX_MERCHANT),
+        "remittance": _clean(remittance, MAX_REMITTANCE),
     }
 
 
@@ -458,6 +520,7 @@ async def async_categorize(
     remittance: str,
     categories: list[str],
     today: date,
+    names: Any = (),
 ) -> str | None:
     """Category for a merchant, or None (no opt-in, cap reached, error, no match)."""
     category, _tendency = await async_categorize_full(
@@ -469,6 +532,7 @@ async def async_categorize(
         remittance=remittance,
         categories=categories,
         today=today,
+        names=names,
     )
     return category
 
@@ -484,6 +548,7 @@ async def async_categorize_full(  # noqa: PLR0913 - keyword-only call context
     categories: list[str],
     today: date,
     ask_missing_tendency: bool = False,
+    names: Any = (),
 ) -> tuple[str | None, str | None]:
     """``(category, tendency)`` for a merchant; one call answers both.
 
@@ -491,6 +556,7 @@ async def async_categorize_full(  # noqa: PLR0913 - keyword-only call context
     ``shared`` / ``personal`` and never names a person. Both are cached per
     merchant. ``ask_missing_tendency`` re-asks a merchant cached before the
     tendency existed (spends one call); otherwise a cached category is free.
+    ``names`` are masked out of the payload (see :func:`build_payload`).
     """
     if not opt_in or not categories:
         return None, None
@@ -508,7 +574,7 @@ async def async_categorize_full(  # noqa: PLR0913 - keyword-only call context
     if not spend_call(cfg, today):
         return (cached, None) if cached else (None, None)
     await async_save_config(hass, cfg)  # persist the spend before the call
-    prompt = build_prompt(build_payload(merchant, remittance), categories)
+    prompt = build_prompt(build_payload(merchant, remittance, names=names), categories)
     answer, error = await _ask_raw(hass, cfg, key, prompt)
     category = None if error else parse_category(answer or "", categories)
     tendency = parse_tendency(answer or "") if category else None

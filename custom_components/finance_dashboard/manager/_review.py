@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import logging
 import re
 from datetime import date
 from typing import Any
@@ -27,6 +28,8 @@ from ..household_summary import pending_debits
 from ..merchants import merchant_key
 from ..ownership import account_kind, apply_owner_set
 from ._questions import QuestionError
+
+_LOGGER = logging.getLogger(__name__)
 
 _SLUG = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _MAX_GROUP_IDS = 100
@@ -129,6 +132,24 @@ class ReviewMixin:
         )
         return payload, txs
 
+    # -- household home hint inputs -----------------------------------------
+    async def async_home_insight_inputs(self, *, is_admin: bool) -> dict[str, Any]:
+        """Contracts (+ benchmark rows for admins) for the household "Wusstest du schon?".
+
+        Cache only. The benchmark stays admin-only, as on the year view.
+        """
+        out: dict[str, Any] = {"contracts": [], "benchmark": []}
+        try:
+            out["contracts"] = await self._contracts_list()
+        except Exception:  # noqa: BLE001 - the hint is optional
+            _LOGGER.debug("Contracts for the home hint unavailable", exc_info=True)
+        if is_admin:
+            try:
+                out["benchmark"] = (await self.async_get_benchmarks()).get("comparisons", [])
+            except Exception:  # noqa: BLE001 - the hint is optional
+                _LOGGER.debug("Benchmark for the home hint unavailable", exc_info=True)
+        return out
+
     # -- year view inputs --------------------------------------------------
     async def async_year_inputs(self, *, is_admin: bool) -> dict[str, Any]:
         """Contracts, benchmark teaser and review state for ``GET /home?horizon=year``."""
@@ -152,18 +173,20 @@ class ReviewMixin:
             today = dt_util.now().date()
             # One counting rule: the year's expenses are the sum of the cycle
             # figures over the year's cycle windows, as in the year view.
-            from ..household_summary import figures, plan_persons
+            from ..household_summary import figures
             from ..year_view import month_windows
 
             booked = [t for t in txs if t.get("_status", "booked") == "booked"]
             clf = self._classifier()
             year_expenses = sum(
                 figures(booked, window, clf)["expenses"]
-                for _m, window in month_windows(booked, today.year, plan_persons(self.budget_plan, self._accounts))
+                for _m, window in month_windows(booked, today.year, self.persons, today)
                 if window is not None and window[0] <= today
             )
             out["review"]["hint"] = rv.hint(payload, state, year_expenses)
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - the hint is optional, the contracts are not
+            # The error only, never a figure: it says why the hint is missing.
+            _LOGGER.debug("Review hint skipped", exc_info=True)
             out["review"]["hint"] = None
         return out
 

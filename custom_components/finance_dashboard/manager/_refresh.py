@@ -48,13 +48,15 @@ class RefreshMixin:
         days: int | None = None,
         psu_ip: str | None = None,
         scheduled: bool = False,
+        psu_ua: str | None = None,
     ) -> list[dict[str, Any]]:
         """Refresh transactions AND balances for every linked bank.
 
         Fetch budget is tracked PER BANK (see ``fetch_budget``):
 
         * ``psu_ip`` present -> *attended*: never capped, never gated on a
-          block, only debounced per bank.
+          block, only debounced per bank.  ``psu_ua`` is the User-Agent of
+          that same request, forwarded as is; absent means no header.
         * no ``psu_ip`` -> *background*: counted per account per UTC day;
           the ``scheduled`` daily refresh may use 1 of 4, other background
           callers up to 4.  A 429 blocks only the bank that sent it, for 6h.
@@ -73,7 +75,7 @@ class RefreshMixin:
             self._import_banks = []
             try:
                 result = await self._do_refresh(
-                    days, started, t0, psu_ip=psu_ip, scheduled=scheduled
+                    days, started, t0, psu_ip=psu_ip, scheduled=scheduled, psu_ua=psu_ua
                 )
                 await self._record_import(scheduled, started, t0)
                 return result
@@ -165,7 +167,11 @@ class RefreshMixin:
         return not done.get("backfilled") or done.get("session") != session_ref
 
     async def _async_enrich_account(
-        self, client: Any, account: dict[str, Any], psu_ip: str | None
+        self,
+        client: Any,
+        account: dict[str, Any],
+        psu_ip: str | None,
+        psu_ua: str | None = None,
     ) -> bool:
         """Fill IBAN and bank name of a record that has neither (attended only).
 
@@ -179,9 +185,9 @@ class RefreshMixin:
         from ..enablebanking_client import RateLimitExceeded
 
         try:
-            details = (await client.async_get_account_details(account["id"], psu_ip=psu_ip)).get(
-                "account"
-            ) or {}
+            details = (
+                await client.async_get_account_details(account["id"], psu_ip=psu_ip, psu_ua=psu_ua)
+            ).get("account") or {}
         except RateLimitExceeded:
             raise
         except Exception:
@@ -207,6 +213,8 @@ class RefreshMixin:
         psu_ip: str | None,
         sink,
         meta: dict[str, Any],
+        *,
+        psu_ua: str | None = None,
     ) -> tuple[str, dict[str, Any]]:
         """Fetch transactions, stepping down the window when the bank rejects it.
 
@@ -227,7 +235,7 @@ class RefreshMixin:
             meta["date_from"] = date_from
             try:
                 txns = await client.async_get_transactions(
-                    uid, date_from, date_to, psu_ip=psu_ip, on_response=sink
+                    uid, date_from, date_to, psu_ip=psu_ip, on_response=sink, psu_ua=psu_ua
                 )
             except aiohttp.ClientResponseError as exc:
                 if exc.status not in (400, 422) or step == ladder[-1]:
@@ -263,10 +271,13 @@ class RefreshMixin:
         t0: float,
         psu_ip: str | None = None,
         scheduled: bool = False,
+        *,
+        psu_ua: str | None = None,
     ) -> list[dict[str, Any]]:
         import aiohttp
 
         from ..account_identity import account_key
+        from ..counted import counted_transactions
         from ..enablebanking_client import RateLimitExceeded
         from ..recurring import detect_recurring
 
@@ -307,6 +318,8 @@ class RefreshMixin:
             return []
 
         attended = bool(psu_ip)
+        # The UA travels only with the IP it came with: no IP, no PSU headers.
+        psu_ua = psu_ua if attended else None
         date_to = self._bank_now().strftime("%Y-%m-%d")
         targets = await self._async_bank_targets()
 
@@ -333,7 +346,12 @@ class RefreshMixin:
                 _LOGGER.info("Bank %s skipped (%s) — serving cache", bank_id[:8], decision.reason)
                 if decision.reason in ("blocked", "budget_exhausted"):
                     rate_limited_round = True
-                    errors.append(f"{title}: Tageslimit der Bank-API erreicht (4/Tag pro Konto)")
+                    errors.append(
+                        f"{title}: Tageslimit der Bank-API erreicht "
+                        f"({self._budget.limit}/Tag pro Konto)"
+                    )
+                # "scheduled_done": today's scheduled fetch already ran. Not
+                # a bank limit and not an error — the bank keeps its slots.
                 continue
 
             if attended:
@@ -347,7 +365,9 @@ class RefreshMixin:
                     continue
                 akey = account_key(account)
                 name = account.get("name", uid)
-                self._budget.record_attempt(bank_id, akey, attended=attended)
+                self._budget.record_attempt(
+                    bank_id, akey, attended=attended, scheduled=scheduled and not attended
+                )
                 session_ref = str(bank.get("valid_until") or "")
                 # Full history only on attended calls: every rejected window is
                 # one more bank call, which the background cap cannot afford.
@@ -358,9 +378,11 @@ class RefreshMixin:
 
                 try:
                     if attended and not account.get("iban"):
-                        enriched |= await self._async_enrich_account(client, account, psu_ip)
+                        enriched |= await self._async_enrich_account(
+                            client, account, psu_ip, psu_ua
+                        )
                     date_from, txns = await self._async_fetch_window(
-                        client, uid, ladder, date_to, psu_ip, sink, meta
+                        client, uid, ladder, date_to, psu_ip, sink, meta, psu_ua=psu_ua
                     )
                     new = self._ledger.ingest(
                         akey,
@@ -386,7 +408,9 @@ class RefreshMixin:
                         len(txns.get("booked", [])),
                         len(txns.get("pending", [])),
                     )
-                    bals = await client.async_get_balances(uid, psu_ip=psu_ip, on_response=sink)
+                    bals = await client.async_get_balances(
+                        uid, psu_ip=psu_ip, on_response=sink, psu_ua=psu_ua
+                    )
                     iban = account.get("iban", "")
                     fresh_balances[uid] = {
                         "account_name": account.get("name", "Unknown"),
@@ -474,7 +498,12 @@ class RefreshMixin:
             )
 
         try:
-            self._recurring_patterns = detect_recurring(all_transactions)
+            # Recurring income and costs, never money moved between own
+            # accounts: the counted view drops chain legs, transfers and
+            # PayPal mirrors (one counting rule).
+            self._recurring_patterns = detect_recurring(
+                counted_transactions(all_transactions, self._accounts)
+            )
         except Exception:
             _LOGGER.exception("Recurring detection failed — skipping")
             self._recurring_patterns = []
@@ -516,7 +545,9 @@ class RefreshMixin:
 
         if rate_limited_round:
             outcome = "rate_limited"
-        elif skipped.get("debounced") and not accounts_hit and not errors:
+        elif (skipped.get("debounced") or skipped.get("scheduled_done")) and not (
+            accounts_hit or errors
+        ):
             outcome = "debounced"
         elif errors:
             outcome = "partial" if accounts_hit > 0 else "error"
@@ -524,8 +555,9 @@ class RefreshMixin:
             outcome = "ok"
 
         if outcome == "debounced":
-            # A second attended click inside the debounce window: leave the
-            # previous result (and its stats) in place.
+            # A second attended click inside the debounce window, or a second
+            # scheduled run on a day whose scheduled fetch already happened:
+            # leave the previous result (and its stats) in place.
             return self._transactions
 
         self._last_refresh_stats = self._build_stats(
@@ -659,44 +691,6 @@ class RefreshMixin:
 
         _LOGGER.debug("OAuth state validated and consumed")
         return True
-
-    # ------------------------------------------------------------------
-    # Setup call proxy
-    # ------------------------------------------------------------------
-
-    async def async_make_setup_call(self, method_name: str, *args, client=None, **kwargs):
-        """Invoke an EnableBankingClient method through the rate-limit gate.
-
-        Setup-wizard endpoints (institutions, authorize, OAuth callback) must
-        go through here instead of calling the client directly.  This ensures
-        the 4/day ASPSP quota is respected even during the onboarding flow.
-
-        Args:
-            method_name: Name of the EnableBankingClient method to call.
-            *args: Positional arguments forwarded to the method.
-            client: Optional pre-built EnableBankingClient instance.  When
-                provided the manager's own credential chain is bypassed — useful
-                for fresh-setup flows where the credential store holds setup-app
-                credentials rather than a live PSU session.  Rate-limit gate is
-                still enforced regardless.
-            **kwargs: Keyword arguments forwarded to the method.
-
-        Raises:
-            RateLimitExceeded: when the API is still rate-limited.
-            RuntimeError: when no credentials are available and no client given.
-        """
-        # No quota gate: the setup wizard (catalog, authorize, session
-        # exchange) talks to Enable Banking, not to a bank's data API, so it
-        # neither spends nor is bound by the per-ASPSP 4/day budget.
-        if client is None:
-            client = await self._async_get_client()
-        if not client:
-            raise RuntimeError(
-                "Enable Banking client not available — credentials missing or invalid."
-            )
-
-        method = getattr(client, method_name)
-        return await method(*args, **kwargs)
 
     # ------------------------------------------------------------------
     # Client factory + credential issue helpers

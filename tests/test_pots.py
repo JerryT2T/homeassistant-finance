@@ -120,6 +120,39 @@ def test_week_upcoming_includes_pending_with_flag() -> None:
     assert ws["upcoming"]["items"][0]["pending"] is True
 
 
+def test_week_counts_a_booking_only_for_a_pot_of_its_owner_and_category() -> None:
+    # Shared pot covers food, Alice's pot leisure. Alice's own food purchase got
+    # in through her pot but no pot of hers covers food: it counts nowhere.
+    pots = [
+        _pot(),
+        Pot(id="f", name="Freizeit", owner="Alice", cycle_budget=300.0, category_keys=["leisure"]),
+    ]
+    alice_food = {**_b(14, 50.0), "owner": "Alice"}
+    shared_food = {**_b(14, 7.0), "owner": "shared"}
+    alice_fun = {**_b(14, 3.0), "owner": "Alice", "category": "leisure"}
+    early = {**_b(3, 40.0), "owner": "Alice"}  # earlier this cycle: no carry effect
+    ws = week_status(pots, [alice_food, shared_food, alice_fun, early], CYCLE, date(2026, 4, 15))
+    assert ws["spent"] == 10.0
+    assert ws["carry_over"] == 240.0  # 12 days x 20, nothing spent by the pots
+    pending = {**_b(16, 9.0, pending=True), "owner": "Alice"}
+    ws = week_status(pots, [pending], CYCLE, date(2026, 4, 15))
+    assert ws["upcoming"]["items"] == []
+
+
+def test_week_respects_a_pot_bound_to_an_account() -> None:
+    # Pot A (cat1) only counts account X; unbound pot B (cat2) of the same owner
+    # pulls in a cat1 booking from account Y, which must not count for A.
+    pots = [
+        Pot(id="a", name="A", owner="shared", cycle_budget=300.0, category_keys=["cat1"],
+            account_keys=["X"]),
+        Pot(id="b", name="B", owner="shared", cycle_budget=300.0, category_keys=["cat2"]),
+    ]
+    other_account = {**_b(14, 25.0), "category": "cat1", "owner": "shared", "account_key": "Y"}
+    own_account = {**_b(14, 5.0), "category": "cat1", "owner": "shared", "account_key": "X"}
+    ws = week_status(pots, [other_account, own_account], CYCLE, date(2026, 4, 15))
+    assert ws["spent"] == 5.0
+
+
 @pytest.mark.parametrize(
     "bad",
     [
@@ -150,3 +183,55 @@ async def test_pot_store_roundtrip_and_unique_ids() -> None:
         assert len(await again.async_load()) == 2
         assert await store.async_delete(a.id) is True
         assert await store.async_delete("nope") is False
+
+
+async def _manager_with_store():
+    """A bare manager whose pot store is a real ``PotStore`` on a fake Store."""
+    from custom_components.finance_dashboard.manager import FinanceDashboardManager
+
+    mgr = FinanceDashboardManager.__new__(FinanceDashboardManager)
+    mgr._pot_store = PotStore(MagicMock())
+    await mgr._pot_store.async_load()
+    return mgr
+
+
+@pytest.mark.asyncio
+async def test_pot_edit_keeps_account_binding_and_auto_marker() -> None:
+    """A sheet edit or budget shift sends only the sheet's fields: the rest stays."""
+    with patch("custom_components.finance_dashboard.pots.Store", FakeStore):
+        mgr = await _manager_with_store()
+        created = await mgr.async_save_pot({
+            "name": "Taschengeld", "owner": "Anna", "cycle_budget": 100,
+            "account_keys": ["k1"], "auto": "remainder",
+        }, replace=False)
+        reserve = await mgr.async_save_pot({
+            "name": "Rücklage", "kind": "reserve", "cycle_budget": 50, "account_key": "k2",
+        }, replace=False)
+
+        await mgr.async_save_pot({
+            "id": created["id"], "name": "Taschengeld", "owner": "Anna", "kind": "spend",
+            "category_keys": ["food"], "cycle_budget": 80,
+        }, replace=True)
+        await mgr.async_save_pot({
+            "id": reserve["id"], "name": "Rücklage", "owner": "shared", "kind": "reserve",
+            "category_keys": [], "cycle_budget": 60,
+        }, replace=True)
+
+        pot = mgr._pot_store.get(created["id"])
+        assert pot.cycle_budget == 80 and pot.category_keys == ["food"]
+        assert pot.account_keys == ["k1"] and pot.auto == "remainder"
+        assert mgr._pot_store.get(reserve["id"]).account_key == "k2"
+        assert len(mgr._pot_store.pots) == 2
+
+
+@pytest.mark.asyncio
+async def test_pot_edit_can_still_clear_a_field_explicitly() -> None:
+    with patch("custom_components.finance_dashboard.pots.Store", FakeStore):
+        mgr = await _manager_with_store()
+        created = await mgr.async_save_pot(
+            {"name": "Food", "account_keys": ["k1"]}, replace=False)
+        await mgr.async_save_pot(
+            {"id": created["id"], "name": "Food", "account_keys": None}, replace=True)
+        assert mgr._pot_store.get(created["id"]).account_keys is None
+        with pytest.raises(KeyError):
+            await mgr.async_save_pot({"id": "nope", "name": "X"}, replace=True)

@@ -19,7 +19,7 @@ from ..questions import (
     contract_questions,
     open_contract_questions,
 )
-from ._helpers import _get_manager
+from ._helpers import _get_manager, is_admin
 from .refunds import load_refund_inputs
 
 _LOGGER = logging.getLogger(__name__)
@@ -27,11 +27,6 @@ _LOGGER = logging.getLogger(__name__)
 
 class _AdminView(HomeAssistantView):
     requires_auth = True
-
-    @staticmethod
-    def _is_admin(request: web.Request) -> bool:
-        user = request.get("hass_user")
-        return bool(user and user.is_admin)
 
 
 class FinanceDashboardQuestionsView(_AdminView):
@@ -41,7 +36,7 @@ class FinanceDashboardQuestionsView(_AdminView):
     name = f"api:{DOMAIN}:questions"
 
     async def get(self, request: web.Request) -> web.Response:
-        if not self._is_admin(request):
+        if not is_admin(request):
             return self.json({"error": "admin_required"}, status_code=403)
         manager = _get_manager(request.app["hass"])
         if not manager:
@@ -119,7 +114,7 @@ class FinanceDashboardQuestionHistoryView(_AdminView):
     name = f"api:{DOMAIN}:questions:history"
 
     async def get(self, request: web.Request) -> web.Response:
-        if not self._is_admin(request):
+        if not is_admin(request):
             return self.json({"error": "admin_required"}, status_code=403)
         manager = _get_manager(request.app["hass"])
         if not manager:
@@ -134,7 +129,7 @@ class FinanceDashboardQuestionAnswerView(_AdminView):
     name = f"api:{DOMAIN}:questions:answer"
 
     async def post(self, request: web.Request) -> web.Response:
-        if not self._is_admin(request):
+        if not is_admin(request):
             return self.json({"error": "admin_required"}, status_code=403)
         manager = _get_manager(request.app["hass"])
         if not manager:

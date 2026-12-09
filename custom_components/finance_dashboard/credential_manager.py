@@ -199,16 +199,6 @@ class CredentialManager:
             await self._audit_log("api_credentials_decrypt_failed")
             return None
 
-    async def async_store_session(self, session_id: str, valid_until: str) -> None:
-        """Store Enable Banking session (encrypted)."""
-        self._ensure_initialized()
-        token_data = await self._token_store.async_load() or {}
-        token_data["eb_session_id"] = self._fernet.encrypt(session_id.encode()).decode()
-        token_data["eb_session_valid_until"] = valid_until  # ISO datetime string, not secret
-        token_data["eb_session_stored_at"] = datetime.now().isoformat()
-        await self._token_store.async_save(token_data)
-        await self._audit_log("session_stored")
-
     async def async_get_session(self, include_expired: bool = False) -> dict[str, str] | None:
         """Get the LEGACY single Enable Banking session if still valid.
 
@@ -329,17 +319,6 @@ class CredentialManager:
         from .data_store import EncryptedStore
 
         return EncryptedStore(self._hass, self, key, version, minor_version, migrate)
-
-    async def async_clear_all(self) -> None:
-        """Securely clear all stored credentials and tokens."""
-        await self._token_store.async_save({})
-        await self._audit_log("all_credentials_cleared")
-        _LOGGER.info("All credentials cleared")
-
-    async def async_get_audit_log(self, limit: int = 50) -> list[dict[str, Any]]:
-        """Get recent audit log entries."""
-        data = await self._audit_store.async_load() or {"entries": []}
-        return data["entries"][-limit:]
 
     def _ensure_initialized(self) -> None:
         """Ensure the credential manager is initialized."""

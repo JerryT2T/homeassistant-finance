@@ -22,7 +22,9 @@ import re
 from datetime import date, timedelta
 from typing import Any
 
+from .labels import booking_key
 from .life_areas import INSURER
+from .text_norm import remittance_text
 
 TRAIT_USAGE_BASED = "usage_based"
 SOURCE_KEYWORD = "keyword"
@@ -45,21 +47,8 @@ _USAGE = re.compile(
 )
 
 
-def _remittance(txn: dict[str, Any]) -> str:
-    text = str(txn.get("remittanceInformationUnstructured") or "")
-    if not text:
-        text = " ".join(str(a) for a in txn.get("remittanceInformationUnstructuredArray") or [])
-    return text
-
-
-def booking_key(txn: dict[str, Any]) -> str | None:
-    """Same key as ``labels.booking_key``: the ledger id is unique per account only."""
-    lid = txn.get("_ledger_id")
-    return f"{txn.get('_account_key') or ''}|{lid}" if lid else None
-
-
 def is_settlement(txn: dict[str, Any]) -> bool:
-    text = _remittance(txn)
+    text = remittance_text(txn)
     return bool(_SETTLEMENT.search(text)) and not _ADVANCE.search(text)
 
 
@@ -67,7 +56,7 @@ def is_usage_payee(rows: list[tuple[date, float, dict[str, Any]]]) -> bool:
     """The payee's bookings name an advance or a metered supply - never an
     insurer: water-damage cover and its premium refund are no settlement."""
     texts = [
-        f"{_remittance(t)} {t.get('creditorName') or t.get('debtorName') or ''}"
+        f"{remittance_text(t)} {t.get('creditorName') or t.get('debtorName') or ''}"
         for _day, _amount, t in rows
     ]
     if not texts or any(INSURER.search(t) for t in texts):

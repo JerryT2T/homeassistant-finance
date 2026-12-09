@@ -1,10 +1,12 @@
 """Constants for the Finance integration."""
 
+from . import life_areas as _la
+
 DOMAIN = "finance_dashboard"
 PLATFORMS = ["sensor", "number", "select"]
 
 # Version — must match manifest.json and companion config.yaml
-VERSION = "0.43.2"
+VERSION = "0.45.0"
 
 # Panel
 PANEL_URL_PATH = "finance-dashboard"
@@ -24,9 +26,6 @@ CARDS_MODULE_PATH = f"{FRONTEND_URL_BASE}/finance-dashboard-kit.js?v={VERSION}"
 STORAGE_KEY_CREDENTIALS = f"{DOMAIN}_credentials"
 STORAGE_KEY_TOKENS = f"{DOMAIN}_tokens"
 STORAGE_KEY_AUDIT = f"{DOMAIN}_audit_log"
-# Institution catalog cache — the /aspsps bank list.  Cached so the setup
-# wizard still offers a bank list when Enable Banking is unreachable.
-STORAGE_KEY_INSTITUTIONS = f"{DOMAIN}_institutions"
 
 # Backoff after HTTP 429.  Enable Banking documents that background
 # fetches should resume after 6 hours; blocking until midnight punished
@@ -35,8 +34,6 @@ STORAGE_KEY_INSTITUTIONS = f"{DOMAIN}_institutions"
 # is a transient upstream condition and gets a short pause instead.
 RATE_LIMIT_BACKOFF_HOURS = 6
 RATE_LIMIT_ATTENDED_BACKOFF_MINUTES = 15
-# Catalog entries older than this are refreshed from the API on next open.
-INSTITUTION_CACHE_TTL_HOURS = 24
 STORAGE_VERSION = 1
 
 # Two-layer data storage (encrypted, versioned).  The raw layer is an
@@ -79,51 +76,37 @@ LEGACY_BANK_ID = "legacy"
 
 # Enable Banking
 ENABLEBANKING_BASE_URL = "https://api.enablebanking.com"
-# Sandbox uses a different app registration
-ENABLEBANKING_SANDBOX_URL = "https://api.enablebanking.com"
 TOKEN_MAX_AGE_DAYS = 90  # Force re-auth after 90 days (our own policy)
 SESSION_MAX_DAYS = 180  # Enable Banking session validity
 SESSION_TIMEOUT_MINUTES = 30
 ENABLEBANKING_RATE_LIMIT_DAILY = 4
 
-# Transaction categorization - eight life areas plus an income set (#112,
-# life_areas.py). The legacy slugs (housing, food, utilities, ...) are migrated
-# once at setup (taxonomy_migration.py).
-CATEGORY_HOUSING_COLD = "housing_cold"
-CATEGORY_HOUSING_WARM = "housing_warm"
-CATEGORY_GROCERIES = "groceries"
-CATEGORY_MOBILITY = "mobility"
-CATEGORY_HEALTH = "health"
-CATEGORY_LEISURE = "leisure"
-CATEGORY_MEDIA = "media"
-CATEGORY_FINANCE = "finance"
-CATEGORY_INCOME_WORK = "income_work"
-CATEGORY_INCOME_STATE = "income_state"
-CATEGORY_INCOME_CAPITAL = "income_capital"
-CATEGORY_INCOME_REFUND = "income_refund"
-CATEGORY_INCOME_PRIVATE = "income_private"
-CATEGORY_TRANSFERS = "transfers"
-CATEGORY_OTHER = "other"
+# Transaction categorization - eight life areas plus an income set (#112).
+# life_areas.py is the single source of the slugs; these names are aliases.
+# The legacy slugs (housing, food, utilities, ...) are migrated once at setup
+# (taxonomy_migration.py).
+CATEGORY_HOUSING_COLD = _la.HOUSING_COLD
+CATEGORY_HOUSING_WARM = _la.HOUSING_WARM
+CATEGORY_GROCERIES = _la.GROCERIES
+CATEGORY_MOBILITY = _la.MOBILITY
+CATEGORY_HEALTH = _la.HEALTH
+CATEGORY_LEISURE = _la.LEISURE
+CATEGORY_MEDIA = _la.MEDIA
+CATEGORY_FINANCE = _la.FINANCE
+CATEGORY_INCOME_WORK = _la.INCOME_WORK
+CATEGORY_INCOME_STATE = _la.INCOME_STATE
+CATEGORY_INCOME_CAPITAL = _la.INCOME_CAPITAL
+CATEGORY_INCOME_REFUND = _la.INCOME_REFUND
+CATEGORY_INCOME_PRIVATE = _la.INCOME_PRIVATE
+CATEGORY_TRANSFERS = _la.TRANSFERS
+CATEGORY_OTHER = _la.OTHER
 
-# The expense areas a user can pick, budget and be asked about.
-DEFAULT_CATEGORIES = [
-    CATEGORY_HOUSING_COLD,
-    CATEGORY_HOUSING_WARM,
-    CATEGORY_GROCERIES,
-    CATEGORY_MOBILITY,
-    CATEGORY_HEALTH,
-    CATEGORY_LEISURE,
-    CATEGORY_MEDIA,
-    CATEGORY_FINANCE,
-    CATEGORY_OTHER,
-]
-INCOME_CATEGORIES = [
-    CATEGORY_INCOME_WORK,
-    CATEGORY_INCOME_STATE,
-    CATEGORY_INCOME_CAPITAL,
-    CATEGORY_INCOME_REFUND,
-    CATEGORY_INCOME_PRIVATE,
-]
+# The expense areas a user can pick, budget and be asked about: the life
+# areas plus ``other``. The payment buckets (cash, bank_fees, p2p - #172) are
+# not among them: the categorizer sets them from how the money left
+# (categorizer.py), and they get no budget-limit entity (number.py).
+DEFAULT_CATEGORIES = [*_la.LIFE_AREAS, _la.OTHER]
+INCOME_CATEGORIES = list(_la.INCOME_AREAS)
 
 # Categorization rules - keyword-based auto-detection, first match wins in
 # this order: specific areas before broad ones (health insurance before
@@ -264,11 +247,6 @@ SERVICE_EXPORT_CSV = "export_csv"
 SERVICE_REPROCESS_DATA = "reprocess_data"
 
 # Audit log
-AUDIT_EVENT_AUTH = "authentication"
-AUDIT_EVENT_TOKEN_REFRESH = "token_refresh"
-AUDIT_EVENT_DATA_ACCESS = "data_access"
-AUDIT_EVENT_CONFIG_CHANGE = "config_change"
-AUDIT_EVENT_ERROR = "error"
 AUDIT_MAX_ENTRIES = 1000
 
 # Transfer chain detection
@@ -308,6 +286,9 @@ SPLIT_MODELS = [
 # shared costs are paid from the POOLED net income, the remainder is split
 # equally, and each person then pays their own individual fixed costs.
 DEFAULT_SPLIT_MODEL = SPLIT_MODEL_POOLED_EQUAL
+# Entry option: {life_area: {person: pct}}, a per-category split for the ratio
+# models (equal / proportional / custom). pooled_equal ignores it.
+OPT_CATEGORY_OVERRIDES = "category_overrides"
 
 # Budget plan — the migrated spreadsheet model (cost positions + income plan).
 # Amounts live in HA .storage/ only; never in git.
@@ -331,8 +312,6 @@ SERVICE_TOGGLE_DEMO = "toggle_demo"
 # Budget plan services
 SERVICE_IMPORT_SPREADSHEET = "import_spreadsheet"
 SERVICE_GET_TRANSFER_PLAN = "get_transfer_plan"
-SERVICE_SET_COST_POSITION = "set_cost_position"
-SERVICE_DELETE_COST_POSITION = "delete_cost_position"
 
 # Transfer plan — a pass-through account must net to zero. Tolerance in EUR
 # absorbs rounding across per-person shares.

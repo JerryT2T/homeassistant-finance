@@ -27,7 +27,16 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from .budget_plan import BudgetPlan, actual_amount_to_plan_sign
-from .const import OWNER_SHARED, POSITION_KIND_FIXED
+from .const import (
+    DEFAULT_DAILY_REFRESH,
+    DEFAULT_DAILY_REFRESH_HOUR,
+    DEFAULT_DAILY_REFRESH_MINUTE,
+    OPT_DAILY_REFRESH,
+    OPT_DAILY_REFRESH_HOUR,
+    OPT_DAILY_REFRESH_MINUTE,
+    OWNER_SHARED,
+    POSITION_KIND_FIXED,
+)
 from .contracts import is_own_name, own_account_names
 from .counted import (
     counted_transactions,
@@ -60,27 +69,22 @@ from .pots import (
     week_status,
 )
 from .questions import merchant_history, select_questions  # noqa: E402
+from .text_norm import remittance_text
 from .tx_dates import effective_day
 
 HORIZONS = ("today", "week", "cycle", "year")
 VIEWS = ("person", "household")
-FRESH_SECONDS = 6 * 3600
+# Freshness follows the refresh schedule, not a fixed age: exactly one
+# scheduled import per day is allowed, so data from the last slot is as fresh
+# as it may be. GRACE covers an import that ran a little before the slot and
+# the minutes the scheduled run itself takes.
+FRESH_GRACE = timedelta(minutes=30)
+FRESH_UNSCHEDULED = timedelta(hours=24)
 NEXT_TOP_N = 3
-YEAR_CYCLES = 12
 DID_YOU_KNOW_MIN_SHARE = 0.30
 RECENT_DAYS = 14
 RECENT_MAX = 30
 OWNER_OPEN = "open"
-
-_SKIP_CATEGORIES = {"income", "income_work", "income_state", "income_capital", "income_refund", "income_private", "transfers"}
-
-
-def account_owner(account: dict[str, Any]) -> str:
-    """Owner of an account: the person, or ``"shared"``."""
-    if account.get("type") == "shared":
-        return POT_OWNER_SHARED
-    return str(account.get("person") or "") or POT_OWNER_SHARED
-
 
 def resolve_person(
     user: Any,
@@ -196,7 +200,7 @@ def _booking(
         "account_key": str(tx.get("_account_key") or ""),
         "counterparty": _counterparty_name(tx, amount),
         "counter_iban": _counter_iban_last4(tx, amount),
-        "text": _remittance(tx),
+        "text": " ".join(remittance_text(tx).split())[:140],
     }
 
 
@@ -211,13 +215,6 @@ def _counter_iban_last4(tx: dict[str, Any], amount: float) -> str:
     key = "creditorAccount" if amount < 0 else "debtorAccount"
     iban = str((tx.get(key) or {}).get("iban") or "").replace(" ", "")
     return iban[-4:] if len(iban) >= 4 else ""
-
-
-def _remittance(tx: dict[str, Any]) -> str:
-    text = str(tx.get("remittanceInformationUnstructured") or "")
-    if not text:
-        text = " ".join(str(x) for x in tx.get("remittanceInformationUnstructuredArray") or [])
-    return " ".join(text.split())[:140]
 
 
 def _incomes(bookings: list[dict[str, Any]], owner: str | None) -> list[tuple[date, float]]:
@@ -238,12 +235,15 @@ def _salaries(bookings: list[dict[str, Any]], owner: str | None) -> list[tuple[d
 
 
 def _expense(b: dict[str, Any]) -> bool:
-    """Spending; a credit in a spending category comes out negative and nets."""
-    return (
-        not b.get("is_income", b["bank_amount"] > 0)
-        and b["bank_amount"] != 0
-        and b["category"] not in _SKIP_CATEGORIES
-    )
+    """Spending by the one counting rule, as in ``household_summary.figures``.
+
+    Every counted line that is no income (``counted.is_income_line``) is
+    spending; a credit that is no income comes out negative and nets. No extra
+    category filter: transfers, chain legs and PayPal mirrors are already out
+    (``counted.counted_transactions``), and skipping ``income_*`` slugs here
+    dropped a debit filed under one and a refund whose original did not count.
+    """
+    return not b.get("is_income", b["bank_amount"] > 0) and b["bank_amount"] != 0
 
 
 def _upcoming_recurring(
@@ -322,10 +322,53 @@ def _expense_or_upcoming(b: dict[str, Any]) -> bool:
     return b.get("upcoming") or _expense(b)
 
 
-def _freshness(as_of: datetime | None, now: datetime, banks: list[dict[str, Any]]) -> dict:
+def daily_refresh_schedule(options: Any) -> tuple[int, int] | None:
+    """``(hour, minute)`` of the scheduled daily import, ``None`` when it is off.
+
+    The one reading of the ``daily_refresh_*`` options, shared by the
+    scheduler and the freshness rule so both agree on the slot.
+    """
+    options = options or {}
+    if not options.get(OPT_DAILY_REFRESH, DEFAULT_DAILY_REFRESH):
+        return None
+    try:
+        hour = int(options.get(OPT_DAILY_REFRESH_HOUR, DEFAULT_DAILY_REFRESH_HOUR))
+        minute = int(options.get(OPT_DAILY_REFRESH_MINUTE, DEFAULT_DAILY_REFRESH_MINUTE))
+    except (TypeError, ValueError):
+        hour, minute = DEFAULT_DAILY_REFRESH_HOUR, DEFAULT_DAILY_REFRESH_MINUTE
+    return min(max(hour, 0), 23), min(max(minute, 0), 59)
+
+
+def _last_slot(now: datetime, schedule: tuple[int, int]) -> datetime:
+    """Most recent scheduled import slot that had time to finish by ``now``."""
+    hour, minute = schedule
+    ref = now - FRESH_GRACE
+    slot = ref.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if slot > ref:
+        slot -= timedelta(days=1)
+    return slot
+
+
+def _freshness(
+    as_of: datetime | None,
+    now: datetime,
+    banks: list[dict[str, Any]],
+    schedule: tuple[int, int] | None = None,
+) -> dict:
+    """``fresh`` / ``stale`` / ``error`` for the data-status chip.
+
+    With a daily schedule (``(hour, minute)``) the data is fresh when it was
+    imported at or after the most recent slot (minus a grace); stale only when
+    that slot passed without an import. Without a schedule (daily refresh off)
+    it is fresh for 24h. A bank error or an expired consent wins.
+    """
     status = "stale"
-    if as_of is not None and (now - as_of).total_seconds() < FRESH_SECONDS:
-        status = "fresh"
+    if as_of is not None:
+        if schedule is not None:
+            if as_of >= _last_slot(now, schedule) - FRESH_GRACE:
+                status = "fresh"
+        elif now - as_of < FRESH_UNSCHEDULED:
+            status = "fresh"
     if any(b.get("last_error") for b in banks) or any(
         b.get("consent_state") == "expired" for b in banks
     ):
@@ -384,18 +427,6 @@ def _agg(statuses: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _spent_between(pots: list[Pot], bookings: list[dict[str, Any]], a: date, b: date) -> float:
-    total = 0.0
-    for pot in pots:
-        keys = set(pot.category_keys)
-        total += sum(
-            x["amount"]
-            for x in _pot_bookings(pot, bookings)
-            if x["category"] in keys and not x["pending"] and a <= x["date"] <= b
-        )
-    return total
-
-
 def _did_you_know(scope_bookings: list[dict[str, Any]], cycle: tuple[date, date], today: date):
     by_cat: dict[str, float] = defaultdict(float)
     for b in scope_bookings:
@@ -419,6 +450,180 @@ def _did_you_know(scope_bookings: list[dict[str, Any]], cycle: tuple[date, date]
         "params": {"category": cat, "share": round(share, 2)},
         "text": f"{round(share * 100)} % of your spending this cycle went to {cat}.",
     }
+
+
+def _goal_rows(  # noqa: PLR0913
+    goals: list[dict[str, Any]],
+    transactions: list[dict[str, Any]],
+    *,
+    plan: BudgetPlan | None,
+    recurring: list[dict[str, Any]] | None,
+    plan_people: list[str],
+    persons: list[dict[str, Any]] | None,
+    today: date,
+    person: str | None,
+    reserves: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Savings-goal progress of the current cycle (one counting rule).
+
+    The window is ``household_summary.cycle_windows``' current one and the
+    figures are ``household_summary.figures`` over it; ``transactions`` are
+    already counted and netted, pending ones stay out.
+    """
+    from .household_summary import Classifier, cycle_windows, figures
+    from .savings_goals import goal_progress
+
+    booked = [t for t in transactions if t.get("_status", "booked") == "booked"]
+    window = cycle_windows(booked, today, persons)[0][0]
+    if window is None:
+        return []
+    fig = figures(booked, window, Classifier(plan, recurring, None, plan_people))
+    return goal_progress(goals, fig, window, today, person=person, reserves=reserves)
+
+
+# --- "Wusstest du schon?" (household top info, product-concept § Goals) -----
+INSIGHT_PLAN_CYCLES = 2  # finished cycles without a booking before a plan gap is news
+BENCH_MONTHLY_UNIT = "EUR/month"
+
+
+def _price_insight(contracts: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
+    """Open price increases of shared contracts, as yearly extra cost."""
+    from .questions import _price_open
+    from .recurring import INTERVALS
+
+    out = []
+    for c in contracts:
+        pc = c.get("price_change") or {}
+        if (
+            c.get("owner") != POT_OWNER_SHARED
+            or c.get("candidate")
+            or not pc.get("increase")
+            or not _price_open(c, today)
+        ):
+            continue
+        per_year = INTERVALS.get(str(c.get("interval")), (0, 0, 0))[1]
+        delta = abs(float(pc.get("last") or 0)) - abs(float(pc.get("previous") or 0))
+        if per_year <= 0 or delta <= 0:
+            continue
+        out.append({
+            "id": f"price:{c.get('id')}:{pc.get('date')}",
+            "kind": "price",
+            "vars": {"name": str(c.get("display_name") or c.get("creditor") or "")},
+            "euro_impact": round(delta * per_year, 2),
+            "target": "contracts",
+        })
+    return out
+
+
+def _benchmark_insight(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Household categories above the benchmark, always with statistic, source and year."""
+    out = []
+    for r in rows:
+        if (
+            r.get("manual")
+            or r.get("unit") != BENCH_MONTHLY_UNIT
+            or r.get("band") != "above"
+            or r.get("better")
+        ):
+            continue
+        delta = float(r.get("user_value") or 0) - float(r.get("benchmark_value") or 0)
+        if delta <= 0:
+            continue
+        out.append({
+            "id": f"benchmark:{r.get('dimension')}:{r.get('year')}",
+            "kind": "benchmark",
+            "vars": {
+                "label": str(r.get("label") or ""),
+                "monthly": round(delta, 2),
+                "statistic": "median" if r.get("statistic") == "median" else "mean",
+                "source": str(r.get("publisher") or r.get("source_id") or ""),
+                "ref_year": r.get("reference_year"),
+            },
+            "euro_impact": round(delta * 12, 2),
+            "target": "benchmark",
+        })
+    return out
+
+
+def plan_gaps(
+    plan: BudgetPlan | None,
+    booked: list[dict[str, Any]],
+    windows: list[tuple[date, date] | None],
+    persons: list[str] | None,
+) -> list[dict[str, Any]]:
+    """Shared fixed plan positions without a booking in each of the finished windows.
+
+    ``windows`` are finished cycles (``cycle_windows`` previous ones); all of
+    them must be known. Matching is the plan's own (``plan_match``).
+    """
+    from .const import OWNER_SHARED
+    from .plan_match import assign_positions
+
+    if plan is None or plan.is_empty() or not windows or any(w is None for w in windows):
+        return []
+    missing: dict[str, Any] | None = None
+    for start, end in windows:  # type: ignore[misc]
+        active = [
+            p for p in plan.active_positions(end.month, end.year)
+            if p.owner == OWNER_SHARED and p.kind == "fixed" and not getattr(p, "suspended", False)
+            and p.effective_amount(end.month, end.year) > 0
+        ]
+        in_window = [t for t in booked if (d := effective_day(t)) and start <= d <= end]
+        got = assign_positions(in_window, active, persons)
+        unbooked = {p.id: p for p in active if not got.get(p.id)}
+        missing = (
+            unbooked if missing is None else {k: v for k, v in missing.items() if k in unbooked}
+        )
+    last = windows[0][1]  # type: ignore[index]
+    return [
+        {
+            "id": f"plan:{p.id}",
+            "kind": "plan_unbooked",
+            "vars": {"name": p.name},
+            "euro_impact": round(p.effective_amount(last.month, last.year) * 12, 2),
+            "target": "plan",
+        }
+        for p in (missing or {}).values()
+    ]
+
+
+def top_insight(
+    contracts: list[dict[str, Any]],
+    benchmark_rows: list[dict[str, Any]],
+    gaps: list[dict[str, Any]],
+    today: date,
+) -> dict[str, Any] | None:
+    """At most one evidence-based, neutral hint: the highest yearly euro impact.
+
+    Sources (product-concept § Goals and reserves): an open price increase of
+    a shared contract, a category above the benchmark, a shared plan position
+    without a booking for ``INSIGHT_PLAN_CYCLES`` finished cycles. Never
+    addressed at a person; the text key is ``home.insight.<kind>``.
+    """
+    found = [*_price_insight(contracts, today), *_benchmark_insight(benchmark_rows), *gaps]
+    if not found:
+        return None
+    best = max(found, key=lambda h: h["euro_impact"])
+    return {**best, "text_key": f"home.insight.{best['kind']}"}
+
+
+def _insight(  # noqa: PLR0913
+    inputs: dict[str, Any],
+    transactions: list[dict[str, Any]],
+    *,
+    plan: BudgetPlan | None,
+    plan_people: list[str],
+    persons: list[dict[str, Any]] | None,
+    today: date,
+) -> dict[str, Any] | None:
+    from .household_summary import cycle_windows
+
+    booked = [t for t in transactions if t.get("_status", "booked") == "booked"]
+    windows = cycle_windows(booked, today, persons)[0]
+    gaps = plan_gaps(plan, booked, windows[1 : 1 + INSIGHT_PLAN_CYCLES], plan_people)
+    return top_insight(
+        inputs.get("contracts") or [], inputs.get("benchmark") or [], gaps, today
+    )
 
 
 def _display_name(person: str, persons: list[dict[str, Any]] | None) -> str:
@@ -445,14 +650,13 @@ def _person_budget(
     against all own spending.
     """
     start, end = cycle
-    skip_always = set(_SKIP_CATEGORIES)
 
     def _own_spent(skip: set[str]) -> float:
         return sum(
             b["amount"]
             for b in scope
             if b["owner"] == person and _expense(b) and not b["pending"]
-            and b["category"] not in skip_always | skip and start <= b["date"] <= end
+            and b["category"] not in skip and start <= b["date"] <= end
         )
 
     def _result(budget: float, spent: float, source: str) -> dict[str, Any]:
@@ -530,6 +734,12 @@ def build_home(  # noqa: PLR0912, PLR0915
     include_recent: bool = False,
     refund_allocations: dict[str, dict[str, float]] | None = None,
     year_inputs: dict[str, Any] | None = None,
+    goals: list[dict[str, Any]] | None = None,
+    insight_inputs: dict[str, Any] | None = None,
+    refresh_schedule: tuple[int, int] | None = (
+        DEFAULT_DAILY_REFRESH_HOUR,
+        DEFAULT_DAILY_REFRESH_MINUTE,
+    ),
 ) -> dict[str, Any]:
     """Assemble the home contract. ``view`` degrades to household without a person."""
     today = now.date()
@@ -670,7 +880,7 @@ def build_home(  # noqa: PLR0912, PLR0915
         ),
         "viewer_person": viewer_person,
         "horizon": horizon,
-        "freshness": _freshness(as_of, now, banks),
+        "freshness": _freshness(as_of, now, banks, refresh_schedule),
         "alerts": _alerts(banks),
         "questions_open": len(questions),
         "questions_total": questions_total,
@@ -685,7 +895,8 @@ def build_home(  # noqa: PLR0912, PLR0915
         "status": head["status"],
         "remaining": head["balance"],
         "pots": pot_rows,
-        # The scope's totals of the cycle, by the rule every other view uses.
+        # The scope's totals of the cycle: counted, netted bookings split by
+        # counted.is_income_line, as household_summary.figures does.
         "totals": {
             "income": round(sum(a for d, a in _incomes(scope, None) if start <= d <= end), 2),
             "expenses": round(
@@ -798,6 +1009,18 @@ def build_home(  # noqa: PLR0912, PLR0915
                 income = plan.income_net(person) if person else plan.income_net_total()
             covered = income >= fixed
         out["fixed_costs_covered"] = covered
+
+    if horizon == "cycle" and goals:
+        out["goals"] = _goal_rows(
+            goals, transactions, plan=plan, recurring=recurring, plan_people=plan_people,
+            persons=persons_cfg, today=today, person=person, reserves=reserves,
+        )
+
+    if view == "household" and horizon == "cycle" and insight_inputs is not None:
+        out["insight"] = _insight(
+            insight_inputs, transactions,
+            plan=plan, plan_people=plan_people, persons=persons_cfg, today=today,
+        )
 
     if view == "household" and horizon in ("cycle", "year"):
         # F1: who owes whom between the persons and the household this cycle.

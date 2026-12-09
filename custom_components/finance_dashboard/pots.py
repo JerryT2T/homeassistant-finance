@@ -369,11 +369,24 @@ def pot_cycle_history(
     return out
 
 
+def _in_pot(pot: Pot, b: dict[str, Any]) -> bool:
+    """Whether booking ``b`` is spending of ``pot``: its category, owner and account.
+
+    The same match the pot's own status uses. A booking without an ``owner``
+    (a caller that never set one) is not held against the pot's owner.
+    """
+    return (
+        b["category"] in pot.category_keys
+        and b.get("owner", pot.owner) == pot.owner
+        and pot_accepts_account(pot, b.get("account_key"))
+    )
+
+
 def _upcoming_items(
     bookings: list[dict[str, Any]], pots: list[Pot], start: date, end: date
 ) -> list[dict[str, Any]]:
     """Pending bookings (and known upcoming ones) between ``start`` and ``end``."""
-    keys = {k for p in pots for k in p.category_keys}
+    keyed = any(p.category_keys for p in pots)
     items = [
         {
             "date": b["date"].isoformat(),
@@ -385,7 +398,7 @@ def _upcoming_items(
         for b in bookings
         if (b.get("pending") or b.get("upcoming"))
         and start <= b["date"] <= end
-        and (not keys or b["category"] in keys)
+        and (not keyed or any(_in_pot(p, b) for p in pots))
     ]
     items.sort(key=lambda i: (i["date"], i["label"]))
     return items
@@ -411,12 +424,17 @@ def week_status(
     spend = [p for p in pots if p.kind == POT_KIND_SPEND]
     total_days = cycle_days(cycle)
     daily = sum(p.cycle_budget for p in spend) / total_days
-    keys = {k for p in spend for k in p.category_keys}
     week_start, week_end = week_bounds(today)
-    real = [b for b in bookings if not b.get("upcoming") and not b.get("pending")]
+    # Per pot, as the pot rows count: a booking pulled in by one pot must not
+    # count for another pot's category, owner or account.
+    real = [
+        b
+        for b in bookings
+        if not b.get("upcoming") and not b.get("pending") and any(_in_pot(p, b) for p in spend)
+    ]
 
     def _spent_on(day: date) -> float:
-        return sum(b["amount"] for b in real if b["category"] in keys and b["date"] == day)
+        return sum(b["amount"] for b in real if b["date"] == day)
 
     days: list[dict[str, Any]] = []
     in_cycle_days = 0
@@ -447,11 +465,10 @@ def week_status(
             if pot.carry_decisions.get(week_start.isoformat()) != CARRY_DROP:
                 continue
             pdaily = pot.cycle_budget / total_days
-            pkeys = set(pot.category_keys)
             d = cycle[0]
             while d < week_start:
                 carry -= pdaily - sum(
-                    b["amount"] for b in real if b["category"] in pkeys and b["date"] == d
+                    b["amount"] for b in real if _in_pot(pot, b) and b["date"] == d
                 )
                 d += timedelta(days=1)
 

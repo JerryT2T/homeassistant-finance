@@ -2,7 +2,8 @@
 
 Creates one Number entity per spending category, allowing users
 to set budget limits directly from their HA dashboard.
-When spending exceeds the limit, an fd_budget_exceeded event fires.
+When spending in the current income cycle exceeds the limit, a
+finance_dashboard_budget_exceeded event fires (``budget_limits.py``).
 """
 
 from __future__ import annotations

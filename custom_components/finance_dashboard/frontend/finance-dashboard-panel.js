@@ -156,7 +156,11 @@ ${SHARED_CSS}
 [hidden] { display: none !important; }
 #menu { display: block; color: var(--fd-t1); }
 #viewSub { min-width: 0; }
-.subbody { min-width: 0; }
+/* A subpage fades up on a user's open (#152) instead of a hard cut. */
+#viewSub.enter { animation: fd-sub-in var(--fd-dur) var(--fd-ease); }
+@keyframes fd-sub-in { from { opacity: 0; transform: translateY(12px); } }
+/* Reserve the body's height so the loading -> content swap does not shift the page. */
+.subbody { min-width: 0; min-height: 60vh; }
 /* Store link: a quiet footer for desktop pointers only - a phone never sees it. */
 .foot { display: none; margin-top: 48px; text-align: right; font-size: var(--fd-fs-cap); color: var(--fd-t2); opacity: .45; }
 .foot:hover, .foot:focus-within { opacity: 1; }
@@ -167,9 +171,9 @@ ${SHARED_CSS}
 .toast { position: fixed; left: 50%; bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--fd-nav-h) + 16px); z-index: 70;
   box-sizing: border-box; max-width: min(480px, calc(100vw - 24px)); padding: 10px 16px;
   border: 1px solid var(--fd-line); border-left: 4px solid var(--fd-a500); border-radius: 12px;
-  background: var(--fd-card); color: var(--fd-t1); box-shadow: var(--fd-sh2); font-size: 13px;
+  background: var(--fd-card); color: var(--fd-t1); box-shadow: var(--fd-sh2); font-size: var(--fd-fs-body);
   overflow-wrap: anywhere; opacity: 0; visibility: hidden; transform: translate(-50%, 8px);
-  transition: opacity .15s, transform .15s, visibility .15s; }
+  transition: opacity var(--fd-dur) var(--fd-ease), transform var(--fd-dur) var(--fd-ease), visibility var(--fd-dur); }
 .toast.show { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
 .toast.success { border-left-color: var(--fd-ok); }
 .toast.warn { border-left-color: var(--fd-attn); }
@@ -210,8 +214,17 @@ ${SHARED_CSS}
       this._toast(d.message || "", d.type || "info");
     });
     for (const ev of ["fd-assignments-saved", "fd-settings-saved", "fd-pots-changed"]) {
-      sh.addEventListener(ev, () => sh.querySelector("fd-home")?.reload?.());
+      sh.addEventListener(ev, () => {
+        // Persons may have been added or renamed: owner chips read them again.
+        if (ev !== "fd-pots-changed") window._fd.invalidatePersons?.();
+        sh.querySelector("fd-home")?.reload?.();
+      });
     }
+    // A plan position was edited in fd-budget-plan: which position a booking matches
+    // (and so whose it is) may have moved, so the actuals are read again (cache read).
+    sh.addEventListener("fd-plan-changed", () => {
+      if (this._sub === "plan" && this._subEl) this._feedPlanActuals(this._subEl);
+    });
     sh.addEventListener("fd-demo-toggle", () => this._toggleDemo());
     sh.getElementById("viewSub").addEventListener("keydown", (e) => {
       if (e.key === "Escape" && !e.defaultPrevented) this._back();
@@ -227,7 +240,10 @@ ${SHARED_CSS}
     const sh = this.shadowRoot;
     const { tSync } = window._fd;
     const host = sh.getElementById("viewSub");
-    if (this._sub !== target || !this._subEl) {
+    // Leaving Start: remember where it was scrolled, _closeSub() returns there (#152).
+    if (!this._sub) this._homeScroll = window.scrollY || 0;
+    const fresh = this._sub !== target || !this._subEl;
+    if (fresh) {
       host.innerHTML = "";
       if (cfg.header) {
         const hd = document.createElement("fd-subpage-header");
@@ -248,7 +264,7 @@ ${SHARED_CSS}
     } else if (target === "settings" && detail && detail.section) {
       this._subEl.setAttribute("section", detail.section);
     } else {
-      this._subEl.reload?.();
+      this._reloadSub();
     }
     this._sub = target;
     sh.getElementById("viewHome").hidden = true;
@@ -259,11 +275,32 @@ ${SHARED_CSS}
       catch (_) { /* sandboxed iframe: the in-page back button still works */ }
     }
     window.scrollTo?.({ top: 0 });
+    if (push && fresh) {
+      host.classList.remove("enter");
+      void host.offsetWidth; // restart the animation when one subpage replaces another
+      host.classList.add("enter");
+      host.addEventListener("animationend", () => host.classList.remove("enter"), { once: true });
+    }
+    // Land on the page title, not the back button: focusing the button on
+    // load showed its ring and the "Zurück (Esc)" tooltip (#183).
     requestAnimationFrame(() => {
-      const hd = host.querySelector("fd-subpage-header");
-      const focusable = hd?.shadowRoot?.querySelector("button") || this._subEl?.shadowRoot?.querySelector("button, h2");
-      focusable?.focus?.();
+      const hd = host.querySelector("fd-subpage-header")
+        || this._subEl?.shadowRoot?.querySelector("fd-subpage-header");
+      if (hd?.focusTitle) { hd.focusTitle(); return; }
+      const h = this._subEl?.shadowRoot?.querySelector("h1, h2");
+      if (h) {
+        if (!h.hasAttribute("tabindex")) h.setAttribute("tabindex", "-1");
+        h.focus?.({ preventScroll: true });
+      }
     });
+  }
+
+  /** Re-read the open subpage (after a wizard, a dialog or the same target again). */
+  _reloadSub() {
+    const el = this._subEl;
+    if (!el) return;
+    el.reload?.();
+    if (this._sub === "plan") this._feedPlanActuals(el);
   }
 
   _closeSub() {
@@ -275,8 +312,13 @@ ${SHARED_CSS}
     host.innerHTML = "";
     host.hidden = true;
     this.toggleAttribute("sub", false);
+    host.classList.remove("enter");
     sh.getElementById("viewHome").hidden = false;
     sh.querySelector("fd-home")?.reload?.();
+    // Back to where Start was scrolled, once it has painted again (#152).
+    const y = this._homeScroll || 0;
+    this._homeScroll = 0;
+    if (y) requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo?.({ top: y })));
   }
 
   /**
@@ -345,9 +387,10 @@ ${SHARED_CSS}
     wiz.hass = this._hass;
     wiz.addEventListener("fd-setup-close", () => {
       wiz.remove();
+      window._fd.invalidatePersons?.(); // the wizard can add or rename persons
       const home = sh.querySelector("fd-home");
       if (home) { home._wizard = undefined; home.reload?.(); }
-      this._subEl?.reload?.();
+      this._reloadSub();
     });
     sh.append(wiz);
     wiz.shadowRoot?.querySelector("h2, button")?.focus();
@@ -363,7 +406,7 @@ ${SHARED_CSS}
       wiz.remove();
       const home = sh.querySelector("fd-home");
       if (home) home.reload?.();
-      this._subEl?.reload?.();
+      this._reloadSub();
     });
     sh.append(wiz);
     wiz.shadowRoot?.querySelector("h2, button")?.focus();
@@ -379,7 +422,7 @@ ${SHARED_CSS}
     wrap.setAttribute("role", "dialog");
     wrap.setAttribute("aria-modal", "true");
     wrap.setAttribute("aria-label", tSync("home.categorize.title"));
-    wrap.style.cssText = "position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.4);padding:12px;";
+    wrap.style.cssText = "position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:var(--fd-scrim, rgba(0,0,0,.4));padding:12px;";
     const box = document.createElement("div");
     box.style.cssText = "width:min(720px,100%);max-height:90dvh;overflow:auto;border-radius:16px;background:var(--fd-card);";
     const close = document.createElement("button");
@@ -388,7 +431,7 @@ ${SHARED_CSS}
     const card = document.createElement("fd-categorize");
     card.setConfig?.({});
     card.hass = this._hass;
-    const done = () => { wrap.remove(); this._subEl?.reload?.(); };
+    const done = () => { wrap.remove(); this._reloadSub(); };
     close.addEventListener("click", done);
     wrap.addEventListener("click", (e) => { if (e.target === wrap) done(); });
     wrap.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); done(); } });

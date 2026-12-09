@@ -212,11 +212,6 @@ def validate_spec(
     return spec, errors
 
 
-def is_default(spec: dict[str, Any]) -> bool:
-    base = default_spec()
-    return all(spec.get(k) == v for k, v in base.items() if k not in ("sort", "aggregate"))
-
-
 # --------------------------------------------------------------------------
 # Applying
 # --------------------------------------------------------------------------

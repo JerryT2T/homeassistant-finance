@@ -14,6 +14,10 @@
  *           a truncated heading gets the app-styled tooltip instead.
  *   back-label (attribute, optional) accessible label of the back button.
  *
+ * Methods:
+ *   focusTitle()  moves focus to the heading (tabindex -1, no ring, no
+ *                 tooltip): the landing spot when a subpage opens (#183).
+ *
  * Events (bubbling, composed):
  *   fd-navigate {target:"back"}   back button, or Esc anywhere on the page
  *                                  (not while typing in a field, not when another
@@ -48,7 +52,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .back:focus-visible { outline-offset: -2px; }
 .back svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .ttl { position: relative; flex: 1 1 0; min-width: 0; }
-.ttl h1 { margin: 0; font-size: 18px; font-weight: 500; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ttl h1:focus, .ttl h1:focus-visible { outline: none; }
+.ttl h1 { margin: 0; font-size: var(--fd-fs-title); font-weight: 500; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ttl[data-tip]::after, .back[data-tip]::after { left: 0; transform: none; }
 .act { flex: none; display: flex; align-items: center; gap: 4px; max-width: 60%; }
 `;
@@ -105,6 +110,11 @@ class FdSubpageHeader extends HTMLElement {
     this.dispatchEvent(new CustomEvent("fd-navigate", { bubbles: true, composed: true, detail: { target: "back" } }));
   }
 
+  /** Focus the heading, not the back button: no ring or "Zurück (Esc)" tip on load. */
+  focusTitle() {
+    this.shadowRoot?.querySelector(".ttl h1")?.focus?.({ preventScroll: true });
+  }
+
   /** Tooltip + focus stop only when the title is actually cut off. */
   _fit() {
     const wrap = this.shadowRoot.querySelector(".ttl");
@@ -128,7 +138,7 @@ class FdSubpageHeader extends HTMLElement {
   <button class="back" type="button" aria-label="${escHtml(label)}" data-tip="${escHtml(label)} (Esc)">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
   </button>
-  <div class="ttl"><h1>${escHtml(this._title)}</h1></div>
+  <div class="ttl"><h1 tabindex="-1">${escHtml(this._title)}</h1></div>
   <div class="act"><slot name="actions"></slot><slot></slot></div>
 </div>`;
     this.shadowRoot.querySelector(".back").addEventListener("click", () => this._back());

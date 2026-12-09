@@ -20,7 +20,12 @@ from typing import Any
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
-from .text_norm import is_processor_only, processor_merchant_text
+from .text_norm import (
+    counterparty_name,
+    is_processor_only,
+    processor_merchant_text,
+    remittance_text,
+)
 
 STORAGE_KEY_MERCHANTS = f"{DOMAIN}_merchants"
 STORAGE_VERSION = 1
@@ -67,25 +72,8 @@ def _clean(raw: str) -> list[str]:
     return out
 
 
-def _counterparty(tx: dict[str, Any]) -> str:
-    try:
-        amount = float((tx.get("transactionAmount") or {}).get("amount", 0) or 0)
-    except (TypeError, ValueError):
-        amount = 0.0
-    first, second = (
-        (tx.get("creditorName"), tx.get("debtorName"))
-        if amount <= 0
-        else (tx.get("debtorName"), tx.get("creditorName"))
-    )
-    return str(first or second or "")
-
-
-def _remittance(tx: dict[str, Any]) -> str:
-    remit = str(tx.get("remittanceInformationUnstructured") or "")
-    if not remit:
-        arr = tx.get("remittanceInformationUnstructuredArray") or []
-        remit = str(arr[0]) if arr else ""
-    return remit
+# Sign-aware counterparty name; kept under its old name for existing callers.
+_counterparty = counterparty_name
 
 
 def merchant_key(tx: dict[str, Any]) -> str:
@@ -96,13 +84,14 @@ def merchant_key(tx: dict[str, Any]) -> str:
     every purchase through that processor would share one key and one answer.
     """
     counterparty = _counterparty(tx)
+    remit = remittance_text(tx, first_line_only=True)
     if is_processor_only(counterparty):
-        merchant = processor_merchant_text(_remittance(tx))
-        tokens = _clean(merchant) if merchant else _clean(_remittance(tx))[:3]
+        merchant = processor_merchant_text(remit)
+        tokens = _clean(merchant) if merchant else _clean(remit)[:3]
         return " ".join(tokens[:4])
     tokens = _clean(counterparty)
     if not tokens:
-        tokens = _clean(_remittance(tx))[:3]
+        tokens = _clean(remit)[:3]
     return " ".join(tokens[:4])
 
 

@@ -7,25 +7,34 @@ Provides:
 - BankStatusView      — per-bank consent / fetch budget / errors
 - SettingsView        — panel options (show_household)
 - TransactionsView    — admin: filtered + paged list; non-admin: aggregate summary
-- SummaryView         — monthly spending summary
+- ExportView          — admin: the same filter as a CSV download (built in memory)
+- SummaryView         — monthly spending summary (non-admin: aggregates only)
 - TransferChainsView  — transfer chain detection + confirmation
 """
 
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 
 from ..const import DOMAIN
 from ..contract_filter import fold
-from ..counted import amount_of, is_income_line, movement_reasons
+from ..counted import (
+    amount_of,
+    counted_transactions,
+    is_income_line,
+    movement_reasons,
+    net_counted,
+)
+from ..freshness import public_refresh_stats
 from ..household_summary import owner_fields
 from ..labels import booking_key
 from ..merchants import merchant_key
 from ..tx_dates import effective_date_str
-from ._helpers import _get_manager, visible_account_ids
+from ._helpers import _get_manager, is_admin, visible_account_ids
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -70,11 +79,6 @@ def _last_update(manager, key: str | None) -> str | None:
         return None
     stamps = [p.get("at") for p in series or [] if p.get("at")]
     return max(stamps) if stamps else None
-
-
-def _is_admin(request: web.Request) -> bool:
-    user = request.get("hass_user")
-    return bool(user and user.is_admin)
 
 
 class FinanceDashboardBalanceView(HomeAssistantView):
@@ -169,7 +173,7 @@ class FinanceDashboardSettingsView(HomeAssistantView):
             {
                 # Default on: existing installs keep the household features.
                 "show_household": bool(options.get("show_household", True)),
-                "is_admin": _is_admin(request),
+                "is_admin": is_admin(request),
             }
         )
 
@@ -195,6 +199,35 @@ def _tx_matches(txn: dict, needle: str) -> bool:
     return all(word in haystack for word in fold(needle).split())
 
 
+def _filter_rows(rows: list[dict], request: web.Request) -> list[dict]:
+    """The list's filter: ``q``, ``account``, ``category``, ``status``, ``from``/``to`` (incl.)."""
+    q = (request.query.get("q") or "").strip().lower()
+    account = (request.query.get("account") or "").strip()
+    # exact category, e.g. "other" for the drag-and-drop categoriser (#159)
+    category = (request.query.get("category") or "").strip()
+    # "pending": only bookings the bank has not booked yet (the list's "Vorgemerkt" chip, #182)
+    pending_only = (request.query.get("status") or "").strip() == "pending"
+    date_from = (request.query.get("from") or "").strip()
+    date_to = (request.query.get("to") or "").strip()
+    filtered = []
+    for txn in rows:
+        if account and txn.get("_account_key") != account:
+            continue
+        if category and (txn.get("category") or "other") != category:
+            continue
+        if pending_only and (txn.get("_status") or "booked") == "booked":
+            continue
+        day = effective_date_str(txn)
+        if date_from and day < date_from:
+            continue
+        if date_to and day > date_to:
+            continue
+        if q and not _tx_matches(txn, q):
+            continue
+        filtered.append(txn)
+    return filtered
+
+
 def _int_param(request: web.Request, name: str, default: int, lo: int, hi: int) -> int:
     try:
         value = int(request.query.get(name, default))
@@ -217,13 +250,25 @@ async def _resolve_page(request: web.Request, manager, page: list[dict]) -> dict
         return {}
 
 
-async def _refund_states(request: web.Request, manager) -> dict[str, dict]:
-    """Per booking key: its refund match state (#119); never fails the list."""
+async def _refund_analysis(request: web.Request, manager) -> dict[str, Any]:
+    """The refund matcher's result (#119) for the list; empty when it fails."""
     from .refunds import load_refund_inputs  # noqa: PLC0415
 
     try:
         await load_refund_inputs(request.app["hass"])
-        result = manager.get_refund_analysis()
+        return manager.get_refund_analysis()
+    except Exception:  # noqa: BLE001 - refund hints are an addition
+        _LOGGER.warning("Refund analysis failed", exc_info=True)
+        return {"allocations": {}, "proposals": []}
+
+
+async def _refund_states(
+    request: web.Request, manager, result: dict[str, Any] | None = None
+) -> dict[str, dict]:
+    """Per booking key: its refund match state (#119); never fails the list."""
+    try:
+        if result is None:
+            result = await _refund_analysis(request, manager)
         out: dict[str, dict] = {}
         for rid, alloc in result["allocations"].items():
             out[rid] = {"role": "refund", "state": "matched", "amount": sum(alloc.values())}
@@ -257,7 +302,7 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
 
     Admin query params (all optional, server-side): ``q`` free text,
     ``account`` account key, ``category`` exact category (e.g. ``other``),
-    ``from`` / ``to`` booking date (YYYY-MM-DD,
+    ``status`` (``pending`` = not booked yet), ``from`` / ``to`` booking date (YYYY-MM-DD,
     inclusive), ``limit`` (default 50, max 500), ``offset``.
     """
 
@@ -273,7 +318,7 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
 
-        if not _is_admin(request):
+        if not is_admin(request):
             summary = await manager.async_get_monthly_summary()
             return self.json(
                 {
@@ -286,36 +331,18 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
                 }
             )
 
-        q = (request.query.get("q") or "").strip().lower()
-        account = (request.query.get("account") or "").strip()
-        # exact category, e.g. "other" for the drag-and-drop categoriser (#159)
-        category = (request.query.get("category") or "").strip()
-        date_from = (request.query.get("from") or "").strip()
-        date_to = (request.query.get("to") or "").strip()
         limit = _int_param(request, "limit", DEFAULT_PAGE_LIMIT, 1, MAX_PAGE_LIMIT)
         offset = _int_param(request, "offset", 0, 0, 10**9)
 
         rows = manager.get_cached_transactions(limit=10**9)
-        filtered = []
-        for txn in rows:
-            if account and txn.get("_account_key") != account:
-                continue
-            if category and (txn.get("category") or "other") != category:
-                continue
-            day = effective_date_str(txn)
-            if date_from and day < date_from:
-                continue
-            if date_to and day > date_to:
-                continue
-            if q and not _tx_matches(txn, q):
-                continue
-            filtered.append(txn)
+        filtered = _filter_rows(rows, request)
         filtered.sort(key=effective_date_str, reverse=True)
 
         movement = movement_reasons(rows, manager._accounts)  # noqa: SLF001
         page = filtered[offset : offset + limit]
         resolved = await _resolve_page(request, manager, page)
-        refund_state = await _refund_states(request, manager)
+        refunds = await _refund_analysis(request, manager)
+        refund_state = await _refund_states(request, manager, refunds)
         sanitized = []
         clf = manager._classifier()  # noqa: SLF001
         for txn in page:
@@ -375,24 +402,83 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
                 "privacy": "admin_full",
                 "transactions": sanitized,
                 "total": len(filtered),
-                "totals": _list_totals(filtered, movement),
+                "totals": _list_totals(
+                    rows, filtered, manager._accounts, refunds.get("allocations")  # noqa: SLF001
+                ),
                 "limit": limit,
                 "offset": offset,
             }
         )
 
 
-def _list_totals(rows: list[dict], movement: dict[int, str]) -> dict[str, float]:
-    """Income and expenses of the listed rows by the one counting rule."""
+_ORIGIN = "_list_origin"  # id() of the ledger row a netted booking came from
+
+
+def _list_totals(
+    rows: list[dict],
+    filtered: list[dict],
+    accounts: list[dict],
+    allocations: dict[str, dict[str, float]] | None = None,
+) -> dict[str, float]:
+    """Income and expenses of the listed rows by the one counting rule.
+
+    The same pipeline as every other total, in the same order as
+    ``household_summary.figures``: ``counted_transactions`` and ``net_counted``
+    over the whole ledger (a refund or settlement credit lowers its expense,
+    it is no income, even when that expense is outside the filter), and only
+    then cut to the listed rows. ``net_counted`` returns copies, so each
+    booking carries its origin through the netting.
+    """
+    keep = {id(t) for t in filtered}
+    tagged = [{**t, _ORIGIN: id(t)} for t in counted_transactions(rows, accounts)]
     income = expenses = 0.0
-    for txn in rows:
-        if id(txn) in movement or txn.get("_status", "booked") != "booked":
+    for txn in net_counted(tagged, allocations):
+        if txn.get(_ORIGIN) not in keep:
             continue
         if is_income_line(txn):
             income += amount_of(txn)
         else:
             expenses -= amount_of(txn)
     return {"income": round(income, 2), "expenses": round(expenses, 2)}
+
+
+class FinanceDashboardExportView(HomeAssistantView):
+    """CSV download of the filtered ledger (admin only, cache read).
+
+    Same filter as the transaction list (``q``, ``account``, ``category``,
+    ``from``, ``to``). Built in memory, sent as an attachment: no file is
+    written, and the audit trail records the event type only. Columns and
+    escaping: see :mod:`..export`.
+    """
+
+    url = f"/api/{DOMAIN}/export.csv"
+    name = f"api:{DOMAIN}:export_csv"
+    requires_auth = True
+
+    async def get(self, request: web.Request) -> web.Response:
+        from homeassistant.util import dt as dt_util
+
+        from ..export import async_export_rows, csv_bytes
+
+        if not is_admin(request):
+            return self.json({"error": "admin_required"}, status_code=403)
+        hass = request.app["hass"]
+        manager = _get_manager(hass)
+        if not manager:
+            return self.json({"error": "Not configured"}, status_code=404)
+        filtered = _filter_rows(manager.get_cached_transactions(limit=10**9), request)
+        rows = await async_export_rows(hass, manager, filtered)
+        filename = f"finance_export_{dt_util.now().strftime('%Y%m%d_%H%M%S')}.csv"
+        return web.Response(
+            body=csv_bytes(rows),
+            content_type="text/csv",
+            charset="utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
 
 class FinanceDashboardTransferChainsView(HomeAssistantView):
@@ -414,7 +500,7 @@ class FinanceDashboardTransferChainsView(HomeAssistantView):
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
 
-        if not _is_admin(request):
+        if not is_admin(request):
             return self.json(
                 {"error": "Admin access required"},
                 status_code=403,
@@ -431,7 +517,7 @@ class FinanceDashboardTransferChainsView(HomeAssistantView):
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
 
-        if not _is_admin(request):
+        if not is_admin(request):
             return self.json(
                 {"error": "Admin access required"},
                 status_code=403,
@@ -455,6 +541,23 @@ class FinanceDashboardTransferChainsView(HomeAssistantView):
         return self.json({"success": True, "chain_id": chain_id})
 
 
+# Summary keys that name people or counterparties: the recurring list (payee or
+# payer, e.g. an employer, with its average amount) and the per-person split.
+_PRIVATE_SUMMARY_KEYS = ("recurring", "household")
+
+
+def public_summary(summary: dict[str, Any]) -> dict[str, Any]:
+    """The monthly summary a non-admin may read: aggregates only.
+
+    Drops the recurring list and the per-person household split (the person
+    scoped split is ``/household``), and the free-text refresh errors.
+    """
+    out = {k: v for k, v in (summary or {}).items() if k not in _PRIVATE_SUMMARY_KEYS}
+    if "last_refresh_stats" in out:
+        out["last_refresh_stats"] = public_refresh_stats(out["last_refresh_stats"])
+    return out
+
+
 class FinanceDashboardSummaryView(HomeAssistantView):
     """API endpoint for monthly summary."""
 
@@ -471,4 +574,4 @@ class FinanceDashboardSummaryView(HomeAssistantView):
             return self.json({"error": "Not configured"}, status_code=404)
 
         summary = await manager.async_get_monthly_summary()
-        return self.json(summary)
+        return self.json(summary if is_admin(request) else public_summary(summary))

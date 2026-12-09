@@ -17,8 +17,6 @@ from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Any
 
-from homeassistant.util import dt as dt_util
-
 from ..const import (
     CONSENT_EXPIRY_WARN_DAYS,
     DOMAIN,
@@ -26,19 +24,9 @@ from ..const import (
     SUBENTRY_TYPE_BANK,
 )
 from ..ownership import card_person
-from ..tx_dates import effective_date_str
+from ..tx_dates import effective_date_str, parse_utc
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def _parse_dt(value: Any) -> datetime | None:
-    if not value:
-        return None
-    try:
-        dt = datetime.fromisoformat(str(value))
-    except ValueError:
-        return None
-    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
 class BankMixin:
@@ -175,7 +163,7 @@ class BankMixin:
     @staticmethod
     def _consent_state(valid_until: Any, now: datetime | None = None) -> str:
         """``ok`` | ``expiring`` (<= 14 days left) | ``expired``."""
-        until = _parse_dt(valid_until)
+        until = parse_utc(valid_until)
         if until is None:
             return "ok"  # unknown expiry is not a reason to refuse
         now = now or datetime.now(UTC)
@@ -418,7 +406,3 @@ class BankMixin:
             return max(int(options.get(OPT_RAW_RETENTION_DAYS, DEFAULT_RAW_RETENTION_DAYS)), 0)
         except (TypeError, ValueError):
             return DEFAULT_RAW_RETENTION_DAYS
-
-    @staticmethod
-    def _now_utc() -> datetime:
-        return dt_util.utcnow()

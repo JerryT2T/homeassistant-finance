@@ -13,9 +13,13 @@ from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 
 from ..const import DOMAIN, EXPLICIT_IMPORT_TRIGGER
-from ._helpers import _get_manager
+from ..freshness import public_refresh_stats
+from ._helpers import _get_manager, is_admin
 
 _LOGGER = logging.getLogger(__name__)
+
+# Upper bound for a forwarded Psu-User-Agent; real browser UAs stay far below.
+_PSU_UA_MAX_LEN = 256
 
 
 class FinanceDashboardRefreshStatusView(HomeAssistantView):
@@ -24,7 +28,8 @@ class FinanceDashboardRefreshStatusView(HomeAssistantView):
     Returns the snapshot produced by ``manager.get_refresh_status()``.
     Used by the frontend to poll while a refresh is in flight and to
     render cache-age + last-stats in the header without ever hitting
-    the banking API.
+    the banking API. Non-admins get the stats without the free-text
+    errors (account names, exception text), like ``GET /summary``.
     """
 
     url = f"/api/{DOMAIN}/refresh_status"
@@ -45,7 +50,10 @@ class FinanceDashboardRefreshStatusView(HomeAssistantView):
                 }
             )
 
-        return self.json(manager.get_refresh_status())
+        status = manager.get_refresh_status()
+        if not is_admin(request):
+            status = {**status, "stats": public_refresh_stats(status.get("stats"))}
+        return self.json(status)
 
 
 class FinanceDashboardRefreshTriggerView(HomeAssistantView):
@@ -68,8 +76,7 @@ class FinanceDashboardRefreshTriggerView(HomeAssistantView):
         # R9: live bank fetches are admin-only — only admins may consume the
         # 4/day rate limit.  Non-admin users can still read cached data via
         # /balances, /summary, /transactions (aggregate view).
-        user = request.get("hass_user")
-        if not user or not user.is_admin:
+        if not is_admin(request):
             return self.json({"ok": False, "error": "admin_required"}, status_code=403)
 
         manager = _get_manager(hass)
@@ -98,6 +105,9 @@ class FinanceDashboardRefreshTriggerView(HomeAssistantView):
         # in X-Forwarded-For, but we intentionally use only the direct value
         # to avoid header-injection spoofing.
         psu_ip: str | None = getattr(request, "remote", None)
+        # Psu-User-Agent is the PSU's own browser UA from this same request,
+        # never a value of ours; without one the header is simply omitted.
+        psu_ua = _psu_user_agent(request) if psu_ip else None
 
         # Short-circuit when already rate-limited so the UI can show a clear
         # message instead of waiting for an HTTP 429 round-trip.  This gate
@@ -115,7 +125,7 @@ class FinanceDashboardRefreshTriggerView(HomeAssistantView):
             )
 
         try:
-            await manager.async_refresh_transactions(psu_ip=psu_ip)
+            await manager.async_refresh_transactions(psu_ip=psu_ip, psu_ua=psu_ua)
         except Exception as exc:
             _LOGGER.exception("Refresh trigger failed")
             return self.json(
@@ -139,8 +149,30 @@ class FinanceDashboardRefreshTriggerView(HomeAssistantView):
                 except Exception:
                     _LOGGER.exception("Coordinator refresh after live fetch failed")
 
+        # Exceptions and contract events on what was just imported: reads the
+        # cache only (no further bank call), deduped, never raises.
+        from ..notify import async_after_refresh
+
+        await async_after_refresh(hass, manager)
+
         status = manager.get_refresh_status()
         return self.json({"ok": True, "status": status})
+
+
+def _psu_user_agent(request: web.Request) -> str | None:
+    """The request's User-Agent, fit for a header — or None, never a default."""
+    headers = getattr(request, "headers", None)
+    try:
+        value = headers.get("User-Agent") if headers is not None else None
+    except Exception:
+        return None
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    # Control characters (CR/LF above all) would split the header.
+    if not value or not value.isprintable():
+        return None
+    return value[:_PSU_UA_MAX_LEN]
 
 
 async def _is_explicit_import(request: web.Request) -> bool:
@@ -165,8 +197,7 @@ class FinanceDashboardReprocessView(HomeAssistantView):
     async def post(self, request: web.Request) -> web.Response:
         """Replay the raw archive, re-derive, push the coordinator."""
         hass = request.app["hass"]
-        user = request.get("hass_user")
-        if not user or not user.is_admin:
+        if not is_admin(request):
             return self.json({"ok": False, "error": "admin_required"}, status_code=403)
         manager = _get_manager(hass)
         if not manager:
@@ -204,6 +235,5 @@ class FinanceDashboardFreshnessView(HomeAssistantView):
         manager = _get_manager(hass)
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
-        user = request.get("hass_user")
-        admin = bool(user and user.is_admin)
+        admin = is_admin(request)
         return self.json(manager.get_freshness(admin=admin))

@@ -50,11 +50,11 @@
   "services": {
     "refresh_accounts": {
       "name": "Konten aktualisieren",
-      "description": "Aktualisiert die Liste der verknüpften Bankkonten über Enable Banking."
+      "description": "Aktualisiert die Liste der verknüpften Bankkonten über Enable Banking. Nur für Administratoren."
     },
     "refresh_transactions": {
       "name": "Transaktionen aktualisieren",
-      "description": "Ruft die neuesten Transaktionen aller verknüpften Konten ab. Zählt auf das Limit von Enable Banking (4 Abrufe pro Tag und Bank).",
+      "description": "Ruft die neuesten Transaktionen aller verknüpften Konten ab. Zählt auf das Limit von Enable Banking (4 Abrufe pro Tag und Bank). Nur für Administratoren.",
       "fields": {
         "days": {
           "name": "Tage",
@@ -106,29 +106,29 @@
     },
     "categorize_transactions": {
       "name": "Transaktionen kategorisieren",
-      "description": "Führt die automatische Kategorisierung für alle zwischengespeicherten Transaktionen erneut aus."
+      "description": "Führt die automatische Kategorisierung für alle zwischengespeicherten Transaktionen erneut aus. Nur für Administratoren."
     },
     "set_budget_limit": {
       "name": "Budgetlimit festlegen",
-      "description": "Legt ein monatliches Budgetlimit für eine Ausgabenkategorie fest.",
+      "description": "Legt das Budgetlimit einer Ausgabenkategorie je Einkommenszyklus fest. Nur für Administratoren.",
       "fields": {
         "category": {
           "name": "Kategorie",
-          "description": "Die Ausgabenkategorie (z. B. housing, food, transport)."
+          "description": "Die Ausgabenkategorie."
         },
         "limit": {
           "name": "Limit",
-          "description": "Monatliches Budgetlimit in EUR."
+          "description": "Budgetlimit je Einkommenszyklus in EUR (0 = kein Limit)."
         }
       }
     },
     "toggle_demo": {
       "name": "Demomodus umschalten",
-      "description": "Schaltet den Demomodus ein oder aus. Erzeugt realistische synthetische Bankdaten zum Testen und Vorführen."
+      "description": "Schaltet den Demomodus ein oder aus. Erzeugt realistische synthetische Bankdaten zum Testen und Vorführen. Nur für Administratoren."
     },
     "export_csv": {
       "name": "CSV exportieren",
-      "description": "Exportiert Transaktionen als CSV-Datei zum lokalen Download.",
+      "description": "Schreibt die Transaktionen als CSV-Datei in den Ordner finance_dashboard_exports des Konfigurationsverzeichnisses und gibt den Pfad zurück. Die Datei wird nach einer Stunde gelöscht. Nur für Administratoren.",
       "fields": {
         "date_from": {
           "name": "Von Datum",
@@ -142,7 +142,7 @@
     },
     "reprocess_data": {
       "name": "Bankdaten neu aufbereiten",
-      "description": "Baut den aufbereiteten Transaktionsbestand aus den verschlüsselten Rohantworten der Bank neu auf. Kein Bankabruf; der vorherige Stand bleibt als Sicherung erhalten."
+      "description": "Baut den aufbereiteten Transaktionsbestand aus den verschlüsselten Rohantworten der Bank neu auf. Kein Bankabruf; der vorherige Stand bleibt als Sicherung erhalten. Nur für Administratoren."
     }
   },
   "issues": {
@@ -326,6 +326,21 @@
           "none": "Nicht teilen (jeder behält seinen)",
           "equal_split": "Gleichmäßig verteilen"
         }
+      }
+    }
+  },
+  "selector": {
+    "budget_category": {
+      "options": {
+        "housing_cold": "Wohnen kalt",
+        "housing_warm": "Wohnen warm",
+        "groceries": "Lebensmittel & Haushalt",
+        "mobility": "Mobilität",
+        "health": "Gesundheit & Absicherung",
+        "leisure": "Freizeit",
+        "media": "Medien & Kommunikation",
+        "finance": "Finanzen & Verpflichtungen",
+        "other": "Sonstiges"
       }
     }
   }

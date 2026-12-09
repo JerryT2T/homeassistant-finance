@@ -49,6 +49,42 @@ def canonical_name(name: str) -> str:
     return " ".join(tokens) or " ".join(text.split()) or repaired
 
 
+def remittance_text(tx: dict, *, first_line_only: bool = False) -> str:
+    """Purpose text of a booking: the unstructured field, else its array lines.
+
+    ``first_line_only`` keeps only the array's first line. Merchant keys were
+    always built from it; joining the other lines would re-key the merchant
+    memory and the per-merchant AI cache.
+    """
+    text = str(tx.get("remittanceInformationUnstructured") or "")
+    if text:
+        return text
+    lines = tx.get("remittanceInformationUnstructuredArray") or []
+    if first_line_only:
+        return str(lines[0]) if lines else ""
+    return " ".join(str(line) for line in lines)
+
+
+def counterparty_name(tx: dict) -> str:
+    """Raw name of the other side of a booking ("" when the bank names none).
+
+    The creditor of a debit, the debtor of a credit. Many banks fill the
+    other side with the account holder, so reading ``creditorName`` first for
+    a credit would name every incoming payment after the holder. Falls back to
+    the other side when the counterparty side is empty.
+    """
+    try:
+        amount = float((tx.get("transactionAmount") or {}).get("amount", 0) or 0)
+    except (TypeError, ValueError):
+        amount = 0.0
+    first, second = (
+        (tx.get("creditorName"), tx.get("debtorName"))
+        if amount <= 0
+        else (tx.get("debtorName"), tx.get("creditorName"))
+    )
+    return str(first or second or "")
+
+
 # Payment processors: their own name says how something was paid, never what.
 _PROCESSOR_BRANDS = {
     "paypal", "pp", "klarna", "sumup", "ratepay", "afterpay", "clearpay", "stripe",

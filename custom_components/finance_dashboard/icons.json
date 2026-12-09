@@ -29,6 +29,9 @@
     },
     "export_csv": {
       "service": "mdi:file-delimited-outline"
+    },
+    "reprocess_data": {
+      "service": "mdi:database-refresh"
     }
   },
   "entity": {

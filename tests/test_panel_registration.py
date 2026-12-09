@@ -129,3 +129,31 @@ def test_cycle_disclosure_does_not_share_the_show_more_button_class() -> None:
     assert '<details class="more"' not in src
     assert ".moreset > summary" in src
     assert ".more > summary" not in src
+
+
+def test_every_subpage_can_be_reloaded() -> None:
+    """The panel re-reads the open subpage via ``reload()`` after a wizard or dialog.
+
+    A subpage without it keeps stale state (and a later save can send that stale
+    state back over what the wizard just changed).
+    """
+    shell = (FRONTEND_DIR / "finance-dashboard-panel.js").read_text(encoding="utf-8")
+    block = re.search(r"const SUBPAGES = \{(.*?)\n\};", shell, re.S)
+    assert block is not None
+    tags = re.findall(r'tag:\s*"([\w-]+)"', block.group(1))
+    assert len(tags) >= 8
+    for tag in tags:
+        src = (FRONTEND_DIR / f"{tag}.js").read_text(encoding="utf-8")
+        assert re.search(r"^\s+(?:async\s+)?reload\(\)\s*\{", src, re.M), tag
+
+
+def test_subpage_open_focuses_the_title_not_the_back_button() -> None:
+    """#183: focusing the back button on load showed its ring and the "Zurück (Esc)" tooltip."""
+    shell = (FRONTEND_DIR / "finance-dashboard-panel.js").read_text(encoding="utf-8")
+    body = re.search(r"\n  _openSub\(.*?\n  \}\n", shell, re.S)
+    assert body is not None
+    assert "focusTitle" in body.group(0)
+    assert 'querySelector("button")' not in body.group(0)
+    header = (FRONTEND_DIR / "fd-subpage-header.js").read_text(encoding="utf-8")
+    assert '<h1 tabindex="-1">' in header
+    assert re.search(r"^\s+focusTitle\(\)\s*\{", header, re.M)

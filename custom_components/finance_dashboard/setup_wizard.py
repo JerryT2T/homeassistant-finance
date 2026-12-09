@@ -26,7 +26,7 @@ from homeassistant.helpers.storage import Store
 
 from . import plan_wizard
 from .const import CATEGORY_OTHER, CATEGORY_TRANSFERS, DOMAIN, INCOME_CATEGORIES
-from .counted import income_payer, is_salary_candidate
+from .counted import amount_of, income_payer, is_salary_candidate
 from .cycle import cycle_windows, salary_starts
 from .recurring import detect_recurring
 from .tx_dates import effective_day
@@ -48,6 +48,7 @@ DEFAULT_NOTIFICATIONS: dict[str, Any] = {
     "double_charge": True,
     "missing_salary": True,
     "consent_expiring": True,
+    "pot_shortfall": True,
     "digest_enabled": True,
 }
 
@@ -276,13 +277,6 @@ def payday_cycle(day: int, today: date) -> tuple[date, date]:
         return this, _on(ny, nm) - timedelta(days=1)
     py, pm = today.year - (today.month == 1), (today.month - 2) % 12 + 1
     return _on(py, pm), this - timedelta(days=1)
-
-
-def amount_of(tx: dict[str, Any]) -> float:
-    try:
-        return float((tx.get("transactionAmount") or {}).get("amount", 0) or 0)
-    except (TypeError, ValueError):
-        return 0.0
 
 
 day_of = effective_day

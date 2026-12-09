@@ -9,7 +9,7 @@
  *                          points, ai). `embedded` hides the own Save bar; the wizard calls save().
  *   (neither)              legacy "Personen & Konten" card (persons + accounts) used by fd-overview.
  *
- * Sections: persons, accounts, payday, region, notifications, ai, points, goals, banks, advanced.
+ * Sections: persons, accounts, payday, region, notifications, ai, points, goals, split, banks, advanced.
  *
  *   GET/PUT finance_dashboard/assignments
  *     {persons:[{name, display_name, ha_users:[id]}], ha_users:[...],
@@ -20,6 +20,7 @@
  *                                              PUT {purpose, granted}; the setup shows only "categorize", Settings lists all
  *   GET/PUT finance_dashboard/setup/points     {entity_id}
  *   GET/POST finance_dashboard/setup/goals, DELETE setup/goals/{id}
+ *   GET/PUT finance_dashboard/setup/split     {split_model, applies, persons, categories, category_overrides:{area:{person:pct}}}
  *   POST finance_dashboard/demo/toggle
  *
  * Properties: hass (required), data (optional pre-loaded /assignments payload).
@@ -31,7 +32,7 @@
  */
 
 const DOMAIN = "finance_dashboard";
-const ALL = ["persons", "accounts", "review", "payday", "region", "notifications", "ai", "history", "points", "goals", "banks", "advanced"];
+const ALL = ["persons", "accounts", "review", "payday", "region", "notifications", "ai", "history", "points", "goals", "split", "banks", "advanced"];
 const POINTS_EVENT = "finance_dashboard_points_awarded";
 const STATES = [
   ["DE-BW", "Baden-Württemberg"], ["DE-BY", "Bayern"], ["DE-BE", "Berlin"], ["DE-BB", "Brandenburg"],
@@ -50,7 +51,7 @@ function aiTestText(t) {
   return tr("settings.ai.test_fail", { time, why: why === "ai.err." + t.error ? (t.error || "?") : why });
 }
 const GOAL_KINDS = ["target_by_date", "category_cap", "savings_rate", "reserve_topup"];
-const NOTIF = ["large_debit", "double_charge", "missing_salary", "consent_expiring", "digest_enabled"];
+const NOTIF = ["large_debit", "double_charge", "missing_salary", "consent_expiring", "pot_shortfall", "digest_enabled"];
 
 // Fallback texts: used until locales/*.json carry the settings.* keys.
 const FB = {
@@ -118,6 +119,7 @@ const FB = {
     "settings.no_persons": "Lege zuerst oben mindestens eine Person fest.",
     "settings.save": "Speichern",
     "settings.saving": "Speichere…",
+    "settings.unsaved": "Nicht gespeichert",
     "settings.saved": "Gespeichert",
     "settings.error": "Speichern fehlgeschlagen",
     "settings.err_name": "Jede Person braucht einen Namen.",
@@ -133,6 +135,15 @@ const FB = {
     "settings.sec.history": "Buchungshistorie",
     "settings.sec.points": "Punkte",
     "settings.sec.goals": "Sparziele",
+    "settings.sec.split": "Aufteilung je Bereich",
+    "settings.split.intro": "Gemeinsame Kosten werden nach dem Aufteilungsmodell verteilt. Für einzelne Lebensbereiche kannst du eine eigene Aufteilung festlegen, zum Beispiel Wohnen 60/40.",
+    "settings.split.pooled": "Beim Modell „Gemeinsamer Topf“ zahlt der Topf alle gemeinsamen Kosten. Eine Aufteilung je Bereich wirkt dort nicht.",
+    "settings.split.need_two": "Eine eigene Aufteilung braucht mindestens zwei Personen.",
+    "settings.split.empty": "Noch keine eigene Aufteilung: alle Bereiche folgen dem Aufteilungsmodell.",
+    "settings.split.add": "Bereich hinzufügen",
+    "settings.split.remove": "Entfernen",
+    "settings.split.sum": "Summe: $sum %",
+    "settings.split.sum_err": "$category: Die Anteile müssen zusammen 100 % ergeben.",
     "settings.sec.banks": "Banken",
     "settings.sec.advanced": "Erweitert",
     "settings.sec.review": "Abgleich",
@@ -153,6 +164,7 @@ const FB = {
     "settings.notif.double_charge": "Doppelt abgebucht",
     "settings.notif.missing_salary": "Gehalt nicht eingegangen",
     "settings.notif.consent_expiring": "Bankzugang läuft bald ab",
+    "settings.notif.pot_shortfall": "Rücklagen nicht gedeckt",
     "settings.notif.digest_enabled": "Wochenübersicht",
     "settings.ai.toggle": "KI-Kategorisierung erlauben",
     "settings.ai.privacy": "Gesendet werden nur Händlername und Verwendungszweck, nie Betrag, IBAN oder Datum. Ohne Zustimmung bleibt alles lokal.",
@@ -289,6 +301,7 @@ const FB = {
     "settings.no_persons": "Add at least one person above first.",
     "settings.save": "Save",
     "settings.saving": "Saving…",
+    "settings.unsaved": "Not saved",
     "settings.saved": "Saved",
     "settings.error": "Saving failed",
     "settings.err_name": "Every person needs a name.",
@@ -304,6 +317,15 @@ const FB = {
     "settings.sec.history": "Booking history",
     "settings.sec.points": "Points",
     "settings.sec.goals": "Savings goals",
+    "settings.sec.split": "Split per area",
+    "settings.split.intro": "Shared costs follow the split model. For single life areas you can set a split of their own, for example housing 60/40.",
+    "settings.split.pooled": "With the “shared pool” model the pool pays every shared cost, so a split per area has no effect.",
+    "settings.split.need_two": "A split of its own needs at least two people.",
+    "settings.split.empty": "No split of its own yet: every area follows the split model.",
+    "settings.split.add": "Add area",
+    "settings.split.remove": "Remove",
+    "settings.split.sum": "Total: $sum %",
+    "settings.split.sum_err": "$category: the shares must add up to 100 %.",
     "settings.sec.banks": "Banks",
     "settings.sec.advanced": "Advanced",
     "settings.sec.review": "Reconciliation",
@@ -324,6 +346,7 @@ const FB = {
     "settings.notif.double_charge": "Charged twice",
     "settings.notif.missing_salary": "Salary not received",
     "settings.notif.consent_expiring": "Bank access expires soon",
+    "settings.notif.pot_shortfall": "Reserves not covered",
     "settings.notif.digest_enabled": "Weekly digest",
     "settings.ai.toggle": "Allow AI categorisation",
     "settings.ai.privacy": "Only merchant name and remittance text are sent, never amount, IBAN or date. Without consent everything stays local.",
@@ -407,16 +430,17 @@ function tr(key, vars = {}) {
   return s;
 }
 
-const PERSON_COLORS = ["var(--fd-person-a)", "var(--fd-person-b)", "#ef6c00", "#5e35b1", "#6d4c41"];
+// Person colours come from the one list (#154/#180), so a person has the same colour on every page.
+const PERSON_COLORS = (window._fd && window._fd.MEMBER_COLORS) || ["var(--fd-person-a)", "var(--fd-person-b)"];
 
 const CSS = `
 :host { display: block; min-width: 0; }
-.root { color: var(--fd-t1); font-size: 13px; line-height: 1.4; min-width: 0; container: settings / inline-size; }
+.root { color: var(--fd-t1); font-size: var(--fd-fs-body); line-height: 1.4; min-width: 0; container: settings / inline-size; }
 button { font: inherit; color: inherit; cursor: pointer; }
 .card { box-sizing: border-box; margin: 0; padding: 14px; }
 .card + .card { margin-top: 12px; }
-h3 { margin: 0 0 2px; font-size: 16px; font-weight: 500; }
-h4 { margin: 18px 0 2px; font-size: 14px; font-weight: 500; }
+h3 { margin: 0 0 2px; font-size: var(--fd-fs-title); font-weight: 500; }
+h4 { margin: 18px 0 2px; font-size: var(--fd-fs-sub); font-weight: 500; }
 .muted { color: var(--fd-t2); font-size: var(--fd-fs-cap); margin: 0 0 8px; overflow-wrap: anywhere; }
 .row { display: flex; align-items: center; gap: 10px; min-height: var(--fd-touch); padding: 6px 0; flex-wrap: wrap; min-width: 0; }
 .row + .row { border-top: 1px solid var(--fd-line); }
@@ -435,7 +459,7 @@ input[type=text], input[type=password], input[type=number] { box-sizing: border-
 .f { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; min-width: 0; }
 .f > label, .lbl { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
-.chips button { min-height: 36px; padding: 0 14px; border: 1px dashed var(--fd-a300); border-radius: var(--fd-r-pill); background: transparent; color: var(--fd-a700); }
+.chips .chip-btn { border-style: dashed; border-color: var(--fd-a300); color: var(--fd-a700); }
 details { margin-top: 8px; }
 summary { min-height: var(--fd-touch); display: flex; align-items: center; color: var(--fd-t2); cursor: pointer; }
 .acc { padding: 8px 0; min-width: 0; }
@@ -443,41 +467,40 @@ summary { min-height: var(--fd-touch); display: flex; align-items: center; color
 .acc .nm { overflow-wrap: anywhere; min-width: 0; }
 .hhrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; padding-left: 4px; min-width: 0; }
 .hhrow .who { min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
-.hhrow .who span { color: var(--fd-t2); font-size: 12px; }
+.hhrow .who span { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .cards { margin-top: 10px; padding-left: 4px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; min-width: 0; }
 .cards .who { display: flex; flex-direction: column; overflow-wrap: anywhere; }
-.cards .who span { color: var(--fd-t2); font-size: 12px; }
+.cards .who span { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .cardrow { display: flex; gap: 8px; align-items: center; width: 100%; min-width: 0; }
 .cardrow input { flex: 0 0 96px; width: 96px; min-width: 0; }
 .cardrow select { flex: 1 1 0; min-width: 0; min-height: var(--fd-touch); padding: 0 8px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
 .cardrow .cardx { flex: none; min-width: var(--fd-touch); }
 .cardrow input:focus-visible, .cardrow select:focus-visible { outline: 2px solid var(--fd-a700); outline-offset: 2px; }
 .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.pill { min-height: 40px; padding: 0 12px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: transparent; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
-.pill[aria-pressed="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); font-weight: 500; }
-.pill .dflt { font-size: var(--fd-fs-cap); color: var(--fd-t2); }
-.reask { margin: 8px 0; padding: 8px 12px; border-radius: 10px; border-left: 3px solid var(--fd-warn, var(--fd-a500)); background: var(--fd-sunk); font-size: 12.5px; display: flex; flex-direction: column; gap: 4px; }
+.pill .dflt { font-size: var(--fd-fs-cap); font-weight: 400; color: var(--fd-t2); }
+.pill[aria-pressed="true"] .dflt { color: inherit; opacity: .85; }
+.reask { margin: 8px 0; padding: 8px 12px; border-radius: 10px; border-left: 3px solid var(--fd-warn, var(--fd-a500)); background: var(--fd-sunk); font-size: var(--fd-fs-cap); display: flex; flex-direction: column; gap: 4px; }
 .acc .nm b { font-weight: 500; }
 .acc .nm span { display: block; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .seg { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; min-width: 0; }
-.seg button { flex: none; min-height: 40px; padding: 0 12px 0 6px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: transparent; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
-.seg .av { flex: none; width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--c, var(--fd-t3)); color: #fff; font-size: var(--fd-fs-cap); font-weight: 600; }
+.seg .chip-btn { flex: none; padding: 0 12px 0 6px; }
+.seg .av { flex: none; width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--c, var(--fd-t3)); color: var(--fd-on-person); font-size: var(--fd-fs-cap); font-weight: 600; }
 .seg .lb { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.seg button[aria-checked="true"] { background: var(--fd-a50); border-color: var(--c, var(--fd-a500)); color: var(--fd-a900); font-weight: 500; }
+/* The avatar already marks the owner; the fill marks the choice. */
+.seg .chip-btn[aria-checked="true"]::before { content: none; }
 .opts { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
-.opts button { min-height: 40px; padding: 0 14px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: transparent; }
-.opts button[aria-checked="true"], .opts button[aria-pressed="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); font-weight: 500; }
 .states { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 8px 0; }
 @container (min-width: 520px) { .states { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .states button { min-height: var(--fd-touch); padding: 4px 10px; border: 1px solid var(--fd-line); border-radius: 12px; background: transparent; text-align: left; overflow-wrap: anywhere; }
-.states button[aria-checked="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); font-weight: 500; }
+.states button[aria-checked="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); box-shadow: inset 0 0 0 1px var(--fd-a500); }
 .cons { padding: 6px 0 10px; border-top: 1px solid var(--fd-line); }
-.cons ul.pc { margin: 2px 0 8px; padding-left: 18px; font-size: 12.5px; color: var(--fd-t2); }
+.cons ul.pc { margin: 2px 0 8px; padding-left: 18px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .cons ul.pc li { margin: 2px 0; }
 .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 16px; }
-.err { margin-right: auto; color: var(--fd-danger); font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
-.ok { color: var(--fd-ok); font-size: 12px; }
-.note { padding: 12px; border-radius: 10px; background: var(--fd-sunk); color: var(--fd-t2); font-size: 12.5px; margin: 8px 0; overflow-wrap: anywhere; }
+.bar .unsaved { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
+.err { margin-right: auto; color: var(--fd-danger); font-size: var(--fd-fs-cap); min-width: 0; overflow-wrap: anywhere; }
+.ok { color: var(--fd-ok); font-size: var(--fd-fs-cap); }
+.note { padding: 12px; border-radius: 10px; background: var(--fd-sunk); color: var(--fd-t2); font-size: var(--fd-fs-cap); margin: 8px 0; overflow-wrap: anywhere; }
 code { font-size: var(--fd-fs-cap); background: var(--fd-sunk); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
 input[type=range] { width: 100%; min-height: var(--fd-touch); accent-color: var(--fd-a700); margin: 0; }
 .rng { display: flex; align-items: center; gap: 12px; }
@@ -491,10 +514,11 @@ input[type=range] { width: 100%; min-height: var(--fd-touch); accent-color: var(
 .goal .who { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .goal .who b { font-weight: 500; overflow-wrap: anywhere; }
 .goal .who span { color: var(--fd-t2); font-size: var(--fd-fs-cap); overflow-wrap: anywhere; }
-.nav { display: flex; gap: 6px; overflow-x: auto; scroll-snap-type: x proximity; padding: 2px 0 10px; margin: 0; list-style: none; min-width: 0; }
+.nav { display: flex; gap: 6px; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding-inline: 0 16px; scrollbar-width: none; padding: 2px 16px 10px 0; margin: 0; list-style: none; min-width: 0; }
+.nav::-webkit-scrollbar { display: none; }
 .nav li { flex: none; scroll-snap-align: start; }
-.nav button { min-height: 40px; padding: 0 14px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: var(--fd-card); white-space: nowrap; }
-.nav button[aria-current="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); font-weight: 500; }
+.nav button { min-height: var(--fd-touch); padding: 0 14px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: var(--fd-card); font-weight: 500; white-space: nowrap; }
+.nav button[aria-current="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); }
 .page { display: block; min-width: 0; }
 @container settings (min-width: 760px) {
   .page { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -529,6 +553,7 @@ class FdSettings extends HTMLElement {
     this._dr = { payday: {}, region: {}, notif: {}, ai: {}, points: { q: "" }, goal: null };
     this._msg = {};    // per section error text
     this._loaded = new Set();
+    this._base = {};   // save action -> draft snapshot as last loaded/saved (dirty state)
   }
 
   get hass() { return this._hass; }
@@ -570,6 +595,7 @@ class FdSettings extends HTMLElement {
   set data(d) {
     this._data = d || null;
     this._draft = d ? this._makeDraft(d) : null;
+    if (this._draft) this._base.assign = this._snap("assign");
     this._render();
   }
 
@@ -590,6 +616,20 @@ class FdSettings extends HTMLElement {
     }
   }
 
+  /**
+   * Re-read everything (the panel calls this after the setup wizard closes):
+   * drops the cached section payloads and drafts, so a later save cannot send
+   * a stale persons/accounts list back over what the wizard just changed.
+   */
+  async reload() {
+    this._loaded = new Set();
+    this._d = {};
+    this._msg = {};
+    this._dr = { payday: {}, region: {}, notif: {}, ai: {}, points: { q: "" }, goal: null, split: {} };
+    this._base = {};
+    return this.load();
+  }
+
   /** Lazy per-section data (everything except persons/accounts). */
   async _ensure(sec) {
     const need = {
@@ -598,6 +638,7 @@ class FdSettings extends HTMLElement {
       accounts: [["hhcat", "ownership/household-categories"]],
       review: [["review", "review"]],
       ai: [["ai", "setup/ai"], ["consents", "setup/ai/consents"]], points: [["points", "setup/points"]],
+      split: [["split", "setup/split"]],
     }[sec] || [];
     for (const [key, path] of need) {
       if (this._loaded.has(key)) continue;
@@ -635,6 +676,37 @@ class FdSettings extends HTMLElement {
       this._dr.hhcat = new Set(v.categories || []);
     } else if (key === "points") {
       this._dr.points = { entity_id: v.entity_id || "", q: "" };
+    } else if (key === "split") {
+      this._dr.split = Object.fromEntries(Object.entries(v.category_overrides || {}).map(([cat, shares]) =>
+        [cat, Object.fromEntries(Object.entries(shares || {}).map(([p, pct]) => [p, String(pct)]))]));
+    }
+    const actions = { setup: ["payday", "region", "notif"], ai: ["ai"], hhcat: ["hhcat"], points: ["points"], split: ["split"] }[key] || [];
+    for (const a of actions) this._base[a] = this._snap(a);
+  }
+
+  /** The draft one Save button sends, as a comparable string. */
+  _snap(action) {
+    switch (action) {
+      case "assign": return JSON.stringify(this._draft);
+      case "hhcat": return JSON.stringify([...(this._dr.hhcat || [])].sort());
+      case "points": return JSON.stringify(this._dr.points.entity_id || "");
+      default: return JSON.stringify(this._dr[action] || {});
+    }
+  }
+
+  /**
+   * Save stays disabled until its section differs from what was loaded or
+   * last saved, and a small "Nicht gespeichert" hint shows while it does.
+   * Undoing a change disables it again.
+   */
+  _syncDirty() {
+    for (const b of this.shadowRoot.querySelectorAll("button[data-save]")) {
+      const action = b.dataset.save;
+      if (!(action in this._base) || (action === "assign" && this._saving)) continue;
+      const dirty = this._snap(action) !== this._base[action];
+      b.disabled = !dirty;
+      const hint = b.parentElement && b.parentElement.querySelector(".unsaved");
+      if (hint) hint.hidden = !dirty;
     }
   }
 
@@ -745,12 +817,13 @@ class FdSettings extends HTMLElement {
     const err = this._msg[sec] ? `<p class="err" role="alert">${escHtml(this._msg[sec])}</p>` : "";
     box.innerHTML = `${title}${inner}${err}`;
     if (sec === "history") this._mountHistory(box);
+    this._syncDirty();
   }
 
   _bar(action, label) {
     const { escHtml } = window._fd;
     if (this._embedded) return `<div class="bar" role="presentation"></div>`;
-    return `<div class="bar"><button type="button" class="btn" data-save="${action}">${escHtml(label || tr("settings.save"))}</button></div>`;
+    return `<div class="bar"><span class="unsaved" role="status" hidden>${escHtml(tr("settings.unsaved"))}</span><button type="button" class="btn" data-save="${action}">${escHtml(label || tr("settings.save"))}</button></div>`;
   }
 
   _sw(id, on, label) {
@@ -771,7 +844,7 @@ class FdSettings extends HTMLElement {
   <div>${main.map((u) => this._userRow(u)).join("")}</div>
   ${more.length ? `<details><summary>${escHtml(tr("settings.more_users", { n: more.length }))}</summary>${more.map((u) => this._userRow(u)).join("")}</details>` : ""}
   ${free.length ? `<h4>${escHtml(tr("settings.persons_free"))}</h4>${free.map((p) => this._freeRow(p)).join("")}` : ""}
-  <div class="chips"><button type="button" id="addp">+ ${escHtml(tr("settings.add_person"))}</button></div>
+  <div class="chips"><button type="button" class="chip-btn" id="addp">+ ${escHtml(tr("settings.add_person"))}</button></div>
   <p class="err" id="err-persons" role="alert">${escHtml(this._error)}</p>
   ${legacy ? "" : this._bar("assign")}`;
   }
@@ -819,7 +892,7 @@ class FdSettings extends HTMLElement {
     const rows = accounts.map((a) => {
       const cur = this._draft.owners[a.key] || "";
       const opt = (val, label, color, full) =>
-        `<button type="button" role="radio" aria-checked="${cur === val}" data-acc="${escHtml(a.key)}" data-owner="${escHtml(val)}" style="--c:${color}" aria-label="${escHtml(full || label)}"><span class="av" aria-hidden="true">${escHtml((label || "?").trim().charAt(0).toUpperCase())}</span><span class="lb">${escHtml(label)}</span></button>`;
+        `<button type="button" class="chip-btn" role="radio" aria-checked="${cur === val}" data-acc="${escHtml(a.key)}" data-owner="${escHtml(val)}" style="--c:${color}" aria-label="${escHtml(full || label)}"><span class="av" aria-hidden="true">${escHtml((label || "?").trim().charAt(0).toUpperCase())}</span><span class="lb">${escHtml(label)}</span></button>`;
       const opts = persons.map((p) => opt(p.name, this._dn(p), this._color(p.name), p.name))
         .concat(candidates.map((u, i) => opt(`user:${u.id}`, u.name, PERSON_COLORS[(persons.length + i) % PERSON_COLORS.length])))
         .concat([opt("shared", tr("settings.owner_shared"), "var(--fd-household)"), opt("", tr("settings.owner_none"), "var(--fd-t3)")]);
@@ -856,10 +929,10 @@ class FdSettings extends HTMLElement {
     if (this._embedded || !v || !Object.values(this._draft.households).some(Boolean)) return "";
     const sel = this._dr.hhcat || new Set();
     const defaults = new Set(v.defaults || []);
-    const chips = (v.available || []).map((c) => { const id = typeof c === "string" ? c : c.id; return `<button type="button" class="pill" aria-pressed="${sel.has(id)}" data-hhc="${escHtml(id)}">${escHtml(catLabel(id))}${defaults.has(id) ? `<span class="dflt">${escHtml(tr("settings.hhcat.default"))}</span>` : ""}</button>`; }).join("");
+    const chips = (v.available || []).map((c) => { const id = typeof c === "string" ? c : c.id; return `<button type="button" class="chip-btn pill" aria-pressed="${sel.has(id)}" data-hhc="${escHtml(id)}">${escHtml(catLabel(id))}${defaults.has(id) ? `<span class="dflt">${escHtml(tr("settings.hhcat.default"))}</span>` : ""}</button>`; }).join("");
     return `<h4 style="margin:18px 0 4px">${escHtml(tr("settings.hhcat.title"))}</h4><p class="muted">${escHtml(tr("settings.hhcat.hint"))}</p>
       <div class="pills" role="group" aria-label="${escHtml(tr("settings.hhcat.title"))}">${chips}</div>
-      <div class="bar" style="gap:8px"><button type="button" class="btn ghost" data-hhreset="1">${escHtml(tr("settings.hhcat.reset"))}</button><button type="button" class="btn" data-save="hhcat">${escHtml(tr("settings.save"))}</button></div>`;
+      <div class="bar" style="gap:8px"><span class="unsaved" role="status" hidden>${escHtml(tr("settings.unsaved"))}</span><button type="button" class="btn ghost" data-hhreset="1">${escHtml(tr("settings.hhcat.reset"))}</button><button type="button" class="btn" data-save="hhcat">${escHtml(tr("settings.save"))}</button></div>`;
   }
 
   async _saveHhcat(reset) {
@@ -937,7 +1010,7 @@ class FdSettings extends HTMLElement {
     const list = provs.length ? provs : Object.keys(AI_LABELS).map((id) => ({ id, needs_key: id !== "ha" }));
     const cur = list.find((p) => p.id === a.provider) || {};
     const label = (id) => (id === "ha" ? tr("settings.ai.ha") : AI_LABELS[id] || id);
-    const opts = list.map((p) => `<button type="button" role="radio" aria-checked="${a.provider === p.id}" data-c="ai.provider=${escHtml(p.id)}">${escHtml(label(p.id))}</button>`).join("");
+    const opts = list.map((p) => `<button type="button" class="chip-btn" role="radio" aria-checked="${a.provider === p.id}" data-c="ai.provider=${escHtml(p.id)}">${escHtml(label(p.id))}</button>`).join("");
     const b = v.budget || {};
     const hard = b.hard_cap || 1000;
     let prov;
@@ -1047,7 +1120,7 @@ class FdSettings extends HTMLElement {
       ? `<div class="pick" role="group" aria-label="${escHtml(tr("settings.points.entity"))}">${matches.map((id) =>
           `<button type="button" data-pt="${escHtml(id)}" aria-pressed="${p.entity_id === id}"><b>${escHtml((states[id].attributes || {}).friendly_name || id)}</b><span>${escHtml(id)}</span></button>`).join("")}</div>`
       : `<p class="muted">${escHtml(tr("settings.points.none"))}</p>`;
-    return `<p class="muted" style="font-size:12.5px">${intro}</p>
+    return `<p class="muted" style="font-size:var(--fd-fs-cap)">${intro}</p>
       <div class="f"><label for="pt-q">${escHtml(tr("settings.points.entity"))}</label>
       <p class="muted" style="margin:0">${escHtml(tr("settings.points.entity_hint"))}</p>${sel}
       <input type="text" id="pt-q" data-b="points.q" value="${escHtml(p.q || "")}" placeholder="${escHtml(tr("settings.points.search"))}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="${escHtml(tr("settings.points.search"))}">
@@ -1076,9 +1149,9 @@ class FdSettings extends HTMLElement {
           <button type="button" class="btn ghost sm" data-goal-rm="${escHtml(g.id)}" aria-label="${escHtml(tr("settings.goals.remove") + ": " + g.name)}">${escHtml(tr("settings.goals.remove"))}</button></div>`).join("")
       : `<p class="muted">${escHtml(tr("settings.goals.empty"))}</p>`;
     const g = this._dr.goal || (this._dr.goal = { kind: "target_by_date", name: "", owner: "shared" });
-    const kinds = GOAL_KINDS.map((k) => `<button type="button" role="radio" aria-checked="${g.kind === k}" data-c="goal.kind=${k}">${escHtml(tr("settings.goals.kind." + k))}</button>`).join("");
+    const kinds = GOAL_KINDS.map((k) => `<button type="button" class="chip-btn" role="radio" aria-checked="${g.kind === k}" data-c="goal.kind=${k}">${escHtml(tr("settings.goals.kind." + k))}</button>`).join("");
     const owners = [["shared", tr("settings.owner_shared")]].concat(persons.map((p) => [p.name, this._dn(p)]))
-      .map(([v, l]) => `<button type="button" role="radio" aria-checked="${g.owner === v}" data-c="goal.owner=${escHtml(v)}">${escHtml(l)}</button>`).join("");
+      .map(([v, l]) => `<button type="button" class="chip-btn" role="radio" aria-checked="${g.owner === v}" data-c="goal.owner=${escHtml(v)}">${escHtml(l)}</button>`).join("");
     const num = (k, extra = "") => `<div class="f"><label for="g-${k}">${escHtml(tr("settings.goals." + k))}</label>
       <input type="number" id="g-${k}" min="0" step="any" inputmode="decimal" data-b="goal.${k}" value="${escHtml(g[k] ?? "")}" ${extra}></div>`;
     const txt = (k, ph = "") => `<div class="f"><label for="g-${k}">${escHtml(tr("settings.goals." + k))}</label>
@@ -1086,7 +1159,7 @@ class FdSettings extends HTMLElement {
     const cats = window._fd.CAT_LABELS || {};
     const catField = Object.keys(cats).length
       ? `<div class="lbl" id="g-cat-l">${escHtml(tr("settings.goals.category"))}</div><div class="opts" role="radiogroup" aria-labelledby="g-cat-l">${Object.entries(cats).map(([k, l]) =>
-          `<button type="button" role="radio" aria-checked="${g.category === k}" data-c="goal.category=${escHtml(k)}">${escHtml(l)}</button>`).join("")}</div>`
+          `<button type="button" class="chip-btn" role="radio" aria-checked="${g.category === k}" data-c="goal.category=${escHtml(k)}">${escHtml(l)}</button>`).join("")}</div>`
       : txt("category", "groceries");
     const fields = {
       target_by_date: num("target_amount") + txt("target_date", "2027-06-30"),
@@ -1103,18 +1176,80 @@ class FdSettings extends HTMLElement {
       <div class="bar"><button type="button" class="btn" data-goal-add>${escHtml(tr("settings.goals.add"))}</button></div>`;
   }
 
+  /** Per life area: a share per person that replaces the split model for that area. */
+  _s_split() {
+    const { escHtml, catLabel } = window._fd;
+    const v = this._d.split;
+    if (!v) return this._loading("split");
+    const intro = `<p class="muted">${escHtml(tr("settings.split.intro"))}</p>`;
+    if (!v.applies) return `${intro}<p class="muted">${escHtml(tr("settings.split.pooled"))}</p>`;
+    const persons = v.persons || [];
+    if (persons.length < 2) return `${intro}<p class="muted">${escHtml(tr("settings.split.need_two"))}</p>`;
+    const dr = this._dr.split || (this._dr.split = {});
+    const dn = (n) => { const p = this._personList().find((x) => x.name === n); return p ? this._dn(p) : n; };
+    const rows = Object.keys(dr).map((cat) => {
+      const fields = persons.map((p) => `<div class="f"><label>${escHtml(dn(p))}
+        <input type="number" min="0" max="100" step="any" inputmode="decimal" data-sp="${escHtml(cat)}|${escHtml(p)}" value="${escHtml(dr[cat][p] ?? "")}"></label></div>`).join("");
+      return `<div class="row"><div class="who"><b>${escHtml(catLabel(cat))}</b><span data-spsum="${escHtml(cat)}">${escHtml(this._splitSumText(cat))}</span></div>
+        <div class="flds">${fields}</div>
+        <button type="button" class="btn ghost sm" data-sprm="${escHtml(cat)}" aria-label="${escHtml(tr("settings.split.remove") + ": " + catLabel(cat))}">${escHtml(tr("settings.split.remove"))}</button></div>`;
+    }).join("");
+    const free = (v.categories || []).filter((c) => !(c in dr));
+    const add = free.length ? `<h4>${escHtml(tr("settings.split.add"))}</h4><div class="opts">${free.map((c) =>
+      `<button type="button" class="chip-btn" data-spadd="${escHtml(c)}">+ ${escHtml(catLabel(c))}</button>`).join("")}</div>` : "";
+    return `${intro}${rows || `<p class="muted">${escHtml(tr("settings.split.empty"))}</p>`}${add}${this._bar("split")}`;
+  }
+
+  _splitShares(cat) {
+    const persons = (this._d.split || {}).persons || [];
+    const row = (this._dr.split || {})[cat] || {};
+    return persons.map((p) => [p, Number(String(row[p] ?? "").replace(",", "."))]);
+  }
+
+  _splitSumText(cat) {
+    const sum = this._splitShares(cat).reduce((a, [, x]) => a + (Number.isFinite(x) ? x : 0), 0);
+    return tr("settings.split.sum", { sum: Math.round(sum * 100) / 100 });
+  }
+
+  /** New area: an equal share each (the remainder cent goes to the first person). */
+  _splitAdd(cat) {
+    const persons = (this._d.split || {}).persons || [];
+    const each = Math.floor(10000 / persons.length) / 100;
+    const first = Math.round((100 - each * (persons.length - 1)) * 100) / 100;
+    this._dr.split[cat] = Object.fromEntries(persons.map((p, i) => [p, String(i ? each : first)]));
+  }
+
+  async _saveSplit() {
+    const body = {};
+    for (const cat of Object.keys(this._dr.split || {})) {
+      const shares = this._splitShares(cat);
+      if (shares.some(([, x]) => !Number.isFinite(x) || x < 0 || x > 100)
+        || Math.abs(shares.reduce((a, [, x]) => a + x, 0) - 100) > 0.01) {
+        return this._fail(tr("settings.split.sum_err", { category: window._fd.catLabel(cat) }), "split"), false;
+      }
+      body[cat] = Object.fromEntries(shares);
+    }
+    try {
+      this._d.split = await this._put("setup/split", { category_overrides: body });
+      this._initDraft("split");
+      this._renderSec("split"); this._done("split", this._d.split);
+      this._toast(tr("settings.recalculated"), "success");
+      return true;
+    } catch (e) { this._fail(this._errText(e), "split"); return false; }
+  }
+
   _s_review() {
     const { escHtml, fmtDate } = window._fd;
     const at = this._d.review && this._d.review.reviewed_at;
     const stand = at ? tr("settings.review.checked", { date: fmtDate(at, true) }) : tr("settings.review.never");
-    return `<p class="muted" style="font-size:12.5px">${escHtml(tr("settings.review.hint"))}</p>
+    return `<p class="muted" style="font-size:var(--fd-fs-cap)">${escHtml(tr("settings.review.hint"))}</p>
       <div class="row" style="border:0"><div class="who"><b>${escHtml(stand)}</b></div>
         <button type="button" class="btn" data-adv="review">${escHtml(tr(at ? "settings.review.again" : "settings.review.start"))}</button></div>`;
   }
 
   _s_banks() {
     const { escHtml } = window._fd;
-    return `<p class="muted" style="font-size:12.5px">${escHtml(tr("settings.banks.body"))}</p>
+    return `<p class="muted" style="font-size:var(--fd-fs-cap)">${escHtml(tr("settings.banks.body"))}</p>
       <a class="btn ghost" href="/config/integrations/integration/${DOMAIN}">${escHtml(tr("settings.banks.open"))}</a>`;
   }
 
@@ -1211,6 +1346,12 @@ class FdSettings extends HTMLElement {
         this._removeKey();
       } else if (d.aiTest !== undefined) {
         this._testAi();
+      } else if (d.spadd) {
+        this._splitAdd(d.spadd);
+        this._renderSec("split");
+      } else if (d.sprm) {
+        delete this._dr.split[d.sprm];
+        this._renderSec("split");
       } else if (d.goalAdd !== undefined) {
         this._addGoal();
       } else if (d.goalRm) {
@@ -1239,6 +1380,14 @@ class FdSettings extends HTMLElement {
         }
         return;
       }
+      if (d.sp !== undefined) {
+        const j = d.sp.indexOf("|");
+        const cat = d.sp.slice(0, j);
+        if (this._dr.split[cat]) this._dr.split[cat][d.sp.slice(j + 1)] = el.value;
+        const sum = sh.querySelector(`[data-spsum="${window.CSS.escape(cat)}"]`);
+        if (sum) sum.textContent = this._splitSumText(cat);
+        return;
+      }
       const cardAt = (v) => { const j = v.lastIndexOf(":"); return this._draft.cards[v.slice(0, j)]?.[Number(v.slice(j + 1))]; };
       if (d.cs !== undefined) { const c = cardAt(d.cs); if (c) { c.suffix = el.value.replace(/\D/g, "").slice(0, 4); if (el.value !== c.suffix) el.value = c.suffix; } return; }
       if (d.cp !== undefined) { const c = cardAt(d.cp); if (c) c.person = el.value; return; }
@@ -1254,6 +1403,10 @@ class FdSettings extends HTMLElement {
       for (const rows of Object.values(this._draft.cards)) for (const c of rows) if (c.person === old) c.person = el.value;
       this._renderSec("accounts");
     });
+    // Registered last, so the draft is already updated: re-check which Save
+    // buttons have something to save after every click or keystroke.
+    sh.addEventListener("click", () => this._syncDirty());
+    sh.addEventListener("input", () => this._syncDirty());
   }
 
   _fail(msg, sec = "persons") {
@@ -1282,7 +1435,8 @@ class FdSettings extends HTMLElement {
 
   _saveSection(kind) {
     return { assign: () => this._save(), payday: () => this._savePayday(), region: () => this._saveRegion(),
-      notif: () => this._saveNotif(), ai: () => this._saveAi(), points: () => this._savePoints() }[kind]?.();
+      notif: () => this._saveNotif(), ai: () => this._saveAi(), points: () => this._savePoints(),
+      split: () => this._saveSplit() }[kind]?.();
   }
 
   async _put(path, body) {
@@ -1449,6 +1603,7 @@ class FdSettings extends HTMLElement {
     } catch (e) {
       this._saving = false;
       btns.forEach((b) => { b.disabled = false; b.textContent = tr("settings.save"); });
+      this._syncDirty();
       this._fail(this._errText(e));
       return false;
     }

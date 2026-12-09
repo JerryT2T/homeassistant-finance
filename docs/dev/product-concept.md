@@ -66,7 +66,8 @@ Pipeline: ingest (raw archive) → normalise (merchant key, remittance tokens) �
 ## AI categorisation
 
 Opt-in. Order: rules → learned merchant memory → AI for unknown merchants only. Payload: merchant +
-remittance text, never amount, IBAN or date. Results cached per merchant permanently. Hard cap
+remittance text, never amount, IBAN, date or a person's name (the household's own person and
+holder names become `[NAME]`). Results cached per merchant permanently. Hard cap
 a monthly budget of calls the user sets (default 100, at most 1000). Provider: Home Assistant's own AI functions first (AI Task / conversation
 agents the user already configured); otherwise an own API key for a fixed set (Grok, Claude,
 ChatGPT).
@@ -120,10 +121,9 @@ Runs until completed once (every step confirmed): persons, accounts → owner, p
 payday per person, plan prefilled from history (detected series), notifications and digest, AI
 (opt-in, provider, budget), savings goals, connect the points system.
 
-## Impact on the codebase (as of 2026-10-26)
+## Impact on the codebase
 
-- `benchmark.py` crawls at runtime → replace with the bundled dataset.
-- `recurring.py` detects monthly series only (±10 %) → any interval, configurable tolerances.
-- `categorizer.py` is keyword-only → rules + learned merchant memory + optional AI tail.
-- `month_cycle.py` exists but is not wired → salary cycle.
-- Panel is admin-only → non-admin household view per the privacy rule.
+All five gaps named here on 2026-10-26 are closed: the benchmark reads a bundled dataset, series
+are detected at any interval, the categorizer has merchant memory and an optional AI tail, the
+income cycle (`cycle.py`) is wired into every view, and the panel opens for non-admin household
+members. What is still open is tracked in `roadmap.md`.

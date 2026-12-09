@@ -3,6 +3,7 @@
  * for yearly payments and the pot coverage. Opened from the Start "Jahr" tab.
  *
  *   GET  finance_dashboard/contracts            {contracts:[series + contract block + deadlines]}
+ *        (?include=dismissed, admin: + dismissed:[series answered "Kein Vertrag"], restored by PUT {review:null}, #158)
  *        (non-admins get aggregates only: no `amounts`/`contract`, so no edit and no chart)
  *   PUT  finance_dashboard/contracts/{id}       partial edit (admin) -> the updated series
  *   POST finance_dashboard/contracts            add by hand (admin, #117 D) -> the new contract (source "manual")
@@ -432,9 +433,9 @@ function tr(key, vars = {}) {
 
 const CSS = `
 :host { display: block; }
-.root { container: contracts / inline-size; position: relative; color: var(--fd-t1); font-size: 13px; line-height: 1.4; }
+.root { container: contracts / inline-size; position: relative; color: var(--fd-t1); font-size: var(--fd-fs-body); line-height: 1.4; }
 button { font: inherit; color: inherit; cursor: pointer; }
-h3 { margin: 0 0 4px; font-size: 15px; font-weight: 500; }
+h3 { margin: 0 0 4px; font-size: var(--fd-fs-sub); font-weight: 500; }
 .muted { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .root, .cols > div { min-width: 0; }
 .ct .l3 > * { min-width: 0; }
@@ -445,7 +446,7 @@ h3 { margin: 0 0 4px; font-size: 15px; font-weight: 500; }
 .tot > div { padding: 8px 10px; border-radius: 10px; background: var(--fd-sunk); }
 .tot span { display: block; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .tot b { display: block; font-size: 22px; font-weight: 500; }
-.tl { margin: 0 0 2px; font-size: 13px; color: var(--fd-t2); }
+.tl { margin: 0 0 2px; font-size: var(--fd-fs-body); color: var(--fd-t2); }
 .tsep { height: 1px; margin: 12px 0; background: var(--fd-line); }
 .ct { display: block; width: 100%; padding: 10px 0; border: 0; background: transparent; text-align: left; }
 .ct + .ct { border-top: 1px solid var(--fd-line); }
@@ -456,7 +457,7 @@ button.ct { min-height: var(--fd-touch); }
 .ct .nm span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ct .amt { flex: none; text-align: right; }
 .ct .amt b { display: block; font-weight: 500; }
-.ct .l1 .chev { flex: none; margin-left: -2px; color: var(--fd-t3); font-size: 18px; line-height: 1; }
+.ct .l1 .chev { flex: none; margin-left: -2px; color: var(--fd-t3); font-size: 18px; line-height: 1; } /* icon */
 .l2.sb { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 8px 0 0; }
 .l2.sb:empty { display: none; }
 .note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin: 0 0 12px; padding: 10px 14px; border-radius: var(--fd-r-card); background: var(--fd-a50); color: var(--fd-a900); font-size: var(--fd-fs-cap); }
@@ -473,7 +474,9 @@ button.ct { min-height: var(--fd-touch); }
 .badge.warn, .badge.attn { background: color-mix(in srgb, var(--fd-attn) 18%, var(--fd-card)); color: color-mix(in srgb, var(--fd-attn) 55%, var(--fd-t1)); }
 .badge.ok { background: var(--fd-ok-bg); color: color-mix(in srgb, var(--fd-ok) 72%, var(--fd-t1)); }
 .badge.info { background: var(--fd-a50); color: var(--fd-a900); }
+.spw { flex: none; display: inline-flex; align-items: flex-end; gap: 6px; }
 .spark { flex: none; width: 96px; height: 26px; }
+.spv { display: none; color: var(--fd-t2); font-size: var(--fd-fs-cap); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .spark rect { fill: var(--fd-a300); }
 .spark rect.last { fill: var(--fd-a700); }
 .sw { flex: none; position: relative; width: 48px; height: 28px; border-radius: 14px; border: 1px solid var(--fd-line); background: var(--fd-sunk); padding: 0; }
@@ -493,16 +496,27 @@ button.ct { min-height: var(--fd-touch); }
 .cov .l1 { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .rv { padding: 10px 0; }
 .rv + .rv { border-top: 1px solid var(--fd-line); }
-.rv .sub { font-size: 12.5px; margin: 2px 0 8px; }
+.rv .sub { font-size: var(--fd-fs-cap); margin: 2px 0 8px; }
 .rvb { display: flex; gap: 8px; flex-wrap: wrap; }
+.dlink { margin: -4px 0 12px; }
 .kf { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 4px; }
 /* Chips (#153): 40px to the eye, 44px to the finger (::after), one weight so a
    selection never reflows the row; selected = filled + check. */
-.kf button, .opts button { position: relative; flex: none; min-height: 40px; padding: 0 12px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: transparent; font-size: 12.5px; font-weight: 500; white-space: nowrap; transition: background-color var(--fd-dur-fast) var(--fd-ease), transform var(--fd-dur-fast) var(--fd-ease); }
+.kf button, .opts button { position: relative; flex: none; min-height: 40px; padding: 0 12px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: transparent; font-size: var(--fd-fs-cap); font-weight: 500; white-space: nowrap; transition: background-color var(--fd-dur-fast) var(--fd-ease), transform var(--fd-dur-fast) var(--fd-ease); }
 .kf button::after, .opts button::after { content: ""; position: absolute; inset: -2px 0; }
 .kf button[aria-pressed="true"], .opts button[aria-checked="true"] { background: var(--fd-a700); border-color: var(--fd-a700); color: var(--fd-on-accent); }
 .kf button[aria-pressed="true"]::before, .opts button[aria-checked="true"]::before { content: "✓ "; }
 .fb { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
+.sq { position: relative; display: flex; flex: 1 1 260px; min-width: 0; }
+.sq input[type=search] { flex: 1 1 auto; width: 100%; }
+.sq.ai input[type=search] { padding-right: 140px; }
+.aib { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; gap: 2px; min-height: 36px; max-width: 60%; padding: 0 10px; border: 1px solid var(--fd-a500); border-radius: var(--fd-r-pill); background: var(--fd-a50); color: var(--fd-a900); font-size: var(--fd-fs-cap); font-weight: 500; white-space: nowrap; overflow: hidden; }
+.aib::after { content: ""; position: absolute; inset: -4px 0; }
+.aib[disabled] { opacity: .7; cursor: progress; }
+@media (hover: hover) { .aib:hover:not([disabled]) { background: color-mix(in srgb, var(--fd-a500) 18%, var(--fd-card)); } }
+.sortw { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; }
+.sortw label { flex: none; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
+.sortw select { min-width: 0; }
 .fb input[type=search] { flex: 1 1 160px; min-width: 0; box-sizing: border-box; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
 .fb select { flex: 0 1 auto; min-width: 0; max-width: 100%; min-height: var(--fd-touch); padding: 0 8px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
 .fbtn { display: inline-flex; align-items: center; gap: 6px; min-height: var(--fd-touch); padding: 0 14px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: transparent; transition: background-color var(--fd-dur-fast) var(--fd-ease), transform var(--fd-dur-fast) var(--fd-ease); }
@@ -515,43 +529,42 @@ button.ct { min-height: var(--fd-touch); }
 .fcount { margin: 4px 0 6px; }
 [hidden] { display: none !important; }
 .afl { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px; }
-.afc { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 36px; padding: 0 6px 0 12px; border: 1px solid var(--fd-a500); border-radius: var(--fd-r-pill); background: var(--fd-a50); color: var(--fd-a900); font-size: 12.5px; }
+.afc { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 36px; padding: 0 6px 0 12px; border: 1px solid var(--fd-a500); border-radius: var(--fd-r-pill); background: var(--fd-a50); color: var(--fd-a900); font-size: var(--fd-fs-cap); }
 .afc span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .afc i { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; font-style: normal; font-size: var(--fd-fs-cap); }
 .afc:hover i { background: color-mix(in srgb, var(--fd-a500) 22%, transparent); }
 .money { position: relative; display: block; }
 .money input { padding-right: 28px !important; }
 .money span { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--fd-t2); pointer-events: none; }
-.ai { display: flex; align-items: center; gap: 10px; margin: 0 0 6px; min-height: var(--fd-touch); }
-.ailbl { font-size: 12.5px; }
-.aiq { display: flex; flex-wrap: wrap; gap: 8px; }
-.aiq input { flex: 1 1 200px; min-width: 0; box-sizing: border-box; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
-.aihint { margin: 4px 0 6px; }
+.aihint { margin: 0 0 6px; }
+.aiinfo { min-width: 32px; text-decoration: none; }
 .plist { margin: 4px 0 4px; padding-left: 18px; }
 .nrow2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .nrow2 input { box-sizing: border-box; width: 100%; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
 .tot > div.hl { outline: 2px solid var(--fd-a500); }
-.scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: rgba(0,0,0,.4); animation: ct-fade .2s ease-out; }
+.scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: var(--fd-scrim); animation: ct-fade .2s ease-out; }
 .scrim > .sheet { animation: ct-rise .2s ease-out; }
 @keyframes ct-fade { from { opacity: 0; } }
 @keyframes ct-rise { from { transform: translateY(16px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .scrim, .scrim > .sheet { animation: none; } }
 .sheet:focus { outline: none; }
 .sheet { width: min(480px, 100%); max-height: 90dvh; overflow: auto; padding: 16px; border-radius: 18px 18px 0 0; background: var(--fd-card); box-shadow: var(--fd-sh2); }
-.sheet label, .sheet .lbl { display: block; margin: 12px 0 4px; font-size: 12px; color: var(--fd-t2); }
+.sheet label, .sheet .lbl { display: block; margin: 12px 0 4px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .sheet input[type=number], .sheet input[type=date], .sheet input[type=text], .sheet input[type=search], .sheet select { box-sizing: border-box; width: 100%; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
 .nrow { display: grid; grid-template-columns: 90px 1fr; gap: 8px; align-items: center; }
 .opts { display: flex; flex-wrap: wrap; gap: 6px; }
 .hint { margin-top: 10px; padding: 8px 10px; border-radius: 10px; background: var(--fd-sunk); color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-.err { margin-top: 8px; color: var(--fd-danger); font-size: 12px; }
+.err { margin-top: 8px; color: var(--fd-danger); font-size: var(--fd-fs-cap); }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 /* phones (#153): search alone on row one, Filter + sort share row two; the chip rows
    scroll sideways in one line instead of wrapping into two or three */
 .fb select { border-radius: var(--fd-r-pill); padding: 0 12px; }
 @container contracts (max-width: 519px) {
-  .fb input[type=search] { flex-basis: 100%; }
-  .fb .fbtn, .fb select { flex: 1 1 0; }
+  .fb .sq { flex-basis: 100%; }
+  .fb .fbtn { flex: none; }
+  .fb .sortw { flex: 1 1 0; }
+  .fb .sortw select { flex: 1 1 auto; }
   #s-chips .kf { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 2px 0; }
   #s-chips .kf::-webkit-scrollbar { display: none; }
 }
@@ -560,6 +573,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   .scrim { align-items: center; }
   .sheet { border-radius: 18px; }
   .spark { width: 140px; height: 30px; }
+  .spv { display: inline; }
 }
 `;
 
@@ -573,7 +587,7 @@ class FdContracts extends HTMLElement {
     this._me = null;
     this._persons = [];
     this._ai = null;
-    this._aiOn = false;
+    this._aiMsg = null; // AI answer card: {spec, before, question, errors} | {error} | {need}
     this._fs = null;
     this._consent = null;
     this._reserves = null;
@@ -581,6 +595,8 @@ class FdContracts extends HTMLElement {
     this._accounts = [];
     this._err = false;
     this._sheet = null;
+    this._dismissed = [];
+    this._dis = null; // the "Ausgeblendete" sheet (#158)
     this._wired = false;
   }
 
@@ -593,9 +609,17 @@ class FdContracts extends HTMLElement {
 
   get _isAdmin() { return !!(this._hass && this._hass.user && this._hass.user.is_admin); }
 
+  /** Subpage contract: the panel calls reload() after a wizard or dialog closes. */
+  reload() { return this.load(); }
+
   async load() {
     if (!this._hass) return;
+    // Only the newest load may apply its answers: a retry or reload while an
+    // older load is still waiting must not be overwritten by it.
+    const seq = (this._loadSeq = (this._loadSeq || 0) + 1);
+    const stale = () => seq !== this._loadSeq;
     await window._fd.t("ct.title");
+    if (stale()) return;
     this._err = false;
     this._items = null;
     this._render();
@@ -608,15 +632,29 @@ class FdContracts extends HTMLElement {
       try { await import(u.href); }
       catch (e) { console.error("fd-contracts: filter module failed to load", e); }
     }
+    if (stale()) return;
     if (!this._cf()) {
       // without the filter logic there is no list: show the error state with a retry, never "loading" forever
       this._err = true;
       return this._render();
     }
     if (!this._f) { this._f = this._cf().defaultSpec(); this._restoreSpec(); this._syncToolbar(true); }
+    // The add-ons (AI search status, reserves, the account list) start now, in
+    // parallel, and must not hold the contracts back: the list renders as soon
+    // as /contracts and the labels are in.
+    const addOns = Promise.allSettled([
+      this._hass.callApi("GET", `${DOMAIN}/contracts/query`),
+      this._hass.callApi("GET", `${DOMAIN}/reserves`),
+      this._isAdmin ? this._hass.callApi("GET", `${DOMAIN}/balances`) : Promise.resolve(null),
+    ]);
     try {
-      const r = await this._hass.callApi("GET", `${DOMAIN}/contracts`);
-      this._labels = await window._fd.getLabels(this._hass);
+      const [r, labels] = await Promise.all([
+        // admins also get the series answered "Kein Vertrag", to restore them (#158)
+        this._hass.callApi("GET", `${DOMAIN}/contracts${this._isAdmin ? "?include=dismissed" : ""}`),
+        window._fd.getLabels(this._hass),
+      ]);
+      if (stale()) return;
+      this._labels = labels;
       // Candidates (#129) are not sure to be contracts: kept out of the list
       // and the totals, asked under "Prüfen" (#130).
       this._me = (r && r.viewer && r.viewer.me) || null;
@@ -624,36 +662,35 @@ class FdContracts extends HTMLElement {
       const all = (r && r.contracts) || [];
       this._items = all.filter((c) => !c.candidate);
       this._candidates = all.filter((c) => c.candidate && c.status !== "ended");
+      this._dismissed = (r && r.dismissed) || [];
     } catch (e) {
+      if (stale()) return;
       console.warn("fd-contracts: load failed:", e);
       this._err = true;
       this._items = null;
     }
+    this._render();
+
+    const [ai, res, bal] = await addOns;
+    if (stale()) return;
     // The AI search is an add-on too: no status, no AI row.
-    try { this._ai = await this._hass.callApi("GET", `${DOMAIN}/contracts/query`); } catch (e) { this._ai = null; }
+    this._ai = ai.status === "fulfilled" ? ai.value : null;
     // Reserves are an add-on: a failure there must not hide the contracts.
-    try {
-      const r = await this._hass.callApi("GET", `${DOMAIN}/reserves`);
-      this._reserves = (r && r.reserves) || null;
-      this._coverage = (r && r.coverage) || null;
-    } catch (e) {
-      this._reserves = null;
-      this._coverage = null;
-    }
+    const rv = res.status === "fulfilled" ? res.value : null;
+    this._reserves = (rv && rv.reserves) || null;
+    this._coverage = (rv && rv.coverage) || null;
     this._accounts = [];
-    if (this._isAdmin) {
-      try {
-        const b = await this._hass.callApi("GET", `${DOMAIN}/balances`);
-        const saved = new Map(((this._coverage && this._coverage.accounts) || []).map((a) => [a.account_key, a.savings]));
-        this._accounts = Object.values(b || {})
-          .filter((a) => a && typeof a === "object" && !a.error && a.account_key)
-          .map((a) => ({
-            key: a.account_key,
-            name: a.custom_name || a.account_name || a.name || a.institution || a.account_key,
-            institution: [a.institution, a.iban_masked].filter(Boolean).join(" · "),
-            savings: a.savings != null ? !!a.savings : !!saved.get(a.account_key),
-          }));
-      } catch (e) { /* no account list: the toggles simply stay hidden */ }
+    // No account list on failure: the toggles simply stay hidden.
+    if (bal.status === "fulfilled" && bal.value) {
+      const saved = new Map(((this._coverage && this._coverage.accounts) || []).map((a) => [a.account_key, a.savings]));
+      this._accounts = Object.values(bal.value)
+        .filter((a) => a && typeof a === "object" && !a.error && a.account_key)
+        .map((a) => ({
+          key: a.account_key,
+          name: a.custom_name || a.account_name || a.name || a.institution || a.account_key,
+          institution: [a.institution, a.iban_masked].filter(Boolean).join(" · "),
+          savings: a.savings != null ? !!a.savings : !!saved.get(a.account_key),
+        }));
     }
     this._render();
   }
@@ -694,9 +731,10 @@ class FdContracts extends HTMLElement {
   <div id="s-banner"></div><div id="s-tot"></div>
   <section class="card" aria-label="${e(tr("ct.title"))}">
     <div class="fb" role="search">
-      <input type="search" id="f-q" maxlength="100" autocomplete="off" placeholder="${e(ph)}" aria-label="${e(tr("ct.search.label"))}">
+      <span class="sq"><input type="search" id="f-q" maxlength="200" autocomplete="off" placeholder="${e(ph)}" aria-label="${e(tr("ct.search.label"))}">
+        <button type="button" class="aib" id="ai-go" data-act="ai-ask" hidden><span aria-hidden="true">✨</span> <span>${e(tr("ct.ai.ask"))}</span></button></span>
       <button type="button" class="fbtn" id="f-open" data-act="fsheet" aria-haspopup="dialog">${e(tr("ct.filter.open"))}<span class="cnt" hidden></span></button>
-      <select id="f-sort" aria-label="${e(tr("ct.sort.label"))}">${sortOpt("deadline")}${sortOpt("amount")}</select>
+      <span class="sortw"><label for="f-sort">${e(tr("ct.sort.by"))}</label><select id="f-sort">${sortOpt("deadline")}${sortOpt("amount")}</select></span>
     </div>
     <div id="s-ai"></div><div id="s-chips"></div><div id="s-list"></div><div id="s-add"></div>
   </section>
@@ -750,6 +788,7 @@ class FdContracts extends HTMLElement {
       cols.hidden = false;
       this._main();
       this._syncToolbar();
+      this._syncAi();
     }
     if (this._fs) this._paintSheet(); // the filter sheet shows the live count
     if (keep) {
@@ -923,48 +962,84 @@ class FdContracts extends HTMLElement {
     return !!(a && a.available !== false && a.usable && this._isAdmin);
   }
 
-  _specSummary(spec) {
-    const l = [];
-    const list = (field, fn) => spec[field].map(fn).join(", ");
-    if (spec.q) l.push(`${tr("ct.fld.q")}: ${spec.q}`);
-    if (spec.kinds.length) l.push(`${tr("ct.fld.kinds")}: ${list("kinds", (k) => tr(`ct.kind.${k}`))}`);
-    if (spec.statuses.length) l.push(`${tr("ct.fld.statuses")}: ${list("statuses", (s) => tr(`ct.status.${s}`))}`);
-    if (spec.categories.length) l.push(`${tr("ct.fld.categories")}: ${list("categories", (c) => this._catLabel(c))}`);
-    if (spec.labels.length) l.push(`${tr("ct.fld.labels")}: ${list("labels", (i) => window._fd.labelName(i, this._labels))}`);
-    if (spec.owners.length) l.push(`${tr("ct.fld.owners")}: ${list("owners", (o) => this._ownerName(o))}`);
-    if (spec.amount_min != null) l.push(`${tr("ct.fld.amount_min")}: ${this._m(spec.amount_min)}`);
-    if (spec.amount_max != null) l.push(`${tr("ct.fld.amount_max")}: ${this._m(spec.amount_max)}`);
-    if (spec.aggregate) l.push(`${tr("ct.fld.aggregate")}: ${tr(`ct.agg.${spec.aggregate}`)}`);
-    l.push(`${tr("ct.sort.label")}: ${tr(`ct.sort.${spec.sort}`)}`);
-    return l;
+  /** What an AI answer changed against the filter it replaced (#156): one entry per
+   *  changed field, the sort only when it changed. Values inside a field are "or". */
+  _specChanges(spec, before) {
+    const lang = this._lang();
+    const or = (xs) => { try { return new Intl.ListFormat(lang, { type: "disjunction" }).format(xs); } catch (e) { return xs.join(" / "); } };
+    const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+    const cleared = tr("ct.ai.cleared");
+    const out = [];
+    const arr = (field, fn) => {
+      if (same(spec[field], before[field] || [])) return;
+      out.push(`${tr(`ct.fld.${field}`)}: ${spec[field].length ? or(spec[field].map(fn)) : cleared}`);
+    };
+    if (spec.q !== (before.q || "")) out.push(`${tr("ct.fld.q")}: ${spec.q ? `„${spec.q}“` : cleared}`);
+    arr("kinds", (k) => tr(`ct.kind.${k}`));
+    arr("statuses", (s) => tr(`ct.status.${s}`));
+    arr("categories", (c) => this._catLabel(c));
+    arr("labels", (i) => window._fd.labelName(i, this._labels));
+    arr("owners", (o) => this._ownerName(o));
+    for (const f of ["amount_min", "amount_max"]) {
+      if (spec[f] !== (before[f] ?? null)) out.push(`${tr(`ct.fld.${f}`)}: ${spec[f] != null ? this._m(spec[f]) : cleared}`);
+    }
+    if (spec.aggregate !== (before.aggregate ?? null)) out.push(`${tr("ct.fld.aggregate")}: ${spec.aggregate ? tr(`ct.agg.${spec.aggregate}`) : cleared}`);
+    if (spec.sort !== before.sort) out.push(`${tr("ct.fld.sort")}: ${tr(`ct.sort.${spec.sort}`)}`);
+    return out;
   }
 
+  /** The changes as one sentence. Built here, not through tr(): the parts carry user text. */
+  _changesSentence(spec, before) {
+    const parts = this._specChanges(spec, before);
+    if (!parts.length) return tr("ct.ai.nochange");
+    let joined;
+    try { joined = new Intl.ListFormat(this._lang(), { type: "conjunction" }).format(parts); } catch (e) { joined = parts.join("; "); }
+    return `${tr("ct.ai.result")} ${joined}.`;
+  }
+
+  /** Under the search row: the answer card, an error, the empty-field hint and one short
+   *  privacy line (#156). Revoking lives in Settings only. */
   _aiHtml() {
     if (!this._aiOffered()) return "";
     const e = window._fd.escHtml;
-    const on = !!this._aiOn;
-    let html = `<div class="ai"><span class="hit"><button type="button" class="sw" role="switch" id="ai-sw" aria-checked="${on}" data-act="ai-toggle" aria-label="${e(tr("ct.ai.switch"))}"></button></span>
-  <label for="ai-sw" class="ailbl">${e(tr("ct.ai.switch"))}</label></div>`;
-    if (!on) return html;
-    const r = this._ai.remaining;
-    html += `<div class="aiq"><input type="text" id="ai-q" maxlength="200" autocomplete="off" value="${e(this._aiText || "")}" placeholder="${e(tr("ct.ai.ph"))}" aria-label="${e(tr("ct.ai.label"))}" ${this._aiBusy ? "disabled" : ""}>
-  <button type="button" class="btn" data-act="ai-ask" ${this._aiBusy ? "disabled aria-busy=\"true\"" : ""}>${e(tr(this._aiBusy ? "ct.ai.busy" : "ct.ai.ask"))}</button></div>
-  <p class="muted aihint">${e(tr("ct.ai.sends"))}${r != null ? ` ${e(tr("ct.ai.left", { n: r }))}` : ""}${this._isAdmin ? ` <button type="button" class="lnk" data-act="ai-revoke">${e(tr("ct.ai.revoke"))}</button>` : ""}</p>`;
+    const a = this._ai;
+    if (!a.consented) return `<p class="muted aihint">${e(tr("ct.ai.offer"))}</p>`;
+    let html = "";
     const m = this._aiMsg;
-    if (m) {
-      if (m.error) html += `<p class="err" role="alert">${e(m.error)}</p>`;
-      if (m.spec) {
-        const dropped = [...new Set((m.errors || []).map((x) => x.field))];
-        const unreadable = dropped.includes("_");
-        html += `<div class="hint" role="status"><b>${e(tr("ct.ai.parsed"))}</b>
-  <ul class="plist">${this._specSummary(m.spec).map((x) => `<li>${e(x)}</li>`).join("")}</ul>
+    if (m && m.need) html += `<p class="muted aihint" role="status">${e(tr("ct.ai.need"))}</p>`;
+    if (m && m.error) html += `<p class="err aihint" role="alert">${e(m.error)}</p>`;
+    if (m && m.spec) {
+      const dropped = [...new Set((m.errors || []).map((x) => x.field))];
+      const unreadable = dropped.includes("_");
+      const names = dropped.filter((f) => f !== "_").map((f) => { const t = tr(`ct.fld.${f}`); return t === `ct.fld.${f}` ? f : t; });
+      html += `<div class="hint aicard" role="status"><b>${e(tr("ct.ai.parsed"))}</b> <span>„${e(m.question)}“</span>
+  <div>${e(this._changesSentence(m.spec, m.before))}</div>
   ${unreadable ? `<div>${e(tr("ct.ai.unreadable"))}</div>` : ""}
-  ${dropped.length && !unreadable ? `<div>${e(tr("ct.ai.dropped", { fields: dropped.map((f) => { const t = tr(`ct.fld.${f}`); return t === `ct.fld.${f}` ? f : t; }).join(", ") }))}</div>` : ""}
-  <div class="rvb" style="margin-top:6px"><button type="button" class="btn ghost" data-act="fsheet">${e(tr("ct.ai.adjust"))}</button>
-  <button type="button" class="btn ghost" data-act="freset">${e(tr("ct.ai.discard"))}</button></div></div>`;
-      }
+  ${names.length ? `<div>${e(tr("ct.ai.dropped", { fields: names.join(", ") }))}</div>` : ""}
+  <div class="rvb" style="margin-top:6px"><button type="button" class="btn ghost" data-act="ai-undo">${e(tr("ct.ai.undo"))}</button>
+  <button type="button" class="btn ghost" data-act="fsheet">${e(tr("ct.ai.adjust"))}</button>
+  <button type="button" class="btn ghost" data-act="ai-keep">${e(tr("ct.ai.keep"))}</button></div></div>`;
     }
+    const r = a.remaining;
+    const low = r != null && r <= 5 ? ` ${e(tr("ct.ai.left", { n: r }))}` : "";
+    const open = !!this._aiInfo;
+    html += `<p class="muted aihint">${e(tr("ct.ai.privacy"))}${low} <button type="button" class="lnk aiinfo" data-act="ai-info" aria-expanded="${open}" aria-controls="ai-more" aria-label="${e(tr("ct.ai.privacy_more"))}">ⓘ</button></p>
+  <p class="muted aihint" id="ai-more"${open ? "" : " hidden"}>${e(tr("ct.ai.sends"))}</p>`;
     return html;
+  }
+
+  /** The ✨ button in the search field: shown with the AI offered, busy while a question runs. */
+  _syncAi() {
+    const sh = this.shadowRoot;
+    const b = sh.getElementById("ai-go");
+    if (!b) return;
+    const on = this._aiOffered();
+    b.hidden = !on;
+    sh.querySelector(".sq").classList.toggle("ai", on);
+    b.disabled = !!this._aiBusy;
+    if (this._aiBusy) b.setAttribute("aria-busy", "true"); else b.removeAttribute("aria-busy");
+    const label = tr(this._aiBusy ? "ct.ai.busy" : "ct.ai.ask");
+    if (b.lastElementChild.textContent !== label) b.lastElementChild.textContent = label;
   }
 
   _aiErr(err) {
@@ -974,10 +1049,8 @@ class FdContracts extends HTMLElement {
     return t && t !== key ? t : tr("ct.ai.err.generic");
   }
 
-  async _aiToggle() {
-    if (this._aiOn) { this._aiOn = false; this._aiMsg = null; return this._render(); }
-    if (this._ai.consented) { this._aiOn = true; this._render(); return this.shadowRoot.getElementById("ai-q")?.focus(); }
-    // no consent yet: ask first (admin grants it; the dialog shows what leaves Home Assistant)
+  /** No consent yet: ask first (admin grants it; the dialog shows what leaves Home Assistant). */
+  async _aiConsentOpen() {
     this._consent = { error: "", busy: false, meta: null };
     try {
       const c = await this._hass.callApi("GET", `${DOMAIN}/setup/ai/consents`);
@@ -999,27 +1072,28 @@ class FdContracts extends HTMLElement {
       return this._paintSheet();
     }
     this._ai = { ...this._ai, consented: granted };
-    this._aiOn = granted;
     this._closeSheet();
     this._render();
-    if (granted) this.shadowRoot.getElementById("ai-q")?.focus();
+    // the question that led to the dialog is still in the field: ask it now
+    // (after _closeSheet's focus return, so an empty field can take the focus)
+    if (granted) setTimeout(() => this._aiAsk(), 0);
   }
 
-  async _aiRevoke() {
-    try {
-      await this._hass.callApi("PUT", `${DOMAIN}/setup/ai/consents`, { purpose: "contract_query", granted: false });
-      this._ai = { ...this._ai, consented: false };
-      this._aiOn = false;
-      this._aiMsg = null;
-      this._toast(tr("ct.ai.revoked"));
-    } catch (e) { this._toast(tr("ct.ai.err.generic"), "error"); }
-    this._render();
-  }
-
+  /** The search field's text goes to the AI as a question (#156). The filter it replaces is
+   *  kept, so "Rückgängig" brings it back; a second question keeps the first one's starting point. */
   async _aiAsk() {
-    const q = ((this.shadowRoot.getElementById("ai-q") || {}).value || this._aiText || "").trim();
-    this._aiText = q;
-    if (!q || this._aiBusy) return;
+    if (this._aiBusy || !this._aiOffered()) return;
+    if (!this._ai.consented) return this._aiConsentOpen();
+    const field = this.shadowRoot.getElementById("f-q");
+    const q = ((field && field.value) || "").trim();
+    if (!q) {
+      this._aiMsg = { need: true };
+      this._render();
+      return field?.focus();
+    }
+    // the field held a question, not a search text: the filter to come back to has none
+    clearTimeout(this._qTimer);
+    const before = this._aiMsg && this._aiMsg.spec ? this._aiMsg.before : { ...structuredClone(this._f), q: "" };
     this._aiBusy = true;
     this._aiMsg = null;
     this._render();
@@ -1029,15 +1103,31 @@ class FdContracts extends HTMLElement {
       const spec = this._cf().validateSpec(r.spec).spec;
       this._f = spec;
       this._saveSpec();
-      this._aiMsg = { spec, errors: r.errors || [] };
+      this._syncToolbar(true);
+      this._aiMsg = { spec, before, question: q, errors: r.errors || [] };
       if (this._ai.remaining != null) this._ai = { ...this._ai, remaining: Math.max(0, this._ai.remaining - 1) };
     } catch (e) {
       const code = e && e.body && e.body.error;
-      if (code === "consent_required") { this._ai = { ...this._ai, consented: false }; this._aiOn = false; }
+      if (code === "consent_required") this._ai = { ...this._ai, consented: false };
+      // the question stays in the field; the list filters by it like any typed text
+      this._f = this._cf().validateSpec({ ...this._f, q }).spec;
+      this._saveSpec();
       this._aiMsg = { error: this._aiErr(e) };
     }
     this._aiBusy = false;
-    this._focusAfter = "#ai-q";
+    this._focusAfter = "#ai-go";
+    this._render();
+  }
+
+  /** "Rückgängig": back to the filter the AI answer replaced, also in the saved spec. */
+  _aiUndo() {
+    const m = this._aiMsg;
+    if (!m || !m.before) return;
+    this._f = this._cf().validateSpec(m.before).spec;
+    this._aiMsg = null;
+    this._saveSpec();
+    this._syncToolbar(true);
+    this._focusAfter = "#f-q";
     this._render();
   }
 
@@ -1182,8 +1272,11 @@ class FdContracts extends HTMLElement {
     const n = (this._candidates || []).length;
     const undo = this._undo ? `<div class="note" role="status"><span>${e(tr("ct.review.hidden", { name: this._undo.name }))}</span>
   <button type="button" class="lnk" data-act="undo-review">${e(tr("ct.review.undo"))}</button></div>` : "";
-    if (!n) return undo;
-    return `${undo}<button type="button" class="banner" data-act="goreview"><span>${e(tr(n === 1 ? "ct.review.banner_one" : "ct.review.banner", { n }))}</span><span aria-hidden="true">›</span></button>`;
+    // after the short undo, "Kein Vertrag" stays reversible from here (#158)
+    const nd = (this._dismissed || []).length;
+    const dis = nd ? `<p class="muted dlink"><button type="button" class="lnk" data-act="dis-open" aria-haspopup="dialog">${e(tr("ct.dismissed.open", { n: nd }))}</button></p>` : "";
+    if (!n) return undo + dis;
+    return `${undo}<button type="button" class="banner" data-act="goreview"><span>${e(tr(n === 1 ? "ct.review.banner_one" : "ct.review.banner", { n }))}</span><span aria-hidden="true">›</span></button>${dis}`;
   }
 
   _reviewHtml() {
@@ -1213,6 +1306,10 @@ class FdContracts extends HTMLElement {
       const cand = (this._candidates || []).find((c) => c.id === id);
       this._candidates = (this._candidates || []).filter((c) => c.id !== id);
       if (upd && !upd.dismissed && !upd.candidate) this._items = [...(this._items || []), upd];
+      if (answer !== "contract" && cand) {
+        this._dismissed = [...(this._dismissed || []).filter((d) => d.id !== id),
+          { id, creditor: cand.creditor, display_name: cand.display_name || cand.creditor, category: cand.category, interval: cand.interval, monthly_equivalent: cand.monthly_equivalent }];
+      }
       if (answer === "contract") this._toast(tr("ct.review.done_yes"));
       // "Kein Vertrag" can be taken back for a few seconds (#158): the answer is reset to "not asked".
       else this._offerUndo(id, cand ? cand.display_name || cand.creditor : "");
@@ -1237,9 +1334,7 @@ class FdContracts extends HTMLElement {
     this._undo = null;
     this._reviewing = u.id;
     try {
-      const upd = await this._hass.callApi("PUT", `${DOMAIN}/contracts/${encodeURIComponent(u.id)}`, { review: null });
-      if (upd && upd.id && upd.candidate) this._candidates = [...(this._candidates || []).filter((c) => c.id !== u.id), upd];
-      else if (upd && upd.id && !upd.dismissed) this._items = [...(this._items || []).filter((c) => c.id !== u.id), upd];
+      this._restored(u.id, await this._hass.callApi("PUT", `${DOMAIN}/contracts/${encodeURIComponent(u.id)}`, { review: null }));
       this._toast(tr("ct.review.restored"), "success");
     } catch (e) {
       this._toast(tr("ct.review.failed"), "error");
@@ -1247,6 +1342,64 @@ class FdContracts extends HTMLElement {
       this._reviewing = null;
       this._render();
     }
+  }
+
+  /** A series whose "Kein Vertrag" was taken back: out of the dismissed list, back where it belongs. */
+  _restored(id, upd) {
+    this._dismissed = (this._dismissed || []).filter((d) => d.id !== id);
+    if (upd && upd.id && upd.candidate) this._candidates = [...(this._candidates || []).filter((c) => c.id !== id), upd];
+    else if (upd && upd.id && !upd.dismissed) this._items = [...(this._items || []).filter((c) => c.id !== id), upd];
+  }
+
+  _openDismissed() {
+    this._sheet = null;
+    this._add = null;
+    this._fs = null;
+    this._view = null;
+    this._dis = { busy: null, error: "" };
+    this._paintSheet();
+    this.shadowRoot.querySelector("#sheet button")?.focus();
+  }
+
+  _paintDismissed(host) {
+    const e = window._fd.escHtml;
+    const d = this._dis;
+    const rows = (this._dismissed || []).map((x) => {
+      const name = x.display_name || x.creditor || "";
+      const sub = [x.interval ? tr(`ct.interval.${x.interval}`) : "", tr("ct.per_month", { amount: this._m(x.monthly_equivalent, 2) })].filter(Boolean).join(" · ");
+      return `<div class="rw"><span><b>${e(name)}</b><span class="muted">${e(sub)}</span></span>
+  <button type="button" class="btn ghost" data-restore="${e(x.id)}" aria-label="${e(`${tr("ct.dismissed.restore")}: ${name}`)}"${d.busy ? " disabled" : ""}${d.busy === x.id ? ' aria-busy="true"' : ""}>${e(tr("ct.dismissed.restore"))}</button></div>`;
+    }).join("");
+    this._putSheet(host, "aria-labelledby", "ds-h", `
+  <h3 id="ds-h">${e(tr("ct.dismissed.title"))}</h3>
+  <p class="muted" style="margin:0 0 8px">${e(tr("ct.dismissed.say"))}</p>
+  ${rows || `<p class="muted">${e(tr("ct.dismissed.empty"))}</p>`}
+  ${d.error ? `<div class="err" role="alert">${e(d.error)}</div>` : ""}
+  <div class="acts"><button type="button" class="btn" data-act="cancel">${e(tr("ct.close"))}</button></div>`);
+  }
+
+  /** "Wiederherstellen": the answer goes back to "not asked" (PUT review:null), as the short undo does. */
+  async _restoreDismissed(id) {
+    const d = this._dis;
+    if (!d || d.busy) return;
+    const ids = (this._dismissed || []).map((x) => x.id);
+    const at = ids.indexOf(id);
+    d.busy = id;
+    d.error = "";
+    this._paintSheet();
+    try {
+      this._restored(id, await this._hass.callApi("PUT", `${DOMAIN}/contracts/${encodeURIComponent(id)}`, { review: null }));
+      this._toast(tr("ct.review.restored"), "success");
+    } catch (e) {
+      d.error = tr("ct.review.failed");
+    }
+    d.busy = null;
+    this._render();
+    if (this._dis !== d) return;
+    this._paintSheet();
+    // keyboard: the next row's button, else the close button
+    const left = [...this.shadowRoot.querySelectorAll("#sheet [data-restore]")];
+    (left[Math.min(at, left.length - 1)] || this.shadowRoot.querySelector('#sheet [data-act="cancel"]'))?.focus();
   }
 
   _spark(c) {
@@ -1258,7 +1411,13 @@ class FdContracts extends HTMLElement {
       const h = Math.max(2, (v / mx) * 24);
       return `<rect class="${i === a.length - 1 ? "last" : ""}" x="${(i * w + w * 0.12).toFixed(2)}" y="${(26 - h).toFixed(2)}" width="${(w * 0.76).toFixed(2)}" height="${h.toFixed(2)}" rx="1"/>`;
     }).join("");
-    return `<svg class="spark" viewBox="0 0 100 26" preserveAspectRatio="none" role="img" aria-label="${window._fd.escHtml(tr("ct.payments"))}">${bars}</svg>`;
+    // the bars alone carry no number (#158): first and last amount in the label, the range as a
+    // tooltip, and the last amount printed beside it where there is room
+    const e = window._fd.escHtml;
+    const last = this._m(a[a.length - 1], 2);
+    const label = tr("ct.spark.label", { n: a.length, first: this._m(a[0], 2), last });
+    const tip = tr("ct.spark.range", { min: this._m(Math.min(...a), 2), max: this._m(Math.max(...a), 2) });
+    return `<span class="spw" data-tip="${e(tip)}"><svg class="spark" viewBox="0 0 100 26" preserveAspectRatio="none" role="img" aria-label="${e(label)}">${bars}</svg><span class="spv" aria-hidden="true">${e(last)}</span></span>`;
   }
 
   /** Every badge of a row with its urgency (lower = more urgent). The row shows the two most
@@ -1409,7 +1568,9 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
   _closeSheet() {
     const back = this._sheet ? this._sheet.id : null;
     const backView = this._view;
+    const hadDis = !!this._dis;
     this._view = null;
+    this._dis = null;
     this._sheet = null;
     this._add = null;
     const hadConsent = !!this._consent;
@@ -1417,12 +1578,13 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
     this._fs = null;
     this._consent = null;
     if (hadFilter) {
-      // the consent dialog was opened from the AI switch; the filter sheet from the filter button
-      const back = hadConsent ? (this._aiOn ? "ai-q" : "ai-sw") : "f-open";
+      // the consent dialog was opened from the ✨ button in the search field; the filter sheet from the filter button
+      const back = hadConsent ? "ai-go" : "f-open";
       setTimeout(() => this.shadowRoot.getElementById(back)?.focus(), 0);
     }
     // keyboard users land back on the row they opened
     if (back) setTimeout(() => [...this.shadowRoot.querySelectorAll("[data-edit]")].find((b) => b.dataset.edit === back)?.focus(), 0);
+    if (hadDis) setTimeout(() => (this.shadowRoot.querySelector('[data-act="dis-open"]') || this.shadowRoot.getElementById("f-q"))?.focus(), 0);
     if (backView) setTimeout(() => [...this.shadowRoot.querySelectorAll("[data-view]")].find((b) => b.dataset.view === backView)?.focus(), 0);
     const el = this.shadowRoot.getElementById("sheet");
     if (el) el.innerHTML = "";
@@ -1588,6 +1750,11 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
     if (this._view) {
       const host = this.shadowRoot.getElementById("sheet");
       if (host) this._paintView(host);
+      return;
+    }
+    if (this._dis) {
+      const host = this.shadowRoot.getElementById("sheet");
+      if (host) this._paintDismissed(host);
       return;
     }
     const s = this._sheet;
@@ -1931,6 +2098,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
    *  the spec gets the normalised copy, and the field is never rewritten while typing (#150). */
   _searchTyped(raw) {
     clearTimeout(this._qTimer);
+    if (this._aiMsg && (this._aiMsg.need || this._aiMsg.error)) this._aiMsg = null;
     this._qTimer = setTimeout(() => this._setSpec({ q: raw }), 200);
   }
 
@@ -1946,6 +2114,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
       const s = this._sheet;
       if (t.dataset.edit) return this._openSheet(t.dataset.edit);
       if (t.dataset.view) return this._openView(t.dataset.view);
+      if (t.dataset.restore) return this._restoreDismissed(t.dataset.restore);
       if (t.dataset.sav) return this._toggleSavings(t.dataset.sav);
       if (t.dataset.review) return this._review(t.dataset.id, t.dataset.review);
       if (t.dataset.kind) return t.dataset.kind === "all" ? this._setSpec({ kinds: [] }) : this._toggleIn("kinds", t.dataset.kind);
@@ -2008,6 +2177,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
         case "retry": this.load(); break;
         case "fsheet": this._openFilterSheet(); break;
         case "undo-review": this._undoReview(); break;
+        case "dis-open": this._openDismissed(); break;
         case "goreview": {
           const h = this.shadowRoot.getElementById("rv-h");
           if (h) { h.scrollIntoView({ behavior: "smooth", block: "start" }); h.focus({ preventScroll: true }); }
@@ -2024,9 +2194,10 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
           this._render();
           break;
         }
-        case "ai-toggle": this._aiToggle(); break;
         case "ai-ask": this._aiAsk(); break;
-        case "ai-revoke": this._aiRevoke(); break;
+        case "ai-undo": this._aiUndo(); break;
+        case "ai-keep": this._aiMsg = null; this._focusAfter = "#f-q"; this._render(); break;
+        case "ai-info": this._aiInfo = !this._aiInfo; this._render(); break;
         case "consent-yes": this._consentGrant(true); break;
         case "cancel": this._closeSheet(); break;
         case "scrim": if (ev.target === t) this._closeSheet(); break;
@@ -2055,7 +2226,6 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
         if (ev.isComposing) return;
         return this._searchTyped(ev.target.value);
       }
-      if (ev.target.id === "ai-q") { this._aiText = ev.target.value; return; }
       if (ev.target.dataset && ev.target.dataset.fa && this._fs) { this._fs[ev.target.dataset.fa] = ev.target.value; return; }
       const af = ev.target.dataset && ev.target.dataset.af;
       if (af && this._add && this._add.d) { this._add.d[af] = ev.target.value; return; }
@@ -2077,8 +2247,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
       else if (ev.target.dataset && ev.target.dataset.fa && this._fs) { this._fs[ev.target.dataset.fa] = ev.target.value; this._focusAfter = `#${ev.target.id}`; this._setRange(); }
     });
     sh.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter" && ev.target.id === "ai-q") { ev.preventDefault(); this._aiAsk(); }
-      if (ev.key === "Escape" && (this._sheet || this._add || this._fs || this._consent || this._view)) { ev.stopPropagation(); this._closeSheet(); }
+      if (ev.key === "Escape" && (this._sheet || this._add || this._fs || this._consent || this._view || this._dis)) { ev.stopPropagation(); this._closeSheet(); }
       if (ev.key === "Enter" && ev.target.id === "f-bq") ev.preventDefault();
     });
   }
