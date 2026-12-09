@@ -22,6 +22,8 @@ import logging
 import re
 from typing import Any
 
+from .const import SUBENTRY_TYPE_BANK
+
 _LOGGER = logging.getLogger(__name__)
 
 # Fields the user owns. The bank has no say in them, so a re-link must not
@@ -181,17 +183,85 @@ def dedupe_accounts(
 # Entity registry reconciliation
 # ---------------------------------------------------------------------------
 
+# Every per-account entity's unique_id is ``{domain}_{account key}{suffix}``.
+# Longest suffix first: ``_available_balance`` also ends in ``_balance``.
+AVAILABLE_BALANCE_UNIQUE_ID_SUFFIX = "_available_balance"
+LAST_UPDATE_UNIQUE_ID_SUFFIX = "_last_update"
 BALANCE_UNIQUE_ID_SUFFIX = "_balance"
+ACCOUNT_UNIQUE_ID_SUFFIXES = (
+    AVAILABLE_BALANCE_UNIQUE_ID_SUFFIX,
+    LAST_UPDATE_UNIQUE_ID_SUFFIX,
+    BALANCE_UNIQUE_ID_SUFFIX,
+)
+# Entities of this integration that are NOT per account, although some of
+# their ids share an account suffix (``total_balance``).
+_NON_ACCOUNT_PREFIXES = ("bank_", "budget_")
+
+
+def account_unique_id(domain: str, account: dict[str, Any], suffix: str) -> str:
+    """Return the unique_id of one of an account's entities."""
+    return f"{domain}_{account_key(account)}{suffix}"
 
 
 def balance_unique_id(domain: str, account: dict[str, Any]) -> str:
     """Return the balance sensor's unique_id for an account."""
-    return f"{domain}_{account_key(account)}{BALANCE_UNIQUE_ID_SUFFIX}"
+    return account_unique_id(domain, account, BALANCE_UNIQUE_ID_SUFFIX)
 
 
-def _legacy_balance_unique_id(domain: str, account: dict[str, Any]) -> str:
+def total_balance_unique_id(domain: str) -> str:
+    """Return the unique_id of the total-balance sensor on the main device."""
+    return f"{domain}_total_balance"
+
+
+def _legacy_unique_id(domain: str, account: dict[str, Any], suffix: str) -> str:
     """Return the pre-key unique_id, derived from the session uid."""
-    return f"{domain}_{account.get('id', '')}{BALANCE_UNIQUE_ID_SUFFIX}"
+    return f"{domain}_{account.get('id', '')}{suffix}"
+
+
+def account_suffix_of(domain: str, unique_id: str) -> str | None:
+    """The account suffix a unique_id carries, or None for any other entity.
+
+    Positive matching: the total balance, bank sensors and budget numbers
+    must never look like an account entity, or reconciliation deletes them.
+    """
+    prefix = f"{domain}_"
+    if not unique_id.startswith(prefix) or unique_id == total_balance_unique_id(domain):
+        return None
+    rest = unique_id[len(prefix) :]
+    if rest.startswith(_NON_ACCOUNT_PREFIXES):
+        return None
+    for suffix in ACCOUNT_UNIQUE_ID_SUFFIXES:
+        if rest.endswith(suffix) and len(rest) > len(suffix):
+            return suffix
+    return None
+
+
+def linked_accounts(entry: Any) -> list[dict[str, Any]]:
+    """The stored accounts a bank still links.
+
+    Without bank subentries (installs from before them) every stored account
+    is linked.  With them, only an account a subentry references is: the
+    records of a removed bank or of an account the bank dropped on a re-link
+    stay in ``entry.data`` (a later re-link restores the user's fields from
+    them) but must not get entities again.
+    """
+    accounts = list(entry.data.get("accounts") or [])
+    subs = [
+        s
+        for s in (getattr(entry, "subentries", None) or {}).values()
+        if getattr(s, "subentry_type", None) == SUBENTRY_TYPE_BANK
+    ]
+    if not subs:
+        return accounts
+    uids: set[str] = set()
+    keys: set[str] = set()
+    for sub in subs:
+        for ref in dict(sub.data).get("accounts") or []:
+            if ref.get("uid"):
+                uids.add(str(ref["uid"]))
+            if ref.get("identity_key"):
+                keys.add(str(ref["identity_key"]))
+    return [a for a in accounts if a.get("id") in uids or account_key(a) in keys]
 
 
 async def async_reconcile_account_entities(hass, entry, domain: str) -> dict[str, int]:
@@ -199,21 +269,20 @@ async def async_reconcile_account_entities(hass, entry, domain: str) -> dict[str
 
     Two jobs, both consequences of the uid-as-identity mistake:
 
-    * **Migrate** — an account whose entity still carries the old
-      uid-derived unique_id is rewritten to its stable key, so the user
-      keeps the same entity_id, history and dashboard cards.
-    * **Remove** — balance entities that belong to no linked account are
-      leftovers from earlier re-links.  They can never receive data again;
-      leaving them means the duplicate entities the user complained about
-      stay in every entity picker forever.
+    * **Migrate** — an account entity that still carries the old uid-derived
+      unique_id is rewritten to its stable key, so the user keeps the same
+      entity_id, history and dashboard cards.
+    * **Remove** — account entities (balance, available balance, last update)
+      that belong to no linked account are leftovers from earlier re-links or
+      dropped accounts.  They can never receive data again; leaving them means
+      the duplicates stay in every entity picker forever.
 
-    Removal is skipped entirely when the entry lists no accounts: that state
-    means "unknown", not "all orphaned", and deleting there would destroy
-    history HA cannot restore.
+    Only per-account ids are candidates (:func:`account_suffix_of`): the
+    total balance ends in ``_balance`` too and was deleted on every setup.
 
-    Removal is skipped entirely when the entry lists no accounts: that state
-    means "unknown", not "all orphaned", and deleting there would destroy
-    history HA cannot restore.
+    Removal is skipped entirely when no account is linked: that state means
+    "unknown", not "all orphaned", and deleting there would destroy history
+    HA cannot restore.
 
     Returns:
         ``{"migrated": n, "removed": n}`` — for logging and tests.
@@ -221,53 +290,45 @@ async def async_reconcile_account_entities(hass, entry, domain: str) -> dict[str
     from homeassistant.helpers import entity_registry as er
 
     registry = er.async_get(hass)
-    accounts = entry.data.get("accounts", [])
+    accounts = linked_accounts(entry)
+
+    # An empty account list means "we do not know what is linked", not "every
+    # entity is an orphan".  It happens legitimately — a half-configured
+    # setup, a storage-recovery round, a re-auth that cleared the list before
+    # failing — and removing entities there would destroy history that HA
+    # cannot restore.  Nothing to migrate onto either, so return early.
+    if not accounts:
+        _LOGGER.debug("No linked accounts — skipping entity reconciliation")
+        return {"migrated": 0, "removed": 0}
 
     entries = er.async_entries_for_config_entry(registry, entry.entry_id)
     by_unique_id = {e.unique_id: e for e in entries}
-
-    # An empty account list means "we do not know what is linked", not "every
-    # entity is an orphan".  It happens legitimately — a half-configured
-    # setup, a storage-recovery round, a re-auth that cleared the list before
-    # failing — and removing entities there would destroy history that HA
-    # cannot restore.  Nothing to migrate onto either, so return early.
-    if not accounts:
-        _LOGGER.debug("No linked accounts — skipping entity reconciliation")
-        return {"migrated": 0, "removed": 0}
-
-    # An empty account list means "we do not know what is linked", not "every
-    # entity is an orphan".  It happens legitimately — a half-configured
-    # setup, a storage-recovery round, a re-auth that cleared the list before
-    # failing — and removing entities there would destroy history that HA
-    # cannot restore.  Nothing to migrate onto either, so return early.
-    if not accounts:
-        _LOGGER.debug("No linked accounts — skipping entity reconciliation")
-        return {"migrated": 0, "removed": 0}
 
     wanted: set[str] = set()
     migrated = 0
 
     for account in accounts:
-        target = balance_unique_id(domain, account)
-        wanted.add(target)
+        for suffix in ACCOUNT_UNIQUE_ID_SUFFIXES:
+            target = account_unique_id(domain, account, suffix)
+            wanted.add(target)
 
-        if target in by_unique_id:
-            continue
-        legacy = _legacy_balance_unique_id(domain, account)
-        stale = by_unique_id.get(legacy)
-        if stale is None:
-            continue
-        registry.async_update_entity(stale.entity_id, new_unique_id=target)
-        # Re-index under the new id AND drop the legacy one: leaving it in
-        # place makes the cleanup pass below delete the entity we just
-        # migrated, because the legacy id is not in `wanted`.
-        by_unique_id.pop(legacy, None)
-        by_unique_id[target] = stale
-        migrated += 1
-        _LOGGER.info(
-            "Migrated %s to a stable account identity — history preserved",
-            stale.entity_id,
-        )
+            if target in by_unique_id:
+                continue
+            legacy = _legacy_unique_id(domain, account, suffix)
+            stale = by_unique_id.get(legacy)
+            if stale is None:
+                continue
+            registry.async_update_entity(stale.entity_id, new_unique_id=target)
+            # Re-index under the new id AND drop the legacy one: leaving it in
+            # place makes the cleanup pass below delete the entity we just
+            # migrated, because the legacy id is not in `wanted`.
+            by_unique_id.pop(legacy, None)
+            by_unique_id[target] = stale
+            migrated += 1
+            _LOGGER.info(
+                "Migrated %s to a stable account identity — history preserved",
+                stale.entity_id,
+            )
 
     # Entities carried through migration are live accounts — never remove
     # them, whatever else still points at their old id.
@@ -275,15 +336,14 @@ async def async_reconcile_account_entities(hass, entry, domain: str) -> dict[str
 
     removed = 0
     for unique_id, registry_entry in list(by_unique_id.items()):
-        if not unique_id.endswith(BALANCE_UNIQUE_ID_SUFFIX):
+        if account_suffix_of(domain, unique_id) is None:
             continue
         if unique_id in wanted or registry_entry.entity_id in protected:
             continue
         registry.async_remove(registry_entry.entity_id)
         removed += 1
         _LOGGER.info(
-            "Removed %s — no linked account owns it any more (duplicate from an "
-            "earlier bank re-link)",
+            "Removed %s — no linked account owns it any more",
             registry_entry.entity_id,
         )
 

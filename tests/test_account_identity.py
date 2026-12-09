@@ -360,3 +360,168 @@ async def test_empty_account_list_removes_nothing(registry_patch):
 
     assert stats == {"migrated": 0, "removed": 0}
     assert registry.removed == []
+
+
+# ---------------------------------------------------------------------------
+# Reconciliation must only ever touch per-account ids
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_live_available_and_total_balance_survive_reconciliation(registry_patch):
+    """``_available_balance`` and ``total_balance`` end in ``_balance`` too.
+
+    They were removed on every setup because only booked-balance ids were
+    in the wanted set.
+    """
+    from custom_components.finance_dashboard.account_identity import (
+        async_reconcile_account_entities,
+        balance_unique_id,
+    )
+
+    account = _acc("uid-2", "DE02120300000000202051")
+    key = account_key(account)
+    live = [
+        _RegEntry("sensor.fd_giro", balance_unique_id("finance_dashboard", account)),
+        _RegEntry("sensor.fd_giro_available", f"finance_dashboard_{key}_available_balance"),
+        _RegEntry("sensor.fd_giro_last_update", f"finance_dashboard_{key}_last_update"),
+        _RegEntry("sensor.fd_total", "finance_dashboard_total_balance"),
+        _RegEntry("sensor.fd_bank_budget", "finance_dashboard_bank_SUB1_budget_used"),
+        _RegEntry("number.fd_budget_wohnen", "finance_dashboard_budget_wohnen"),
+        _RegEntry("sensor.fd_monthly_summary", "finance_dashboard_monthly_summary"),
+    ]
+    registry = registry_patch["install"](live)
+
+    stats = await async_reconcile_account_entities(
+        None, _FakeEntry([account]), "finance_dashboard"
+    )
+
+    assert stats == {"migrated": 0, "removed": 0}
+    assert registry.removed == []
+
+
+@pytest.mark.asyncio
+async def test_stale_non_balance_account_entities_are_removed(registry_patch):
+    """A dropped account's available balance and last update go as well."""
+    from custom_components.finance_dashboard.account_identity import (
+        async_reconcile_account_entities,
+        balance_unique_id,
+    )
+
+    account = _acc("uid-2", "DE02120300000000202051")
+    dropped = _acc("uid-9", "DE89370400440532013000")
+    gone = account_key(dropped)
+    entries = [
+        _RegEntry("sensor.fd_giro", balance_unique_id("finance_dashboard", account)),
+        _RegEntry("sensor.fd_old_available", f"finance_dashboard_{gone}_available_balance"),
+        _RegEntry("sensor.fd_old_last_update", f"finance_dashboard_{gone}_last_update"),
+        _RegEntry("sensor.fd_total", "finance_dashboard_total_balance"),
+    ]
+    registry = registry_patch["install"](entries)
+
+    stats = await async_reconcile_account_entities(
+        None, _FakeEntry([account]), "finance_dashboard"
+    )
+
+    assert stats == {"migrated": 0, "removed": 2}
+    assert sorted(registry.removed) == ["sensor.fd_old_available", "sensor.fd_old_last_update"]
+
+
+@pytest.mark.asyncio
+async def test_legacy_available_balance_is_migrated(registry_patch):
+    from custom_components.finance_dashboard.account_identity import (
+        async_reconcile_account_entities,
+    )
+
+    account = _acc("uid-7", "DE02120300000000202051")
+    legacy = _RegEntry("sensor.fd_giro_available", "finance_dashboard_uid-7_available_balance")
+    registry = registry_patch["install"]([legacy])
+
+    stats = await async_reconcile_account_entities(
+        None, _FakeEntry([account]), "finance_dashboard"
+    )
+
+    assert stats == {"migrated": 1, "removed": 0}
+    assert legacy.unique_id == f"finance_dashboard_{account_key(account)}_available_balance"
+    assert registry.removed == []
+
+
+@pytest.mark.parametrize(
+    ("unique_id", "suffix"),
+    [
+        ("finance_dashboard_abc_balance", "_balance"),
+        ("finance_dashboard_abc_available_balance", "_available_balance"),
+        ("finance_dashboard_abc_last_update", "_last_update"),
+        ("finance_dashboard_total_balance", None),
+        ("finance_dashboard_bank_SUB1_last_error", None),
+        ("finance_dashboard_budget_savings_balance", None),
+        ("finance_dashboard_monthly_summary", None),
+        ("finance_dashboard__balance", None),
+        ("other_abc_balance", None),
+    ],
+)
+def test_account_suffix_of(unique_id, suffix):
+    from custom_components.finance_dashboard.account_identity import account_suffix_of
+
+    assert account_suffix_of("finance_dashboard", unique_id) == suffix
+
+
+class _Sub:
+    subentry_type = "bank"
+
+    def __init__(self, subentry_id, refs):
+        self.subentry_id = subentry_id
+        self.data = {"accounts": refs}
+
+
+class _SubFakeEntry(_FakeEntry):
+    def __init__(self, accounts, subs):
+        super().__init__(accounts)
+        self.subentries = {s.subentry_id: s for s in subs}
+
+
+def test_linked_accounts_without_subentries_are_all_stored_accounts():
+    from custom_components.finance_dashboard.account_identity import linked_accounts
+
+    a = _acc("uid-1", "DE02120300000000202051")
+    assert linked_accounts(_FakeEntry([a])) == [a]
+
+
+def test_linked_accounts_with_subentries_only_referenced_ones():
+    """A removed bank's records stay in entry.data but are no longer linked."""
+    from custom_components.finance_dashboard.account_identity import (
+        identity_key,
+        linked_accounts,
+    )
+
+    by_uid = _acc("uid-1", "DE02120300000000202051")
+    by_key = _acc("uid-2", "DE89370400440532013000", inst="ING")
+    unlinked = _acc("uid-3", "", inst="Visa", name="Card")
+    entry = _SubFakeEntry(
+        [by_uid, by_key, unlinked],
+        [
+            _Sub("SUB1", [{"uid": "uid-1"}]),
+            _Sub("SUB2", [{"uid": "uid-other", "identity_key": identity_key(by_key)}]),
+        ],
+    )
+    assert linked_accounts(entry) == [by_uid, by_key]
+
+
+@pytest.mark.asyncio
+async def test_balance_of_an_unreferenced_account_is_removed(registry_patch):
+    from custom_components.finance_dashboard.account_identity import (
+        async_reconcile_account_entities,
+        balance_unique_id,
+    )
+
+    kept = _acc("uid-1", "DE02120300000000202051")
+    dropped = _acc("uid-2", "DE89370400440532013000")
+    live = _RegEntry("sensor.fd_kept", balance_unique_id("finance_dashboard", kept))
+    stale = _RegEntry("sensor.fd_dropped", balance_unique_id("finance_dashboard", dropped))
+    registry = registry_patch["install"]([live, stale])
+    entry = _SubFakeEntry([kept, dropped], [_Sub("SUB1", [{"uid": "uid-1"}])])
+
+    stats = await async_reconcile_account_entities(None, entry, "finance_dashboard")
+
+    assert stats == {"migrated": 0, "removed": 1}
+    assert registry.removed == ["sensor.fd_dropped"]

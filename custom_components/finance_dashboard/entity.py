@@ -20,9 +20,15 @@ from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .account_identity import account_key
+from .account_identity import account_key, linked_accounts
 from .const import DOMAIN, LEGACY_BANK_ID
 from .coordinator import FinanceDashboardCoordinator
+
+
+def home_currency(hass: Any) -> str:
+    """The Home Assistant currency for aggregates; EUR before an entity is added."""
+    currency = getattr(getattr(hass, "config", None), "currency", None)
+    return str(currency) if currency else "EUR"
 
 
 def main_device_identifier(entry: ConfigEntry) -> tuple[str, str]:
@@ -93,7 +99,10 @@ async def async_bank_layout(manager: Any, entry: ConfigEntry) -> list[BankLayout
         for t in targets
     ]
     placed = {account_key(a) for bank in layout for a in bank.accounts}
-    orphans = [a for a in entry.data.get("accounts", []) if account_key(a) not in placed]
+    # With bank subentries, a stored account no subentry references belongs to
+    # a removed bank or was dropped on a re-link: it gets no entities, or a
+    # removed bank's accounts come back on a virtual "legacy" bank.
+    orphans = [a for a in linked_accounts(entry) if account_key(a) not in placed]
     if orphans:
         # Accounts no bank claims keep their balance sensor under the legacy id.
         legacy = next((b for b in layout if b.bank_id == LEGACY_BANK_ID), None)
@@ -102,6 +111,52 @@ async def async_bank_layout(manager: Any, entry: ConfigEntry) -> list[BankLayout
             layout.append(legacy)
         legacy.accounts.extend(orphans)
     return layout
+
+
+def layout_device_identifiers(entry: ConfigEntry, layout: list[BankLayout]) -> set[tuple[str, str]]:
+    """Identifiers of every device the current layout creates."""
+    wanted = {main_device_identifier(entry)}
+    for bank in layout:
+        wanted.add(bank_device_identifier(bank.bank_id))
+        for account in bank.accounts:
+            wanted.add(account_device_identifier(account_key(account)))
+    return wanted
+
+
+def is_layout_managed(identifiers: set[tuple[str, str]] | frozenset) -> bool:
+    """Whether a device is a bank or account device of this integration."""
+    return any(
+        domain == DOMAIN and (ident.startswith("bank_") or ident.startswith("account_"))
+        for domain, ident in identifiers
+    )
+
+
+def is_stale_device(identifiers: set[tuple[str, str]] | frozenset, wanted: set) -> bool:
+    """A bank or account device the current layout no longer creates."""
+    return is_layout_managed(identifiers) and not (set(identifiers) & wanted)
+
+
+async def async_prune_stale_devices(hass: Any, entry: ConfigEntry, manager: Any) -> int:
+    """Remove bank and account devices no linked bank or account owns any more.
+
+    The virtual legacy bank after its session became a subentry, an account a
+    re-link dropped: HA core only cleans up a removed subentry's devices.
+    Removing a device removes its entities with it.  Skipped while no account
+    is linked ("unknown", not "all orphaned").  Returns the number removed.
+    """
+    from homeassistant.helpers import device_registry as dr
+
+    if not linked_accounts(entry):
+        return 0
+    wanted = layout_device_identifiers(entry, await async_bank_layout(manager, entry))
+    registry = dr.async_get(hass)
+    removed = 0
+    for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
+        if not is_stale_device(device.identifiers, wanted):
+            continue
+        registry.async_remove_device(device.id)
+        removed += 1
+    return removed
 
 
 class AdminGatedEntityMixin:

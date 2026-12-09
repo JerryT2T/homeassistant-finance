@@ -4,17 +4,28 @@ Read this before adding or changing entities, services, events or HTTP endpoints
 
 ## Entities
 
-- Devices: one per bank, one per account (`entity.py`).
-- Sensors per account: balance (with bank logo, IBAN masked), available balance, last update.
+- Devices: one per bank, one per account (`entity.py`). With bank subentries, only accounts a
+  subentry references get a device; on every setup the bank and account devices the layout no
+  longer creates are removed with their entities, and `async_remove_config_entry_device` lets the
+  user delete one by hand.
+- Sensors per account: balance (with bank logo, IBAN masked), available balance, last update
+  (diagnostic, disabled by default).
 - Sensors per bank: consent valid-until, consent state, budget used, blocked-until, last error.
+  Budget used and blocked-until are diagnostic and disabled by default (the panel shows both);
+  consent state and last error stay enabled because the repairs build on them.
 - Button: one `refresh` button on the main device (`button.py`, admin only). A press has no HTTP
   request behind it, so it is a *background* fetch: it spends one of each bank's 4 daily slots and
   skips a bank that is blocked or spent. The panel's "Neu importieren" is the attended path.
 - Aggregates: `total_balance` (optional), `monthly_summary`. There are no per-person sensors.
+  Account sensors use the account's currency; the aggregates and the budget numbers use the Home
+  Assistant currency. `total_balance` never adds two currencies: with mixed currencies it sums the
+  accounts in the HA currency and lists the others in `excluded_accounts`.
 - Number per category: budget limit, translation key `budget_limit_<category>` (name and icon in
   `icons.json`). Selects: `split_model` and `remainder_mode` (`select.py`). All three are
   `EntityCategory.CONFIG`; the numbers stay enabled because `budget_limits.py` reads their state.
-- Unique ids go through `account_identity.py` (IBAN-based), never the raw uid.
+- Unique ids go through `account_identity.py` (IBAN-based), never the raw uid. Registry
+  reconciliation only touches per-account ids (`account_suffix_of`); `total_balance` also ends in
+  `_balance` and must never be a removal candidate.
 - Balance history is imported as long-term statistics (`balance_statistics.py`).
 
 ## Services (see `services.yaml`)

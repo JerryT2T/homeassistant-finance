@@ -221,7 +221,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: FinanceDashboardConfigEn
         stats = await async_reconcile_account_entities(hass, entry, DOMAIN)
         if stats["migrated"] or stats["removed"]:
             _LOGGER.info(
-                "Account entities reconciled — %d migrated, %d duplicates removed",
+                "Account entities reconciled — %d migrated, %d stale removed",
                 stats["migrated"],
                 stats["removed"],
             )
@@ -231,6 +231,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: FinanceDashboardConfigEn
 
     # Forward platform setup — sensors/numbers/selects will register themselves
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    # Bank and account devices the layout no longer creates (the virtual
+    # legacy bank after migration, an account a re-link dropped) go, with
+    # their entities.  After forwarding, so the live devices exist.
+    from .entity import async_prune_stale_devices
+
+    try:
+        pruned = await async_prune_stale_devices(hass, entry, manager)
+        if pruned:
+            _LOGGER.info("Removed %d stale bank/account device(s)", pruned)
+    except Exception:
+        _LOGGER.exception("Stale device cleanup failed — continuing setup")
 
     # Load cached data into coordinator — NO external API calls.
     # Entities are populated immediately from the transaction cache
@@ -271,6 +283,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: FinanceDashboardConfigEn
 
     _LOGGER.info("Finance Dashboard v%s loaded", entry.version)
     return True
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: FinanceDashboardConfigEntry, device_entry
+) -> bool:
+    """Allow deleting a bank or account device the current layout no longer has.
+
+    The main device and every device a linked bank or account still uses
+    stay; anything else would only come back on the next reload anyway.
+    Without a loaded entry nothing is known, so nothing is deleted.
+    """
+    from .entity import async_bank_layout, is_layout_managed, layout_device_identifiers
+
+    identifiers = set(device_entry.identifiers)
+    if not is_layout_managed(identifiers):
+        return False
+    runtime = getattr(entry, "runtime_data", None)
+    manager = getattr(runtime, "manager", None)
+    if manager is None:
+        return False
+    wanted = layout_device_identifiers(entry, await async_bank_layout(manager, entry))
+    return not (identifiers & wanted)
 
 
 def _entry_update_listener(signature: tuple, manager, coordinator):
