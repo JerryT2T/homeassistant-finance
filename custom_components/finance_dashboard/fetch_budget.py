@@ -195,9 +195,15 @@ class FetchBudget:
         self._sync_error(bank)
 
     def record_error(self, bank_id: str, error: str, account_key: str = "") -> None:
-        """Keep one account's error, or the whole bank's (no ``account_key``)."""
+        """Keep one account's error, or the whole bank's (no ``account_key``).
+
+        An account is asked only once nothing bank-wide stood in the way, so
+        its error replaces an older bank-wide one (expired consent, 429).
+        """
         # Class-level text only — never bank payloads.
         bank = self._bank(bank_id)
+        if account_key:
+            bank["errors"].pop("", None)
         bank["errors"][account_key] = error[:160]
         self._sync_error(bank)
 

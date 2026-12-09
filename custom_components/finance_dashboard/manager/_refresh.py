@@ -13,7 +13,9 @@ from __future__ import annotations
 import logging
 import secrets
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util
@@ -76,6 +78,11 @@ def _window_too_long(exc: Exception) -> bool:
     if isinstance(exc, aiohttp.ClientResponseError):
         return exc.status >= 500
     return isinstance(exc, TimeoutError) and not isinstance(exc, aiohttp.ClientConnectionError)
+
+
+def _window_refused(exc: Exception) -> bool:
+    """Whether a shorter window may work: too long, or "period not allowed" (400/422)."""
+    return _window_too_long(exc) or getattr(exc, "status", None) in (400, 422)
 
 
 class RefreshMixin:
@@ -298,6 +305,7 @@ class RefreshMixin:
         meta: dict[str, Any],
         *,
         psu_ua: str | None = None,
+        on_partial: Callable[[str, dict[str, Any]], None] | None = None,
     ) -> tuple[str, dict[str, Any]]:
         """Fetch transactions, stepping down the window when the bank rejects it.
 
@@ -306,10 +314,12 @@ class RefreshMixin:
         ASPSPs and moves to the next step, as does a timeout or 5xx (the bank
         cannot assemble that much; the result then carries ``stepped_down``).
         Anything else is raised, a 429 and an auth error above all.
+
+        A failure on a later page steps down the same way; what its window
+        brought so far goes to ``on_partial(date_from, txns)``.
         """
         import aiohttp
 
-        last_exc: Exception | None = None
         stepped_down = False
         for step in ladder:
             date_from = (
@@ -319,23 +329,27 @@ class RefreshMixin:
             )
             meta["fetch_id"] = secrets.token_hex(8)
             meta["date_from"] = date_from
+            txns: dict[str, Any] = {}
             try:
                 txns = await client.async_get_transactions(
                     uid, date_from, date_to, psu_ip=psu_ip, on_response=sink, psu_ua=psu_ua
                 )
+                failure: Exception | None = txns.get("error")
             except (TimeoutError, aiohttp.ClientError) as exc:
-                status = getattr(exc, "status", None)
-                too_long = _window_too_long(exc)
-                if not (too_long or status in (400, 422)) or step == ladder[-1]:
+                if step == ladder[-1] or not _window_refused(exc):
                     raise
+                failure = exc
+            if failure and step != ladder[-1] and _window_refused(failure):
+                status = getattr(failure, "status", None)
                 _LOGGER.info(
                     "Account %s: bank rejected a %s-day window (%s) — stepping down",
                     uid[:8],
                     step,
-                    f"HTTP {status}" if status else type(exc).__name__,
+                    f"HTTP {status}" if status else type(failure).__name__,
                 )
-                stepped_down = stepped_down or too_long
-                last_exc = exc
+                stepped_down = stepped_down or _window_too_long(failure)
+                if txns and on_partial:
+                    on_partial(date_from, txns)
                 continue
             if stepped_down:
                 txns["stepped_down"] = True
@@ -353,7 +367,7 @@ class RefreshMixin:
                 },
             )
             return date_from, txns
-        raise last_exc or RuntimeError("empty fetch ladder")
+        raise RuntimeError("empty fetch ladder")
 
     async def _async_fetch_backfill(
         self,
@@ -367,6 +381,7 @@ class RefreshMixin:
         sink,
         meta: dict[str, Any],
         psu_ua: str | None = None,
+        on_partial: Callable[[str, dict[str, Any]], None] | None = None,
     ) -> tuple[str, dict[str, Any]]:
         """Fetch the whole history; a bank that cannot gets the normal window.
 
@@ -377,7 +392,15 @@ class RefreshMixin:
 
         try:
             date_from, txns = await self._async_fetch_window(
-                client, uid, HISTORY_BACKFILL_DAYS, date_to, psu_ip, sink, meta, psu_ua=psu_ua
+                client,
+                uid,
+                HISTORY_BACKFILL_DAYS,
+                date_to,
+                psu_ip,
+                sink,
+                meta,
+                psu_ua=psu_ua,
+                on_partial=on_partial,
             )
         except (TimeoutError, aiohttp.ClientError) as exc:
             if not _window_too_long(exc):
@@ -391,7 +414,8 @@ class RefreshMixin:
             )
             txns["stepped_down"] = True
         else:
-            if txns.get("stepped_down"):
+            error = txns.get("error")  # the shortest window broke off, too
+            if txns.get("stepped_down") or (error and _window_refused(error)):
                 self._mark_backfill_failed(account_key_, session_ref)
         return date_from, txns
 
@@ -455,7 +479,7 @@ class RefreshMixin:
         targets = await self._async_bank_targets()
 
         errors: list[str] = []
-        accounts_hit = 0
+        hit_uids: set[str] = set()
         new_ids: set[str] = set()
         fresh_balances: dict[str, Any] = {}
         skipped: dict[str, int] = {}
@@ -466,6 +490,20 @@ class RefreshMixin:
         # application key itself may be the cause, not each bank's consent.
         banks_called: set[str] = set()
         auth_rejected: dict[str, Any] = {}
+
+        def ingest(uid: str, akey: str, title: str, date_from: str, txns: dict[str, Any]) -> None:
+            new = self._ledger.ingest(
+                akey,
+                txns.get("booked", []),
+                txns.get("pending", []),
+                date_from=date_from,
+                truncated=bool(txns.get("truncated")),
+            )
+            new_ids.update(f"{akey}|{t['_ledger_id']}" for t in new)
+            if uid not in hit_uids:
+                hit_uids.add(uid)
+                self._import_banks.append(title)
+            self._note_window(akey, date_from, complete=not txns.get("truncated_reason"))
 
         for bank in targets:
             bank_id = bank["bank_id"]
@@ -533,29 +571,19 @@ class RefreshMixin:
                             sink=sink,
                             meta=meta,
                             psu_ua=psu_ua,
+                            on_partial=partial(ingest, uid, akey, title),
                         )
                     else:
                         start = self._fetch_date_from(akey, days)
                         date_from, txns = await self._async_fetch_window(
                             client, uid, (start,), date_to, psu_ip, sink, meta, psu_ua=psu_ua
                         )
-                    new = self._ledger.ingest(
-                        akey,
-                        txns.get("booked", []),
-                        txns.get("pending", []),
-                        date_from=date_from,
-                        truncated=bool(txns.get("truncated")),
-                    )
-                    new_ids.update(f"{akey}|{t['_ledger_id']}" for t in new)
-                    accounts_hit += 1
-                    self._import_banks.append(title)
-                    reason = txns.get("truncated_reason")
-                    self._note_window(akey, date_from, complete=not reason)
+                    ingest(uid, akey, title, date_from, txns)
                     if txns.get("error"):
                         # Pages 1..n are in the ledger; the failure of page
                         # n+1 is handled like one that brought nothing.
                         raise txns["error"]
-                    truncated_text = _TRUNCATED_TEXT.get(reason)
+                    truncated_text = _TRUNCATED_TEXT.get(txns.get("truncated_reason"))
                     if truncated_text:
                         self._budget.record_error(bank_id, "pagination_truncated", akey)
                         errors.append(f"{name}: {truncated_text}")
@@ -618,6 +646,7 @@ class RefreshMixin:
                     if not truncated_text:
                         self._budget.record_success(bank_id, account_key=akey)
 
+        accounts_hit = len(hit_uids)
         if auth_rejected:
             if (
                 accounts_hit == 0

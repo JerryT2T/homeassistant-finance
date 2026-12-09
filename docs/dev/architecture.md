@@ -150,7 +150,8 @@ Fernet encryption, decryption and parsing run in the executor. The on-disk envel
   fetches are incremental. A bank too slow for the long window is asked for it again after
   `BACKFILL_RETRY_DAYS`; when no step succeeds the same round falls back to the incremental window.
 - **Broken-off fetches**: a failure on a later transaction page keeps the pages before it (ingested
-  merge-only); `ledger.meta["refetch_from"]` makes the next window cover the hole. An attended GET
+  merge-only); `ledger.meta["refetch_from"]` makes the next window cover the hole; during a backfill
+  it also steps the window down. An attended GET
   is retried once on 502/503/504, timeout or connection loss; a background call never (it would
   spend the cap). Bank errors are kept per account (`fetch_budget`), so one account's success never
   clears a sibling's; a run is `rate_limited` only when no account was fetched, else `partial`.

@@ -220,6 +220,16 @@ def test_budget_keeps_errors_per_account():
     assert restored.status("bank")["last_error"] is None
 
 
+@pytest.mark.parametrize("stale", ["consent_expired", "rate_limited"])
+def test_an_accounts_error_replaces_an_older_bank_wide_one(stale):
+    b = FetchBudget()
+    b.record_error("bank", stale)
+    b.record_error("bank", "http_500", "a")
+    assert b.status("bank")["last_error"] == "http_500"
+    b.record_error("bank", stale)  # and the other way round, when it is the newer one
+    assert b.status("bank")["last_error"] == stale
+
+
 def test_budget_state_without_account_errors_still_loads():
     b = FetchBudget()
     b.load({"bank": {"used": {}, "last_error": "http_500"}})
@@ -288,12 +298,91 @@ async def test_pages_before_a_rate_limit_are_ingested_and_the_window_stays_open(
     assert mgr._fetch_date_from(KEY, None) > _day(60)
 
 
+class BrokenOffClient(WindowClient):
+    """``broken(span)`` breaks a window off after one old booking."""
+
+    def __init__(self, broken, fail=lambda span: None):
+        super().__init__(fail)
+        self.broken = broken
+
+    async def async_get_transactions(self, uid, *args, **kwargs):
+        out = await super().async_get_transactions(uid, *args, **kwargs)
+        exc = self.broken(self.spans[-1])
+        if not exc:
+            return out
+        return {
+            "booked": [tx("deep", date="2019-01-05")],
+            "pending": [],
+            "truncated": True,
+            "truncated_reason": "error",
+            "error": exc,
+        }
+
+
 @pytest.mark.asyncio
-async def test_a_broken_off_backfill_is_not_marked_done():
-    mgr = _one_bank(PageClient(truncated=True, truncated_reason="error", error=_http(502)))
+@pytest.mark.parametrize(
+    ("exc", "whole"), [(_http(502), False), (TimeoutError(), False), (_http(422), True)]
+)
+async def test_a_backfill_broken_off_on_a_later_page_steps_down(exc, whole):
+    client = BrokenOffClient(lambda span: exc if span > 730 else None)
+    mgr = _one_bank(client)
     await mgr.async_refresh_transactions(psu_ip="10.0.0.9")
+    assert client.spans == [3650, 730]
+    ids = {t["transactionId"] for t in mgr.get_ledger_transactions(KEY)}
+    assert ids == {"deep", "u1-1"}  # the pages already paid for stay
+    assert mgr.last_refresh_stats["outcome"] == "ok"
+    assert mgr.last_refresh_stats["accounts"] == 1 and mgr.last_refresh_stats["new"] == 2
+    assert "u1" in mgr._balances
+    assert KEY not in mgr._ledger.meta.get("refetch_from", {})
+    assert bool(mgr._ledger.meta["history"][KEY].get("backfilled")) is whole
+    assert not mgr._needs_backfill(KEY, SESSION)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("exc", "text"),
+    [
+        (_http(502), "HTTP 502"),
+        (_http(422), "HTTP 422"),
+        (TimeoutError(), "Bank nicht erreichbar (Zeitüberschreitung)"),
+    ],
+)
+async def test_a_backfill_broken_off_at_every_step_pauses(exc, text):
+    client = BrokenOffClient(lambda span: exc)
+    mgr = _one_bank(client)
+    await mgr.async_refresh_transactions(psu_ip="10.0.0.9")
+    assert client.spans == list(HISTORY_BACKFILL_DAYS)
     assert mgr.last_refresh_stats["accounts"] == 1
-    assert mgr.last_refresh_stats["errors"] == ["acc-u1: HTTP 502"]
+    assert mgr.last_refresh_stats["errors"] == [f"acc-u1: {text}"]
+    assert not mgr._ledger.meta["history"][KEY].get("backfilled")
+    # The next click is the normal window, not the ten years again.
+    mgr._budget._bank("b1")["last_attended_at"] = None
+    await mgr.async_refresh_transactions(psu_ip="10.0.0.9")
+    assert client.spans[len(HISTORY_BACKFILL_DAYS) :] == [DEFAULT_FETCH_DAYS]
+
+
+@pytest.mark.asyncio
+async def test_the_pages_of_a_broken_off_backfill_survive_a_failing_rest():
+    client = BrokenOffClient(
+        lambda span: _http(502) if span > 730 else None,
+        fail=lambda span: TimeoutError() if span <= 730 else None,
+    )
+    mgr = _one_bank(client)
+    await mgr.async_refresh_transactions(psu_ip="10.0.0.9")
+    assert client.spans == list(HISTORY_BACKFILL_DAYS)
+    assert [t["transactionId"] for t in mgr.get_ledger_transactions(KEY)] == ["deep"]
+    assert mgr.last_refresh_stats["outcome"] == "partial"
+    assert not mgr._needs_backfill(KEY, SESSION)
+
+
+@pytest.mark.asyncio
+async def test_a_backfill_broken_off_by_the_network_is_asked_for_again():
+    exc = aiohttp.ClientConnectionError("down")
+    client = BrokenOffClient(lambda span: exc)
+    mgr = _one_bank(client)
+    await mgr.async_refresh_transactions(psu_ip="10.0.0.9")
+    assert client.spans == [3650]
+    assert mgr.last_refresh_stats["errors"] == ["acc-u1: Keine Verbindung zu Enable Banking"]
     assert mgr._needs_backfill(KEY, SESSION)
 
 
