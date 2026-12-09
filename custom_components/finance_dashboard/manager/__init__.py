@@ -361,6 +361,8 @@ class FinanceDashboardManager(
                 translation_key=ISSUE_STORAGE_UNWRITABLE,
                 persistent=False,
             )
+        else:
+            self._clear_storage_corrupt_issue(STORAGE_KEY_LEDGER)
 
         # Legacy plaintext cache -> encrypted ledger, then delete the plaintext.
         legacy = None
@@ -372,6 +374,8 @@ class FinanceDashboardManager(
                 type(exc).__name__,
             )
             self._raise_storage_corrupt_issue(TRANSACTION_CACHE_KEY, type(exc).__name__)
+        else:
+            self._clear_storage_corrupt_issue(TRANSACTION_CACHE_KEY)
         if legacy and ("transactions" in legacy or "tx_by_account" in legacy):
             await self._migrate_plaintext_cache(legacy)
 

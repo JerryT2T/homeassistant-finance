@@ -346,7 +346,10 @@ async def test_read_only_memory_keeps_a_contract_answer_without_counting_it() ->
 @pytest.mark.asyncio
 async def test_a_readable_memory_and_plan_clear_an_old_read_only_repair() -> None:
     """The persistent repair must not outlive the unreadable file."""
-    from custom_components.finance_dashboard.const import STORAGE_KEY_BUDGET_PLAN
+    from custom_components.finance_dashboard.const import (
+        STORAGE_KEY_BUDGET_PLAN,
+        STORAGE_KEY_LEDGER,
+    )
     from custom_components.finance_dashboard.data_store import Ledger
     from custom_components.finance_dashboard.manager import FinanceDashboardManager
     from custom_components.finance_dashboard.merchants import STORAGE_KEY_MERCHANTS
@@ -377,6 +380,8 @@ async def test_a_readable_memory_and_plan_clear_an_old_read_only_repair() -> Non
     assert {c.args[0] for c in cleared.call_args_list} == {
         STORAGE_KEY_MERCHANTS,
         STORAGE_KEY_BUDGET_PLAN,
+        STORAGE_KEY_LEDGER,
+        "finance_dashboard_transactions",
     }
 
 
