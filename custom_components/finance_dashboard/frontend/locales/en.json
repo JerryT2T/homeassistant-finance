@@ -1411,5 +1411,9 @@
   "review.diff.delta": "Change",
   "review.bk_none": "No bookings",
   "review.ai_done_one": "The AI rated 1 group. Its suggestions are guesses, you confirm them.",
-  "review.ai_budget_one": "1 group stayed open because of the monthly budget."
+  "review.ai_budget_one": "1 group stayed open because of the monthly budget.",
+  "bc.title": "Budget split",
+  "bc.split": "Split model",
+  "bc.remainder": "Remainder mode",
+  "bc.missing": "$entity is missing"
 }

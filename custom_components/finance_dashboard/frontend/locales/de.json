@@ -1411,5 +1411,9 @@
   "review.diff.delta": "Änderung",
   "review.bk_none": "Keine Buchungen",
   "review.ai_done_one": "KI hat 1 Gruppe bewertet. Die Vorschläge sind Vermutungen, du bestätigst sie.",
-  "review.ai_budget_one": "1 Gruppe blieb wegen des Monatsbudgets offen."
+  "review.ai_budget_one": "1 Gruppe blieb wegen des Monatsbudgets offen.",
+  "bc.title": "Budget-Aufteilung",
+  "bc.split": "Split-Modell",
+  "bc.remainder": "Restgeld-Modus",
+  "bc.missing": "$entity fehlt"
 }
