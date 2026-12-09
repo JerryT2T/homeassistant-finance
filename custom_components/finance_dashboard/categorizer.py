@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterable
 from typing import Any
 
 from .const import CATEGORIZATION_RULES, CATEGORY_OTHER
@@ -128,6 +129,50 @@ def _kw_match(keyword: str, haystack: str) -> bool:
     return kw in haystack
 
 
+class _Matcher:
+    """Every keyword of one category, prepared once (#57).
+
+    ``hits`` answers ``any(_kw_match(k, haystack) for k in keywords)``: the
+    plain keywords pre-lowered for an ``in`` check, the whole-word ones joined
+    into one compiled alternation. Within a category the keyword order never
+    mattered (any hit returns the category), so the result is the same.
+    """
+
+    __slots__ = ("_plain", "_words")
+
+    def __init__(self, keywords: Iterable[str]) -> None:
+        plain: list[str] = []
+        words: list[str] = []
+        for keyword in keywords:
+            kw = keyword.lower().strip()
+            if not kw:
+                continue
+            if len(kw) <= _WORD_MAX or kw in _WHOLE_WORD:
+                words.append(kw)
+            elif kw not in plain:
+                plain.append(kw)
+        self._plain = tuple(plain)
+        alternation = "|".join(re.escape(w) for w in dict.fromkeys(words))
+        self._words = (
+            re.compile(rf"(?<![a-z0-9äöüß])(?:{alternation})(?![a-z0-9äöüß])")
+            if alternation
+            else None
+        )
+
+    def hits(self, haystack: str) -> bool:
+        if any(kw in haystack for kw in self._plain):
+            return True
+        return self._words is not None and self._words.search(haystack) is not None
+
+
+def _compile(rules: Iterable[tuple[str, Iterable[str]]]) -> tuple[tuple[str, _Matcher], ...]:
+    return tuple((category, _Matcher(keywords)) for category, keywords in rules)
+
+
+_PRIORITY = _compile(PRIORITY_RULES)
+_FALLBACK = _compile(FALLBACK_RULES)
+
+
 class TransactionCategorizer:
     """Categorize banking transactions by keyword matching."""
 
@@ -151,6 +196,13 @@ class TransactionCategorizer:
         for category, keywords in EXTRA_RULES.items():
             merged = self._rules.get(category, [])
             self._rules[category] = merged + [k for k in keywords if k not in merged]
+        self._compile_rules()
+
+    def _compile_rules(self) -> None:
+        """Prepare the keyword matchers; call after every change to ``_rules``."""
+        compiled = _compile(self._rules.items())
+        self._income_rules = tuple((c, m) for c, m in compiled if is_income(c))
+        self._area_rules = tuple((c, m) for c, m in compiled if not is_income(c))
 
     def set_own_accounts(self, own: OwnAccounts | None) -> None:
         """The household's accounts: a booking with them is a transfer (#171)."""
@@ -202,29 +254,26 @@ class TransactionCategorizer:
         amount = float(transaction.get("transactionAmount", {}).get("amount", 0))
 
         if amount < 0:
-            for category, keywords in PRIORITY_RULES:
-                if any(_kw_match(k, search_lower) for k in keywords):
+            for category, matcher in _PRIORITY:
+                if matcher.hits(search_lower):
                     return category
 
         # Money coming in: income rules first, then a refund, only then the
         # areas (a shop's credit nets in its area). Income rules never match
         # money going out ("Zinsen" on a loan is a cost).
         if amount > 0:
-            for category, keywords in self._rules.items():
-                if is_income(category) and any(_kw_match(k, search_lower) for k in keywords):
+            for category, matcher in self._income_rules:
+                if matcher.hits(search_lower):
                     return category
             if is_refund(search_lower):
                 return INCOME_REFUND
-        for category, keywords in self._rules.items():
-            if is_income(category):
-                continue
-            for keyword in keywords:
-                if _kw_match(keyword, search_lower):
-                    return category
+        for category, matcher in self._area_rules:
+            if matcher.hits(search_lower):
+                return category
 
         if amount < 0:
-            for category, keywords in FALLBACK_RULES:
-                if any(_kw_match(k, search_lower) for k in keywords):
+            for category, matcher in _FALLBACK:
+                if matcher.hits(search_lower):
                     return category
 
         # Fallback: positive amounts without category -> an income area
@@ -237,6 +286,7 @@ class TransactionCategorizer:
         """Add or update categorization rules for a category."""
         existing = self._rules.get(category, [])
         self._rules[category] = list(set(existing + keywords))
+        self._compile_rules()
 
     def get_rules(self) -> dict[str, list[str]]:
         """Get current categorization rules (deep copy — mutations are safe)."""
