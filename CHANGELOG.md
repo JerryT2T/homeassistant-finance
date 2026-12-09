@@ -2,7 +2,7 @@
 
 All notable changes to the Finance will be documented in this file.
 
-## [0.44.0] — 2026-12-09
+## [0.45.0] — 2026-12-09
 
 ### Added
 - Haushaltsplan: cost positions and income can be edited in place
