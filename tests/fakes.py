@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from unittest.mock import MagicMock
 
 from cryptography.fernet import Fernet, MultiFernet
 
@@ -52,10 +53,15 @@ class FakeCred:
         return json.loads(self._fernet.decrypt(token.encode()))
 
 
-class FakeHass:
-    """The one hass method the encrypted store needs, run inline and recorded."""
+class FakeHass(MagicMock):
+    """MagicMock hass whose executor jobs run inline and are recorded.
 
-    def __init__(self):
+    A MagicMock underneath, so HA's ``Store`` constructor finds what it
+    reads from ``hass`` (``data``, ``config``) as before.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
         self.executor_calls: list[tuple] = []
 
     async def async_add_executor_job(self, fn, *args):
