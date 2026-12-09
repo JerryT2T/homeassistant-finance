@@ -147,6 +147,9 @@ class PaypalMatch(NamedTuple):
     purchase: dict[str, Any] | None
     funding: dict[str, Any] | None
     rejected: bool
+    # a booked debit whose only PayPal line is still pending: the debit counts,
+    # that line is the same spend and must not show up as one to come
+    twin: dict[str, Any] | None = None
 
 
 def _accepts(booked_only: bool, merchant: str, line: dict[str, Any]) -> bool:
@@ -206,7 +209,10 @@ def _paypal_matches(transactions: list[dict[str, Any]], pp_ids: set[str]) -> lis
             if cents in purchases
             else None
         )
-        out.append(PaypalMatch(tx, bought, credit, rejected))
+        twin = None
+        if not pending and not rejected and bought is None and credit is None and cents in purchases:
+            twin = purchases[cents].take(day, partial(_accepts, False, _debit_merchant(tx)))
+        out.append(PaypalMatch(tx, bought, credit, rejected, twin))
     return out
 
 
@@ -217,9 +223,11 @@ def _paypal_movement(transactions: list[dict[str, Any]], pp_ids: set[str]) -> di
     user's own money moved to PayPal and is never income.
     """
     out: dict[int, str] = {}
-    for tx, bought, credit, rejected in _paypal_matches(transactions, pp_ids):
+    for tx, bought, credit, rejected, twin in _paypal_matches(transactions, pp_ids):
         if credit is not None:
             out[id(credit)] = MOVEMENT_TOPUP
+        if twin is not None:
+            out[id(twin)] = MOVEMENT_PAYPAL
         if rejected:
             continue
         if credit is not None or bought is not None:

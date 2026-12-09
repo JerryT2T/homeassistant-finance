@@ -68,8 +68,10 @@ def test_pending_debit_of_a_booked_paypal_purchase_is_not_upcoming():
 def test_booked_debit_is_not_dropped_for_a_pending_paypal_line():
     debit = tx("a1", -85, 10, PAYPAL)
     line = pp_line(-85, 10, "Modehaus", _status="pending")
-    assert movement_reasons([debit, line], ACCOUNTS) == {}
+    # the debit counts; the pending line is the same spend, no cost to come
+    assert movement_reasons([debit, line], ACCOUNTS) == {id(line): MOVEMENT_PAYPAL}
     assert counted_transactions([debit, line], ACCOUNTS) == [debit]
+    assert counted_transactions([debit, line], ACCOUNTS, include_pending=True) == [debit]
 
 
 def test_pending_debit_pairs_with_a_pending_paypal_line():
