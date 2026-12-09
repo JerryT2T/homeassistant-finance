@@ -643,7 +643,9 @@ class FdPlanWizard extends HTMLElement {
       if (el.dataset.ideasFile !== undefined) { this._uploadIdeas(el.files && el.files[0]); el.value = ""; }
     });
     this.onkeydown = (ev) => {
-      if (ev.key === "Escape") this._close(false);
+      // Stop it here: the subpage underneath listens for Esc on the document
+      // and would close as well.
+      if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); this._close(false); }
       else if (ev.key === "Enter" && ev.composedPath()[0]?.dataset?.sheetUrl !== undefined) this._ideasFromUrl();
     };
   }

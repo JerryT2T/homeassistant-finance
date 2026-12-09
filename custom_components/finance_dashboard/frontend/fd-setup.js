@@ -511,7 +511,9 @@ class FdSetup extends HTMLElement {
       else if (el.dataset.num) this._draft.notifications[el.dataset.num] = el.value === "" ? "" : Number(el.value);
     });
     this.onkeydown = (ev) => {
-      if (ev.key === "Escape") this._close(false);
+      // Stop it here: the subpage underneath listens for Esc on the document
+      // and would close as well.
+      if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); this._close(false); }
     };
   }
 
