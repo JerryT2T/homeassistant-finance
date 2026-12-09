@@ -266,7 +266,8 @@ def merge_uncovered(  # noqa: PLR0912, PLR0915
 
     ``lost_months`` (``YYYY-MM``) are archive months that could not be read.
     A booking delivered only in one of them may be dated inside a window
-    archived before it, so then no window proves a booking gone, and the old
+    archived before it, so then only a window fetched after the last lost
+    month proves a booking gone, and the old
     ledger's pending rows and its balance points of those months replace what
     the partial archive holds.
     Returns the number of transactions carried over.
@@ -280,7 +281,12 @@ def merge_uncovered(  # noqa: PLR0912, PLR0915
             carried += len(old_txs)
             continue
         new = new_accounts[key]
-        spans = [] if lost_months else _authoritative_spans(coverage.get(key))
+        spans = _authoritative_spans(coverage.get(key))
+        if lost_months:
+            # only a window fetched after the last lost month is evidence: it
+            # re-reported whatever that month alone had delivered
+            latest = max(lost_months)
+            spans = [(a, b) for a, b in spans if b != _OPEN_END and b[:7] > latest]
         if lost_months:
             _keep_lost_months(new, old_txs, old_bal, lost_months)
         ids = {t.get("_ledger_id") for t in new["transactions"]}

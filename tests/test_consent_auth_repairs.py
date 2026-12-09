@@ -287,6 +287,20 @@ def test_a_lost_month_drops_no_booking_and_keeps_its_balances():
     ]
 
 
+def test_a_window_fetched_after_the_lost_month_still_drops_a_reversed_booking():
+    # a deleted month stays lost for good; later complete windows keep working
+    old = {"K": {"transactions": [booked("gone", "2026-06-10")], "balances": []}}
+    coverage = {"K": [
+        {"from": "2026-06-01", "to": "2026-06-30", "truncated": False},
+        {"from": "2026-03-01", "to": "2026-03-31", "truncated": False},
+    ]}
+    new = {"K": {"transactions": [], "balances": []}}
+    assert merge_uncovered(old, new, coverage, None, {"2024-03"}) == 0
+    new = {"K": {"transactions": [], "balances": []}}
+    old = {"K": {"transactions": [booked("late", "2026-03-30")], "balances": []}}
+    assert merge_uncovered(old, new, coverage, None, {"2026-04"}) == 1
+
+
 async def _damaged_archive():
     raw = _archive()
     for snap in [
