@@ -502,11 +502,14 @@ async def _run(hass: HomeAssistant, manager: Any, now: datetime | None) -> None:
     from .contracts import async_fire_contract_events, own_account_names
 
     accounts = getattr(manager, "_accounts", []) or []
-    await async_fire_contract_events(
-        hass,
-        counted_transactions(manager._transactions, accounts),  # noqa: SLF001
-        own_names=own_account_names(accounts),
-    )
+    try:
+        await async_fire_contract_events(
+            hass,
+            counted_transactions(manager._transactions, accounts),  # noqa: SLF001
+            own_names=own_account_names(accounts),
+        )
+    except Exception:  # noqa: BLE001 - a contract-store problem must not stop the digest
+        _LOGGER.exception("Contract events failed")
 
     week = iso_week(today)
     if settings.get("digest_enabled") and state["last_digest_week"] != week:
