@@ -210,7 +210,12 @@ def test_missing_salary_after_grace_and_confirmed_payday() -> None:
 
 
 def _salary_on(*days, owner="Anna"):
-    return [_salary(d.month, day=d.day, year=d.year, owner=owner) for d in days]
+    out = []
+    for d in days:
+        t = _salary(1, day=1, owner=owner)  # _tx builds an April date first
+        t["bookingDate"] = d.isoformat()
+        out.append(t)
+    return out
 
 
 def test_missing_salary_for_month_end_paydays() -> None:
