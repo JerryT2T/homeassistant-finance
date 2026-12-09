@@ -462,6 +462,6 @@ def test_pending_booking_and_expected_recurring_count_once() -> None:
     kept = _without_pending_twin([expected, other, unrelated], [pending])
     assert kept == [other, unrelated]  # a payment ten days later is a different one
     future = [pending, *_without_pending_twin([expected], [pending])]
-    pot = Pot(id="fun", name="Fun", owner="Anna", category_keys=["leisure"], budget=150.0)
+    pot = Pot(id="fun", name="Fun", owner="Anna", category_keys=["leisure"], cycle_budget=150.0)
     proj = pot_projection([pot], [{"cycle_budget": 150.0, "spent": 0.0, "per_day_typical": 0.0}], future, date(2026, 11, 30))
     assert proj["upcoming"] == 35.0
