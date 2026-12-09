@@ -111,7 +111,7 @@ made while you are *not* in session. Anything you trigger yourself (the
 capped. Opening the dashboard or pressing "Aktualisieren" never calls the bank;
 they only read or re-process stored data.
 
-The scheduled daily refresh (`daily_refresh_hour`, default 06:30) runs without
+The scheduled daily refresh (06:30) runs without
 a user session and does spend one of the four background fetches — as does a
 `refresh_transactions` service call from an automation.
 
@@ -119,8 +119,8 @@ a user session and does spend one of the four background fetches — as does a
 
 The built-in daily refresh already fetches once a day; do not add a second
 scheduled `refresh_transactions` call, it would spend another of the bank's
-four background fetches. Change the time with `daily_refresh_hour` instead and
-react to the events the integration fires:
+four background fetches. Its time is fixed at 06:30 and cannot be changed from
+the UI yet. Build your automations on the events the integration fires instead:
 
 ```yaml
 # Notify when a category exceeds its budget in the current income cycle
