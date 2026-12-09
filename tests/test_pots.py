@@ -235,3 +235,31 @@ async def test_pot_edit_can_still_clear_a_field_explicitly() -> None:
         assert mgr._pot_store.get(created["id"]).account_keys is None
         with pytest.raises(KeyError):
             await mgr.async_save_pot({"id": "nope", "name": "X"}, replace=True)
+
+
+def test_pot_category_keys_are_bounded() -> None:
+    from custom_components.finance_dashboard.pots import MAX_CATEGORY_KEYS, MAX_KEY_LEN
+
+    with pytest.raises(ValueError):
+        Pot.from_dict(
+            {"name": "x", "category_keys": [f"c{i}" for i in range(MAX_CATEGORY_KEYS + 1)]}
+        )
+    pot = Pot.from_dict({"name": "x", "category_keys": ["a" * 5000, "food"]})
+    assert pot.category_keys == ["a" * MAX_KEY_LEN, "food"]
+    # unknown (custom) categories stay allowed: stored pots use them
+    assert Pot.from_dict({"name": "x", "category_keys": ["my_custom"]}).category_keys == ["my_custom"]
+
+
+@pytest.mark.asyncio
+async def test_pot_store_refuses_a_pot_past_the_cap() -> None:
+    from custom_components.finance_dashboard.pots import MAX_POTS
+
+    with patch("custom_components.finance_dashboard.pots.Store", FakeStore):
+        store = PotStore(MagicMock())
+        await store.async_load()
+        store._pots = [Pot(f"p{i}", f"P{i}", "shared", 1.0, []) for i in range(MAX_POTS)]
+        with pytest.raises(ValueError):
+            await store.async_upsert(Pot.from_dict({"name": "One more"}), replace_existing=False)
+        # editing an existing pot is still possible at the cap
+        edited = Pot.from_dict({"id": "p0", "name": "P0", "cycle_budget": 5})
+        assert (await store.async_upsert(edited, replace_existing=True)).cycle_budget == 5

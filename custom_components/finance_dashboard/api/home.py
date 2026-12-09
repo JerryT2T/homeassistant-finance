@@ -22,8 +22,9 @@ from homeassistant.components.http import HomeAssistantView
 
 from ..const import DOMAIN
 from ..home import HORIZONS, VIEWS
-from ..pots import CARRY_ACTIONS
-from ._helpers import _get_manager, is_admin
+from ..account_identity import account_key
+from ..pots import CARRY_ACTIONS, MAX_PERSONAL_POTS
+from ._helpers import _get_manager, is_admin, visible_account_ids
 from .refunds import load_refund_inputs
 
 _LOGGER = logging.getLogger(__name__)
@@ -121,6 +122,26 @@ class FinanceDashboardPotsView(HomeAssistantView):
         person = manager.resolve_person(request.get("hass_user"))
         return bool(person) and owner == person
 
+    @staticmethod
+    def _foreign_accounts(request: web.Request, manager, data: dict) -> bool:
+        """Whether a non-admin binds the pot to an account they may not see.
+
+        Only keys the request sends are checked: a partial edit keeps the
+        stored binding, which an admin may have set. Keys are identity keys
+        (``account_identity.account_key``), never session uids.
+        """
+        visible = visible_account_ids(manager, request)
+        if visible is None:
+            return False
+        allowed = {
+            account_key(a) for a in getattr(manager, "_accounts", None) or []
+            if str(a.get("id")) in visible
+        }
+        wanted = [data.get("account_key")]
+        if isinstance(data.get("account_keys"), list):
+            wanted.extend(data["account_keys"])
+        return any(str(k).strip() not in allowed for k in wanted if k and str(k).strip())
+
     async def _read(self, request: web.Request):
         try:
             data = await request.json()
@@ -153,6 +174,15 @@ class FinanceDashboardPotsView(HomeAssistantView):
                 return self.json({"error": "Not allowed"}, status_code=403)
         if not self._allowed(request, manager, owner):
             return self.json({"error": "Not allowed"}, status_code=403)
+        if not is_admin(request):
+            # Carry decisions are admin-only (POST /pots/carry); without the
+            # field a partial edit keeps the stored ones.
+            data.pop("carry_decisions", None)
+            if self._foreign_accounts(request, manager, data):
+                return self.json({"error": "Not allowed"}, status_code=403)
+            own = sum(1 for p in manager.pots if p.owner == owner)
+            if not replace and own >= MAX_PERSONAL_POTS:
+                return self.json({"error": "too many pots"}, status_code=400)
 
         try:
             pot = await manager.async_save_pot(data, replace=replace)

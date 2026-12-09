@@ -264,6 +264,68 @@ async def test_pot_update_and_delete_check_existing_owner() -> None:
         assert resp._status == 403
 
 
+def _pots_view():
+    from custom_components.finance_dashboard.api import FinanceDashboardPotsView
+
+    view = FinanceDashboardPotsView()
+    view.json = _Json().json
+    return view
+
+
+ANNA = SimpleNamespace(id="u-anna", name="n", is_admin=False)
+ADMIN = SimpleNamespace(id="admin", name="n", is_admin=True)
+
+
+@pytest.mark.asyncio
+async def test_member_pot_edit_cannot_set_carry_decisions() -> None:
+    """Carry decisions are admin-only (POST /pots/carry); a member PUT drops them."""
+    mgr = _manager()
+    body = {"id": "fun", "name": "Anna Fun", "owner": "Anna",
+            "carry_decisions": {"2026-04-13": "drop"}}
+    with patch("custom_components.finance_dashboard.api.home._get_manager", return_value=mgr):
+        resp = await _pots_view().put(_request(ANNA, body=dict(body)))
+        assert resp._status == 200
+        sent = mgr.async_save_pot.await_args.args[0]
+        assert "carry_decisions" not in sent
+        resp = await _pots_view().put(_request(ADMIN, body=dict(body)))
+        assert resp._status == 200
+        assert mgr.async_save_pot.await_args.args[0]["carry_decisions"] == {"2026-04-13": "drop"}
+
+
+@pytest.mark.asyncio
+async def test_member_pot_may_bind_only_own_or_shared_accounts() -> None:
+    from custom_components.finance_dashboard.account_identity import account_key
+
+    own, partner, shared = (account_key(a) for a in ACCOUNTS)
+    mgr = _manager()
+    with patch("custom_components.finance_dashboard.api.home._get_manager", return_value=mgr):
+        view = _pots_view()
+        for body in (
+            {"name": "R", "owner": "Anna", "kind": "reserve", "account_key": partner},
+            {"name": "S", "owner": "Anna", "account_keys": [own, partner]},
+        ):
+            assert (await view.post(_request(ANNA, body=body)))._status == 403
+        ok = {"name": "S", "owner": "Anna", "account_keys": [own, shared], "account_key": own}
+        assert (await view.post(_request(ANNA, body=ok)))._status == 201
+        admin = {"name": "R", "owner": "Anna", "kind": "reserve", "account_key": partner}
+        assert (await view.post(_request(ADMIN, body=admin)))._status == 201
+
+
+@pytest.mark.asyncio
+async def test_member_pot_count_is_capped_but_not_for_an_admin() -> None:
+    from custom_components.finance_dashboard.pots import MAX_PERSONAL_POTS
+
+    mgr = _manager()
+    mgr.pots = [Pot(f"p{i}", f"P{i}", "Anna", 1.0, []) for i in range(MAX_PERSONAL_POTS)]
+    with patch("custom_components.finance_dashboard.api.home._get_manager", return_value=mgr):
+        view = _pots_view()
+        body = {"name": "One more", "owner": "Anna"}
+        assert (await view.post(_request(ANNA, body=dict(body))))._status == 400
+        assert (await view.post(_request(ADMIN, body=dict(body))))._status == 201
+        edit = {"id": "p0", "name": "P0", "owner": "Anna"}
+        assert (await view.put(_request(ANNA, body=edit)))._status == 200
+
+
 def _plan() -> BudgetPlan:
     from custom_components.finance_dashboard.budget_plan import CostPosition, IncomeEntry
 
