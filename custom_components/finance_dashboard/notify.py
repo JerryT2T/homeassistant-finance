@@ -42,7 +42,8 @@ Delivery
   allowed because ``events.py`` events carry amounts too), ``date``. Never an
   IBAN or account number.
 * ``persistent_notification`` is visible to every HA user, so it is generic:
-  kind + person, and the merchant only for shared items.
+  kind + person, and the merchant only for shared items. Its text follows the
+  Home Assistant language (de, else en).
 * Each exception is delivered once (hashed id in the wizard store, pruned).
 
 Budget limits: ``finance_dashboard_budget_exceeded`` (``budget_limits.py``) is
@@ -68,7 +69,7 @@ from homeassistant.util import dt as dt_util
 
 from .budget_limits import async_check_budget_limits
 from .const import CATEGORY_TRANSFERS, DOMAIN
-from .counted import counted_transactions
+from .counted import counted_transactions, is_income_line, net_counted
 from .cycle import (
     SALARY_AMOUNT_RATIO,
     SALARY_TOLERANCE_DAYS,
@@ -76,6 +77,7 @@ from .cycle import (
     salary_starts,
     typical_length,
 )
+from .entity import home_currency
 from .household_summary import person_incomes
 from .life_areas import is_income
 from .setup_wizard import (
@@ -440,37 +442,116 @@ def consent_exceptions(banks: list[dict[str, Any]], today: date) -> list[dict[st
     return out
 
 
-_CATEGORY_DE = {
-    "housing_cold": "Wohnen kalt", "housing_warm": "Wohnen warm",
-    "groceries": "Lebensmittel & Haushalt", "mobility": "Mobilität",
-    "health": "Gesundheit & Absicherung", "leisure": "Freizeit",
-    "media": "Medien & Kommunikation", "finance": "Finanzen & Verpflichtungen",
-    "income_work": "Einkommen Arbeit", "income_state": "Einkommen Staat",
-    "income_capital": "Kapitalerträge", "income_refund": "Erstattungen",
-    "income_private": "Einnahmen privat", "transfers": "Umbuchungen", "other": "Sonstiges",
+# Texts of the in-app notifications and the digest, in the HA language (de/en).
+_TEXT = {
+    "de": {
+        "exception": "Bitte kurz ansehen für {who}: {what}{detail}.",
+        "household": "den Haushalt",
+        "termination": ", Sonderkündigung möglich",
+        "digest_title": "Finance – Wochenüberblick",
+        "cycle": "Zyklus: {status}.",
+        "remaining": "Noch frei in diesem Zyklus: {amount}.",
+        "change": "{category}: {amount} zur Vorwoche.",
+        "questions": "Offene Fragen: {n}.",
+    },
+    "en": {
+        "exception": "Please take a look, for {who}: {what}{detail}.",
+        "household": "the household",
+        "termination": ", special termination possible",
+        "digest_title": "Finance – Weekly overview",
+        "cycle": "Cycle: {status}.",
+        "remaining": "Still free in this cycle: {amount}.",
+        "change": "{category}: {amount} vs. last week.",
+        "questions": "Open questions: {n}.",
+    },
 }
-_KIND_DE = {
-    "large_debit": "ungewöhnlich hohe Abbuchung",
-    "double_charge": "mögliche Doppelbuchung",
-    "missing_salary": "erwartetes Gehalt fehlt",
-    "consent_expiring": "Bankzugang läuft bald ab",
-    "consent_expired": "Bankzugang abgelaufen",
-    "pot_shortfall": "Rücklagen sind auf dem Konto nicht gedeckt",
-    "price_increase": "Preiserhöhung bei einem Vertrag",
-    "projected_shortfall": "das Budget reicht voraussichtlich nicht bis zum Zyklusende",
+_STATUS = {
+    "de": {"good": "passt", "knapp": "knapp", "over": "drüber", "unknown": "unbekannt"},
+    "en": {"good": "on track", "knapp": "tight", "over": "over budget", "unknown": "unknown"},
 }
+_CATEGORY = {
+    "de": {
+        "housing_cold": "Wohnen kalt", "housing_warm": "Wohnen warm",
+        "groceries": "Lebensmittel & Haushalt", "mobility": "Mobilität",
+        "health": "Gesundheit & Absicherung", "leisure": "Freizeit",
+        "media": "Medien & Kommunikation", "finance": "Finanzen & Verpflichtungen",
+        "cash": "Bargeld", "bank_fees": "Bankgebühren", "p2p": "An Privatpersonen",
+        "income_work": "Einkommen Arbeit", "income_state": "Einkommen Staat",
+        "income_capital": "Kapitalerträge", "income_refund": "Erstattungen",
+        "income_private": "Einnahmen privat", "transfers": "Umbuchungen", "other": "Sonstiges",
+    },
+    "en": {
+        "housing_cold": "Housing (cold)", "housing_warm": "Housing (warm)",
+        "groceries": "Groceries & household", "mobility": "Mobility",
+        "health": "Health & protection", "leisure": "Leisure",
+        "media": "Media & communication", "finance": "Finance & obligations",
+        "cash": "Cash", "bank_fees": "Bank fees", "p2p": "To private persons",
+        "income_work": "Salary & wages", "income_state": "State benefits",
+        "income_capital": "Capital income", "income_refund": "Refunds",
+        "income_private": "From private persons", "transfers": "Transfers", "other": "Other",
+    },
+}
+_KIND = {
+    "de": {
+        "large_debit": "ungewöhnlich hohe Abbuchung",
+        "double_charge": "mögliche Doppelbuchung",
+        "missing_salary": "erwartetes Gehalt fehlt",
+        "consent_expiring": "Bankzugang läuft bald ab",
+        "consent_expired": "Bankzugang abgelaufen",
+        "pot_shortfall": "Rücklagen sind auf dem Konto nicht gedeckt",
+        "price_increase": "Preiserhöhung bei einem Vertrag",
+        "projected_shortfall": "das Budget reicht voraussichtlich nicht bis zum Zyklusende",
+    },
+    "en": {
+        "large_debit": "unusually large debit",
+        "double_charge": "possible double charge",
+        "missing_salary": "expected salary is missing",
+        "consent_expiring": "bank access expires soon",
+        "consent_expired": "bank access has expired",
+        "pot_shortfall": "reserves are not covered by the account balance",
+        "price_increase": "a contract's price went up",
+        "projected_shortfall": "the budget will probably not last until the end of the cycle",
+    },
+}
+
+
+def _lang(hass: HomeAssistant) -> str:
+    """``de`` or ``en``: the language of the texts every HA user sees."""
+    language = getattr(getattr(hass, "config", None), "language", None)
+    return "de" if str(language or "").lower().startswith("de") else "en"
+
+
+def _money(value: float, lang: str, currency: str, *, signed: bool = False) -> str:
+    """Whole amount in the format of ``lang``: ``1.234 €`` / ``€1,234``."""
+    whole = round(value)
+    sign = "-" if whole < 0 else "+" if signed else ""
+    number = f"{abs(whole):,}"
+    unit = "€" if currency == "EUR" else currency
+    if lang == "de":
+        return f"{sign}{number.replace(',', '.')} {unit}"
+    return f"{sign}{unit}{'' if unit == '€' else ' '}{number}"
 
 
 def build_digest(
-    transactions: list[dict[str, Any]], today: date, home: dict[str, Any] | None
+    transactions: list[dict[str, Any]],
+    today: date,
+    home: dict[str, Any] | None,
+    lang: str = "de",
+    currency: str = "EUR",
 ) -> dict[str, Any]:
-    """Household-level weekly summary: status, top category changes, open questions."""
+    """Household-level weekly summary: status, top category changes, open questions.
+
+    ``transactions`` are booked and netted (``counted.net_counted``): every
+    line that is no income is spending, as in all other totals.
+    """
     this_start = today - timedelta(days=6)
     prev_start, prev_end = today - timedelta(days=13), today - timedelta(days=7)
     cur: dict[str, float] = defaultdict(float)
     prev: dict[str, float] = defaultdict(float)
-    for t in _debits(transactions):
+    for t in transactions:
         day = day_of(t)
+        if day is None or is_income_line(t):
+            continue
         cat = str(t.get("category") or "other")
         if this_start <= day <= today:
             cur[cat] += -amount_of(t)
@@ -484,14 +565,16 @@ def build_digest(
     home = home or {}
     status = home.get("status", "unknown")
     questions = int(home.get("questions_open") or 0)
-    status_de = {"good": "passt", "near": "knapp", "over": "drüber"}.get(status, status)
-    lines = [f"Zyklus: {status_de}."]
+    text = _TEXT[lang]
+    lines = [text["cycle"].format(status=_STATUS[lang].get(status, status))]
     if "remaining" in home:
-        lines.append(f"Noch frei in diesem Zyklus: {home['remaining']:.0f} €.")
+        amount = _money(home["remaining"], lang, currency)
+        lines.append(text["remaining"].format(amount=amount))
     for c in changes:
-        label = _CATEGORY_DE.get(c["category"], c["category"])
-        lines.append(f"{label}: {c['delta']:+.0f} € zur Vorwoche.")
-    lines.append(f"Offene Fragen: {questions}.")
+        label = _CATEGORY[lang].get(c["category"], c["category"])
+        amount = _money(c["delta"], lang, currency, signed=True)
+        lines.append(text["change"].format(category=label, amount=amount))
+    lines.append(text["questions"].format(n=questions))
     return {
         "week": iso_week(today),
         "status": status,
@@ -517,15 +600,18 @@ def _persistent(hass: HomeAssistant, notification_id: str, title: str, message: 
 def deliver_exception(hass: HomeAssistant, exc: dict[str, Any]) -> None:
     payload = {k: v for k, v in exc.items() if k != "id" and v is not None}
     hass.bus.async_fire(EVENT_EXCEPTION, payload)
-    who = exc["person"] if exc["person"] != "shared" else "den Haushalt"
+    lang = _lang(hass)
+    text = _TEXT[lang]
+    who = exc["person"] if exc["person"] != "shared" else text["household"]
     detail = f" ({exc['merchant']})" if exc["person"] == "shared" and exc["merchant"] else ""
     if exc.get("special_termination"):
-        detail += ", Sonderkündigung möglich"
+        detail += text["termination"]
+    what = _KIND[lang].get(exc["kind"], exc["kind"].replace("_", " "))
     _persistent(
         hass,
         exc["id"],
         "Finance",
-        f"Bitte kurz ansehen für {who}: {_KIND_DE.get(exc['kind'], exc['kind'].replace('_', ' '))}{detail}.",
+        text["exception"].format(who=who, what=what, detail=detail),
     )
 
 
@@ -638,6 +724,15 @@ def _with_question_queue(
     return {**home, "questions_open": count} if isinstance(count, int) else home
 
 
+async def _digest_bookings(manager: Any) -> list[dict[str, Any]]:
+    """The bookings every other total reads: booked, counted, refunds netted."""
+    net = getattr(manager, "_net_matched_refunds", None)  # a host without refunds has none
+    if net is not None:
+        return await net()
+    accounts = getattr(manager, "_accounts", None) or []
+    return net_counted(counted_transactions(manager._transactions, accounts))
+
+
 async def _run(hass: HomeAssistant, manager: Any, now: datetime | None) -> None:
     if getattr(manager, "demo_mode", False):
         return
@@ -645,7 +740,8 @@ async def _run(hass: HomeAssistant, manager: Any, now: datetime | None) -> None:
     now = now or dt_util.now()
     today = now.date()
     cutoff = (today - timedelta(days=NOTIFIED_RETENTION_DAYS)).isoformat()
-    notified = {k: v for k, v in state["notified"].items() if str(v) >= cutoff}
+    known = state["notified"]
+    notified = {k: v for k, v in known.items() if str(v) >= cutoff}
     state["notified"] = notified
 
     # Automation triggers, not in-app notifications: they run with
@@ -671,7 +767,10 @@ async def _run(hass: HomeAssistant, manager: Any, now: datetime | None) -> None:
     for exc in found:
         if exc["id"] in notified:
             continue
-        deliver_exception(hass, exc)
+        # A consent stays expired until it is renewed: its pruned id is kept,
+        # or the same expiry would be news again every retention period.
+        if exc["id"] not in known or not exc["kind"].startswith("consent_"):
+            deliver_exception(hass, exc)
         notified[exc["id"]] = today.isoformat()
 
     week = iso_week(today)
@@ -682,8 +781,11 @@ async def _run(hass: HomeAssistant, manager: Any, now: datetime | None) -> None:
         except Exception:  # noqa: BLE001
             _LOGGER.debug("Digest without home payload", exc_info=True)
         home = _with_question_queue(manager, home, contracts)
-        digest = build_digest(transactions, today, home)
+        lang = _lang(hass)
+        digest = build_digest(
+            await _digest_bookings(manager), today, home, lang, home_currency(hass)
+        )
         hass.bus.async_fire(EVENT_WEEKLY_DIGEST, digest)
-        _persistent(hass, f"digest_{week}", "Finance – Wochenüberblick", digest["text"])
+        _persistent(hass, f"digest_{week}", _TEXT[lang]["digest_title"], digest["text"])
         state["last_digest_week"] = week
     await async_save_state(hass, state)

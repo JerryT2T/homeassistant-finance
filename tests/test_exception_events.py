@@ -71,7 +71,7 @@ def test_pot_shortfall_id_is_stable_per_cycle_and_step() -> None:
 
 def test_pot_shortfall_is_a_default_notification() -> None:
     assert DEFAULT_NOTIFICATIONS["pot_shortfall"] is True
-    assert notify._KIND_DE["pot_shortfall"]  # generic German text exists
+    assert all(notify._KIND[lang]["pot_shortfall"] for lang in ("de", "en"))  # generic text
 
 
 def _txn(day: date, amount: float, name: str) -> dict:
@@ -355,11 +355,17 @@ def test_price_increase_skips_candidates_and_ended() -> None:
 def test_price_increase_mentions_special_termination(monkeypatch) -> None:
     messages = []
     monkeypatch.setattr(notify, "_persistent", lambda _h, _i, _t, msg: messages.append(msg))
-    hass = SimpleNamespace(bus=MagicMock())
+    config = SimpleNamespace(language="de-CH")
+    hass = SimpleNamespace(bus=MagicMock(), config=config)
     (exc,) = notify.detect_price_increases(_priced([-10.0, -10.0, -10.0, -12.0]), TODAY)
     notify.deliver_exception(hass, {**exc, "special_termination": True})
     assert "Sonderkündigung möglich" in messages[0]
     assert "12" not in messages[0]  # no amount in the notification every user sees
+
+    config.language = "en-GB"
+    notify.deliver_exception(hass, {**exc, "person": "shared", "special_termination": True})
+    assert messages[1].startswith("Please take a look, for the household: a contract's price")
+    assert messages[1].endswith(", special termination possible.")
 
 
 # --- projected shortfall (#76) ------------------------------------------------
@@ -423,4 +429,4 @@ def test_home_projection_counts_only_debits_the_pots_cover() -> None:
 def test_new_kinds_are_default_notifications() -> None:
     for kind in ("price_increase", "projected_shortfall"):
         assert DEFAULT_NOTIFICATIONS[kind] is True
-        assert notify._KIND_DE[kind]
+        assert all(notify._KIND[lang][kind] for lang in ("de", "en"))

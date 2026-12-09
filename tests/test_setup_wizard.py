@@ -360,8 +360,33 @@ def test_digest_text() -> None:
     assert "passt" in d["text"] and "Lebensmittel" in d["text"] and d["top_changes"][0]["category"] == "groceries"
 
 
-def _hass_for_run():
+def test_digest_follows_the_language_and_the_currency() -> None:
+    txs = [_tx(-1100, 18, cat="groceries"), _tx(-40, 10, cat="mobility")]
+    home = {"status": "knapp", "remaining": 1321.0, "questions_open": 2}
+    de = notify.build_digest(txs, TODAY, home)["text"]
+    assert de == (
+        "Zyklus: knapp. Noch frei in diesem Zyklus: 1.321 €. "
+        "Lebensmittel & Haushalt: +1.100 € zur Vorwoche. Mobilität: -40 € zur Vorwoche. "
+        "Offene Fragen: 2."
+    )
+    en = notify.build_digest(txs, TODAY, home, "en")["text"]
+    assert en == (
+        "Cycle: tight. Still free in this cycle: €1,321. "
+        "Groceries & household: +€1,100 vs. last week. Mobility: -€40 vs. last week. "
+        "Open questions: 2."
+    )
+    chf = notify.build_digest(txs, TODAY, home, "en", "CHF")["text"]
+    assert "CHF 1,321" in chf and "€" not in chf
+
+
+def test_notification_texts_exist_in_both_languages() -> None:
+    for table in (notify._TEXT, notify._STATUS, notify._CATEGORY, notify._KIND):
+        assert table["de"].keys() == table["en"].keys()
+
+
+def _hass_for_run(language="de"):
     hass = MagicMock()
+    hass.config = SimpleNamespace(language=language, currency="EUR")
     hass.data = {}
     store = SimpleNamespace(saved=None)
 
@@ -406,6 +431,80 @@ async def test_delivery_once_and_digest_once_per_week(monkeypatch) -> None:
     await notify.async_after_refresh(hass, mgr, datetime(2026, 4, 27, 7, 0))
     events = [c.args[0] for c in hass.bus.async_fire.call_args_list]
     assert events == [notify.EVENT_WEEKLY_DIGEST]
+
+
+def _run_manager(transactions, banks=()):
+    return SimpleNamespace(
+        demo_mode=False, _transactions=transactions, persons=[],
+        get_bank_status=lambda: list(banks), get_home=lambda **k: {"status": "good"})
+
+
+def _payloads(hass, event):
+    return [c.args[1] for c in hass.bus.async_fire.call_args_list if c.args[0] == event]
+
+
+@pytest.mark.parametrize(
+    ("language", "title", "digest", "message"),
+    [
+        ("de-CH", "Finance – Wochenüberblick", "Zyklus: passt.", "Bitte kurz ansehen für Anna"),
+        ("en-GB", "Finance – Weekly overview", "Cycle: on track.", "Please take a look, for Anna"),
+        ("fr", "Finance – Weekly overview", "Cycle: on track.", "Please take a look, for Anna"),
+    ],
+)
+async def test_notifications_follow_the_ha_language(
+    monkeypatch, language, title, digest, message
+) -> None:
+    from datetime import datetime
+
+    created = []
+    monkeypatch.setattr(notify, "_persistent", lambda h, i, t, m: created.append((t, m)))
+    hass, _ = _hass_for_run(language)
+    mgr = _run_manager([_tx(-600, 19, "Furniture")])
+    await notify.async_after_refresh(hass, mgr, datetime(2026, 4, 20, 7, 0))
+    assert created[0][0] == "Finance" and created[0][1].startswith(message)
+    assert created[1][0] == title and created[1][1].startswith(digest)
+    assert _payloads(hass, notify.EVENT_WEEKLY_DIGEST)[0]["text"] == created[1][1]
+
+
+async def test_digest_counts_like_every_other_total(monkeypatch) -> None:
+    """Refunds net into last week's order; a debit without a name is spending."""
+    from datetime import datetime
+
+    monkeypatch.setattr(notify, "_persistent", lambda *a: None)
+    pair = {"_refund_pair_id": "p"}
+    hass, _ = _hass_for_run()
+    mgr = _run_manager([
+        _tx(-120, 10, cat="leisure", transactionId="o", _refund_role="original", **pair),
+        _tx(120, 18, cat="leisure", transactionId="r", _refund_role="refund", **pair),
+        _tx(-25, 19, "", cat="mobility", transactionId="n"),
+        _tx(-70, 19, "Soon", cat="health", transactionId="x", _status="pending"),
+    ])
+    await notify.async_after_refresh(hass, mgr, datetime(2026, 4, 20, 7, 0))
+    (digest,) = _payloads(hass, notify.EVENT_WEEKLY_DIGEST)
+    assert digest["top_changes"] == [{"category": "mobility", "delta": 25.0}]
+
+
+async def test_an_expired_consent_is_reported_once(monkeypatch) -> None:
+    """Its dedupe entry outlives the retention as long as the consent stays expired."""
+    from datetime import datetime, timedelta
+
+    monkeypatch.setattr(notify, "_persistent", lambda *a: None)
+    hass, store = _hass_for_run()
+    bank = {"bank_id": "b", "title": "FakeBank", "consent_state": "expired",
+            "consent_valid_until": "2026-04-18T00:00:00+00:00"}
+    mgr = _run_manager([], [bank])
+    start = datetime(2026, 4, 20, 7, 0)
+    step = notify.NOTIFIED_RETENTION_DAYS + 1
+    for n in range(4):
+        await notify.async_after_refresh(hass, mgr, start + timedelta(days=n * step))
+    assert len(_payloads(hass, notify.EVENT_EXCEPTION)) == 1
+    # renewed: the entry goes, and the next expiry is news
+    bank["consent_state"] = "ok"
+    await notify.async_after_refresh(hass, mgr, start + timedelta(days=5 * step))
+    assert store.saved["notified"] == {}
+    bank.update(consent_state="expired", consent_valid_until="2027-04-01T00:00:00+00:00")
+    await notify.async_after_refresh(hass, mgr, start + timedelta(days=6 * step))
+    assert len(_payloads(hass, notify.EVENT_EXCEPTION)) == 2
 
 
 async def test_disabled_notifications_are_silent() -> None:
