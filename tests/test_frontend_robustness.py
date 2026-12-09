@@ -360,7 +360,8 @@ def test_review_saves_the_group_of_the_shown_step() -> None:
         *(
             _block(src, rf"^  {m}\(.*?\) \{{.*?^  \}}$")
             for m in (
-                "_findGroup", "async _confirm", "async _confirmAll", "async _askAi", "async _refresh",
+                "_findGroup", "async _confirm", "async _confirmAll",
+                "async _askAi", "async _refresh",
             )
         ),
         "}",
@@ -378,7 +379,8 @@ const data = () => ({ steps: [
 const make = (step, answers = {}) => {
   const r = Object.assign(new R(), {
     _state: "ok", _seq: 0, _busy: new Set(), _pick: null, _i: STEPS.indexOf(step),
-    _data: data(), sent: [], _q: (p) => p, _li: () => null, _paintGroup() {}, _paintCounts() {}, _render() {}, _toast() {},
+    _data: data(), sent: [], _q: (p) => p, _li: () => null,
+    _paintGroup() {}, _paintCounts() {}, _render() {}, _toast() {},
     shadowRoot: { querySelector: () => null },
   });
   r._hass = { callApi: async (m, p, b) => {
