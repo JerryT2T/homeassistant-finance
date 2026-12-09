@@ -25,8 +25,10 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
 from .account_identity import normalize_iban
@@ -305,56 +307,68 @@ def _find_transfer_pairs(
         elif amount > 0:
             incoming.append(txn)
 
-    # Index incoming by amount bucket for faster lookup
-    incoming_by_amount = _bucket_by_amount(incoming, tolerance)
+    # Index incoming by amount bucket, each bucket by day (#62): a recurring
+    # 500 EUR transfer must not compare every month with every other month.
+    tolerance_cents = round(tolerance * 100)
+    incoming_by_amount = {
+        key: _DayIndex(rows, effective_day)
+        for key, rows in _bucket_by_amount(incoming, tolerance).items()
+    }
+    in_meta = {id(t): (_txn_id(t), t.get("_account_id", "")) for t in incoming}
 
     def best_for(
         out_txn: dict[str, Any], used: set[str], *, want_link: bool
     ) -> TransferPair | None:
-        """The best partner for a debit among linkable pairs, or among open questions."""
+        """The best partner for a debit among linkable pairs, or among open questions.
+
+        Candidates come in the order of the old full scan (bucket key, then
+        input order), only the ones outside the date window are never visited:
+        the first candidate with the highest confidence still wins.
+        """
         out_amount = abs(float(out_txn["transactionAmount"]["amount"]))
         out_date = effective_day(out_txn)
         out_account = out_txn.get("_account_id", "")
         if not out_date or not out_account:
             return None
+        target = round(out_amount * 100)
         best: TransferPair | None = None
-        for in_txn in _get_amount_candidates(incoming_by_amount, out_amount, tolerance):
-            in_id = _txn_id(in_txn)
-            in_account = in_txn.get("_account_id", "")
-            if in_id in used or in_account == out_account:
-                continue  # taken, or same account — not a transfer
-            in_date = effective_day(in_txn)
-            if not in_date:
+        for bucket_key in range(target - tolerance_cents, target + tolerance_cents + 1):
+            bucket = incoming_by_amount.get(bucket_key)
+            if bucket is None:
                 continue
-            date_delta = abs((out_date - in_date).days)
-            if date_delta > window_days:
-                continue
-            confidence = _score_pair(
-                out_txn,
-                in_txn,
-                out_amount,
-                float(in_txn["transactionAmount"]["amount"]),
-                date_delta,
-                account_names,
-                tolerance,
-            )
-            if confidence < auto_confidence or (best and confidence <= best.confidence):
-                continue
-            if _has_evidence(out_txn, in_txn, account_names, own, ibans):
-                decision = True
-            else:
-                decision = decided.get(stable_chain_id([out_txn, in_txn]))
-            if decision is False or (decision is True) != want_link:
-                continue
-            best = TransferPair(
-                outgoing_txn_id=_txn_id(out_txn),
-                incoming_txn_id=in_id,
-                outgoing_account_id=out_account,
-                incoming_account_id=in_account,
-                amount=out_amount,
-                confidence=confidence,
-                date_delta_days=date_delta,
-            )
+            for in_txn, in_date in bucket.within(out_date, window_days):
+                in_id, in_account = in_meta[id(in_txn)]
+                if in_id in used or in_account == out_account:
+                    continue  # taken, or same account — not a transfer
+                date_delta = abs((out_date - in_date).days)
+                if date_delta > window_days:
+                    continue
+                confidence = _score_pair(
+                    out_txn,
+                    in_txn,
+                    out_amount,
+                    float(in_txn["transactionAmount"]["amount"]),
+                    date_delta,
+                    account_names,
+                    tolerance,
+                )
+                if confidence < auto_confidence or (best and confidence <= best.confidence):
+                    continue
+                if _has_evidence(out_txn, in_txn, account_names, own, ibans):
+                    decision = True
+                else:
+                    decision = decided.get(stable_chain_id([out_txn, in_txn]))
+                if decision is False or (decision is True) != want_link:
+                    continue
+                best = TransferPair(
+                    outgoing_txn_id=_txn_id(out_txn),
+                    incoming_txn_id=in_id,
+                    outgoing_account_id=out_account,
+                    incoming_account_id=in_account,
+                    amount=out_amount,
+                    confidence=confidence,
+                    date_delta_days=date_delta,
+                )
         return best
 
     # Real links first: an unproven pair must not take a credit from a proven one.
@@ -487,18 +501,21 @@ def _resolve_chains(
     if not pairs:
         return []
 
-    # Build adjacency: incoming_txn_id → pair (the pair that delivers to B)
-    delivers_to: dict[str, TransferPair] = {}
-    for pair in pairs:
-        delivers_to[pair.incoming_txn_id] = pair
-
-    # Build adjacency: outgoing_txn_id → pair (the pair that takes from B)
-    takes_from: dict[str, TransferPair] = {}
-    for pair in pairs:
-        takes_from[pair.outgoing_txn_id] = pair
-
     # Transaction lookup for account resolution
     txn_lookup = {_txn_id(t): t for t in transactions}
+    day_of: dict[str, date | None] = {}
+
+    def day(txn_id: str) -> date | None:
+        if txn_id not in day_of:
+            day_of[txn_id] = effective_day(txn_lookup.get(txn_id, {}))
+        return day_of[txn_id]
+
+    # Per account, the pairs by the day they touch it (#54): a walk step looks
+    # at the few pairs inside the date window instead of every pair.
+    delivering = _PairIndex(
+        pairs, lambda p: p.incoming_account_id, lambda p: day(p.incoming_txn_id)
+    )
+    taking = _PairIndex(pairs, lambda p: p.outgoing_account_id, lambda p: day(p.outgoing_txn_id))
 
     # Find chains by following the cascade
     visited_pairs: set[int] = set()
@@ -514,21 +531,13 @@ def _resolve_chains(
         visited_pairs.add(pair_id)
 
         # Walk backward: is there a pair that delivers to our outgoing account?
+        # The outgoing txn of current pair — is it also an incoming txn of
+        # another pair? That means money flowed IN before flowing OUT.
         current = pair
         while True:
-            # The outgoing txn of current pair — is it also an incoming txn
-            # of another pair? That means money flowed IN before flowing OUT.
-            out_txn = txn_lookup.get(current.outgoing_txn_id, {})
-            out_account = out_txn.get("_account_id", "")
-
-            # Find a pair where incoming_account == our outgoing_account
-            # AND the incoming amount matches
-            predecessor = _find_matching_predecessor(
-                current,
-                out_account,
-                pairs,
-                visited_pairs,
-                txn_lookup,
+            out_account = txn_lookup.get(current.outgoing_txn_id, {}).get("_account_id", "")
+            predecessor = delivering.first(
+                out_account, day(current.outgoing_txn_id), current.amount, visited_pairs
             )
             if predecessor:
                 chain_pairs.insert(0, predecessor)
@@ -540,15 +549,9 @@ def _resolve_chains(
         # Walk forward: does the destination have an outgoing pair?
         current = pair
         while True:
-            in_txn = txn_lookup.get(current.incoming_txn_id, {})
-            in_account = in_txn.get("_account_id", "")
-
-            successor = _find_matching_successor(
-                current,
-                in_account,
-                pairs,
-                visited_pairs,
-                txn_lookup,
+            in_account = txn_lookup.get(current.incoming_txn_id, {}).get("_account_id", "")
+            successor = taking.first(
+                in_account, day(current.incoming_txn_id), current.amount, visited_pairs
             )
             if successor:
                 chain_pairs.append(successor)
@@ -564,56 +567,62 @@ def _resolve_chains(
     return chains
 
 
-def _find_matching_predecessor(
-    current: TransferPair,
-    out_account: str,
-    pairs: list[TransferPair],
-    visited: set[int],
-    txn_lookup: dict[str, dict[str, Any]],
-) -> TransferPair | None:
-    """Find a pair that delivers money to the outgoing account of current."""
-    for pair in pairs:
-        if id(pair) in visited:
-            continue
-        if pair.incoming_account_id != out_account:
-            continue
-        # Amount should be similar
-        if abs(pair.amount - current.amount) > TRANSFER_AMOUNT_TOLERANCE:
-            continue
-        # The incoming txn date should be close to outgoing txn date
-        in_txn = txn_lookup.get(pair.incoming_txn_id, {})
-        out_txn = txn_lookup.get(current.outgoing_txn_id, {})
-        in_date = effective_day(in_txn)
-        out_date = effective_day(out_txn)
-        if in_date and out_date:
-            if abs((in_date - out_date).days) <= TRANSFER_TIME_WINDOW_DAYS:
-                return pair
-    return None
+class _PairIndex:
+    """Pairs by account, each account's sorted by (day, position in ``pairs``).
+
+    :meth:`first` answers what a scan of ``pairs`` in order would: the first
+    unvisited pair on that account with a similar amount whose day lies within
+    ``TRANSFER_TIME_WINDOW_DAYS``. A pair without a day never matched.
+    """
+
+    def __init__(self, pairs: list[TransferPair], account_of: Any, day_of: Any) -> None:
+        entries: dict[Any, list[tuple[int, int]]] = defaultdict(list)
+        for index, pair in enumerate(pairs):
+            day = day_of(pair)
+            if day:
+                entries[account_of(pair)].append((day.toordinal(), index))
+        self._pairs = pairs
+        self._entries = {account: sorted(rows) for account, rows in entries.items()}
+        self._days = {account: [o for o, _ in rows] for account, rows in self._entries.items()}
+
+    def first(
+        self, account: Any, day: date | None, amount: float, visited: set[int]
+    ) -> TransferPair | None:
+        rows = self._entries.get(account)
+        if not rows or not day:
+            return None
+        days = self._days[account]
+        center = day.toordinal()
+        lo = bisect_left(days, center - TRANSFER_TIME_WINDOW_DAYS)
+        hi = bisect_right(days, center + TRANSFER_TIME_WINDOW_DAYS)
+        best: int | None = None
+        for _ordinal, index in rows[lo:hi]:
+            if best is not None and index > best:
+                continue
+            pair = self._pairs[index]
+            if id(pair) in visited or abs(pair.amount - amount) > TRANSFER_AMOUNT_TOLERANCE:
+                continue
+            best = index
+        return None if best is None else self._pairs[best]
 
 
-def _find_matching_successor(
-    current: TransferPair,
-    in_account: str,
-    pairs: list[TransferPair],
-    visited: set[int],
-    txn_lookup: dict[str, dict[str, Any]],
-) -> TransferPair | None:
-    """Find a pair that takes money from the incoming account of current."""
-    for pair in pairs:
-        if id(pair) in visited:
-            continue
-        if pair.outgoing_account_id != in_account:
-            continue
-        if abs(pair.amount - current.amount) > TRANSFER_AMOUNT_TOLERANCE:
-            continue
-        in_txn = txn_lookup.get(current.incoming_txn_id, {})
-        out_txn = txn_lookup.get(pair.outgoing_txn_id, {})
-        in_date = effective_day(in_txn)
-        out_date = effective_day(out_txn)
-        if in_date and out_date:
-            if abs((in_date - out_date).days) <= TRANSFER_TIME_WINDOW_DAYS:
-                return pair
-    return None
+class _DayIndex:
+    """One amount bucket, searchable by day; rows come back in input order."""
+
+    def __init__(self, rows: list[dict[str, Any]], day_of: Any) -> None:
+        dated = [(day, index) for index, row in enumerate(rows) if (day := day_of(row))]
+        dated.sort(key=lambda entry: (entry[0].toordinal(), entry[1]))
+        self._rows = rows
+        self._dated = dated
+        self._ordinals = [day.toordinal() for day, _ in dated]
+
+    def within(self, day: date, window_days: float) -> list[tuple[dict[str, Any], date]]:
+        """``(row, its day)`` of the rows within ``window_days`` of ``day``, input order."""
+        center = day.toordinal()
+        lo = bisect_left(self._ordinals, center - window_days)
+        hi = bisect_right(self._ordinals, center + window_days)
+        hits = sorted(self._dated[lo:hi], key=lambda entry: entry[1])
+        return [(self._rows[index], hit_day) for hit_day, index in hits]
 
 
 def _build_chain(
@@ -813,17 +822,3 @@ def _bucket_by_amount(
         bucket = round(amount * 100)
         buckets[bucket].append(txn)
     return buckets
-
-
-def _get_amount_candidates(
-    buckets: dict[int, list[dict[str, Any]]],
-    amount: float,
-    tolerance: float,
-) -> list[dict[str, Any]]:
-    """Get transactions with similar amounts from the bucket index."""
-    target = round(amount * 100)
-    tolerance_cents = round(tolerance * 100)
-    candidates = []
-    for bucket_key in range(target - tolerance_cents, target + tolerance_cents + 1):
-        candidates.extend(buckets.get(bucket_key, []))
-    return candidates
