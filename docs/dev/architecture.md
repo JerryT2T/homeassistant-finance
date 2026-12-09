@@ -52,9 +52,12 @@ custom_components/finance_dashboard/
    too, starts reauth instead of marking each bank's consent expired. When the rejection's `Date`
    header shows the local clock off by more than `CLOCK_SKEW_TOLERANCE_SECONDS` (30), the client
    raises `ClockSkewError`: the refresh raises the `clock_skew` repair instead of a reauth, and the
-   flows report `clock_skew` instead of `invalid_credentials`. A bank's own rejection of a consent
+   flows report `clock_skew` instead of `invalid_credentials`. One bank reporting the skew is
+   enough for the probe; if the probe proves nothing (network), the repair uses the bank's own
+   skew and that consent is not marked. A bank's own rejection of a consent
    is kept in ledger meta `consent_errors` (per bank, for the `valid_until` it applied to) until
-   the consent is renewed or a fetch succeeds; meanwhile its `consent_state` is `expired`, which
+   the consent is renewed or any account of that bank is fetched; a rejected account next to one
+   that answered never marks the consent. Meanwhile the bank's `consent_state` is `expired`, which
    never gates a fetch. Removing a bank deletes its consent repairs.
 
 ## Refresh and rate limit (per bank)

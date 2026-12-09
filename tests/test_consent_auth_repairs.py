@@ -98,6 +98,24 @@ async def test_a_rejected_consent_is_forgotten_once_a_fetch_succeeds():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("rejected", ["u1", "u2"])
+@pytest.mark.parametrize("exc", ["plain", "skewed"])
+async def test_an_account_that_answered_clears_its_bank(rejected, exc):
+    """The bank delivered bookings: a sibling's 403 is not the consent's."""
+    subs = [_sub("a", ["u1", "u2"])]
+    error = _http(403) if exc == "plain" else _skewed(status=403)
+    client = _CatalogClient({rejected: error})
+    mgr = _manager(subs, [_account("u1", "DE1"), _account("u2", "DE2")], client)
+    mgr._consent_errors = {"a": subs[0].data["valid_until"]}
+    assert not await _auth_issues(mgr)
+    assert client.catalog_calls == 0
+    assert mgr._consent_errors == {}
+    status = mgr.get_bank_status()[0]
+    assert status["consent_state"] == "ok"
+    assert any("HTTP 403" in e for e in mgr.last_refresh_stats["errors"])
+
+
+@pytest.mark.asyncio
 async def test_a_renewed_consent_is_not_rejected():
     mgr = _manager([_sub("a", ["u1"], "2099-12-01T00:00:00+00:00")], [], FakeClient())
     mgr._consent_errors = {"a": "2099-06-01T00:00:00+00:00"}
@@ -153,6 +171,37 @@ async def test_a_wrong_clock_is_reported_instead_of_a_rejected_key():
 async def test_an_accepted_key_means_the_clock_is_not_the_cause():
     subs = [_sub("a", ["u1"])]
     mgr = _manager(subs, [_account("u1", "DE1")], _CatalogClient({"u1": _skewed(45)}))
+    assert await _auth_issues(mgr) == {"consent_expired_a"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("other", [TimeoutError(), _http(500)])
+@pytest.mark.parametrize("catalog", [_skewed(-300), TimeoutError(), _http(503)])
+async def test_a_wrong_clock_is_named_although_another_bank_failed_otherwise(other, catalog):
+    subs = [_sub("a", ["u1"]), _sub("b", ["u2"])]
+    client = _CatalogClient({"u1": _skewed(), "u2": other}, catalog=catalog)
+    mgr = _manager(subs, [_account("u1", "DE1"), _account("u2", "DE2")], client)
+    assert await _auth_issues(mgr) == {"clock_skew"}
+    assert client.catalog_calls == 1
+    assert mgr._consent_errors == {}
+    mgr._entry.async_start_reauth.assert_not_called()
+    assert "Systemuhr" in mgr.last_refresh_stats["errors"][0]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_probe_leaves_the_clock_of_the_bank_in_charge():
+    subs = [_sub("a", ["u1"])]
+    client = _CatalogClient({"u1": _skewed()}, catalog=TimeoutError())
+    mgr = _manager(subs, [_account("u1", "DE1")], client)
+    assert await _auth_issues(mgr) == {"clock_skew"}
+    assert mgr._consent_errors == {}
+
+
+@pytest.mark.asyncio
+async def test_a_failed_probe_still_blames_a_consent_rejected_on_time():
+    subs = [_sub("a", ["u1"])]
+    client = _CatalogClient({"u1": _http(401)}, catalog=TimeoutError())
+    mgr = _manager(subs, [_account("u1", "DE1")], client)
     assert await _auth_issues(mgr) == {"consent_expired_a"}
 
 

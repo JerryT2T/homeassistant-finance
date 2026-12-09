@@ -433,7 +433,7 @@ class RefreshMixin:
 
         from ..account_identity import account_key
         from ..counted import counted_transactions
-        from ..enablebanking_client import RateLimitExceeded
+        from ..enablebanking_client import ClockSkewError, RateLimitExceeded
         from ..recurring import detect_recurring
 
         def elapsed_ms() -> int:
@@ -488,13 +488,19 @@ class RefreshMixin:
         skipped: dict[str, int] = {}
         rate_limited_round = False
         enriched = False
-        # Banks that made a call, and those that answered 401/403 (with the
-        # consent valid at the time): when ALL of them were rejected, the
-        # application key itself may be the cause, not each bank's consent.
+        # Banks that made a call, those that delivered bookings, and those that
+        # answered 401/403 (with the consent valid at the time, and the clock
+        # skew seen there): a consent is only at fault when neither the
+        # application key nor the local clock explains the rejection.
         banks_called: set[str] = set()
+        banks_ok: set[str] = set()
         auth_rejected: dict[str, Any] = {}
+        clock_skews: dict[str, int] = {}
 
-        def ingest(uid: str, akey: str, title: str, date_from: str, txns: dict[str, Any]) -> None:
+        def ingest(
+            bank: dict[str, Any], uid: str, akey: str, date_from: str, txns: dict[str, Any]
+        ) -> None:
+            banks_ok.add(bank["bank_id"])
             new = self._ledger.ingest(
                 akey,
                 txns.get("booked", []),
@@ -505,7 +511,7 @@ class RefreshMixin:
             new_ids.update(f"{akey}|{t['_ledger_id']}" for t in new)
             if uid not in hit_uids:
                 hit_uids.add(uid)
-                self._import_banks.append(title)
+                self._import_banks.append(bank["title"] or "Bank")
             self._note_window(akey, date_from, complete=not txns.get("truncated_reason"))
 
         for bank in targets:
@@ -574,14 +580,14 @@ class RefreshMixin:
                             sink=sink,
                             meta=meta,
                             psu_ua=psu_ua,
-                            on_partial=partial(ingest, uid, akey, title),
+                            on_partial=partial(ingest, bank, uid, akey),
                         )
                     else:
                         start = self._fetch_date_from(akey, days)
                         date_from, txns = await self._async_fetch_window(
                             client, uid, (start,), date_to, psu_ip, sink, meta, psu_ua=psu_ua
                         )
-                    ingest(uid, akey, title, date_from, txns)
+                    ingest(bank, uid, akey, date_from, txns)
                     if txns.get("error"):
                         # Pages 1..n are in the ledger; the failure of page
                         # n+1 is handled like one that brought nothing.
@@ -633,6 +639,8 @@ class RefreshMixin:
                 except aiohttp.ClientResponseError as exc:
                     if exc.status in (401, 403):
                         auth_rejected[bank_id] = bank["valid_until"]
+                        if isinstance(exc, ClockSkewError):
+                            clock_skews[bank_id] = exc.skew_seconds
                     self._budget.record_error(bank_id, f"http_{exc.status}", akey)
                     _LOGGER.error("Fetch failed for account %s: HTTP %s", uid[:8], exc.status)
                     errors.append(f"{name}: HTTP {exc.status}")
@@ -648,34 +656,19 @@ class RefreshMixin:
                 else:
                     if not truncated_text:
                         self._budget.record_success(bank_id, account_key=akey)
-                    self._consent_errors.pop(bank_id, None)
 
         accounts_hit = len(hit_uids)
+        for bank_id in banks_ok:
+            self._consent_errors.pop(bank_id, None)
         if auth_rejected:
-            rejection = None
-            if accounts_hit == 0 and set(auth_rejected) == banks_called:
-                rejection = await self._async_application_key_rejection(client)
-            skew = getattr(rejection, "skew_seconds", None)
-            self._update_clock_skew_issue(skew)
-            if rejection is None:
-                for bank_id, valid_until in auth_rejected.items():
-                    self._mark_consent_error(bank_id, valid_until)
-            elif skew is not None:
-                # A wrong clock gets every request rejected: neither the key
-                # nor a consent is at fault. First, because the list is capped.
-                errors.insert(
-                    0,
-                    f"Die Systemuhr von Home Assistant geht um {abs(skew)} Sekunden falsch — "
-                    "bitte die Zeitsynchronisation prüfen",
-                )
-            else:
-                # Not N expired consents: one rejected application key. The
-                # bank repairs' fix (subentry reconfigure) would fail on it.
-                self._start_main_reauth("Enable Banking rejected the application key")
-                errors.append(
-                    "Enable Banking hat den Anwendungsschlüssel abgelehnt — "
-                    "bitte die Integration neu authentifizieren"
-                )
+            await self._async_settle_auth_rejections(
+                client,
+                errors,
+                auth_rejected=auth_rejected,
+                clock_skews=clock_skews,
+                banks_called=banks_called,
+                banks_ok=banks_ok,
+            )
         elif accounts_hit > 0:
             self._update_clock_skew_issue(None)
 
@@ -987,27 +980,80 @@ class RefreshMixin:
 
         return self._banking_client
 
-    async def _async_application_key_rejection(self, client: Any) -> Exception | None:
-        """The 401/403 with which Enable Banking rejects the application itself.
+    async def _async_settle_auth_rejections(
+        self,
+        client: Any,
+        errors: list[str],
+        *,
+        auth_rejected: dict[str, Any],
+        clock_skews: dict[str, int],
+        banks_called: set[str],
+        banks_ok: set[str],
+    ) -> None:
+        """Find out what a round's 401/403 answers mean and raise that notice.
+
+        Blames a bank's consent only when nothing else explains the rejection:
+        no account of that bank answered, the key was not rejected, and a wrong
+        clock seen with the rejection was cleared by an accepted request.
+        ``errors`` collects the texts for the user.
+        """
+        accepted: bool | None = True if banks_ok else None
+        skew: int | None = None
+        if not banks_ok and (clock_skews or set(auth_rejected) == banks_called):
+            accepted, skew = await self._async_probe_application_key(client)
+        if accepted is None and clock_skews:
+            skew = max(clock_skews.values(), key=abs)
+        self._update_clock_skew_issue(skew)
+        if skew is not None:
+            # A wrong clock gets every request rejected: neither the key nor
+            # a consent is at fault. First, because the list is capped.
+            errors.insert(
+                0,
+                f"Die Systemuhr von Home Assistant geht um {abs(skew)} Sekunden falsch — "
+                "bitte die Zeitsynchronisation prüfen",
+            )
+        elif accepted is False:
+            # Not N expired consents: one rejected application key. The
+            # bank repairs' fix (subentry reconfigure) would fail on it.
+            self._start_main_reauth("Enable Banking rejected the application key")
+            errors.append(
+                "Enable Banking hat den Anwendungsschlüssel abgelehnt — "
+                "bitte die Integration neu authentifizieren"
+            )
+        if accepted is False:
+            return
+        for bank_id, valid_until in auth_rejected.items():
+            if bank_id in banks_ok:
+                continue  # one account only: the bank's consent just worked
+            if accepted is None and bank_id in clock_skews:
+                continue
+            self._mark_consent_error(bank_id, valid_until)
+
+    async def _async_probe_application_key(self, client: Any) -> tuple[bool | None, int | None]:
+        """Whether Enable Banking accepts the application: (accepted, clock skew).
 
         Probes the ``/aspsps`` catalog once. It is served by Enable Banking,
         not by a bank, so it neither spends nor is bound by any bank's quota.
-        Only a 401/403 there counts; any other outcome (None) leaves the
-        banks' consent errors in charge. A ``ClockSkewError`` means the local
-        clock explains the rejection, not the key.
+        Only a 401/403 there is a rejection; the skew is set when the local
+        clock explains it. (None, None) means the probe proved nothing.
         """
         import aiohttp
 
+        from ..enablebanking_client import ClockSkewError
+
         probe = getattr(client, "async_get_institutions", None)
         if probe is None:
-            return None
+            return None, None
         try:
             await probe("DE")
         except aiohttp.ClientResponseError as exc:
-            return exc if exc.status in (401, 403) else None
+            if exc.status not in (401, 403):
+                return None, None
+            return False, exc.skew_seconds if isinstance(exc, ClockSkewError) else None
         except Exception:  # network trouble proves nothing
             _LOGGER.debug("Application key probe failed", exc_info=True)
-        return None
+            return None, None
+        return True, None
 
     def _update_clock_skew_issue(self, skew: int | None) -> None:
         """Raise the ``clock_skew`` repair, or drop it when ``skew`` is None.
