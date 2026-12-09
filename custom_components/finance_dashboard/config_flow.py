@@ -24,6 +24,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     SelectSelector,
     SelectSelectorConfig,
@@ -129,14 +130,17 @@ async def _async_validate_credentials(  # noqa: PLR0911
     """Validate Enable Banking credentials; return an error key or None.
 
     Builds the client (PEM check) and fetches the DE catalog once.  The
-    catalog is not quota-bound, so this is safe to repeat.
+    catalog is not quota-bound, so this is safe to repeat.  The client uses
+    Home Assistant's shared aiohttp session, which it must not close.
     """
     if not application_id or not private_key_pem:
         return "missing_credentials"
     try:
         from .enablebanking_client import EnableBankingClient
 
-        client = EnableBankingClient(application_id, private_key_pem)
+        client = EnableBankingClient(
+            application_id, private_key_pem, session=async_get_clientsession(hass)
+        )
     except (ValueError, TypeError) as exc:
         _LOGGER.error("Failed to load PEM private key: %s", exc)
         return "invalid_key_format"
@@ -154,13 +158,6 @@ async def _async_validate_credentials(  # noqa: PLR0911
     except Exception:
         _LOGGER.exception("Enable Banking connection failed")
         return "invalid_credentials"
-    finally:
-        close = getattr(client, "async_close", None)
-        if close is not None:
-            try:
-                await close()
-            except Exception:
-                pass
     return None if institutions else "no_institutions"
 
 

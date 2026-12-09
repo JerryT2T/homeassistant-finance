@@ -7,6 +7,10 @@
         "data": {
           "application_id": "Application ID",
           "private_key_pem": "Private Key (PEM)"
+        },
+        "data_description": {
+          "application_id": "The application ID from the Enable Banking control panel, shown on the confirmation page after you register the application.",
+          "private_key_pem": "The complete private key including the BEGIN and END lines. It is stored encrypted and never shown again."
         }
       },
       "reconfigure": {
@@ -15,6 +19,10 @@
         "data": {
           "application_id": "Application ID",
           "private_key_pem": "Private Key (PEM)"
+        },
+        "data_description": {
+          "application_id": "The application ID from the Enable Banking control panel, shown on the confirmation page after you register the application.",
+          "private_key_pem": "The complete private key including the BEGIN and END lines. It is stored encrypted and never shown again."
         }
       },
       "reauth_confirm": {
@@ -23,6 +31,10 @@
         "data": {
           "application_id": "Application ID",
           "private_key_pem": "Private Key (PEM)"
+        },
+        "data_description": {
+          "application_id": "The application ID from the Enable Banking control panel, shown on the confirmation page after you register the application.",
+          "private_key_pem": "The complete private key including the BEGIN and END lines. It is stored encrypted and never shown again."
         }
       }
     },
@@ -51,6 +63,8 @@
           "show_household": "Show household budget in the panel"
         },
         "data_description": {
+          "enable_total_balance_sensor": "Adds a sensor with the sum of your account balances; only balances in the same currency are added up. Like every entity it is visible to all Home Assistant users.",
+          "demo_mode": "Shows synthetic sample data. Your real data is kept and comes back when you switch demo mode off.",
           "raw_retention_days": "Raw responses are kept encrypted so the data can be re-processed whenever the processing changes. 0 keeps them for life (recommended); otherwise at least 30 days.",
           "show_household": "Hides the household split in the panel when you only track accounts."
         }
@@ -231,12 +245,18 @@
           "description": "Choose the country of your bank.\n\nBefore you continue, make sure this redirect URL is registered for your application at Enable Banking: `{redirect_url}`",
           "data": {
             "aspsp_country": "Country (ISO code, e.g. DE)"
+          },
+          "data_description": {
+            "aspsp_country": "Two-letter country code of your bank; the next step offers the banks of that country."
           }
         },
         "bank": {
           "title": "Choose your bank",
           "data": {
             "aspsp_name": "Bank"
+          },
+          "data_description": {
+            "aspsp_name": "The banks Enable Banking reaches in the chosen country."
           }
         },
         "reconfigure": {
@@ -412,6 +432,9 @@
     },
     "storage_read_only": {
       "message": "Not saved: the stored file {storage_key} could not be read and is protected from being overwritten. See the repair notice."
+    },
+    "update_failed": {
+      "message": "The finance data could not be updated ({error})."
     }
   }
 }

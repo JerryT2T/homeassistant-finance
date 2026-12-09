@@ -18,7 +18,7 @@ rules:
     comment: Bank connect flow and options flow are tested with fakes; full coverage needs HA >= 2026.3 (subentries).
   config-flow:
     status: done
-    comment: Credentials in the main flow, banks as config subentries, data_description for the options.
+    comment: Credentials in the main flow, banks as config subentries; every field of the config, subentry and options steps has a data_description (tests/test_quality_scale.py).
   dependency-transparency:
     status: done
   docs-actions:
@@ -86,8 +86,10 @@ rules:
     status: done
   discovery-update-info:
     status: exempt
+    comment: Cloud service reached through Enable Banking; nothing on the local network to discover.
   discovery:
     status: exempt
+    comment: Cloud service reached through Enable Banking; nothing on the local network to discover.
   docs-data-update:
     status: todo
   docs-examples:
@@ -96,6 +98,7 @@ rules:
     status: todo
   docs-supported-devices:
     status: exempt
+    comment: No physical devices; the banks are listed by the Enable Banking /aspsps catalog.
   docs-supported-functions:
     status: todo
   docs-troubleshooting:
@@ -111,13 +114,13 @@ rules:
   entity-device-class:
     status: done
   entity-disabled-by-default:
-    status: exempt
-    comment: The per-category budget numbers must stay enabled because budget_limits reads each limit from the entity state and a disabled entity has none.
+    status: done
+    comment: The per-account last update and the per-bank budget used and blocked until sensors are disabled by default (the panel shows the bank figures). Consent state and last error stay enabled because the repairs build on them, and the per-category budget numbers stay enabled because budget_limits reads each limit from the entity state.
   entity-translations:
     status: done
   exception-translations:
     status: done
-    comment: Every raised exception uses translation_domain/translation_key (strings.json exceptions).
+    comment: Every raised Home Assistant exception, the coordinator's UpdateFailed included, uses translation_domain/translation_key (strings.json exceptions); an AST scan in tests/test_quality_scale.py guards it.
   icon-translations:
     status: done
   reconfiguration-flow:
@@ -127,14 +130,14 @@ rules:
     status: done
   stale-devices:
     status: done
-    comment: Removing a bank subentry removes its devices and entities.
+    comment: Removing a bank subentry removes its devices and entities (HA core). On every setup the bank and account devices the layout no longer creates (the virtual legacy bank after migration, an account a re-link dropped) are removed with their entities, and async_remove_config_entry_device lets the user delete any such device.
 
   # --- Platinum ---
   async-dependency:
     status: done
     comment: aiohttp based client.
   inject-websession:
-    status: todo
-    comment: The client creates its own aiohttp session.
+    status: done
+    comment: Every EnableBankingClient receives async_get_clientsession(hass), the config flow's credential check included.
   strict-typing:
     status: todo

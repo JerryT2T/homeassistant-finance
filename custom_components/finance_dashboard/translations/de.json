@@ -7,6 +7,10 @@
         "data": {
           "application_id": "Application ID",
           "private_key_pem": "Privater Schlüssel (PEM)"
+        },
+        "data_description": {
+          "application_id": "Die Application ID aus dem Enable-Banking-Control-Panel; sie steht nach dem Registrieren der Anwendung auf der Bestätigungsseite.",
+          "private_key_pem": "Der vollständige private Schlüssel einschließlich der BEGIN- und END-Zeilen. Er wird verschlüsselt gespeichert und nie wieder angezeigt."
         }
       },
       "reconfigure": {
@@ -15,6 +19,10 @@
         "data": {
           "application_id": "Application ID",
           "private_key_pem": "Privater Schlüssel (PEM)"
+        },
+        "data_description": {
+          "application_id": "Die Application ID aus dem Enable-Banking-Control-Panel; sie steht nach dem Registrieren der Anwendung auf der Bestätigungsseite.",
+          "private_key_pem": "Der vollständige private Schlüssel einschließlich der BEGIN- und END-Zeilen. Er wird verschlüsselt gespeichert und nie wieder angezeigt."
         }
       },
       "reauth_confirm": {
@@ -23,6 +31,10 @@
         "data": {
           "application_id": "Application ID",
           "private_key_pem": "Privater Schlüssel (PEM)"
+        },
+        "data_description": {
+          "application_id": "Die Application ID aus dem Enable-Banking-Control-Panel; sie steht nach dem Registrieren der Anwendung auf der Bestätigungsseite.",
+          "private_key_pem": "Der vollständige private Schlüssel einschließlich der BEGIN- und END-Zeilen. Er wird verschlüsselt gespeichert und nie wieder angezeigt."
         }
       }
     },
@@ -51,6 +63,8 @@
           "show_household": "Haushaltsbudget im Panel anzeigen"
         },
         "data_description": {
+          "enable_total_balance_sensor": "Legt einen Sensor mit der Summe deiner Kontostände an; addiert werden nur Kontostände in derselben Währung. Wie jede Entität ist er für alle Home-Assistant-Benutzer sichtbar.",
+          "demo_mode": "Zeigt synthetische Beispieldaten. Deine echten Daten bleiben erhalten und kommen zurück, sobald du den Demo-Modus ausschaltest.",
           "raw_retention_days": "Rohantworten bleiben verschlüsselt erhalten, damit die Daten bei jeder Änderung der Aufbereitung neu ausgewertet werden können. 0 bewahrt sie lebenslang auf (empfohlen); sonst mindestens 30 Tage.",
           "show_household": "Blendet die Haushaltsaufteilung im Panel aus, wenn du nur Konten verfolgst."
         }
@@ -231,12 +245,18 @@
           "description": "Wähle das Land deiner Bank.\n\nStelle vorher sicher, dass diese Redirect-URL bei Enable Banking für deine Anwendung registriert ist: `{redirect_url}`",
           "data": {
             "aspsp_country": "Land (ISO-Code, z. B. DE)"
+          },
+          "data_description": {
+            "aspsp_country": "Zweistelliger Ländercode deiner Bank; im nächsten Schritt erscheinen die Banken dieses Landes."
           }
         },
         "bank": {
           "title": "Bank auswählen",
           "data": {
             "aspsp_name": "Bank"
+          },
+          "data_description": {
+            "aspsp_name": "Die Banken, die Enable Banking im gewählten Land erreicht."
           }
         },
         "reconfigure": {
@@ -412,6 +432,9 @@
     },
     "storage_read_only": {
       "message": "Nicht gespeichert: Die gespeicherte Datei {storage_key} konnte nicht gelesen werden und ist vor dem Überschreiben geschützt. Siehe den Reparaturhinweis."
+    },
+    "update_failed": {
+      "message": "Die Finanzdaten konnten nicht aktualisiert werden ({error})."
     }
   }
 }

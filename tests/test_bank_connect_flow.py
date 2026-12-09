@@ -285,6 +285,9 @@ async def test_reconfigure_updates_existing_subentry(flow_cls, cred):
 async def test_validate_credentials_paths(monkeypatch):
     assert await config_flow._async_validate_credentials(_hass(), "", "") == "missing_credentials"
 
+    shared = object()
+    monkeypatch.setattr(config_flow, "async_get_clientsession", lambda hass: shared)
+
     import custom_components.finance_dashboard.enablebanking_client as ebc
 
     def bad_key(*a, **k):
@@ -296,8 +299,17 @@ async def test_validate_credentials_paths(monkeypatch):
     )
 
     client = _client()
-    monkeypatch.setattr(ebc, "EnableBankingClient", lambda *a, **k: client)
+    built: list[dict] = []
+
+    def build(*a, **k):
+        built.append(k)
+        return client
+
+    monkeypatch.setattr(ebc, "EnableBankingClient", build)
     assert await config_flow._async_validate_credentials(_hass(), "id", "pem") is None
+    # inject-websession: HA's shared session, never closed by the check
+    assert built[-1]["session"] is shared
+    client.async_close.assert_not_awaited()
     client.async_get_institutions = AsyncMock(return_value=[])
     assert await config_flow._async_validate_credentials(_hass(), "id", "pem") == "no_institutions"
 
