@@ -118,7 +118,12 @@ Fernet encryption, decryption and parsing run in the executor. The on-disk envel
   when an untruncated archived window spanning its date left it out, or when the rebuild holds a
   booking with the same amount and currency no old row claims, dated the same or within
   `REIDENTIFY_DAYS` (7; changed identity and date, exact dates claimed first); every other row,
-  e.g. one whose snapshot was lost, is carried over. Stats report `carried` and `dropped`.
+  e.g. one whose snapshot was lost, is carried over. Stats report `carried`, `dropped` and
+  `renamed`. A dropped row matched to its re-identified successor (also one dropped inside an
+  untruncated window, matched against what the carried rows left) takes its one-off answers,
+  series membership, labels, manual refunds and contract assignments along: the old→new ids go
+  to ledger meta `lid_renames` with the rebuilt ledger and are cleared once every store has
+  followed, so a crash halfway is retried at the next start. Imported rows are never renamed.
   Service `reprocess_data` forces it.
 - **Unreadable plain stores** (`storage_guard.py`): a budget plan or merchant memory whose file
   cannot be read (OS error, file from a newer version) runs on an empty in-memory state, refuses

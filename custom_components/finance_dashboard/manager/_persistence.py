@@ -180,8 +180,10 @@ class PersistenceMixin:
         uid_to_key = {a["id"]: account_key(a) for a in self._accounts if a.get("id")}
         accounts, coverage, stats = replay(snapshots, uid_to_key)
         old_accounts = self._ledger.data.get("accounts", {})
-        stats["carried"] = merge_uncovered(old_accounts, accounts, coverage)
+        renames: dict[str, dict[str, str]] = {}
+        stats["carried"] = merge_uncovered(old_accounts, accounts, coverage, renames)
         stats["dropped"] = _dropped_bank_rows(old_accounts, accounts)
+        stats["renamed"] = sum(len(ids) for ids in renames.values())
 
         self._ledger.data["accounts"] = accounts
         # imported history the rebuilt bank rows now cover: the bank wins (#121)
@@ -199,7 +201,17 @@ class PersistenceMixin:
             }
         )
         meta["reprocessed"] = log[-20:]
+        # Re-identified bookings: what the user attached to the old id follows
+        # it.  Saved with the ledger first, so a crash before the stores have
+        # followed is retried at the next start (_async_migrate_ledger_ids).
+        pending: dict[str, dict[str, str]] = meta.get(LID_RENAMES_META) or {}
+        for akey, ids in renames.items():
+            pending.setdefault(akey, {}).update(ids)
+        if pending:
+            meta[LID_RENAMES_META] = pending
         await self._ledger.async_save()
+        if pending:
+            await self._async_follow_renames(pending)
         _LOGGER.info(
             "Ledger rebuilt from %d raw snapshots (v%d → v%d, %d windows, %d carried over)",
             stats["snapshots"],
@@ -437,12 +449,18 @@ class PersistenceMixin:
         if fresh:
             meta[LID_RENAMES_META] = pending
             await self._ledger.async_save()
+        await self._async_follow_renames(pending)
+
+    async def _async_follow_renames(self, pending: dict[str, dict[str, str]]) -> None:
+        """Move the booking references, then drop the pending renames from the meta."""
         try:
             await self._async_rename_booking_refs(pending)
         except Exception:  # noqa: BLE001 - retried at the next start, must not stop this one
-            _LOGGER.warning("Booking references not migrated, retrying at next start", exc_info=True)
+            _LOGGER.warning(
+                "Booking references not migrated, retrying at next start", exc_info=True
+            )
             return
-        meta.pop(LID_RENAMES_META, None)
+        self._ledger.meta.pop(LID_RENAMES_META, None)
         await self._ledger.async_save()
 
     async def _async_scope_booking_answers(self) -> None:
@@ -476,7 +494,8 @@ class PersistenceMixin:
             _LOGGER.warning("One-off answers not re-keyed on disk", exc_info=True)
 
     async def _async_rename_booking_refs(self, renames: dict[str, dict[str, str]]) -> None:
-        """One-off answers, labels, manual refunds and assignments follow a new ledger id."""
+        """One-off answers, series members, labels, manual refunds and assignments
+        follow a new ledger id."""
         from ..contracts import async_get_store
         from ..labels import async_get_label_store
         from ..refund_store import async_get_refund_store
@@ -487,8 +506,11 @@ class PersistenceMixin:
             for old, new in ids.items()
         }
         memory = getattr(self, "_memory", None)
-        if memory is not None and memory.rename_bookings(by_key):
-            await memory.async_save()
+        if memory is not None:
+            moved = memory.rename_bookings(by_key)
+            moved = memory.rename_series_members(by_key) or moved
+            if moved:
+                await memory.async_save()
         labels = await async_get_label_store(self._hass)
         if _rename_keys(labels.bookings, by_key):
             await labels.async_save()

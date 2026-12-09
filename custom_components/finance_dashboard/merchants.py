@@ -379,6 +379,20 @@ class MerchantMemory:
         self._data["bookings"] = {pairs.get(k, k): v for k, v in bookings.items()}
         return True
 
+    def rename_series_members(self, renames: dict[str, str]) -> bool:
+        """Series member lists follow bookings whose ledger id changed.
+
+        ``renames`` maps ``"<account_key>|<old id>"`` to ``"<account_key>|<new id>"``,
+        the form ``learn_series_owner`` stores.
+        """
+        changed = False
+        for rule in self._data["series"].values():
+            members = rule.get("ledger_ids") or []
+            if any(m in renames for m in members):
+                rule["ledger_ids"] = sorted({renames.get(m, m) for m in members})
+                changed = True
+        return changed
+
     # --- ownership signals (series decision, AI tendency, category default) --
     def learn_series_owner(
         self, series_id: str, owner: str, ledger_ids: list[str] | None = None
