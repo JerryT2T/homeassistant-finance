@@ -171,7 +171,7 @@ def _read_xlsx(data: bytes) -> list[list[Any]]:
     try:
         check_xlsx_archive(data)
     except WorkbookTooLargeError as err:
-        raise ImportFileError("too_large", "The workbook is too large once unpacked") from err
+        raise ImportFileError("too_large_unpacked", "The workbook is too large once unpacked") from err
     except SheetSourceError as err:
         raise ImportFileError("unreadable", "The workbook could not be read") from err
     try:
@@ -192,6 +192,8 @@ def _read_xlsx(data: bytes) -> list[list[Any]]:
             if any(c not in (None, "") for c in raw[MAX_COLUMNS:]):
                 raise ImportFileError("too_many_columns", f"More than {MAX_COLUMNS} columns")
             row = [_cell(c) for c in raw[:MAX_COLUMNS]]
+            while row and row[-1] == "":  # no <dimension>: rows come padded to the full width
+                row.pop()
             if any(row):
                 rows.append(row)
             if len(rows) > MAX_ROWS:

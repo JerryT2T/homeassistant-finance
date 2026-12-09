@@ -438,7 +438,7 @@ def test_xlsx_zip_bomb_is_too_large():
         zf.writestr("xl/worksheets/sheet1.xml", b"0" * (4 * 1024 * 1024))
     with pytest.raises(hi.ImportFileError) as err:
         hi.read_table(buf.getvalue())
-    assert err.value.code == "too_large"
+    assert err.value.code == "too_large_unpacked"
 
 
 def test_xlsx_value_past_the_column_cap_is_refused():
@@ -470,6 +470,27 @@ def test_xlsx_rows_keep_their_declared_width():
 
     table = hi.read_table(_xlsx(fill))
     assert [len(r) for r in table.rows] == [4, 4]
+
+
+def test_xlsx_without_a_dimension_tag_is_not_padded():
+    import io
+    import re
+    import zipfile
+
+    def fill(ws):
+        ws.append(["Buchungstag", "Name", "Betrag"])
+        ws.append([date(2025, 3, 1), "Verein", -30.0])
+
+    src = zipfile.ZipFile(io.BytesIO(_xlsx(fill)))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
+        for item in src.infolist():
+            data = src.read(item.filename)
+            if item.filename.startswith("xl/worksheets/"):
+                data = re.sub(rb"<dimension[^>]*/>", b"", data)
+            dst.writestr(item, data)
+    table = hi.read_table(out.getvalue())
+    assert [len(r) for r in table.rows] == [3, 3]
 
 
 @pytest.mark.parametrize(

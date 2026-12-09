@@ -1139,6 +1139,7 @@
   "hist.err.pdf_no_text": "The PDF holds no text (scanned?). Export the bookings as CSV or XLSX.",
   "hist.err.pdf_unavailable": "PDF cannot be read on this system. Export as CSV.",
   "hist.err.too_large": "The file is larger than 5 MB.",
+  "hist.err.too_large_unpacked": "The workbook is too large once unpacked.",
   "hist.err.empty": "The file is empty.",
   "hist.err.unreadable": "The file could not be read.",
   "hist.err.too_many_rows": "The file has too many rows.",

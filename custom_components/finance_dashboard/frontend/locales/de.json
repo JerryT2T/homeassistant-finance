@@ -1139,6 +1139,7 @@
   "hist.err.pdf_no_text": "Die PDF enthält keinen Text (eingescannt?). Exportiere die Buchungen als CSV oder XLSX.",
   "hist.err.pdf_unavailable": "PDF kann auf diesem System nicht gelesen werden. Exportiere als CSV.",
   "hist.err.too_large": "Die Datei ist größer als 5 MB.",
+  "hist.err.too_large_unpacked": "Die Arbeitsmappe ist entpackt zu groß.",
   "hist.err.empty": "Die Datei ist leer.",
   "hist.err.unreadable": "Die Datei konnte nicht gelesen werden.",
   "hist.err.too_many_rows": "Die Datei hat zu viele Zeilen.",
