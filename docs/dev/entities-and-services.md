@@ -112,7 +112,8 @@ Contracts (`api/contracts.py`, details in `docs/dev/contracts/contracts-series-r
 `GET /contracts`, `POST /contracts` (admin, add by hand, #117 D), `PUT|DELETE /contracts/{id}`
 (admin; DELETE only for manual contracts), `POST /contract_overrides` (admin; merge / split /
 booking assignment, #117 E/F), `GET /reserves`, `PUT /accounts/{key}/savings`.
-`GET /contracts` also answers `viewer: {me, persons}` (resolves the owner filters "me" / "partner").
+`GET /contracts` also answers `viewer: {me, persons}` (resolves the owner filters "me" / "partner");
+`?include=dismissed` (admin) adds `dismissed`, the series answered "Kein Vertrag" (#158).
 Search and filters (#118): `contract_filter.py` (spec, `validate_spec`, `apply`, totals) is mirrored by
 `frontend/fd-contract-filter.js`; both run `tests/fixtures/contract_filter_cases.json`.
 `GET /contracts/query` -> `{available, usable, consented, remaining}` (offer the AI search? non-admins get `available: false`);
@@ -121,7 +122,9 @@ required: 403 `consent_required`; `no_provider` / `budget_exhausted` 400; provid
 returns a filter spec only; it is validated against the schema, valid parts are kept and dropped parts
 are listed in `errors` (an unreadable answer gives `[{field: "_", reason: "unparsable"}]` and an empty
 spec). The prompt holds the question plus allowed names only. Series carry `remittance` (up to 3 recent
-purpose texts) for the search; non-admins get the reduced aggregate view without it.
+purpose texts) for the search; non-admins get the reduced aggregate view without it. The page asks the
+AI from the regular search field ("Mit KI fragen", consent dialog on first use); the answer card offers
+"Rückgängig" to the filter it replaced; revoking lives in Settings (#156).
 Counted figures: `/summary`, `/plan_vs_actual` and the `get_monthly_summary` service report one
 income cycle (`period: {start, end, rule, anchor}`; `month`/`year` name the plan month it goes by;
 a requested month means the cycle the year view gives that month, `windows_of_year`). `/transactions`
