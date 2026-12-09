@@ -1,5 +1,7 @@
 """Constants for the Finance integration."""
 
+from . import life_areas as _la
+
 DOMAIN = "finance_dashboard"
 PLATFORMS = ["sensor", "number", "select"]
 
@@ -79,44 +81,32 @@ SESSION_MAX_DAYS = 180  # Enable Banking session validity
 SESSION_TIMEOUT_MINUTES = 30
 ENABLEBANKING_RATE_LIMIT_DAILY = 4
 
-# Transaction categorization - eight life areas plus an income set (#112,
-# life_areas.py). The legacy slugs (housing, food, utilities, ...) are migrated
-# once at setup (taxonomy_migration.py).
-CATEGORY_HOUSING_COLD = "housing_cold"
-CATEGORY_HOUSING_WARM = "housing_warm"
-CATEGORY_GROCERIES = "groceries"
-CATEGORY_MOBILITY = "mobility"
-CATEGORY_HEALTH = "health"
-CATEGORY_LEISURE = "leisure"
-CATEGORY_MEDIA = "media"
-CATEGORY_FINANCE = "finance"
-CATEGORY_INCOME_WORK = "income_work"
-CATEGORY_INCOME_STATE = "income_state"
-CATEGORY_INCOME_CAPITAL = "income_capital"
-CATEGORY_INCOME_REFUND = "income_refund"
-CATEGORY_INCOME_PRIVATE = "income_private"
-CATEGORY_TRANSFERS = "transfers"
-CATEGORY_OTHER = "other"
+# Transaction categorization - eight life areas plus an income set (#112).
+# life_areas.py is the single source of the slugs; these names are aliases.
+# The legacy slugs (housing, food, utilities, ...) are migrated once at setup
+# (taxonomy_migration.py).
+CATEGORY_HOUSING_COLD = _la.HOUSING_COLD
+CATEGORY_HOUSING_WARM = _la.HOUSING_WARM
+CATEGORY_GROCERIES = _la.GROCERIES
+CATEGORY_MOBILITY = _la.MOBILITY
+CATEGORY_HEALTH = _la.HEALTH
+CATEGORY_LEISURE = _la.LEISURE
+CATEGORY_MEDIA = _la.MEDIA
+CATEGORY_FINANCE = _la.FINANCE
+CATEGORY_INCOME_WORK = _la.INCOME_WORK
+CATEGORY_INCOME_STATE = _la.INCOME_STATE
+CATEGORY_INCOME_CAPITAL = _la.INCOME_CAPITAL
+CATEGORY_INCOME_REFUND = _la.INCOME_REFUND
+CATEGORY_INCOME_PRIVATE = _la.INCOME_PRIVATE
+CATEGORY_TRANSFERS = _la.TRANSFERS
+CATEGORY_OTHER = _la.OTHER
 
-# The expense areas a user can pick, budget and be asked about.
-DEFAULT_CATEGORIES = [
-    CATEGORY_HOUSING_COLD,
-    CATEGORY_HOUSING_WARM,
-    CATEGORY_GROCERIES,
-    CATEGORY_MOBILITY,
-    CATEGORY_HEALTH,
-    CATEGORY_LEISURE,
-    CATEGORY_MEDIA,
-    CATEGORY_FINANCE,
-    CATEGORY_OTHER,
-]
-INCOME_CATEGORIES = [
-    CATEGORY_INCOME_WORK,
-    CATEGORY_INCOME_STATE,
-    CATEGORY_INCOME_CAPITAL,
-    CATEGORY_INCOME_REFUND,
-    CATEGORY_INCOME_PRIVATE,
-]
+# The expense areas a user can pick, budget and be asked about: the life
+# areas plus ``other``. The payment buckets (cash, bank_fees, p2p - #172) are
+# not among them: the categorizer sets them from how the money left
+# (categorizer.py), and they get no budget-limit entity (number.py).
+DEFAULT_CATEGORIES = [*_la.LIFE_AREAS, _la.OTHER]
+INCOME_CATEGORIES = list(_la.INCOME_AREAS)
 
 # Categorization rules - keyword-based auto-detection, first match wins in
 # this order: specific areas before broad ones (health insurance before
