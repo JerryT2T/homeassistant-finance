@@ -58,6 +58,7 @@ from .const import (
     POSITION_KIND_FIXED,
 )
 from .life_areas import is_income
+from .number_parse import parse_plain_amount
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -171,6 +172,32 @@ def categorize_position(name: str) -> str:
     return CATEGORY_OTHER
 
 
+_FROM_MARKERS = ("ab", "seit", "from", "start")
+_UNTIL_MARKERS = ("bis", "until", "till", "ende")
+_VALIDITY_MARKER = re.compile(r"\b(" + "|".join(_FROM_MARKERS + _UNTIL_MARKERS) + r")\b")
+# A month name with its own year next to it: "Mail" or "Mainz" is no month, and
+# a year elsewhere in the comment is not borrowed.
+_MONTH_YEAR = re.compile(r"\b(" + "|".join(_MONTHS_DE) + r")\.?\s+(20\d{2})\b")
+_NUMERIC_MONTH = re.compile(r"\b(20\d{2})[-/.](\d{1,2})\b|\b(\d{1,2})[./](20\d{2})\b")
+
+
+def _find_month_year(segment: str) -> str | None:
+    """``YYYY-MM`` from the first month in *segment* ("April 2027", "2027-04", "04/2027")."""
+    named = _MONTH_YEAR.search(segment)
+    numeric = _NUMERIC_MONTH.search(segment)
+    if named and (numeric is None or named.start() <= numeric.start()):
+        return f"{named.group(2)}-{_MONTHS_DE[named.group(1)]:02d}"
+    if numeric is None:
+        return None
+    if numeric.group(1):
+        year, month = numeric.group(1), numeric.group(2)
+    else:
+        year, month = numeric.group(4), numeric.group(3)
+    if not 1 <= int(month) <= 12:
+        return None
+    return f"{year}-{int(month):02d}"
+
+
 def parse_validity(comment: str) -> tuple[str | None, str | None]:
     """Extract a validity window from a free-text comment.
 
@@ -185,47 +212,47 @@ def parse_validity(comment: str) -> tuple[str | None, str | None]:
         return (None, None)
     text = str(comment).lower()
 
-    def find_month_year(segment: str) -> str | None:
-        for name, number in _MONTHS_DE.items():
-            if name in segment:
-                match = re.search(r"(20\d{2})", segment)
-                if match:
-                    return f"{match.group(1)}-{number:02d}"
-        match = re.search(r"(20\d{2})[-/.](\d{1,2})", segment)
-        if match:
-            return f"{match.group(1)}-{int(match.group(2)):02d}"
-        return None
-
+    # Each bound is read from its own segment: the text after a marker up to
+    # the next marker.  "ab Mai 2026 bis April 2027" is two windows' worth of
+    # dates, and the whole comment would give the same month for both.
+    # Markers are whole words, so "Spende" or "Dividende" is no "ende".
+    markers = list(_VALIDITY_MARKER.finditer(text))
     valid_from = None
     valid_until = None
-
-    if any(marker in text for marker in ("bis", "until", "till", "ende")):
-        valid_until = find_month_year(text)
-    if any(marker in text for marker in ("ab ", "from ", "seit", "start")):
-        valid_from = find_month_year(text)
+    for pos, marker in enumerate(markers):
+        end = markers[pos + 1].start() if pos + 1 < len(markers) else len(text)
+        month = _find_month_year(text[marker.end() : end])
+        if month is None:
+            continue
+        if marker.group(1) in _UNTIL_MARKERS:
+            valid_until = valid_until or month
+        else:
+            valid_from = valid_from or month
 
     return (valid_from, valid_until)
 
 
 def _to_float(value: Any) -> float | None:
-    """Coerce a cell value to float, returning None when it is not numeric."""
+    """Coerce a cell value to float, returning None when it is not numeric.
+
+    Text cells (typed with an apostrophe, pasted, a German-locale Sheets
+    export) go through the shared number parser, so "1.234,56", "1.200" and
+    "12,50" read as German amounts.  Text that is more than an amount
+    ("2x50", "50 (Hälfte)") is None, never a guessed number.
+    """
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
         return float(value)
-    # Strip both regular and non-breaking spaces: Excel thousand separators
-    # are often U+00A0, which a plain space replace leaves behind.
-    text = str(value).strip().replace("\u00a0", "").replace(" ", "")
-    if not text:
-        return None
-    text = text.replace("€", "")
-    # German decimal comma, only when it is unambiguous.
-    if "," in text and "." not in text:
-        text = text.replace(",", ".")
-    try:
-        return float(text)
-    except ValueError:
-        return None
+    return parse_plain_amount(value)
+
+
+def _unreadable_amount(value: Any) -> bool:
+    """A text cell with digits in it that :func:`_to_float` could not read."""
+    if not isinstance(value, str):
+        return False
+    text = value.strip()
+    return bool(text) and not text.startswith("=") and any(ch.isdigit() for ch in text)
 
 
 def _is_shared_header(label: str) -> bool:
@@ -254,6 +281,12 @@ def _header_map(sheet: Any, max_col: int = 12) -> tuple[dict[int, str], int | No
     Free-text columns are identified by their header and excluded from the
     owner map — otherwise a "Kommentar" column is mistaken for a person.
     """
+    _, labels, comment_col = _locate_header(sheet, max_col)
+    return labels, comment_col
+
+
+def _locate_header(sheet: Any, max_col: int = 12) -> tuple[int, dict[int, str], int | None]:
+    """:func:`_header_map` plus the header's row number (0 when none was found)."""
     for row_idx in range(1, 4):
         labels: dict[int, str] = {}
         comment_col: int | None = None
@@ -270,8 +303,8 @@ def _header_map(sheet: Any, max_col: int = 12) -> tuple[dict[int, str], int | No
                 continue
             labels[col_idx] = OWNER_SHARED if _is_shared_header(label) else label
         if len(labels) >= 2:
-            return labels, comment_col
-    return {}, None
+            return row_idx, labels, comment_col
+    return 0, {}, None
 
 
 def parse_income_sheet(sheet: Any, report: ImportReport) -> dict[str, IncomeEntry]:
@@ -297,8 +330,14 @@ def parse_income_sheet(sheet: Any, report: ImportReport) -> dict[str, IncomeEntr
             continue
 
         for col_idx, owner in headers.items():
-            value = _to_float(sheet.cell(row=row[0].row, column=col_idx).value)
+            raw = sheet.cell(row=row[0].row, column=col_idx).value
+            value = _to_float(raw)
             if value is None:
+                if _unreadable_amount(raw) and _is_income_row(label):
+                    report.warnings.append(
+                        f"Income sheet: '{str(label_cell).strip()}' ({owner}) is not a number "
+                        "and was skipped"
+                    )
                 continue
             if owner == OWNER_SHARED:
                 if any(marker in label for marker in _ROW_NET) and "rel" not in label:
@@ -336,9 +375,23 @@ def parse_income_sheet(sheet: Any, report: ImportReport) -> dict[str, IncomeEntr
     return entries
 
 
-def parse_costs_sheet(sheet: Any, report: ImportReport) -> list[CostPosition]:
-    """Parse ``Breakdown Kosten`` into cost positions."""
-    headers, comment_col = _header_map(sheet)
+def _is_income_row(label: str) -> bool:
+    """Whether :func:`parse_income_sheet` reads the values of a row with this label."""
+    return any(
+        marker in label for marker in (*_ROW_NET, *_ROW_TAX, *_ROW_INSURANCE, *_ROW_DEPOSIT)
+    )
+
+
+def parse_costs_sheet(
+    sheet: Any, report: ImportReport, formula_sheet: Any | None = None
+) -> list[CostPosition]:
+    """Parse ``Breakdown Kosten`` into cost positions.
+
+    *sheet* is the cached-value view (amounts); *formula_sheet* the same
+    sheet's formula view, from which a buffer's ``=80*4.5`` is read cell by
+    cell.  Without it the factors come from *sheet* itself.
+    """
+    header_row, headers, comment_col = _locate_header(sheet)
     if not headers:
         report.warnings.append("Cost sheet: no owner columns found in the header row")
         return []
@@ -350,7 +403,7 @@ def parse_costs_sheet(sheet: Any, report: ImportReport) -> list[CostPosition]:
     positions: list[CostPosition] = []
     seen_ids: set[str] = set()
 
-    for row_idx in range(2, min(sheet.max_row, 200) + 1):
+    for row_idx in range(max(2, header_row + 1), min(sheet.max_row, 200) + 1):
         name_value = sheet.cell(row=row_idx, column=1).value
         if name_value is None:
             continue
@@ -370,6 +423,11 @@ def parse_costs_sheet(sheet: Any, report: ImportReport) -> list[CostPosition]:
         for col_idx, owner in headers.items():
             cell = sheet.cell(row=row_idx, column=col_idx)
             amount = _to_float(cell.value)
+            if amount is None and _unreadable_amount(cell.value):
+                # never dropped silently: the plan would lack a position the sheet has
+                report.warnings.append(
+                    f"Cost sheet: '{name}' ({owner}) is not a number and was skipped"
+                )
             if amount is None or amount == 0:
                 continue
 
@@ -379,7 +437,7 @@ def parse_costs_sheet(sheet: Any, report: ImportReport) -> list[CostPosition]:
             if is_buffer:
                 kind = POSITION_KIND_BUFFER
                 buffer_units, buffer_price = _extract_buffer_factors(
-                    sheet, row_idx, col_idx, amount
+                    formula_sheet if formula_sheet is not None else sheet, row_idx, col_idx, amount
                 )
 
             position_id = slugify_position(name, owner)
@@ -430,6 +488,11 @@ def _extract_buffer_factors(
     weekly price in this ledger. Both factors are editable afterwards, and an
     unparseable formula falls back to "1 unit at the full amount", which keeps
     the total correct.
+
+    The factors are read from this very cell, so two owners of one buffer row
+    and two rows of the same name each keep their own.  A product that does
+    not give the cell's cached amount (a sheet saved without recalculating)
+    falls back too: the plan total must equal what the sheet shows.
     """
     raw = sheet.cell(row=row_idx, column=col_idx).value
     if isinstance(raw, str):
@@ -437,8 +500,8 @@ def _extract_buffer_factors(
         if match:
             a = float(match.group(1).replace(",", "."))
             b = float(match.group(2).replace(",", "."))
-            units, price = (a, b) if a <= b else (b, a)
-            return (units, price)
+            if abs(a * b - amount) <= 0.01:
+                return (a, b) if a <= b else (b, a)
     return (1.0, round(amount, 2))
 
 
@@ -500,10 +563,8 @@ def parse_workbook(source: str | bytes) -> tuple[BudgetPlan, ImportReport]:
         report.warnings.append("No income sheet found — income must be entered manually")
 
     if costs_values is not None:
-        positions = parse_costs_sheet(costs_values, report)
-        # Re-read buffer factors from the formula view, which the value view lost.
-        if costs_formulas is not None:
-            _restore_buffer_factors(positions, costs_formulas)
+        # Buffer factors come from the formula view, which the value view lost.
+        positions = parse_costs_sheet(costs_values, report, costs_formulas)
         for position in positions:
             plan.upsert_position(position)
     else:
@@ -522,34 +583,3 @@ def parse_workbook(source: str | bytes) -> tuple[BudgetPlan, ImportReport]:
         report.net_income_check or "n/a",
     )
     return plan, report
-
-
-def _restore_buffer_factors(positions: list[CostPosition], formula_sheet: Any) -> None:
-    """Fill buffer factors from the formula view of the cost sheet.
-
-    The cached-value workbook has already collapsed ``=80*4.5`` to ``360``, so
-    the factors are looked up again by matching position names.
-    """
-    by_name: dict[str, str] = {}
-    for row_idx in range(2, min(formula_sheet.max_row, 200) + 1):
-        name = formula_sheet.cell(row=row_idx, column=1).value
-        if name is None:
-            continue
-        for col_idx in range(2, 8):
-            raw = formula_sheet.cell(row=row_idx, column=col_idx).value
-            if isinstance(raw, str) and raw.startswith("="):
-                by_name[str(name).strip().lower()] = raw
-                break
-
-    for position in positions:
-        if position.kind != POSITION_KIND_BUFFER:
-            continue
-        raw = by_name.get(position.name.strip().lower())
-        if not raw:
-            continue
-        match = _MULTIPLY_FORMULA.match(raw.strip())
-        if not match:
-            continue
-        a = float(match.group(1).replace(",", "."))
-        b = float(match.group(2).replace(",", "."))
-        position.buffer_units, position.buffer_unit_price = (a, b) if a <= b else (b, a)
