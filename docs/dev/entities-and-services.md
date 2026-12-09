@@ -266,7 +266,8 @@ Home screen (`api/home.py`, `home.py`, `pots.py`, `cycle.py`):
   validates (unique names <= 40 chars, existing HA users, one person per user, owner shared or a
   person, known account keys; else 400 `{error, detail}`), stores `persons` in the config entry and
   writes `type`/`person`/`household_use`/`ha_users` onto the accounts (user-owned fields, kept on bank
-  re-link) and, when an owner set changed, re-derives the stored bookings from the ledger (no bank call).
+  re-link) and, when an owner set or the set of person names changed, re-derives the stored bookings
+  from the ledger (no bank call), so corrections naming a removed person stop counting at once.
   `/home` carries `setup {persons, user_mapped, accounts_total, accounts_assigned, pots}`.
 - Demo mode (`manager.demo_mode`, or `demo=1`) serves the same payload from invented data
   (`demo.generate_demo_home`).

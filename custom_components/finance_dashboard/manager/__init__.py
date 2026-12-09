@@ -1087,8 +1087,11 @@ class FinanceDashboardManager(
         An account's owner set is ``owner`` (person | "shared" | "") plus the
         optional ``household`` flag, which only a person may carry
         ({person}, {person, household}, {household}, nothing -- no other set).
-        Returns True when an owner set changed: the caller then re-derives the
-        stored bookings (:meth:`async_apply_owner_change`, no bank call).
+        Returns True when an owner set or the set of person names changed: the
+        caller then re-derives the stored bookings (:meth:`async_apply_owner_change`,
+        no bank call), so corrections naming a removed person stop counting even
+        when that person owned no account.  A nickname or HA-user change alone
+        does not re-derive.
         """
         if self._demo_mode:
             raise AssignmentError("demo_mode", "Not available in demo mode")
@@ -1187,11 +1190,12 @@ class FinanceDashboardManager(
                     acc.pop("card_owners", None)
             new_accounts.append(acc)
 
+        old_names = {str(p.get("name")) for p in self.persons if p.get("name")}
         self._hass.config_entries.async_update_entry(
             self._entry, data={**self._entry.data, "persons": persons, "accounts": new_accounts}
         )
         self._accounts = new_accounts
-        return changed
+        return changed or old_names != set(by_name)
 
     async def async_apply_owner_change(self) -> None:
         """Re-derive every stored booking after an owner set changed (C5).

@@ -1634,7 +1634,10 @@ class FdSettings extends HTMLElement {
       const resp = await this._hass.callApi("PUT", `${DOMAIN}/assignments`, body);
       this._error = "";
       this._saving = false;
-      const changed = (this._data.accounts || []).some((a) => (a.owner || "") !== (this._draft.owners[a.key] || "") || !!a.household !== !!this._draft.households[a.key] || JSON.stringify(a.card_owners || {}) !== JSON.stringify(cardMap(a)));
+      const ownersChanged = (this._data.accounts || []).some((a) => (a.owner || "") !== (this._draft.owners[a.key] || "") || !!a.household !== !!this._draft.households[a.key] || JSON.stringify(a.card_owners || {}) !== JSON.stringify(cardMap(a)));
+      // Adding or removing a person re-derives too (their corrections stop counting).
+      const names = (list) => JSON.stringify((list || []).map((p) => p.name).sort());
+      const changed = ownersChanged || names(this._data.persons) !== names(body.persons);
       this.data = resp;
       this._toast(tr("settings.saved_assign"), "success");
       if (changed) this._toast(tr("settings.recalculated"), "success");
