@@ -170,6 +170,18 @@ def test_pot_suggestions_net_refunds_and_follow_the_owner_chain() -> None:
     assert got == {("Anna", "groceries"): (200.0, 3), ("shared", "leisure"): (100.0, 3)}
 
 
+def test_pot_suggestions_leave_out_accounts_without_an_owner() -> None:
+    """Home keeps such spending "open", so a pot sized from it would stay empty."""
+    txs = [_salary(m, day=1) for m in (1, 2, 3, 4)]
+    txs += [_tx(-300, 10, owner="", month=m) for m in (1, 2, 3)]
+    assert wiz.suggest_pots(txs, [], TODAY) == []
+    # the joint account's spending still suggests a household pot, on its own
+    txs += [_tx(-100, 11, owner="shared", month=m) for m in (1, 2, 3)]
+    assert [(s["owner"], s["cycle_budget"]) for s in wiz.suggest_pots(txs, [], TODAY)] == [
+        ("shared", 100.0)
+    ]
+
+
 def test_closed_windows_follow_the_cycle_rule_and_skip_the_running_cycle() -> None:
     from custom_components.finance_dashboard.household_summary import closed_windows
 

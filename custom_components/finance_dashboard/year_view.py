@@ -305,6 +305,44 @@ def _outliers(
     return out
 
 
+def first_booking_of(earliest: dict[str, date | None]) -> date | None:
+    """The household's first booking day (``earliest`` from :func:`account_earliest`)."""
+    return min((d for d in earliest.values() if d), default=None)
+
+
+def cycle_counts(window: Window, today: date, first_booking: date | None) -> bool:
+    """Whether the year counts this cycle: begun, and not from before the history.
+
+    A cycle the ledger starts in the middle of is incomplete, so it is left out.
+    """
+    return first_booking is not None and first_booking <= window[0] <= today
+
+
+def year_span(
+    txs: list[dict[str, Any]],
+    persons: list[dict[str, Any]] | None,
+    today: date,
+    ledger_earliest: dict[str, str | None] | None = None,
+) -> Window:
+    """First to last day of ``today``'s year the year view counts.
+
+    From the first cycle :func:`cycle_counts` keeps (a salary at the end of
+    December opens January's) to ``today``, or to the end of the year's last
+    cycle when the next year's has already begun. While no cycle counts yet (a
+    ledger younger than the running cycle) all begun ones stand in, and before
+    the first of them the calendar year so far.
+    """
+    booked = [t for t in txs if t.get("_status", "booked") == "booked"]
+    first = first_booking_of(account_earliest(booked, ledger_earliest))
+    begun = [
+        w for w in windows_of_year(booked, today.year, persons, today).values() if w[0] <= today
+    ]
+    span = [w for w in begun if cycle_counts(w, today, first)] or begun
+    if not span:
+        return date(today.year, 1, 1), today
+    return min(s for s, _ in span), min(today, max(e for _, e in span))
+
+
 @dataclass(frozen=True)
 class YearBasis:
     """What every view of one year shares: its windows and their figures.
@@ -334,12 +372,12 @@ def year_basis(
     year = today.year
     booked = [t for t in txs if t.get("_status", "booked") == "booked"]
     earliest = account_earliest(booked, ledger_earliest)
-    first_booking = min((d for d in earliest.values() if d), default=None)
+    first_booking = first_booking_of(earliest)
     windows = month_windows(booked, year, persons, today)
     used = [
         (month, w)
         for month, w in windows
-        if w is not None and w[0] <= today and first_booking is not None and w[0] >= first_booking
+        if w is not None and cycle_counts(w, today, first_booking)
     ]
     cutoff = _same_day_last_year(today)
     prior: list[tuple[int, Window]] | None = None

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import date
 from typing import Any
 
 from homeassistant.util import dt as dt_util
@@ -91,8 +92,12 @@ class ReviewMixin:
             today=today,
             ai_merchants=self._ai_merchant_suggestions(),
             persons_cfg=self.persons,
+            ledger_earliest=self._ledger_earliest(),
         )
         return payload, txs
+
+    def _review_window(self, txs: list[dict[str, Any]], today: date) -> tuple[date, date]:
+        return rv.review_window(txs, self.persons, today, self._ledger_earliest())
 
     # -- household home hint inputs -----------------------------------------
     async def async_home_insight_inputs(self, *, is_admin: bool) -> dict[str, Any]:
@@ -134,20 +139,13 @@ class ReviewMixin:
             payload, txs = self._review_build(series_list)
             today = dt_util.now().date()
             # One counting rule: the year's expenses are the sum of the cycle
-            # figures over the year's cycle windows, as in the year view.
-            from ..household_summary import figures_many
-            from ..year_view import month_windows
+            # figures over the cycles the year view counts.
+            from ..year_view import year_basis
 
-            booked = [t for t in txs if t.get("_status", "booked") == "booked"]
-            windows = [
-                window
-                for _m, window in month_windows(booked, today.year, self.persons, today)
-                if window is not None and window[0] <= today
-            ]
-            year_expenses = sum(
-                fig["expenses"]
-                for fig in figures_many(booked, windows, self._classifier()).values()
+            basis = year_basis(
+                txs, self._classifier(), self.persons, today, self._ledger_earliest()
             )
+            year_expenses = sum(basis.figs[window]["expenses"] for _m, window in basis.used)
             out["review"]["hint"] = rv.hint(payload, state, year_expenses)
         except Exception:  # noqa: BLE001 - the hint is optional, the contracts are not
             # The error only, never a figure: it says why the hint is missing.
@@ -168,7 +166,7 @@ class ReviewMixin:
             payload, txs = self._review_build(await self._contracts_list())
             today = dt_util.now().date()
             state["started_snapshot"] = rv.snapshot(
-                txs, self._classifier(), rv.review_window(txs, self.persons, today), payload
+                txs, self._classifier(), self._review_window(txs, today), payload
             )
             state["started"] = dt_util.now().isoformat()
             await mem.async_save()
@@ -183,7 +181,7 @@ class ReviewMixin:
         today = dt_util.now().date()
         state["last_before"] = state.pop("started_snapshot", None) or state.get("last_before")
         state["last_after"] = rv.snapshot(
-            txs, self._classifier(), rv.review_window(txs, self.persons, today), payload
+            txs, self._classifier(), self._review_window(txs, today), payload
         )
         state["reviewed_at"] = dt_util.now().isoformat()
         state["seen"] = sorted({i for s in payload["steps"] for i in s.get("group_ids", [])})
@@ -219,7 +217,7 @@ class ReviewMixin:
                 _refund_allocations_of(self),
             )
             groups = rv.expense_groups(
-                txs, self._classifier(), rv.review_window(txs, self.persons, today),
+                txs, self._classifier(), self._review_window(txs, today),
                 rv.series_index(series_list), self._review_state(),
             )
             group = next((g for g in groups if g["group_id"] == group_id), None)
@@ -310,7 +308,7 @@ class ReviewMixin:
             counted_transactions(self._transactions, self._accounts), _refund_allocations_of(self)
         )
         groups = rv.expense_groups(
-            txs, self._classifier(), rv.review_window(txs, self.persons, today),
+            txs, self._classifier(), self._review_window(txs, today),
             rv.series_index(series_list), self._review_state(),
         )
         wanted = set(group_ids)

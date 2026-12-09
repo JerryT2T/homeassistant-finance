@@ -371,27 +371,6 @@ def month_of_cycle(
     return month_of_window(window)
 
 
-def year_span(
-    transactions: list[dict[str, Any]],
-    year: int,
-    persons: list[dict[str, Any]] | None,
-    today: date,
-) -> tuple[date, date]:
-    """The span of ``year``'s cycles up to ``today``: what the year view counts.
-
-    From the first cycle :func:`windows_of_year` files under ``year`` (a salary
-    at the end of December opens January's) to ``today``, or to the end of the
-    year's last cycle when the next year's has already begun. The calendar year
-    so far stands in until the first cycle of the year begins.
-    """
-    begun = [
-        w for w in windows_of_year(transactions, year, persons, today).values() if w[0] <= today
-    ]
-    if not begun:
-        return date(year, 1, 1), today
-    return min(s for s, _ in begun), min(today, max(e for _, e in begun))
-
-
 def scale_plan_to_span(amount: float, window: tuple[date, date]) -> float:
     """One month's plan ``amount`` for ``window``: scaled to its length past
     :data:`SPAN_MAX_DAYS` (two cycles merged, an overdue salary), else as is."""

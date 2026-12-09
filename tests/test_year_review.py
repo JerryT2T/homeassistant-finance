@@ -276,6 +276,9 @@ def _review_manager():
         async def async_apply_owner_change(self):
             self.derived += 1
 
+        def _ledger_earliest(self):
+            return {"k": "2026-01-01"}  # the booking's cycle is complete
+
         async def _contracts_list(self):
             return []
 

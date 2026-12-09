@@ -28,10 +28,9 @@ from custom_components.finance_dashboard.household_summary import (
     build_household_summary,
     figures,
     figures_many,
-    year_span,
 )
 from custom_components.finance_dashboard.pots import Pot
-from custom_components.finance_dashboard.year_view import build_year, fixed_year, year_basis
+from custom_components.finance_dashboard.year_view import build_year, fixed_year, year_basis, year_span
 from tests.test_contracts import blank_store
 from tests.test_settlement import TODAY as CONTRACTS_TODAY
 from tests.test_settlement import _energy
@@ -306,7 +305,7 @@ def _turn_of_year() -> list[dict]:
 def test_review_counts_the_december_days_of_januarys_cycle():
     today = date(2026, 3, 10)
     txs = _turn_of_year()
-    span = year_span(txs, 2026, PERSONS, today)
+    span = year_span(txs, PERSONS, today)
     assert span == (date(2025, 12, 28), today)
     assert rv.review_window(txs, PERSONS, today) == span
 
@@ -331,10 +330,49 @@ def test_review_counts_the_december_days_of_januarys_cycle():
 def test_year_span_ends_with_the_years_last_cycle_and_falls_back_to_january():
     txs = _turn_of_year()
     # 30 December 2025: January's cycle has begun and is not the old year's
-    assert year_span(txs, 2025, PERSONS, date(2025, 12, 30))[1] == date(2025, 12, 27)
-    assert year_span([], 2026, None, date(2026, 3, 10)) == (date(2026, 1, 1), date(2026, 3, 10))
+    assert year_span(txs, PERSONS, date(2025, 12, 30))[1] == date(2025, 12, 27)
+    assert year_span([], None, date(2026, 3, 10)) == (date(2026, 1, 1), date(2026, 3, 10))
     late = [tx("a", 4000, "income", date(2025, m, 15), "Arbeitgeber A") for m in (10, 11, 12)]
-    assert year_span(late, 2026, PERSONS, date(2026, 1, 5)) == (date(2026, 1, 1), date(2026, 1, 5))
+    assert year_span(late, PERSONS, date(2026, 1, 5)) == (date(2026, 1, 1), date(2026, 1, 5))
+
+
+def test_review_leaves_out_the_cycle_the_ledger_starts_in():
+    today = date(2026, 4, 10)
+    txs = [tx("a", 4000, "income", date(2026, m, 28), "Arbeitgeber A") for m in (1, 2, 3)]
+    txs += [
+        # the bank delivers nothing before 12 January: 1-27 January is incomplete
+        tx("a", -500, "insurance", date(2026, 1, 12), "Versicherung", _owner_override="shared"),
+        tx("a", -100, "groceries", date(2026, 2, 10), "Markt", _owner_override="shared"),
+        tx("a", -100, "groceries", date(2026, 3, 10), "Markt", _owner_override="shared"),
+    ]
+    before = {"owners": {}, "open_groups": 0, "open_amount": 0.0, "settle": {}}
+    report = _report(txs, today=today, state={"started_snapshot": before})
+    assert report["hh_year"]["split"]["shared"] == 200.0
+    assert report["diff"]["owners"][OWNER_SHARED]["after"] == 200.0
+    assert report["settle"]["year"]["Anna"]["household_owes"] == 200.0
+
+    def review(ledger_earliest=None):
+        out = rv.build_review(
+            raw=txs, txs=txs, accounts=ACCOUNTS, plan=None, clf=CLF, persons=["Anna", "Max"],
+            series_list=[], state={}, today=today, persons_cfg=PERSONS,
+            ledger_earliest=ledger_earliest,
+        )
+        return out["window"]["start"]
+
+    assert review() == "2026-01-28"
+    # the ledger knows older bookings: January's cycle is complete and counts
+    assert review({"a": "2025-11-03"}) == "2026-01-01"
+    full = year_basis(txs, CLF, PERSONS, today, {"a": "2025-11-03"})
+    assert full.used[0][1][0] == date(2026, 1, 1)
+
+
+def test_review_still_has_a_span_while_no_cycle_counts():
+    """A ledger younger than the running cycle: nothing counts, the review stays usable."""
+    today = date(2026, 4, 10)
+    txs = [tx("a", -80, "groceries", date(2026, 4, 5), "Markt")]
+    assert year_basis(txs, CLF, PERSONS, today).used == []
+    start, end = rv.review_window(txs, PERSONS, today)
+    assert start <= date(2026, 4, 5) <= end == today
 
 
 # --- the person's own cycle ---------------------------------------------------

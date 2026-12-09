@@ -34,13 +34,14 @@ from .counted import (
     movement_reasons,
 )
 from .household_settle import settlement_balances
-from .household_summary import Classifier, OWNER_OPEN, owner_fields, year_span
+from .household_summary import Classifier, OWNER_OPEN, owner_fields
 from .iban_mask import iban_last4
 from .labels import booking_key
 from .merchants import merchant_key
 from .ownership import CONFIDENCE_AUTO, KIND_OPEN, account_kind
 from .plan_match import assign_positions, best_position
 from .tx_dates import effective_day
+from .year_view import year_span
 
 STEPS = ("acc", "links", "fixed", "owner", "cat", "check")
 CONFIRMED_CONFIDENCE = 95
@@ -75,14 +76,18 @@ def series_index(series: list[dict[str, Any]] | None) -> dict[str, dict[str, Any
 
 
 def review_window(
-    txs: list[dict[str, Any]], persons_cfg: list[dict[str, Any]] | None, today: date
+    txs: list[dict[str, Any]],
+    persons_cfg: list[dict[str, Any]] | None,
+    today: date,
+    ledger_earliest: dict[str, str | None] | None = None,
 ) -> tuple[date, date]:
     """The span every part of the review covers: the year view's cycles so far.
 
     Groups, snapshots, confirm lookups and the report all read it, so a group
-    the review lists is found again and the report's year figures agree.
+    the review lists is found again and the report's year figures agree. Pass
+    the ``ledger_earliest`` the year view gets: it decides which cycle is the first.
     """
-    return year_span(txs, today.year, persons_cfg, today)
+    return year_span(txs, persons_cfg, today, ledger_earliest)
 
 
 def _booking(tx: dict[str, Any], clf: Classifier) -> dict[str, Any]:
@@ -355,11 +360,12 @@ def build_review(  # noqa: PLR0913, PLR0914
     ai_merchants: dict[str, str] | None = None,
     ai: dict[str, Any] | None = None,
     persons_cfg: list[dict[str, Any]] | None = None,
+    ledger_earliest: dict[str, str | None] | None = None,
 ) -> dict[str, Any]:
     """The ``GET /review`` payload: six steps with groups, plus the check."""
     state = state or {}
     seen = set(state.get("seen") or [])
-    window = review_window(txs, persons_cfg, today)
+    window = review_window(txs, persons_cfg, today, ledger_earliest)
     sidx = series_index(series_list)
     egroups = expense_groups(txs, clf, window, sidx, state)
     # cat: "other" merchants/series by euro impact, plus AI-suggested categories
@@ -644,7 +650,7 @@ def build_report(  # noqa: PLR0913, PLR0914
                 positions=_plan_vs_actual(plan, booked, cycle, person_names, name, today=today),
             )
             p_year[name].update(categories=yr["categories"], split=yr["split"], cycles=yr["cycles"])
-    year_window = review_window(booked, persons_cfg, today)
+    year_window = review_window(booked, persons_cfg, today, ledger_earliest)
     after = snapshot(booked, clf, year_window, review)
     return {
         "hh_year": hh_year,

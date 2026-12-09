@@ -205,7 +205,7 @@ to the last 4 digits everywhere. `tests/test_docs_routes.py` fails when a regist
 | POST | `/questions/answer` | admin | write | Answer a merchant, contract, price or transfer card |
 | GET, PUT | `/setup` | admin | cache / write | Setup wizard state; PUT also paydays, region, nicknames |
 | GET | `/setup/payday_suggestions` | admin | cache | Payday suggestions from booked salaries |
-| GET, POST | `/setup/pot_suggestions` | admin | cache / write | Pot suggestions; POST accepts a subset |
+| GET, POST | `/setup/pot_suggestions` | admin | cache / write | Pot suggestions (none from accounts without an owner); POST accepts a subset |
 | GET, PUT | `/setup/split` | admin | cache / write | Per-category split override (`category_overrides`) |
 | GET, POST | `/setup/plan_prefill` | admin | cache / write | Plan positions proposed from detected contracts; POST accepts |
 | GET, POST | `/setup/goals` | admin | cache / write | Savings goals |
@@ -378,8 +378,9 @@ household and stores nothing):
   `POST /review/complete` stores `reviewed_at` and the seen groups.
 - `GET /review/report` -> `{hh_year, hh_cycle (plan vs actual per position), p_year, p_cycle (full detail for the
   viewer, totals for others), settle {cycle, year}, diff (before/after/delta), reviewed_at}`. "Year" is the same
-  span everywhere in the review (groups, snapshots, `settle.year`, `diff`): the year view's cycles so far
-  (`household_summary.year_span`), so a December salary opens January's cycle here too.
+  span everywhere in the review (groups, snapshots, `settle.year`, `diff`): the cycles the year view counts
+  (`year_view.year_span`), so a December salary opens January's cycle here too, and a cycle the ledger starts
+  in the middle of (`before_history`) is left out of both. While no cycle counts yet, the begun ones stand in.
 - `GET /transactions` (admin) rows carry `ledger_id` (`"<account_key>|<id>"`, accepted by `/ownership/correct`),
   `owner` (`"shared"` | person | `""`), `owner_source`, `owner_confidence`.
 
