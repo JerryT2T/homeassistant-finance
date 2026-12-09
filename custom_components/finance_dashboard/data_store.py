@@ -24,12 +24,6 @@ from typing import Any
 
 from homeassistant.helpers.storage import Store
 
-from .tx_dates import (
-    effective_date_str,
-    effective_day,
-    fingerprint_date,
-    only_transaction_date,
-)
 from .const import (
     DEFAULT_RAW_RETENTION_DAYS,
     LEDGER_STORAGE_MINOR_VERSION,
@@ -39,6 +33,13 @@ from .const import (
     STORAGE_KEY_LEDGER,
     STORAGE_KEY_RAW_INDEX,
     STORAGE_KEY_RAW_PREFIX,
+)
+from .import_match import amount_cents, match_one_to_one, tx_party
+from .tx_dates import (
+    effective_date_str,
+    effective_day,
+    fingerprint_date,
+    only_transaction_date,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -241,37 +242,28 @@ async def _migrate_ledger(old_major: int, old_minor: int, payload: Any) -> Any:
     return payload
 
 
-IMPORT_MATCH_DAYS = 2
-
-
-def _amount_cents(tx: dict[str, Any]) -> int | None:
-    try:
-        return round(float((tx.get("transactionAmount") or {}).get("amount")) * 100)
-    except (TypeError, ValueError):
-        return None
-
-
 def _covered_imports(txs: list[dict[str, Any]]) -> set[int]:
-    """``id()`` of imported rows that a bank row on the same account covers."""
-    bank: dict[tuple[int, str], list[Any]] = {}
+    """``id()`` of imported rows that a bank row on the same account covers.
+
+    The rule is ``import_match``'s, the one the import preview applies too:
+    a row the preview let in is never one this drops, and the other way round.
+    """
+    bank: dict[int, list[tuple[date, str]]] = {}
+    imported: dict[int, list[tuple[dict[str, Any], date]]] = {}
     for t in txs:
-        if t.get("_source") or t.get("_status") != "booked":
+        cents, day = amount_cents(t), effective_day(t)
+        if cents is None or day is None:
             continue
-        cents, party, day = _amount_cents(t), _counterparty(t), effective_day(t)
-        if cents is not None and party and day:
-            bank.setdefault((cents, party), []).append(day)
+        if t.get("_source"):
+            imported.setdefault(cents, []).append((t, day))
+        elif t.get("_status") == "booked":
+            bank.setdefault(cents, []).append((day, tx_party(t)))
     gone: set[int] = set()
-    for t in txs:
-        if not t.get("_source"):
+    for cents, rows in imported.items():
+        if cents not in bank:
             continue
-        cents, party, day = _amount_cents(t), _counterparty(t), effective_day(t)
-        days = bank.get((cents, party)) if cents is not None and party and day else None
-        if not days:
-            continue
-        hit = next((i for i, d in enumerate(days) if abs((d - day).days) <= IMPORT_MATCH_DAYS), None)
-        if hit is not None:
-            days.pop(hit)
-            gone.add(id(t))
+        hits = match_one_to_one([(day, tx_party(t)) for t, day in rows], bank[cents])
+        gone.update(id(rows[i][0]) for i in hits)
     return gone
 
 
@@ -482,10 +474,10 @@ class Ledger:
     def reconcile_imports(self, key: str | None = None) -> int:
         """Bank wins after the fact: drop imported rows a bank row now covers.
 
-        A bank row covers an imported one on the same account when the booking
-        date is within ``IMPORT_MATCH_DAYS``, the amount is equal and the
-        normalised counterparty is the same (one bank row covers one imported
-        row).  The batch keeps its books straight: ``count`` falls and
+        A bank row covers an imported one on the same account by the shared
+        ``import_match`` rule: equal amount, booking dates within
+        ``IMPORT_MATCH_DAYS``, one counterparty contained in the other (one
+        bank row covers one imported row).  The batch keeps its books straight: ``count`` falls and
         ``removed_by_bank`` rises.  Returns how many imported rows were dropped.
         """
         dropped_total = 0

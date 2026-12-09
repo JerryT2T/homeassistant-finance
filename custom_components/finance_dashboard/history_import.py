@@ -33,16 +33,17 @@ from __future__ import annotations
 import csv
 import io
 import json
-import math
 import re
 import zipfile
-from decimal import ROUND_HALF_UP, Decimal
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from .const import DEFAULT_FETCH_DAYS
-from .tx_dates import effective_date_str
+from .import_match import amount_cents, match_one_to_one, tx_party
+from .number_parse import parse_amount
+from .tx_dates import effective_day
 
 MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 20000
@@ -80,6 +81,13 @@ _SYNONYMS: dict[str, tuple[str, ...]] = {
         "payee", "beneficiary", "name zahlungsbeteiligter", "beguenstigter/zahlungspflichtiger",
         "begünstigter/zahlungspflichtiger", "auftraggeber/empfänger", "zahlungsbeteiligter",
     ),
+    # A separate payer column (DKB: "Zahlungspflichtige*r" next to
+    # "Zahlungsempfänger*in"): on a credit the payee column holds the account
+    # holder and the payer column the real counterparty.  "auftraggeber" stays
+    # a counterparty: several banks use it for their one combined column.
+    "payer": (
+        "zahlungspflichtige", "zahlungspflichtiger", "payer", "debtor", "debtor name",
+    ),
     "text": (
         "verwendungszweck", "buchungstext", "text", "reference", "description",
         "remittance", "beschreibung", "details", "memo", "zweck",
@@ -87,7 +95,7 @@ _SYNONYMS: dict[str, tuple[str, ...]] = {
     "currency": ("währung", "waehrung", "currency", "curr"),
 }
 # date/amount synonyms in order of preference: "valuta" must not beat "buchungstag"
-_FIELDS = ("date", "amount", "debit", "credit", "counterparty", "text", "currency")
+_FIELDS = ("date", "amount", "debit", "credit", "counterparty", "payer", "text", "currency")
 
 # any grouping, also a short last group (DE89 3704 0044 0532 0130 00) (Codex #121)
 _IBAN = re.compile(
@@ -297,10 +305,13 @@ def _read_table(data: bytes) -> Table:
 
 
 def _norm_header(value: Any) -> str:
-    """Header label without units, brackets and gender suffixes ("Betrag (€)" -> "betrag")."""
+    """Header label without units, brackets and gender suffixes ("Betrag (€)" -> "betrag").
+
+    "Zahlungsempfänger*in" -> "zahlungsempfänger", "Zahlungspflichtige*r" -> "zahlungspflichtige".
+    """
     text = str(value or "").lower().replace("_", " ")
     text = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", text)
-    text = re.sub(r"[*:]in\b|[€*]", " ", text)
+    text = re.sub(r"[*:](?:in|r|e)\b|[€*]", " ", text)
     text = re.sub(r"\b(?:in\s+)?(?:eur|euro)\b", " ", text)
     return " ".join(text.split())
 
@@ -362,39 +373,6 @@ def _cents(amount: float) -> float:
     return float(Decimal(repr(amount)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
-def parse_amount(value: Any) -> float | None:
-    """Signed amount from "1.234,56", "-89,00", "89,00-", "1,234.56", "+12.5 EUR"."""
-    if isinstance(value, (int, float)):
-        return float(value) if math.isfinite(value) else None
-    text = str(value or "").strip().replace(" ", " ")
-    if not text:
-        return None
-    negative = bool(
-        re.search(r"(^|[^\d])-\s*\d|\d\s*-$|\d\s*S$|\(", text.strip())
-    )
-    text = re.sub(r"[^\d.,]", "", text)
-    if not text or not re.search(r"\d", text):
-        return None
-    if "," in text and "." in text:
-        decimal = "," if text.rfind(",") > text.rfind(".") else "."
-    elif "," in text:
-        decimal = "," if re.search(r",\d{1,2}$", text) and text.count(",") == 1 else ""
-    elif "." in text:
-        decimal = "." if re.search(r"\.\d{1,2}$", text) and text.count(".") == 1 else ""
-    else:
-        decimal = ""
-    if decimal:
-        thousands = "." if decimal == "," else ","
-        text = text.replace(thousands, "").replace(decimal, ".")
-    else:
-        text = text.replace(".", "").replace(",", "")
-    try:
-        number = float(text)
-    except ValueError:
-        return None
-    return -number if negative else number
-
-
 def rows_from_table(table: Table) -> tuple[list[dict[str, Any]], dict[str, int] | None]:
     """Candidate rows (unvalidated) from a table, or ``(…, None)`` when no mapping fits.
 
@@ -426,12 +404,26 @@ def rows_from_table(table: Table) -> tuple[list[dict[str, Any]], dict[str, int] 
                 "line": offset,
                 "date": get("date"),
                 "amount": raw_amount,
-                "counterparty": get("counterparty"),
+                "counterparty": _row_party(raw_amount, get("counterparty"), get("payer")),
                 "text": get("text"),
                 "currency": get("currency"),
             }
         )
     return out, mapping
+
+
+def _row_party(raw_amount: Any, payee: Any, payer: Any) -> str:
+    """The other side of a booking when a file has a payee and a payer column.
+
+    A credit's other side is its payer (the payee column holds the account
+    holder there), a debit's its payee.  Either column fills in when the other
+    one is empty; a single combined column is mapped as the payee.
+    """
+    payee, payer = str(payee or "").strip(), str(payer or "").strip()
+    amount = parse_amount(raw_amount)
+    if amount is not None and amount > 0 and payer:
+        return payer
+    return payee or payer
 
 
 # ---------------------------------------------------------------------------
@@ -696,26 +688,17 @@ def validate_rows(
 # ---------------------------------------------------------------------------
 
 
-def _norm(value: Any) -> str:
-    return " ".join(str(value or "").lower().split())
-
-
-def _same_party(a: str, b: str) -> bool:
-    a, b = _norm(a), _norm(b)
-    return not a or not b or a == b or a in b or b in a
-
-
-def _ledger_view(tx: dict[str, Any]) -> tuple[str, float, str] | None:
-    amount = tx.get("transactionAmount") or {}
-    try:
-        value = float(amount.get("amount"))
-    except (TypeError, ValueError):
-        return None
-    day = effective_date_str(tx)
-    if not day:
-        return None
-    party = str(tx.get("creditorName") or tx.get("debtorName") or "")
-    return day, round(value, 2), party
+def _ledger_pool(ledger_txs: list[dict[str, Any]]) -> dict[int, list[tuple[date, str]]]:
+    """Booked ledger rows as ``{cents: [(day, party)]}`` for :func:`match_one_to_one`."""
+    pool: dict[int, list[tuple[date, str]]] = {}
+    for t in ledger_txs:
+        if t.get("_status", "booked") != "booked":
+            continue
+        cents, day = amount_cents(t), effective_day(t)
+        if cents is None or day is None:
+            continue
+        pool.setdefault(cents, []).append((day, tx_party(t)))
+    return pool
 
 
 def rows_to_commit(
@@ -737,9 +720,11 @@ def classify_rows(
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Tag each valid row ``new`` | ``duplicate`` | ``overlap`` against the account.
 
-    * ``duplicate``: the ledger already holds a booking with the same date,
-      amount and counterparty.  Matching is one-to-one, so two genuine
-      identical payments are not both swallowed by one ledger row.
+    * ``duplicate``: the ledger already holds the same booking, by the rule
+      the ledger itself reconciles imports with (``import_match``: equal
+      amount, dates within ``IMPORT_MATCH_DAYS``, one counterparty contained
+      in the other).  Matching is one-to-one, so two genuine identical
+      payments are not both swallowed by one ledger row.
     * ``overlap``: no match, but the row lies inside the bank's fetch window
       (``window_start``, see :func:`fetch_window_start`).  The bank delivers
       that span itself and its rows are authoritative there, so the row is
@@ -747,21 +732,19 @@ def classify_rows(
     * ``new``: older than the fetch window.
     """
     bank_start = window_start
-    pool: dict[tuple[str, float], list[str]] = {}
-    for t in ledger_txs:
-        if t.get("_status", "booked") != "booked":
-            continue
-        view = _ledger_view(t)
-        if view:
-            pool.setdefault((view[0], view[1]), []).append(view[2])
+    pool = _ledger_pool(ledger_txs)
+    groups: dict[int, list[int]] = {}
+    for idx, row in enumerate(rows):
+        groups.setdefault(round(row["amount"] * 100), []).append(idx)
+    duplicates: set[int] = set()
+    for cents, members in groups.items():
+        items = [(date.fromisoformat(rows[i]["date"]), rows[i]["counterparty"]) for i in members]
+        duplicates.update(members[i] for i in match_one_to_one(items, pool.get(cents, [])))
 
     out: list[dict[str, Any]] = []
-    for row in rows:
+    for idx, row in enumerate(rows):
         status = "new"
-        parties = pool.get((row["date"], row["amount"]), [])
-        hit = next((i for i, p in enumerate(parties) if _same_party(p, row["counterparty"])), None)
-        if hit is not None:
-            parties.pop(hit)
+        if idx in duplicates:
             status = "duplicate"
         elif bank_start and row["date"] >= bank_start:
             status = "overlap"
