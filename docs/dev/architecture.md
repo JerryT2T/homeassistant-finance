@@ -9,21 +9,31 @@ custom_components/finance_dashboard/
 ├── __init__.py            # Setup, services, restart handling, daily scheduled refresh
 ├── config_flow.py         # `user` (application id + key), BankSubentryFlow, reconfigure, options
 ├── connect.py             # Bank connect: PSU redirect via my.home-assistant.io, code exchange
-├── const.py               # All constants, categories, service names
-├── runtime.py             # Per-entry runtime data
-├── manager/               # Orchestrator: __init__ (cache reads), _refresh, _persistence, _banks
+├── const.py, runtime.py   # Constants, categories, service names; per-entry runtime data
+├── manager/               # Orchestrator: __init__ (cache reads), _refresh, _persistence, _banks,
+│                          #   _ownership, _questions, _review
 ├── fetch_budget.py        # Per-bank fetch budget (pure logic, injectable time)
-├── data_store.py          # Encrypted two-layer storage (raw archive + ledger)
-├── balances.py / balance_statistics.py   # Balance series, long-term statistics import
-├── account_identity.py    # IBAN-based account key (see CLAUDE.md hard rule)
+├── data_store.py, storage_guard.py, reprocess.py, taxonomy_migration.py   # Encrypted storage,
+│                          #   unreadable-store guard, raw → ledger replay, slug migration
 ├── enablebanking_client.py, credential_manager.py   # API client (JWT RS256), Fernet + audit
+├── account_identity.py, own_accounts.py, iban_mask.py   # IBAN-based key, own accounts, masking
+├── balances.py, balance_statistics.py   # Balance series, long-term statistics import
 ├── coordinator.py         # DataUpdateCoordinator, cache-only reads
 ├── entity.py, sensor.py, button.py, number.py, select.py   # Entities and devices
-├── diagnostics.py, repairs.py, events.py, panel.py
-├── counted.py (the one counting rule), own_accounts.py, plan_match.py, tx_dates.py
-├── categorizer.py, recurring.py, transfer_detector.py
-├── budget_plan.py, spreadsheet_import.py, sheet_source.py, transfer_plan.py, household.py, benchmark.py
-├── api/                   # HTTP views: data, plan, refresh, demo, _helpers
+├── diagnostics.py, repairs.py, panel.py, events.py, notify.py, points_target.py, freshness.py
+├── counted.py (the one counting rule), tx_dates.py, cycle.py, household_summary.py, year_view.py
+├── categorizer.py, life_areas.py, merchants.py, labels.py, questions.py, text_norm.py
+├── ownership.py, plan_match.py, household.py, household_settle.py, transfer_plan.py,
+│   transfer_detector.py, settlement.py
+├── recurring.py, series_confidence.py, contract_kind.py, contracts.py, contract_filter.py
+├── refund_matcher.py, refund_store.py, budget_limits.py, pots.py, savings_goals.py
+├── budget_plan.py, spreadsheet_import.py, sheet_source.py, plan_prefill.py, plan_ideas.py
+├── setup_wizard.py, plan_wizard.py, home.py, review.py, benchmark.py, export.py, demo.py
+├── ai_provider.py, ai_consent.py   # Opt-in AI: provider, budget, merchant cache; per-purpose consent
+├── history_import.py, import_match.py, number_parse.py   # Statement-file history import
+├── api/                   # HTTP views: data, refresh, demo, home, household, plan, plan_wizard,
+│                          #   plan_ideas, setup, assignments, ownership, questions, review,
+│                          #   contracts, labels, refunds, ai_consent, history_import, _helpers
 └── frontend/              # One web-component kit, panel + cards
 ```
 
@@ -33,7 +43,9 @@ custom_components/finance_dashboard/
 2. Banks are added as **config subentries** (`BankSubentryFlow`, `connect.py`): ASPSP choice, PSU
    redirect through `my.home-assistant.io`, code exchange, test call, account assignment
    (personal vs. shared).
-3. Reconfigure flow (credentials) and options flow (daily refresh, `show_household`, retention, ...).
+3. Reconfigure flow (credentials) and options flow (total-balance sensor, demo mode,
+   `raw_retention_days`, `show_household`). The daily refresh time (`daily_refresh_*`) is read but
+   not offered in the UI yet; it stays at the 06:30 default.
 4. Reauth flow (`reauth_confirm`, same credentials form): setup raises `ConfigEntryAuthFailed`
    when no key is stored; a refresh in which every bank that was called answered 401/403 probes
    the quota-free `/aspsps` catalog once and, if that is rejected too, starts reauth instead of
@@ -55,10 +67,11 @@ custom_components/finance_dashboard/
   attended 429; `Retry-After` when sent); other banks are unaffected. A later 429 only ever
   extends a running block, never shortens it. State is persisted across restarts.
 
-Flow: "Neu importieren" button / service -> `POST /api/finance_dashboard/refresh` ->
-`manager.async_refresh_transactions()` (lock-guarded) -> balances + transactions per bank in one
-round -> stats written to cache -> coordinator pushes to entities -> endpoint returns
-`{ok, status}`. Cache-read endpoints (`/balances`, `/transactions`, `/summary`, `/refresh_status`)
+Flow: "Neu importieren" -> `POST /api/finance_dashboard/refresh` (attended, PSU headers from the
+request) -> `manager.async_refresh_transactions()` (lock-guarded) -> balances + transactions per
+bank in one round -> stats written to cache -> coordinator pushes to entities -> notification pass
+-> endpoint returns `{ok, status}`. The `refresh_transactions` service and the refresh button call
+the manager directly, without a request and so as background fetches. Cache-read endpoints (`/balances`, `/transactions`, `/summary`, `/refresh_status`)
 never hit the bank.
 
 ### Fetch triggers
@@ -107,6 +120,10 @@ Fernet encryption, decryption and parsing run in the executor. The on-disk envel
   `REIDENTIFY_DAYS` (7; changed identity and date, exact dates claimed first); every other row,
   e.g. one whose snapshot was lost, is carried over. Stats report `carried` and `dropped`.
   Service `reprocess_data` forces it.
+- **Unreadable plain stores** (`storage_guard.py`): a budget plan or merchant memory whose file
+  cannot be read (OS error, file from a newer version) runs on an empty in-memory state, refuses
+  every save with `StorageReadOnlyError` (checked before anything is edited; HTTP 409
+  `storage_read_only`) and raises a `storage_read_only` repair; the AI pass is skipped meanwhile. The file is kept.
 - **History backfill**: the first attended fetch of an account per bank session requests
   `HISTORY_BACKFILL_DAYS` (3650 → 730 → 365 → 90, stepping down on HTTP 400/422). Background fetches
   never backfill (each rejected window would spend the 4/day cap). Later fetches are incremental.
@@ -115,16 +132,18 @@ Fernet encryption, decryption and parsing run in the executor. The on-disk envel
 
 One device per bank and per account (`entity.py`). Per account: balance, available balance,
 last-update sensors (`sensor.py`). Per bank: consent valid-until, consent state, budget used,
-blocked-until, last error, plus a refresh button (`button.py`). Aggregates: total balance, monthly
-summary. Balance history is imported as long-term statistics (`balance_statistics.py`).
+blocked-until, last error. One refresh button on the main device (`button.py`, admin only, a
+background fetch). Aggregates: total balance, monthly summary. Balance history is imported as long-term statistics (`balance_statistics.py`).
 `diagnostics.py` redacts financial data. See `entities-and-services.md`.
 
 ## Frontend
 
 One kit (`finance-dashboard-kit.js`, `fd-*` components), see `docs/ARCHITECTURE-FRONTEND.md`.
-- Sidebar panel via `panel_custom`, admin-only (`panel.py`).
+- Sidebar panel via `panel_custom`, open to every household member (`panel.py`,
+  `require_admin=False`); each endpoint gates itself and non-admins get reduced answers.
 - Cards auto-loaded through `frontend.add_extra_js_url`, no manual resource entry.
-- Panel tabs: facts **Overview**, and **Household** (only when option `show_household` is on).
+- One screen (`fd-home`, horizon segment and Person/Haushalt switch) plus full-screen subpages, no
+  tab bar; see `docs/ARCHITECTURE-FRONTEND.md`.
 
 ## Distribution
 

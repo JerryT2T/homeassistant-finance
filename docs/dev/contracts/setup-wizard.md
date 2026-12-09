@@ -16,20 +16,26 @@ target set) - that is the resume rule. `current_step`
 is the first unresolved step, `done` once `complete: true` was stored.
 
 `GET /api/finance_dashboard/setup` (admin) ->
-`{current_step, steps{}, completed, ai_opt_in, notifications{}, persons[{name, payday}]}`
+`{current_step, steps{}, completed, ai_opt_in, points_target, notifications{},
+persons[{name, display_name, payday}], region{state, postcode}}`
 
 `PUT /api/finance_dashboard/setup` (admin), all keys optional:
-`{step, status, complete, ai_opt_in, notifications{...}, paydays[{person, day 1-31}]}` ->
-same payload as GET. Errors 400 `{error, detail}`: `unknown_step, invalid_status,
-not_skippable, invalid_ai_opt_in, unknown_notification_setting, invalid_notifications,
-invalid_complete, invalid_paydays, unknown_person, invalid_payday`.
+`{step, status, complete, ai_opt_in, notifications{...}, paydays[{person, day 1-31}],
+nicknames[{person, display_name}], region{state, postcode}}` -> same payload as GET.
+`nicknames` sets a person's display name (at most 40 characters; empty clears it); `region` is the
+benchmark region, a federal state code (`BY` or `DE-BY`) and an optional 5-digit postcode, stored
+as options. Errors 400 `{error, detail}`: `unknown_step, invalid_status, not_skippable,
+invalid_ai_opt_in, unknown_notification_setting, invalid_notifications, invalid_complete,
+invalid_paydays, unknown_person, invalid_payday, invalid_nicknames, invalid_display_name,
+invalid_region`; `demo_mode` when paydays or nicknames are written in demo mode.
 `ai_opt_in` is kept for compatibility and routed through `ai_consent` (read:
 `async_granted(hass, "categorize")`, write: `async_set(hass, "categorize", value)`); the legacy
 state flag is only the fallback while that module is absent.
 
 Notification settings (defaults): `enabled true, large_debit true, large_debit_factor 3.0,
 large_debit_threshold 500.0 (0 = absolute rule off), double_charge true, missing_salary true,
-consent_expiring true, digest_enabled true`.
+consent_expiring true, pot_shortfall true, price_increase true, projected_shortfall true,
+digest_enabled true`.
 
 ## Payday
 

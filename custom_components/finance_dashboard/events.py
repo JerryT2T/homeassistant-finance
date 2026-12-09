@@ -11,6 +11,12 @@ Events of this module:
 Further events live next to their feature: ``finance_dashboard_exception`` and
 ``finance_dashboard_weekly_digest`` (``notify.py``), ``finance_dashboard_notice_due``
 (``contracts.py``), ``finance_dashboard_points_awarded`` (``points_target.py``).
+
+Payload fields of all eight: ``docs/dev/entities-and-services.md`` § Events.
+Every event except ``points_awarded`` carries amounts, balances, merchants or
+names, and the recorder stores event payloads in plain text outside the Fernet
+boundary; the README's recorder ``exclude`` list keeps them out. No event
+carries an IBAN or account number.
 """
 
 from __future__ import annotations

@@ -72,6 +72,25 @@ a monthly budget of calls the user sets (default 100, at most 1000). Provider: H
 agents the user already configured); otherwise an own API key for a fixed set (Grok, Claude,
 ChatGPT).
 
+The answer is the category plus a shared/personal tendency for that merchant, from the same call
+and cached with the category. Because that widened the purpose, a consent given before is asked
+again once (`ai_consent.py`, `categorize` version 2).
+
+### Other AI purposes
+
+Consent is per purpose, never global: each purpose is asked where it is needed, states whether it
+runs once or recurring, and is revocable on its own in Settings → KI. Without that purpose's
+consent nothing leaves HA. Every call counts against the same monthly budget.
+
+| Purpose | Mode | Payload |
+|---|---|---|
+| `categorize` | recurring | merchant + remittance text of unclassified bookings |
+| `sheet_analysis` | once | names of budget-sheet positions local matching could not place, never an amount |
+| `history_import` | once | rows of an uploaded statement file the local reader could not map, amounts and dates included, IBANs masked locally; one call per 100 lines |
+| `contract_query` | recurring | the question typed in the contracts search plus the names of categories, labels and persons; the answer is a filter spec only |
+
+Endpoints and consent shape: `entities-and-services.md` § AI consent and spreadsheet ideas.
+
 ## Points
 
 Finance does not keep points. It fires an HA event / increments a counter helper; the household's
@@ -117,9 +136,16 @@ a booking class by remittance text.
 
 ## Setup wizard
 
-Runs until completed once (every step confirmed): persons, accounts → owner, postcode/state,
-payday per person, plan prefilled from history (detected series), notifications and digest, AI
-(opt-in, provider, budget), savings goals, connect the points system.
+Two wizards, never mixed (decision record: `setup-and-plan-wizards.md`).
+
+**Einrichtung** runs until completed once: persons (display name), accounts → owner, payday per
+person, region (state and postcode), notifications and digest, AI (the categorisation consent),
+points, done. Payday, region, notifications, AI and points can be skipped; a step the data already
+proves counts as done (`setup_wizard.py`, contract in `contracts/setup-wizard.md`).
+
+**Haushaltsplan erstellen** is separate: income, fixed costs (detected series), pots, savings
+goals, result, every number a suggestion from the history (`plan_wizard.py`). It opens once the
+ledger covers 3 finished cycles, or at once when a plan already exists.
 
 ## Impact on the codebase
 
