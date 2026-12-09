@@ -527,7 +527,8 @@ class FdHome extends HTMLElement {
     this._horizon = h;
     this._flipped = false;
     this._moreNext = false;
-    this._paint(dir);
+    // Controls react at once; the slide plays once, when the new data is painted.
+    this._paint();
     this._load(dir);
   }
 
@@ -682,10 +683,24 @@ class FdHome extends HTMLElement {
     }
   }
 
+  /**
+   * The payload, but only when it answers the horizon and view selected now.
+   * Right after a switch _data still holds the previous horizon's payload
+   * (the backend fills only the asked horizon's key); drawing it in the new
+   * layout flashed wrong figures until the new answer landed.
+   */
+  _current() {
+    const d = this._data;
+    if (!d) return null;
+    if (d.horizon !== undefined && d.horizon !== this._horizon) return null;
+    if (d.view && d.view !== this._view) return null;
+    return d;
+  }
+
   _paint(dir) {
     if (!this._rendered) return;
     const sh = this.shadowRoot;
-    const d = this._data;
+    const d = this._current();
     sh.getElementById("fresh").innerHTML = this._freshHtml();
     sh.getElementById("center").innerHTML = this._pillHtml();
     sh.getElementById("right").innerHTML = this._rightHtml();
@@ -709,7 +724,7 @@ class FdHome extends HTMLElement {
   _paintSide() {
     const side = this.shadowRoot.getElementById("side");
     if (!side) return;
-    const d = this._data;
+    const d = this._current();
     side.innerHTML = d && !this._err ? this._sideHtml(d) : "";
     const more = side.querySelector("#more");
     if (more) more.addEventListener("toggle", () => { this._moreOpen = more.open; });
@@ -735,7 +750,7 @@ class FdHome extends HTMLElement {
   /** fd-cycle-detail (agent A2): mobile under the Zyklus card, desktop at the top of the side column. */
   _placeCycleDetail() {
     const sh = this.shadowRoot;
-    const d = this._data;
+    const d = this._current();
     if (!d || this._horizon !== "cycle" || this._err) return;
     const slot = sh.querySelector(this._wide ? "#side #cdslot" : "#main #cdslot");
     if (!slot) return;
