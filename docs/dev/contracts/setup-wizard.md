@@ -51,9 +51,11 @@ already prefers the confirmed payday.
 ## Pots from history
 
 `GET /setup/pot_suggestions` (admin) -> `{suggestions: [{owner, category, name, cycle_budget,
-samples}]}`. Per owner x category: median of the last 3 completed cycles (salary-start windows,
-falling back to the 3 previous calendar months), only cycles with spend count, >= 2 samples,
-rounded to 10 EUR (min 10). Excluded: income, transfers, other, and fixed-cost categories
+samples}]}`. Per owner x category: median of the last 3 finished cycles
+(`household_summary.closed_windows`: the cycles every view uses, same fallback order), each
+cycle's spend from `figures()` over the counted bookings with refunds netted, the owner from the
+one chain (correction, rule, plan position, account; unassigned = `shared`). Only cycles with
+spend count, >= 2 samples, rounded to 10 EUR (min 10). Excluded: income, transfers, other, and fixed-cost categories
 (housing_cold, housing_warm, finance, media - those belong in the plan), and owner+category pairs
 already covered by an existing pot.
 
@@ -142,7 +144,9 @@ All admin only, cache/config only. Errors are 400 `{error, detail}` unless noted
   every, answered_total}`. Errors `invalid_entity, unknown_entity`. Finance keeps no points ledger.
 - `GET/PUT /setup/split` (admin): `{split_model, applies, persons, categories, category_overrides}`. PUT
   `{category_overrides: {life_area: {person: pct}}}` replaces the whole mapping (entry option
-  `category_overrides`); every area's shares add up to 100 (±0.01), persons must be known, `{}` drops an area.
+  `category_overrides`); every area's shares add up to 100 (±0.01), persons must be ones the split engine
+  pays (`persons`: the plan's persons when a plan exists, else the configured and account persons; anyone
+  else is `invalid_category_overrides`), `{}` drops an area.
   Error `invalid_category_overrides`. `applies` is false for `pooled_equal`, which ignores the override.
 - `GET/PUT /setup/ai`: PUT any of `provider (ha|xai|anthropic|openai), model, ha_agent, budget_cap (0-1000, default 100),
   api_key (write-only, "" removes), ai_opt_in`. Response: `{opt_in, provider, model, effective_model, ha_agent,
@@ -194,8 +198,11 @@ Plan sign everywhere (expense positive); income positive.
   split as `pocket_money` (negative allowed = "es fehlen X EUR"); auto-remainder pots are excluded from
   `pots_total` and the remainder so re-running never shrinks it. `fixed_total` = all active plan positions (fixed + buffer, reimbursements
   net); `pots_total` = sum of pot `cycle_budget`; `goals_total` = `reserve_topup.monthly_amount` +
-  `savings_rate` % of `income_total` + `target_by_date` amount / months left (min 1); `category_cap`
-  adds nothing. `left_over = income - fixed - pots - goals`, `balanced = left_over >= 0`.
+  `savings_rate` % of the owner's income (the household's `income_total` for a shared goal) +
+  `target_by_date` amount / months left (the full amount in its due month, 0 once that month has
+  passed); `category_cap` adds nothing. `left_over = income - fixed - pots - goals`, `balanced = left_over >= 0`.
   `share` = income share; `pocket_money = income - shared_total * share - own_total` (own = the person's
-  positions, pots and goals). `history` averages the full payday cycles of the gate with counted
-  transactions (no transfers); `months: 0` and `null` averages without a full cycle.
+  positions, pots and goals). `history` averages `household_summary.figures` over the last finished
+  cycles (`household_summary.closed_windows`, up to 12) that every counted account's history covers,
+  counted bookings with refunds netted, so it matches the home screen for the same months;
+  `months: 0` and `null` averages without a covered cycle. The gate stays a pure data-depth check.

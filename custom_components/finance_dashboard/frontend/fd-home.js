@@ -1211,7 +1211,10 @@ class FdHome extends HTMLElement {
           ? this._t("home.goals.rate_none", { target: g.target_percent })
           : this._t("home.goals.rate", { rate: g.rate_percent, target: g.target_percent });
       } else if (g.kind === "target_by_date") {
-        detail = this._t("home.goals.target", { monthly: m(g.monthly), date: g.target_date ? window._fd.fmtDate(g.target_date) : "–", n: g.months_left ?? "–" });
+        const due = g.target_date ? window._fd.fmtDate(g.target_date) : "–";
+        detail = g.overdue
+          ? this._t("home.goals.target_overdue", { date: due })
+          : this._t("home.goals.target", { monthly: m(g.monthly), date: due, n: g.months_left ?? "–" });
         value = m(g.target_amount);
       } else if (g.kind === "reserve_topup") {
         detail = g.pot_balance === null || g.pot_balance === undefined

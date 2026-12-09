@@ -23,6 +23,9 @@ of the split: entry option `category_overrides` `{life_area: {person: pct}}` (Se
 Bereich", `PUT /setup/split`). It applies to the ratio models (equal / proportional / custom) and only to
 the areas it names; `pooled_equal` pays shared costs from the pool and ignores it. The plan path passes
 the month's shared positions as cost items (`model_from_plan`), so a shared credit nets inside its area.
+Only the persons the split pays may be named (the plan's persons, or without a plan the configured and
+account persons); a stored row whose members' shares miss 100 % (it names a renamed person) is not
+applied, the model's ratios decide that area, so no part of its cost goes to no one.
 
 ## Account owner sets and who owns an expense (`ownership.py`)
 

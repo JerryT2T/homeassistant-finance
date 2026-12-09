@@ -459,24 +459,23 @@ def _goal_rows(  # noqa: PLR0913
     plan: BudgetPlan | None,
     recurring: list[dict[str, Any]] | None,
     plan_people: list[str],
-    persons: list[dict[str, Any]] | None,
+    window: tuple[date, date],
     today: date,
     person: str | None,
     reserves: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Savings-goal progress of the current cycle (one counting rule).
+    """Savings-goal progress of the home's own cycle (one counting rule).
 
-    The window is ``household_summary.cycle_windows``' current one and the
-    figures are ``household_summary.figures`` over it; ``transactions`` are
-    already counted and netted, pending ones stay out.
+    ``window`` is the cycle the rest of the screen shows: the household's in
+    the household view, the person's own in the person view, so a category cap
+    and a pot on that category count the same period. The figures are
+    ``household_summary.figures`` over it; ``transactions`` are already
+    counted and netted, pending ones stay out.
     """
-    from .household_summary import Classifier, cycle_windows, figures
+    from .household_summary import Classifier, figures
     from .savings_goals import goal_progress
 
     booked = [t for t in transactions if t.get("_status", "booked") == "booked"]
-    window = cycle_windows(booked, today, persons)[0][0]
-    if window is None:
-        return []
     fig = figures(booked, window, Classifier(plan, recurring, None, plan_people))
     return goal_progress(goals, fig, window, today, person=person, reserves=reserves)
 
@@ -1013,7 +1012,7 @@ def build_home(  # noqa: PLR0912, PLR0915
     if horizon == "cycle" and goals:
         out["goals"] = _goal_rows(
             goals, transactions, plan=plan, recurring=recurring, plan_people=plan_people,
-            persons=persons_cfg, today=today, person=person, reserves=reserves,
+            window=cycle, today=today, person=person, reserves=reserves,
         )
 
     if view == "household" and horizon == "cycle" and insight_inputs is not None:

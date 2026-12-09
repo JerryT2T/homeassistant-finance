@@ -138,6 +138,7 @@
   "home.goals.rate": "Savings rate $rate % (goal $target %)",
   "home.goals.rate_none": "Savings rate: no income this cycle yet (goal $target %)",
   "home.goals.target": "$monthly per month until $date · $n months left",
+  "home.goals.target_overdue": "Target date $date has passed · no monthly amount planned any more",
   "home.goals.reserve": "Set aside $monthly per month",
   "home.goals.reserve_pot": "$monthly per month · $pot: $balance",
   "home.goals.st.good": "on track",

@@ -18,7 +18,14 @@ from .. import plan_wizard as pw
 from .. import savings_goals as goals_mod
 from .. import setup_wizard as wiz
 from ..const import DOMAIN
-from ..household_summary import counted_transactions
+from ..household_summary import (
+    Classifier,
+    closed_windows,
+    counted_transactions,
+    figures,
+    plan_persons,
+)
+from ..year_view import account_earliest, covers
 from ._helpers import _get_manager, admin_denied
 from .setup import FinanceDashboardPlanPrefillView, _body
 
@@ -35,13 +42,43 @@ def _gate(manager, today) -> dict:
     return pw.build_gate(pw.earliest_booked(ledger), today, pw.household_payday(manager.persons))
 
 
+HISTORY_CYCLES = 12  # finished cycles the "left over on average" looks back over
+
+
+def _classifier(manager) -> Classifier:
+    own = getattr(manager, "_classifier", None)
+    if own is not None:
+        return own()
+    plan = getattr(manager, "budget_plan", None)
+    return Classifier(
+        plan,
+        getattr(manager, "_recurring_patterns", None),
+        None,
+        plan_persons(plan, getattr(manager, "_accounts", None)),
+    )
+
+
+def history(manager, txns: list[dict], today) -> dict:
+    """Averages of the last finished cycles the ledger covers (one counting rule).
+
+    ``txns`` are counted and netted. The cycles are the ones every view uses
+    (``household_summary.closed_windows``), the figures ``figures()``'s: the
+    wizard's "left over on average" is the home screen's for the same months.
+    """
+    earliest = account_earliest(
+        txns, pw.earliest_booked_by_key(getattr(manager, "_ledger", None))
+    )
+    windows = [
+        w
+        for w in closed_windows(txns, today, manager.persons, HISTORY_CYCLES)
+        if covers(earliest, w[0])
+    ]
+    clf = _classifier(manager)
+    return pw.history_averages([figures(txns, w, clf) for w in windows])
+
+
 async def _build_result(hass, manager) -> dict:
     today = dt_util.now().date()
-    cycles = pw.full_cycles(
-        pw.household_payday(manager.persons),
-        pw.earliest_booked(getattr(manager, "_ledger", None)),
-        today,
-    )
     txns = counted_transactions(manager._transactions, manager._accounts)  # noqa: SLF001
     net = getattr(manager, "_net_matched_refunds", None)  # matched refunds are no income (#119)
     if net is not None:
@@ -52,7 +89,7 @@ async def _build_result(hass, manager) -> dict:
         [p for p in manager.pots if p.auto != "remainder"],
         await goals_mod.async_get_goals(hass),
         today,
-        pw.history_averages(txns, cycles),
+        history(manager, txns, today),
     )
 
 

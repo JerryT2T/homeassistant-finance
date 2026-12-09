@@ -242,13 +242,14 @@ def test_result_math_and_sign_convention() -> None:
     assert r["income_total"] == 4000.0
     assert r["fixed_total"] == 1240.0  # expense positive
     assert r["pots_total"] == 460.0
-    assert r["goals_total"] == 100 + 400 + 100  # topup + 10% of 4000 + 600/6 months; cap adds 0
-    assert r["left_over"] == 4000 - 1240 - 460 - 600
+    # topup + 10% of Anna's own 3000 (not the household's 4000) + 600/6 months; cap adds 0
+    assert r["goals_total"] == 100 + 300 + 100
+    assert r["left_over"] == 4000 - 1240 - 460 - 500
     assert r["balanced"] is True
     anna, max_ = r["per_person"]
     assert anna["share"] == 0.75 and max_["share"] == 0.25
     # shared = 1200 + 400 + 100 = 1700
-    assert anna["pocket_money"] == round(3000 - 1700 * 0.75 - 400, 2)
+    assert anna["pocket_money"] == round(3000 - 1700 * 0.75 - 300, 2)
     assert max_["pocket_money"] == round(1000 - 1700 * 0.25 - (40 + 60 + 100), 2)
     assert sum(p["pocket_money"] for p in r["per_person"]) == pytest.approx(r["left_over"], abs=0.02)
 
@@ -259,17 +260,71 @@ def test_result_not_balanced_when_overspent() -> None:
     assert r["balanced"] is False and r["left_over"] < 0
 
 
-def test_history_averages_over_full_cycles() -> None:
-    cycles = [(date(2026, 8, 1), date(2026, 8, 31)), (date(2026, 9, 1), date(2026, 9, 30))]
-
-    def tx(m, d, amount):
-        return {"transactionAmount": {"amount": str(amount)},
-                "bookingDate": date(2026, m, d).isoformat()}
-
-    txs = [tx(8, 2, 2000), tx(8, 5, -500), tx(9, 2, 2200), tx(9, 5, -700), tx(10, 5, -999)]
-    h = pw.history_averages(txs, cycles)
+def test_history_averages_average_the_cycle_figures() -> None:
+    figs = [{"income": 2000.0, "expenses": 500.0}, {"income": 2200.0, "expenses": 700.0}]
+    h = pw.history_averages(figs)
     assert h == {"months": 2, "avg_income": 2100.0, "avg_spent": 600.0, "avg_left_over": 1500.0}
-    assert pw.history_averages(txs, [])["months"] == 0
+    assert pw.history_averages([])["months"] == 0
+
+
+def _booked(m, d, amount, cat):
+    t = _salary(m, day=d, amount=amount) if cat == "income" else {
+        "transactionAmount": {"amount": str(amount), "currency": "EUR"},
+        "bookingDate": date(2026, m, d).isoformat(),
+        "creditorName" if amount < 0 else "debtorName": "Shop",
+        "category": cat,
+        "_status": "booked",
+        "_account_person": "Anna",
+        "_account_type": "personal",
+    }
+    return {**t, "_account_key": "k1"}
+
+
+def test_history_reads_the_shared_finished_cycles_and_figures() -> None:
+    """Salary on the 27th: the cycles are the home's (27th..26th), not calendar
+    months; the running cycle stays out, a shop credit nets its category and a
+    cycle before the first booking is not covered."""
+    from custom_components.finance_dashboard.api import plan_wizard as view_mod
+
+    txs = [_booked(m, 27, 2500.0, "income") for m in (6, 7, 8, 9, 10)]
+    txs += [
+        _booked(7, 5, -400.0, "groceries"),   # Jun 27 - Jul 26
+        _booked(8, 5, -500.0, "groceries"),   # Jul 27 - Aug 26
+        _booked(9, 5, -600.0, "groceries"),   # Aug 27 - Sep 26
+        _booked(9, 10, 100.0, "groceries"),   # shop credit: nets, no income
+        _booked(10, 5, -300.0, "groceries"),  # Sep 27 - Oct 26
+        _booked(10, 28, -999.0, "groceries"),  # running cycle: out
+    ]
+    mgr = SimpleNamespace(persons=[{"name": "Anna"}], budget_plan=BudgetPlan(),
+                          _accounts=[], _ledger=None)
+    h = view_mod.history(mgr, txs, TODAY)
+    assert h == {"months": 4, "avg_income": 2500.0, "avg_spent": 425.0,
+                 "avg_left_over": 2075.0}
+
+
+def test_goal_monthly_past_target_asks_nothing_and_keeps_pocket_money() -> None:
+    today = date(2026, 12, 9)
+    late = {"kind": "target_by_date", "owner": "Anna", "target_amount": 6000,
+            "target_date": "2026-06-30"}
+    assert pw.goal_monthly(late, 4000.0, today) == 0.0
+    with_goal = pw.build_result(_plan(), [], [late], today, {})
+    without = pw.build_result(_plan(), [], [], today, {})
+    assert with_goal["per_person"] == without["per_person"]
+    assert with_goal["goals_total"] == 0.0
+
+
+def test_goal_monthly_due_this_month_asks_the_full_amount() -> None:
+    goal = {"kind": "target_by_date", "owner": "Anna", "target_amount": 6000,
+            "target_date": "2026-12-31"}
+    assert pw.goal_monthly(goal, 0.0, date(2026, 12, 9)) == 6000.0
+
+
+def test_shared_savings_rate_uses_household_income() -> None:
+    shared = {"kind": "savings_rate", "owner": "shared", "rate_percent": 10}
+    r = pw.build_result(_plan(), [], [shared], TODAY, {})
+    assert r["goals_total"] == 400.0  # 10 % of 3000 + 1000
+    person = {"kind": "savings_rate", "owner": "Max", "rate_percent": 10}
+    assert pw.build_result(_plan(), [], [person], TODAY, {})["goals_total"] == 100.0
 
 
 # --- endpoints ----------------------------------------------------------------------------------
@@ -344,7 +399,7 @@ async def test_endpoints_state_gate_income_result(api, monkeypatch) -> None:
     monkeypatch.setattr(m, "counted_transactions", lambda t, a: [])
     r = await _view(m.FinanceDashboardPlanWizardResultView).get(_request(True))
     assert r._data["income_total"] == 4000.0
-    assert r._data["history"]["months"] == 3
+    assert r._data["history"]["months"] == 0  # no bookings: no covered cycle to average
 
     for cls in (m.FinanceDashboardPlanWizardGateView, m.FinanceDashboardPlanWizardResultView,
                 m.FinanceDashboardPlanWizardView):

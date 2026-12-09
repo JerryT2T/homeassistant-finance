@@ -5,8 +5,8 @@ lives inside the setup-wizard Store (``state["plan_wizard"]``), so there is one
 file and no extra reload trigger.
 
 Plan vs. actual: all result figures are PLAN side, monthly, expense positive.
-Bank expenses are converted with ``actual_amount_to_plan_sign``; income is
-positive on both sides.
+The history comes from ``household_summary.figures``, whose expenses are
+already positive magnitudes; income is positive on both sides.
 
 ``setup_wizard`` imports this module for the state helpers, so the functions
 that need ``setup_wizard`` (payday helpers) import it lazily.
@@ -15,13 +15,10 @@ that need ``setup_wizard`` (payday helpers) import it lazily.
 from __future__ import annotations
 
 import calendar
-from collections import defaultdict
 from datetime import date, timedelta
 from typing import Any
 
-from .budget_plan import actual_amount_to_plan_sign
 from .const import OWNER_SHARED
-from .counted import is_income_line
 
 STEPS = ("income", "fixed", "pots", "goals", "result")
 SKIPPABLE = {"fixed", "pots", "goals"}
@@ -267,59 +264,65 @@ def validate_income(raw: Any, persons: set[str]) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 
-def goal_monthly(goal: dict[str, Any], income_total: float, today: date) -> float:
-    """Monthly set-aside a goal asks for (plan sign). Caps add nothing."""
+def goal_months(goal: dict[str, Any], today: date) -> int | None:
+    """Calendar months from this month to a dated goal's target month.
+
+    Negative once the target month has passed, 0 in the target month itself,
+    ``None`` without a valid date.
+    """
+    due = _parse(goal.get("target_date"))
+    if due is None:
+        return None
+    return (due.year - today.year) * 12 + due.month - today.month
+
+
+def goal_monthly(goal: dict[str, Any], income: float, today: date) -> float:
+    """Monthly set-aside a goal asks for (plan sign). Caps add nothing.
+
+    ``income`` is the income a savings rate is taken of: the goal owner's for a
+    person's goal, the household's for a shared one. A dated goal asks for the
+    rest spread over the months left (the full rest in its due month) and for
+    nothing once its month has passed: an overdue goal is shown as overdue,
+    it does not claim the whole amount every month.
+    """
     kind = goal.get("kind")
     if kind == "reserve_topup":
         return float(goal.get("monthly_amount") or 0)
     if kind == "savings_rate":
-        return max(0.0, income_total) * float(goal.get("rate_percent") or 0) / 100
+        return max(0.0, income) * float(goal.get("rate_percent") or 0) / 100
     if kind == "target_by_date":
-        due = _parse(goal.get("target_date"))
-        if due is None:
+        months = goal_months(goal, today)
+        if months is None or months < 0:
             return 0.0
-        months = max(1, (due.year - today.year) * 12 + due.month - today.month)
-        return float(goal.get("target_amount") or 0) / months
+        return float(goal.get("target_amount") or 0) / max(1, months)
     return 0.0
 
 
-def history_averages(
-    transactions: list[dict[str, Any]], cycles: list[tuple[date, date]]
-) -> dict[str, Any]:
-    """Average income / spend / left over (plan sign) over the full cycles.
+def history_averages(figs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Average income / spend / left over (plan sign) over finished cycles.
 
-    ``transactions`` must already be the counted ones (no transfers).
+    ``figs`` are :func:`household_summary.figures` of each cycle, so income,
+    spend and refunds follow the one counting rule; nothing is summed here.
     """
-    from .household_summary import _day
-
-    if not cycles:
+    if not figs:
         return {"months": 0, "avg_income": None, "avg_spent": None, "avg_left_over": None}
-    income: dict[int, float] = defaultdict(float)
-    spent: dict[int, float] = defaultdict(float)
-    for tx in transactions:
-        day = _day(tx)
-        if day is None:
-            continue
-        try:
-            bank = float((tx.get("transactionAmount") or {}).get("amount", 0) or 0)
-        except (TypeError, ValueError):
-            continue
-        for i, (s, e) in enumerate(cycles):
-            if s <= day <= e:
-                if is_income_line(tx):
-                    income[i] += bank
-                else:
-                    spent[i] += actual_amount_to_plan_sign(bank)
-                break
-    n = len(cycles)
-    avg_in = sum(income.values()) / n
-    avg_out = sum(spent.values()) / n
+    n = len(figs)
+    avg_in = sum(float(f.get("income") or 0) for f in figs) / n
+    avg_out = sum(float(f.get("expenses") or 0) for f in figs) / n
     return {
         "months": n,
         "avg_income": round(avg_in, 2),
         "avg_spent": round(avg_out, 2),
         "avg_left_over": round(avg_in - avg_out, 2),
     }
+
+
+def _goal_income(plan: Any, goal: dict[str, Any]) -> float:
+    """Income a savings-rate goal is taken of: its owner's, or the household's."""
+    owner = goal.get("owner") or "shared"
+    if owner in ("shared", OWNER_SHARED):
+        return plan.income_net_total()
+    return plan.income_net(owner)
 
 
 def build_result(
@@ -334,7 +337,7 @@ def build_result(
     income_total = plan.income_net_total()
     fixed_total = plan.cost_grand_total(month, year)
     pots_total = round(sum(p.cycle_budget for p in pots), 2)
-    goal_amounts = [(g, goal_monthly(g, income_total, today)) for g in goals]
+    goal_amounts = [(g, goal_monthly(g, _goal_income(plan, g), today)) for g in goals]
     goals_total = round(sum(a for _, a in goal_amounts), 2)
     left_over = round(income_total - fixed_total - pots_total - goals_total, 2)
 

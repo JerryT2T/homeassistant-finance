@@ -168,17 +168,18 @@ def _rate_row(goal: dict[str, Any], fig: dict[str, Any], bucket: str | None) -> 
 
 
 def _target_row(goal: dict[str, Any], today: date) -> dict:
-    from .plan_wizard import goal_monthly
+    from .plan_wizard import goal_monthly, goal_months
 
     try:
         due: date | None = date.fromisoformat(str(goal.get("target_date")))
     except ValueError:
         due = None
-    months = max(0, (due.year - today.year) * 12 + due.month - today.month) if due else None
+    months = goal_months(goal, today) if due else None
     return {
         "target_amount": round(float(goal.get("target_amount") or 0), 2),
         "target_date": due.isoformat() if due else None,
-        "months_left": months,
+        "months_left": max(0, months) if months is not None else None,
+        "overdue": months is not None and months < 0,
         "monthly": round(goal_monthly(goal, 0.0, today), 2),
     }
 
@@ -210,9 +211,9 @@ def goal_progress(  # noqa: PLR0913
 ) -> list[dict[str, Any]]:
     """How the current cycle is going against each visible goal (pure).
 
-    ``fig`` is :func:`household_summary.figures` of the cycle ``window`` from
-    ``household_summary.cycle_windows`` - the one counting rule; nothing here
-    filters bookings. A shared goal reads the household: its category cap the
+    ``fig`` is :func:`household_summary.figures` of the cycle ``window`` the
+    screen shows (the household's, or the person's own in the person view) -
+    the one counting rule; nothing here filters bookings. A shared goal reads the household: its category cap the
     shared bucket, its savings rate the whole household's income and spending.
     A person's goal reads that person's bucket.
 
@@ -221,7 +222,8 @@ def goal_progress(  # noqa: PLR0913
     * ``savings_rate``    ``(income - expenses) / income`` vs. ``rate_percent``
                           (None while the cycle has no income yet)
     * ``target_by_date``  the monthly set-aside and the months left; no
-                          "saved so far" (nothing defines it)
+                          "saved so far" (nothing defines it); ``overdue``
+                          once the target month has passed (asks for 0)
     * ``reserve_topup``   the monthly amount and the balance of the reserve pot
                           named by ``reserve_id`` (id or name), when there is one
     """

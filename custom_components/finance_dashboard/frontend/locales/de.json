@@ -138,6 +138,7 @@
   "home.goals.rate": "Sparquote $rate % (Ziel $target %)",
   "home.goals.rate_none": "Sparquote: noch kein Einkommen in diesem Zyklus (Ziel $target %)",
   "home.goals.target": "$monthly pro Monat bis $date · noch $n Monate",
+  "home.goals.target_overdue": "Zieldatum $date überschritten · kein Monatsbetrag mehr eingeplant",
   "home.goals.reserve": "$monthly pro Monat zurücklegen",
   "home.goals.reserve_pot": "$monthly pro Monat · $pot: $balance",
   "home.goals.st.good": "passt",

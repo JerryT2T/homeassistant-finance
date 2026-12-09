@@ -162,6 +162,41 @@ def cycle_windows(
     return windows, "household_7_day", anchor
 
 
+def closed_windows(
+    transactions: list[dict[str, Any]],
+    today: date,
+    persons: list[dict[str, Any]] | None = None,
+    n: int = 3,
+) -> list[tuple[date, date]]:
+    """The last ``n`` finished cycles (ending before ``today``), oldest first.
+
+    Walked back with :func:`cycle_windows` itself, so the source and the
+    fallback order (detected salaries, then a confirmed payday, then calendar
+    months) are the ones every other view uses; ``cycle_windows`` alone gives
+    only two finished cycles, too few for a history average. A calendar month
+    before the first salary ends the day before the cycle after it, so no day
+    is in two windows. Whether the ledger covers a window is the caller's
+    question (``year_view.covers``).
+    """
+    out: list[tuple[date, date]] = []
+    probe = today
+    later: date | None = None  # start of the cycle after the one probed
+    for _ in range(max(0, n) + 1):
+        if len(out) >= n:
+            break
+        window = cycle_windows(transactions, probe, persons)[0][0]
+        if window is None:
+            break
+        start, end = window
+        if later is not None:
+            end = min(end, later - timedelta(days=1))
+        if start <= end < today:
+            out.append((start, end))
+        later = start
+        probe = start - timedelta(days=1)
+    return list(reversed(out))
+
+
 MonthCycle = tuple[tuple[int, int], tuple[date, date], str | None]
 
 

@@ -68,6 +68,15 @@ def test_target_by_date_has_monthly_amount_and_months_left_only() -> None:
     assert "saved" not in row and "status" not in row
 
 
+def test_target_by_date_past_its_month_is_overdue_and_asks_nothing() -> None:
+    goal = {"id": "t", "kind": "target_by_date", "name": "Urlaub", "owner": "shared",
+            "target_amount": 6000.0, "target_date": "2026-06-30"}
+    (row,) = goal_progress([goal], _fig(), WINDOW, date(2026, 12, 9))
+    assert row["overdue"] is True and row["months_left"] == 0 and row["monthly"] == 0.0
+    (row,) = goal_progress([goal], _fig(), WINDOW, date(2026, 6, 9))
+    assert row["overdue"] is False and row["monthly"] == 6000.0  # due this month: the rest
+
+
 def test_reserve_topup_shows_the_named_pot() -> None:
     goal = {"id": "p", "kind": "reserve_topup", "name": "Auto", "owner": "shared",
             "reserve_id": "auto-rücklage", "monthly_amount": 50.0}
@@ -133,3 +142,48 @@ def test_home_cycle_carries_goal_progress_from_the_cycle_figures() -> None:
     assert anna["a"]["spent"] == 30.0
 
     assert "goals" not in home("household", None, "week")
+
+
+def test_person_goal_counts_the_persons_own_cycle_like_the_pot() -> None:
+    """Anna (higher income) is paid on the 1st, Ben on the 15th: Ben's screen
+    runs from his 15th, and his grocery cap counts that period, as his pot."""
+    from custom_components.finance_dashboard.pots import Pot
+
+    accounts = [
+        {"id": "a1", "type": "personal", "person": "Anna"},
+        {"id": "b1", "type": "personal", "person": "Ben"},
+    ]
+
+    def tx(person, amount, cat, month, day):
+        return {
+            "bookingDate": f"2026-{month:02d}-{day:02d}",
+            "transactionAmount": {"amount": str(amount), "currency": "EUR"},
+            "creditorName" if amount < 0 else "debtorName":
+                "Markt" if amount < 0 else f"Arbeitgeber {person}",
+            "category": cat,
+            "_account_type": "personal",
+            "_account_person": person,
+            "_status": "booked",
+        }
+
+    txs = [tx("Anna", 4000, "income_work", m, 1) for m in (2, 3, 4)]
+    txs += [tx("Ben", 1500, "income_work", m, 15) for m in (2, 3, 4)]
+    txs += [
+        tx("Ben", -50.0, "groceries", 4, 10),  # household cycle only (Apr 1..)
+        tx("Ben", -30.0, "groceries", 4, 16),  # Ben's cycle (Apr 15..) too
+    ]
+    goals = [{"id": "b", "kind": "category_cap", "name": "Essen", "owner": "Ben",
+              "category": "groceries", "cap_amount": 200.0}]
+    pots = [Pot(id="p", name="Essen", owner="Ben", cycle_budget=200.0,
+                category_keys=["groceries"])]
+    now = datetime(2026, 4, 20, 12, 0).astimezone()
+    out = build_home(
+        accounts=accounts, transactions=txs, plan=BudgetPlan(), pots=pots, recurring=[],
+        banks=[], as_of=now, now=now, person="Ben", view="person", horizon="cycle",
+        goals=goals,
+    )
+    assert out["cycle"]["start"] == "2026-04-15"
+    (goal,) = out["goals"]
+    (pot,) = [p for p in out["pots"] if p["id"] == "p"]
+    assert goal["spent"] == 30.0
+    assert goal["spent"] == pot["spent"]

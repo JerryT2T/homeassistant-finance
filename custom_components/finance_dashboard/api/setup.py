@@ -227,8 +227,22 @@ class FinanceDashboardPotSuggestionsView(HomeAssistantView):
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
         txs = counted_transactions(manager._transactions, manager._accounts)  # noqa: SLF001
+        net = getattr(manager, "_net_matched_refunds", None)  # refunds lower their category
+        if net is not None:
+            txs = await net(txs)
         today = dt_util.now().date()
-        return self.json({"suggestions": wiz.suggest_pots(txs, manager.pots, today)})
+        own = getattr(manager, "_classifier", None)  # the one owner chain
+        return self.json(
+            {
+                "suggestions": wiz.suggest_pots(
+                    txs,
+                    manager.pots,
+                    today,
+                    persons=getattr(manager, "persons", None),
+                    clf=own() if own is not None else None,
+                )
+            }
+        )
 
     async def post(self, request: web.Request) -> web.Response:
         """Accept suggestions: ``{"accept": [{category, owner, cycle_budget, name?,
@@ -259,9 +273,19 @@ def _valid_owners(manager) -> set[str]:
 
 
 def _split_persons(manager) -> list[str]:
-    """Persons a category share may name: the household's and the plan's."""
+    """Persons a category share may name: the ones the split engine pays.
+
+    With a plan these are the plan's persons (``model_from_plan``'s members);
+    without one the persons on the accounts and the configured ones (the
+    transaction fallback). A share for anyone else would go to no one and
+    drop part of the category's cost.
+    """
     plan = getattr(manager, "budget_plan", None)
-    names = set(_valid_owners(manager)) | set(getattr(plan, "persons", None) or [])
+    if plan is not None and not plan.is_empty() and plan.persons:
+        return sorted(str(p) for p in plan.persons)
+    names = set(_valid_owners(manager))
+    names |= {str(a.get("person")) for a in getattr(manager, "_accounts", None) or []
+              if a.get("person")}
     return sorted(names)
 
 
