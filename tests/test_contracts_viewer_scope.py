@@ -19,7 +19,7 @@ def _item(cid: str, owner: str) -> dict:
     return {
         "id": cid, "creditor": cid, "display_name": cid, "interval": "monthly", "status": "active",
         "category": "other", "kind": "contract", "owner": owner, "annual_cost": 120.0,
-        "annual_total": 120.0, "monthly_equivalent": 10.0, "next_expected": None, "last_seen": None,
+        "annual_total": 120.0, "monthly_total": 10.0, "monthly_equivalent": 10.0, "next_expected": None, "last_seen": None,
         "pending_since": None, "next_deadline": None, "effective_end": None,
         "days_until_deadline": None, "notice_due_soon": False,
         "special_termination_available": False, "labels": [],

@@ -1067,7 +1067,8 @@ def _contract_view(s: dict[str, Any], c: Contract, today: date) -> dict[str, Any
         "special_termination_available": bool(
             has_notice and pc and pc["increase"] and special_checked and not cancelled
         ),
-        "monthly_equivalent": round(s["annual_cost"] / 12, 2),
+        "monthly_total": round(annual_total / 12, 2),
+        "monthly_equivalent": round(s["annual_cost"] / 12, 2),  # the advance plan alone
     }
 
 
@@ -1113,6 +1114,7 @@ def aggregate_view(item: dict[str, Any]) -> dict[str, Any]:
         "owner",
         "annual_cost",
         "annual_total",
+        "monthly_total",
         "monthly_equivalent",
         "next_expected",
         "last_seen",

@@ -133,6 +133,8 @@ const FB = {
     "ct.next": "Nächste Zahlung $date",
     "ct.per_year": "$amount pro Jahr",
     "ct.per_month": "$amount pro Monat",
+    "ct.advance_back": "davon Abschläge $base, erwartete Nachzahlung $extra",
+    "ct.advance_refund": "Abschläge $base, abzüglich erwarteter Erstattung $extra",
     "ct.payments": "Letzte Zahlungen",
     "ct.interval.weekly": "wöchentlich",
     "ct.interval.monthly": "monatlich",
@@ -303,6 +305,8 @@ const FB = {
     "ct.next": "Next payment $date",
     "ct.per_year": "$amount per year",
     "ct.per_month": "$amount per month",
+    "ct.advance_back": "of which advances $base, expected back-payment $extra",
+    "ct.advance_refund": "advances $base, less an expected refund of $extra",
     "ct.payments": "Recent payments",
     "ct.interval.weekly": "weekly",
     "ct.interval.monthly": "monthly",
@@ -1298,7 +1302,7 @@ class FdContracts extends HTMLElement {
     const e = window._fd.escHtml;
     const rows = cands.map((c) => {
       const why = ((c.confidence && c.confidence.reasons) || []).map((r) => tr(`ct.reason.${r}`)).join(" · ");
-      const sub = [tr(`ct.interval.${c.interval}`), tr("ct.per_month", { amount: this._m(c.monthly_equivalent, 2) })].join(" · ");
+      const sub = [tr(`ct.interval.${c.interval}`), tr("ct.per_month", { amount: this._m(this._monthly(c), 2) })].join(" · ");
       const busy = this._reviewing === c.id ? " disabled" : "";
       return `<div class="rv"><div class="l1"><span class="nm"><i aria-hidden="true">${this._catIcon(c.category)}</i><span>${e(c.display_name || c.creditor)}</span></span>
   <span class="badge info" data-tip="${e(why)}" aria-label="${e(tr("ct.review.why") + ": " + why)}">${e(tr("ct.review.why"))}</span></div>
@@ -1484,6 +1488,18 @@ class FdContracts extends HTMLElement {
     return [tr(`ct.interval.${c.interval}`), ended ? "" : next, this._ownerLabel(c.owner)].filter(Boolean).join(" · ");
   }
 
+  /** What a contract costs: one figure in the row, the detail, the totals and the year card. */
+  _monthly(c) { return c.monthly_total ?? c.monthly_equivalent; }
+  _yearly(c) { return c.annual_total ?? c.annual_cost; }
+
+  /** Muted line: how much of the yearly cost is advance and how much the expected settlement. */
+  _advanceNote(c) {
+    const extra = Number(c.annual_total ?? c.annual_cost) - Number(c.annual_cost);
+    if (!(Math.abs(extra) >= 0.01)) return "";
+    const text = tr(extra > 0 ? "ct.advance_back" : "ct.advance_refund", { base: this._m(c.annual_cost), extra: this._m(Math.abs(extra)) });
+    return `<div class="hint">${window._fd.escHtml(text)}</div>`;
+  }
+
   _row(c, oneKind) {
     const e = window._fd.escHtml;
     const ended = c.status === "ended";
@@ -1492,7 +1508,7 @@ class FdContracts extends HTMLElement {
     const name = c.display_name || c.creditor;
     const edit = this._isAdmin && c.contract;
     const inner = `<div class="l1"><span class="nm"><i aria-hidden="true">${this._catIcon(c.category)}</i><span>${e(name)}</span></span>
-  <span class="amt"><b>${e(tr("ct.per_month", { amount: this._m(c.monthly_equivalent, 2) }))}</b><span class="muted">${e(tr("ct.per_year", { amount: this._m(c.annual_cost) }))}</span></span><span class="chev" aria-hidden="true">›</span></div>
+  <span class="amt"><b>${e(tr("ct.per_month", { amount: this._m(this._monthly(c), 2) }))}</b><span class="muted">${e(tr("ct.per_year", { amount: this._m(this._yearly(c)) }))}</span></span><span class="chev" aria-hidden="true">›</span></div>
 ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : ""}
 <div class="l3"><span class="muted">${e(this._subLine(c))}</span>${this._spark(c)}</div>`;
     const cls = `ct${ended ? " ended" : ""}`;
@@ -1800,6 +1816,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
   <div class="opts" role="radiogroup" aria-label="${e(tr("ct.f.plan_mode"))}">${PLAN_MODES.map((m) => opt("plan_mode", m, tr(`ct.mode.${m}`), d.plan_mode)).join("")}</div>`}
   ${d.plan_mode === "fixed" ? `<label for="f-fixed">${e(tr(manual ? "ct.f.amount" : "ct.f.fixed"))}</label><input id="f-fixed" type="number" min="0" step="0.01" data-f="plan_fixed_amount" value="${e(String(d.plan_fixed_amount ?? ""))}">` : ""}
   <div class="hint" id="planprev">${e(this._previewText(s))}</div>
+  ${this._advanceNote(s.c)}
   ${notice ? `<label for="f-start">${e(tr("ct.f.start"))}</label><input id="f-start" type="date" data-f="start" value="${e(d.start)}">
   <label for="f-term">${e(tr("ct.f.min_term"))}</label><input id="f-term" type="number" min="0" max="240" data-f="min_term_months" value="${d.min_term_months ?? ""}">
   <label for="f-ren">${e(tr("ct.f.renewal"))}</label><input id="f-ren" type="number" min="1" max="240" data-f="renewal_months" value="${d.renewal_months ?? ""}">
@@ -1848,8 +1865,9 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
   <h3 id="vw-h">${e(c.display_name || c.creditor)}</h3>
   <p class="muted" style="margin:0">${e(this._catLabel(c.category))} · ${e(tr(`ct.kind.${this._kindOf(c)}`))}</p>
   <div class="l2 sb">${this._badges(c).filter((b) => b.prio !== 9).map((b) => b.html).join("")}</div>
-  ${row(tr("ct.total_month"), this._m(c.monthly_equivalent, 2))}
-  ${row(tr("ct.total_year"), this._m(c.annual_cost))}
+  ${row(tr("ct.total_month"), this._m(this._monthly(c), 2))}
+  ${row(tr("ct.total_year"), this._m(this._yearly(c)))}
+  ${this._advanceNote(c)}
   ${row(tr("ct.f.interval"), tr(`ct.interval.${c.interval}`))}
   ${c.status === "ended" ? "" : row(tr("ct.next_label"), c.next_expected ? this._date(c.next_expected) : tr("ct.next_open"))}
   ${row(tr("ct.f.owner"), this._ownerLabel(c.owner))}
