@@ -219,7 +219,24 @@ class FdTransactions extends HTMLElement {
     } catch (_) {
       this._accounts = [];
     }
+    this._paintAccounts();
     await this._load(0);
+  }
+
+  /** Account filter options; the select is built before the accounts arrive. */
+  _accountOptions() {
+    const { escHtml: e } = window._fd;
+    return `<option value="">${e(tr("tx.all_accounts"))}</option>`
+      + this._accounts.map((a) => `<option value="${e(a.account_key)}"${a.account_key === this._account ? " selected" : ""}>${e(a.account_name || a.id)} (${e(a.iban_masked || "****")})</option>`).join("");
+  }
+
+  /** Refill only the account select, so the search field keeps focus and its typed text. */
+  _paintAccounts() {
+    const sel = this.shadowRoot && this.shadowRoot.getElementById("acct");
+    if (!sel) return;
+    if (this._account && !this._accounts.some((a) => a.account_key === this._account)) this._account = "";
+    sel.innerHTML = this._accountOptions();
+    sel.value = this._account;
   }
 
   async _load(offset) {
@@ -262,10 +279,7 @@ class FdTransactions extends HTMLElement {
     <label class="sr" for="q">${e(tr("tx.search_label"))}</label>
     <input id="q" type="search" placeholder="${e(tr("tx.search"))}" autocomplete="off" value="${e(this._q)}">
     <label class="sr" for="acct">${e(tr("tx.account_label"))}</label>
-    <select id="acct">
-      <option value="">${e(tr("tx.all_accounts"))}</option>
-      ${this._accounts.map((a) => `<option value="${e(a.account_key)}"${a.account_key === this._account ? " selected" : ""}>${e(a.account_name || a.id)} (${e(a.iban_masked || "****")})</option>`).join("")}
-    </select>
+    <select id="acct">${this._accountOptions()}</select>
     <button class="btn ghost" id="export" type="button" title="${e(tr("tx.export_hint"))}">${e(tr("tx.export"))}</button>
     <p class="err exerr" id="exerr" role="status"></p>
   </div>
@@ -389,7 +403,12 @@ class FdTransactions extends HTMLElement {
     });
     list.querySelectorAll(".row[data-i]").forEach((r) => {
       const open = () => this._openDialog(Number(r.dataset.i), r);
-      r.addEventListener("click", open);
+      // A click inside the owner chip (its popover, options, close, switch) is
+      // the correction itself, not a request to open the booking.
+      r.addEventListener("click", (ev) => {
+        if (ev.composedPath().some((n) => n.localName === "fd-owner-chip")) return;
+        open();
+      });
       r.addEventListener("keydown", (ev) => { if (ev.target.localName === "fd-owner-chip") return; if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(); } });
     });
   }
