@@ -80,18 +80,10 @@ VIEWS = ("person", "household")
 FRESH_GRACE = timedelta(minutes=30)
 FRESH_UNSCHEDULED = timedelta(hours=24)
 NEXT_TOP_N = 3
-YEAR_CYCLES = 12
 DID_YOU_KNOW_MIN_SHARE = 0.30
 RECENT_DAYS = 14
 RECENT_MAX = 30
 OWNER_OPEN = "open"
-
-def account_owner(account: dict[str, Any]) -> str:
-    """Owner of an account: the person, or ``"shared"``."""
-    if account.get("type") == "shared":
-        return POT_OWNER_SHARED
-    return str(account.get("person") or "") or POT_OWNER_SHARED
-
 
 def resolve_person(
     user: Any,
@@ -439,18 +431,6 @@ def _agg(statuses: list[dict[str, Any]]) -> dict[str, Any]:
         "per_day": round(sum(s["per_day_typical"] for s in statuses), 2),
         "status": status_for(spent, linear),
     }
-
-
-def _spent_between(pots: list[Pot], bookings: list[dict[str, Any]], a: date, b: date) -> float:
-    total = 0.0
-    for pot in pots:
-        keys = set(pot.category_keys)
-        total += sum(
-            x["amount"]
-            for x in _pot_bookings(pot, bookings)
-            if x["category"] in keys and not x["pending"] and a <= x["date"] <= b
-        )
-    return total
 
 
 def _did_you_know(scope_bookings: list[dict[str, Any]], cycle: tuple[date, date], today: date):

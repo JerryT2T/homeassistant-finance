@@ -15,13 +15,12 @@ from homeassistant.util import dt as dt_util
 
 from ..const import CATEGORY_OTHER, DEFAULT_CATEGORIES, DOMAIN
 from ..merchants import POINT_EVERY, _counterparty, merchant_key
-from ..points_target import EVENT_POINTS_AWARDED, async_award, person_of_user
+from ..points_target import async_award, person_of_user
 from ..refund_matcher import QUESTION_PREFIX, refund_questions
 from ..transfer_detector import transfer_questions
 
 _LOGGER = logging.getLogger(__name__)
 
-EVENT_POINTS = EVENT_POINTS_AWARDED
 _SLUG = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _FALLBACK_SUGGESTIONS = ("groceries", "leisure", "media")
 _NOT_SUGGESTED = (CATEGORY_OTHER, "transfers")

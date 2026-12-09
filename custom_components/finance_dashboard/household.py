@@ -86,11 +86,6 @@ class SplitResult:
     # remains after shared costs, before their own individual costs.
     remainder_share: float = 0.0
 
-    @property
-    def total_deductions(self) -> float:
-        return self.shared_costs_share + self.individual_costs
-
-
 class HouseholdModel:
     """N-person household budget calculator.
 
@@ -127,21 +122,6 @@ class HouseholdModel:
         self.category_overrides = category_overrides or {}
         self.bonus_threshold = bonus_threshold
         self.shared_cost_items = shared_cost_items
-
-    def add_member(self, member: HouseholdMember) -> None:
-        """Add a household member."""
-        self.members.append(member)
-
-    def remove_member(self, name: str) -> None:
-        """Remove a household member by name."""
-        self.members = [m for m in self.members if m.name != name]
-
-    def get_member(self, name: str) -> HouseholdMember | None:
-        """Get a member by name."""
-        for m in self.members:
-            if m.name == name:
-                return m
-        return None
 
     def calculate_split(
         self,
@@ -380,29 +360,6 @@ class HouseholdModel:
                 for m in self.members
             ],
         }
-
-    @classmethod
-    def from_config(cls, config: dict[str, Any]) -> HouseholdModel:
-        """Create a HouseholdModel from stored configuration."""
-        members = []
-        for m_data in config.get("members", []):
-            members.append(
-                HouseholdMember(
-                    name=m_data["name"],
-                    month_cycle=m_data.get("month_cycle", "calendar"),
-                    salary_day=m_data.get("salary_day", 25),
-                    account_ids=m_data.get("account_ids", []),
-                )
-            )
-
-        return cls(
-            members=members,
-            split_mode=config.get("split_mode", DEFAULT_SPLIT_MODEL),
-            custom_ratios=config.get("custom_ratios", {}),
-            remainder_mode=config.get("remainder_mode", "none"),
-            category_overrides=config.get("category_overrides", {}),
-            bonus_threshold=config.get("bonus_threshold", 0.15),
-        )
 
 
 def model_from_plan(

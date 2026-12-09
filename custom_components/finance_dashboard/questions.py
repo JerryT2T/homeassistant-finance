@@ -103,8 +103,6 @@ QUESTION_CONTRACT = "contract"
 QUESTION_PRICE = "price"
 MAX_CONTRACT_QUESTIONS = 5  # per week, before the merchant questions
 PRICE_QUESTION_DAYS = 60  # a price jump older than this is no longer news
-CANDIDATE_ANSWERS = ("contract", "subscription", "regular", "irregular", "coincidence")
-PRICE_ANSWERS = ("new_price", "one_off")
 STEADY_PRICE_SPREAD = 1.01  # as recurring.STEADY_PRICE_SPREAD
 
 

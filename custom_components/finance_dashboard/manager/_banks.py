@@ -17,8 +17,6 @@ from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Any
 
-from homeassistant.util import dt as dt_util
-
 from ..const import (
     CONSENT_EXPIRY_WARN_DAYS,
     DOMAIN,
@@ -418,7 +416,3 @@ class BankMixin:
             return max(int(options.get(OPT_RAW_RETENTION_DAYS, DEFAULT_RAW_RETENTION_DAYS)), 0)
         except (TypeError, ValueError):
             return DEFAULT_RAW_RETENTION_DAYS
-
-    @staticmethod
-    def _now_utc() -> datetime:
-        return dt_util.utcnow()

@@ -693,44 +693,6 @@ class RefreshMixin:
         return True
 
     # ------------------------------------------------------------------
-    # Setup call proxy
-    # ------------------------------------------------------------------
-
-    async def async_make_setup_call(self, method_name: str, *args, client=None, **kwargs):
-        """Invoke an EnableBankingClient method through the rate-limit gate.
-
-        Setup-wizard endpoints (institutions, authorize, OAuth callback) must
-        go through here instead of calling the client directly.  This ensures
-        the 4/day ASPSP quota is respected even during the onboarding flow.
-
-        Args:
-            method_name: Name of the EnableBankingClient method to call.
-            *args: Positional arguments forwarded to the method.
-            client: Optional pre-built EnableBankingClient instance.  When
-                provided the manager's own credential chain is bypassed — useful
-                for fresh-setup flows where the credential store holds setup-app
-                credentials rather than a live PSU session.  Rate-limit gate is
-                still enforced regardless.
-            **kwargs: Keyword arguments forwarded to the method.
-
-        Raises:
-            RateLimitExceeded: when the API is still rate-limited.
-            RuntimeError: when no credentials are available and no client given.
-        """
-        # No quota gate: the setup wizard (catalog, authorize, session
-        # exchange) talks to Enable Banking, not to a bank's data API, so it
-        # neither spends nor is bound by the per-ASPSP 4/day budget.
-        if client is None:
-            client = await self._async_get_client()
-        if not client:
-            raise RuntimeError(
-                "Enable Banking client not available — credentials missing or invalid."
-            )
-
-        method = getattr(client, method_name)
-        return await method(*args, **kwargs)
-
-    # ------------------------------------------------------------------
     # Client factory + credential issue helpers
     # ------------------------------------------------------------------
 

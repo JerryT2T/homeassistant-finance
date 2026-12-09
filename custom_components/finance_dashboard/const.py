@@ -24,9 +24,6 @@ CARDS_MODULE_PATH = f"{FRONTEND_URL_BASE}/finance-dashboard-kit.js?v={VERSION}"
 STORAGE_KEY_CREDENTIALS = f"{DOMAIN}_credentials"
 STORAGE_KEY_TOKENS = f"{DOMAIN}_tokens"
 STORAGE_KEY_AUDIT = f"{DOMAIN}_audit_log"
-# Institution catalog cache — the /aspsps bank list.  Cached so the setup
-# wizard still offers a bank list when Enable Banking is unreachable.
-STORAGE_KEY_INSTITUTIONS = f"{DOMAIN}_institutions"
 
 # Backoff after HTTP 429.  Enable Banking documents that background
 # fetches should resume after 6 hours; blocking until midnight punished
@@ -35,8 +32,6 @@ STORAGE_KEY_INSTITUTIONS = f"{DOMAIN}_institutions"
 # is a transient upstream condition and gets a short pause instead.
 RATE_LIMIT_BACKOFF_HOURS = 6
 RATE_LIMIT_ATTENDED_BACKOFF_MINUTES = 15
-# Catalog entries older than this are refreshed from the API on next open.
-INSTITUTION_CACHE_TTL_HOURS = 24
 STORAGE_VERSION = 1
 
 # Two-layer data storage (encrypted, versioned).  The raw layer is an
@@ -79,8 +74,6 @@ LEGACY_BANK_ID = "legacy"
 
 # Enable Banking
 ENABLEBANKING_BASE_URL = "https://api.enablebanking.com"
-# Sandbox uses a different app registration
-ENABLEBANKING_SANDBOX_URL = "https://api.enablebanking.com"
 TOKEN_MAX_AGE_DAYS = 90  # Force re-auth after 90 days (our own policy)
 SESSION_MAX_DAYS = 180  # Enable Banking session validity
 SESSION_TIMEOUT_MINUTES = 30
@@ -264,11 +257,6 @@ SERVICE_EXPORT_CSV = "export_csv"
 SERVICE_REPROCESS_DATA = "reprocess_data"
 
 # Audit log
-AUDIT_EVENT_AUTH = "authentication"
-AUDIT_EVENT_TOKEN_REFRESH = "token_refresh"
-AUDIT_EVENT_DATA_ACCESS = "data_access"
-AUDIT_EVENT_CONFIG_CHANGE = "config_change"
-AUDIT_EVENT_ERROR = "error"
 AUDIT_MAX_ENTRIES = 1000
 
 # Transfer chain detection

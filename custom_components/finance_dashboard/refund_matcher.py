@@ -45,7 +45,6 @@ MAX_POOL = 12  # subset-sum search is bounded: C(12, k) stays small
 MAX_SUBSET = 4
 MAX_OTHERS = 200  # pick list of a refund card: searchable client-side, bounded payload
 LABEL_REFUNDABLE = "refundable"
-_EPS = 0.005
 
 _DATE = re.compile(r"(?<!\d)(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})?(?!\d)")
 _HEALTH_TEXT = re.compile(
