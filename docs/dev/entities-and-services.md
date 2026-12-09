@@ -91,7 +91,8 @@ Home screen (`api/home.py`, `home.py`, `pots.py`, `cycle.py`):
   fields yet.)
 - `POST|PUT|DELETE /pots` - pot CRUD. Admins manage every pot; other users only their own
   personal pots (also checked against the existing owner on update/delete, so a pot cannot be
-  taken over). Ids are server-generated on create. Pots are stored in `.storage/finance_dashboard_pots`.
+  taken over). Ids are server-generated on create. `PUT` is a partial edit: a field the body leaves out
+  (`account_key`, `account_keys`, `auto`, `carry_decisions`) keeps its stored value; one it sends, even `null`, wins. Pots are stored in `.storage/finance_dashboard_pots`.
 - `GET|PUT /assignments` (`api/assignments.py`, admin only, 403 `admin_required`) - the "Personen & Konten"
   settings. GET returns `persons` (name + `ha_users`), `ha_users` (id, name, is_admin, `suggested`,
   `reason` person|active_user|system|inactive), `accounts` (`key`, name, institution, `iban_last4`,

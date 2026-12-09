@@ -113,9 +113,9 @@ transaction list.
 
 One tap-to-correct component for "whose is this booking?". Used in the transaction list; Jahr and the review reuse it unchanged.
 
-- Properties: `ledgerId` (attr `ledger-id`), `owner` (`"shared"` | person name | `""`), `source` (`correction|merchant_rule|plan|series|category|ai|account`), `confidence` (0-100), `merchant` (enables "für alle von X merken" = reach `merchant`), `persons` (names or `{name, display_name}`; default read once from `GET /assignments`), `hass`, `editable` (default `hass.user.is_admin`; read-only label otherwise), `compact`.
+- Properties: `ledgerId` (attr `ledger-id`), `owner` (`"shared"` | person name | `""`), `source` (`correction|merchant_rule|plan|series|category|ai|account`), `confidence` (0-100), `merchant` (enables "für alle von X merken" = reach `merchant`), `persons` (names or `{name, display_name}`; default: an admin chip reads them from `GET /assignments` as soon as `hass` is set, one request shared by every chip; `window._fd.invalidatePersons()` drops that list after persons change), `hass`, `editable` (default `hass.user.is_admin`; read-only label otherwise), `compact`.
 - Events: `fd-owner-changed` `{ledgerId, owner, reach, merchant}` (owner `null` = back to automatic; the host re-fetches), `fd-toast`.
-- Backend: `POST /ownership/correct {ledger_id, owner, reach}`. Keyboard: Enter/Space opens, `1..n` pick, Esc closes; below 600 px the popover is a bottom sheet.
+- Backend: `POST /ownership/correct {ledger_id, owner, reach}`. Keyboard: Enter/Space opens, `1..n` pick, Esc closes; below 520 px (the shared phone breakpoint) the popover is a bottom sheet; clicks inside it do not reach a clickable host row.
 - Needed payload fields per booking: `ledger_id`, `owner`, `owner_source`, `owner_confidence`.
 
 Settings -> Konten (`fd-settings.js`) offers per account one person OR Haushalt (or Offen) plus the toggle "Auch für den Haushalt genutzt" for a person, and an editor for the household categories (`/ownership/household-categories`).
