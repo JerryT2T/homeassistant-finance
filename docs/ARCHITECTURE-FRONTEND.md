@@ -53,8 +53,8 @@ Horizons (person view = own items only; household view = shared pots + persons a
 
 | Horizon | Main column |
 |---|---|
-| Heute | coloured "noch frei" figure (no status chip), meter of what is left, today's spend, per day; "Deine/Gemeinsame Töpfe" with "+" and up to two suggestion chips when empty; persons totals in the household view |
-| Woche | verdict band, carry-over "+x € aus KW nn mitgenommen", day bars vs. the Soll line, thin dashed zero-carry line, day amounts for past days only, "wird diese Woche noch abgebucht" |
+| Heute | coloured "noch frei" figure with the verdict pill of the Zyklus hero (Gut dabei / Knapp im Rahmen / Über dem Rahmen; none without a budget or income to judge by), meter of what is left, today's spend, per day; "Deine/Gemeinsame Töpfe" with "+", one sentence on what a pot is and up to two suggestion chips (or "+ Neuer Topf") when empty; persons totals in the household view |
+| Woche | verdict band with the same verdict pill, carry-over "+x € aus KW nn mitgenommen", day bars vs. the Soll line, thin dashed zero-carry line, day amounts for past days only, "wird diese Woche noch abgebucht" |
 | Zyklus | **hero** (free money = budget − spent until cycle end, verdict pill + distance to the Soll line, bar from 0 to the budget with one dashed line = today's Soll, labelled with the day above and the Soll amount below; ONE row of three KPI tiles under a scope label ("Deine Töpfe", "Dein Budget aus dem Haushaltsplan", "Deine Konten", household variants); household with pots: shared pots + each person's own pots; ⓘ flips to the cycle rule), Fixkosten gedeckt or "Plan fehlt", then two columns: **ledger** of the last 14 days by day (`recent` in `/home`, admin only; link "Alle Buchungen" to fd-transactions) and Als Nächstes (top 3 + mehr) + one **Einrichten · N offen** strip (hidden on phones unless a blocker) replacing the setup cards; fd-cycle-detail under the grid (mobile, as a named-scope list, not a second tile row) or in the desktop cards below; when the hero already shows the same scope (person view without pots or plan) fd-cycle-detail gets `nostrip` and is left out on phones |
 | Jahr | Jan–Dec status squares of the calendar year ("keine Daten" for empty months), vs. Vorjahr, entries Verträge · Vergleich · Haushaltsplan |
 
@@ -64,8 +64,10 @@ else `GET household_summary?cycle=current[&view=person]` — the viewer's own ow
 household totals (household view): income − expenses, Soll-Linie over the cycle, "Gehalt erwartet am …" while
 income is pending.
 
-A setup card sits *above* the content only while something is missing: wizard not completed (admin: CTA;
-member: calm note), no bank connected, or accounts unassigned (→ Einstellungen › accounts).
+Setup lives in the one **Einrichten · N offen** strip on Heute, Woche and Zyklus (#178): wizard not completed,
+accounts unassigned (→ Einstellungen › accounts), no pots yet. A full setup card above the content remains only
+for the blocking case — no bank connected (wizard CTA while it is open, else "Bank verbinden"). Empty cards
+(Rücklagen, Töpfe) say in one sentence what they would show and offer their one action.
 
 Desktop side column (`@container ≥ 760 px`, purple ◆ marker):
 

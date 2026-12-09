@@ -111,6 +111,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .sgc { min-height: var(--fd-touch); padding: 0 14px; border: 1px dashed var(--fd-a300); border-radius: var(--fd-r-pill); background: transparent; color: var(--fd-a700); font-size: 12.5px; }
 .band { margin: -12px -14px 12px; padding: 14px; border-radius: var(--fd-r-card) var(--fd-r-card) 0 0; background: var(--cbg); }
 .band .big { font-size: 30px; }
+.vrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.sugd > summary { display: flex; align-items: center; min-height: var(--fd-touch); margin-top: 8px; font-size: 14px; font-weight: 500; cursor: pointer; }
+.sugd > summary:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .carry { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 8px 10px; border-radius: 10px; background: var(--fd-a50); color: var(--fd-a900); font-size: 12.5px; }
 .carry b { flex: none; padding: 3px 9px; border-radius: var(--fd-r-pill); background: var(--fd-card); }
 .chart { position: relative; height: 130px; border-radius: 10px; background: var(--fd-sunk); }
@@ -728,6 +731,8 @@ class FdHome extends HTMLElement {
     side.innerHTML = d && !this._err ? this._sideHtml(d) : "";
     const more = side.querySelector("#more");
     if (more) more.addEventListener("toggle", () => { this._moreOpen = more.open; });
+    const sugd = side.querySelector("#sugd");
+    if (sugd) sugd.addEventListener("toggle", () => { this._sugOpen = sugd.open; });
     this._placeCycleDetail();
   }
 
@@ -860,7 +865,7 @@ class FdHome extends HTMLElement {
   // ---- bodies -----------------------------------------------------------
   _body(d) {
     let h = "";
-    if (this._horizon !== "year" && this._horizon !== "cycle") h += this._setupCard(d);
+    if (this._horizon === "today" || this._horizon === "week") h += this._setupTop(d);
     if (this._horizon !== "year") h += this._hintChip(this._hint);
     switch (this._horizon) {
       case "today": return h + this._today(d);
@@ -868,6 +873,23 @@ class FdHome extends HTMLElement {
       case "cycle": return h + this._cycle_(d);
       default: return this._year(d);
     }
+  }
+
+  /**
+   * Heute / Woche: the same one-line setup strip as Zyklus (#178). The full
+   * card stays only for the blocking case: no bank connected at all.
+   */
+  _setupTop(d) {
+    const st = d.setup || {};
+    if (!this._demo && st.accounts_total === 0) return this._setupCard(d);
+    return this._strip(d);
+  }
+
+  /** Verdict pill next to a big number, the words of the Zyklus hero; none without a budget to judge by. */
+  _vpill(status, budget, free, noIncome) {
+    if (!(budget > 0) || noIncome) return "";
+    const k = status === "over" || free < 0 ? "over" : status === "knapp" ? "knapp" : "good";
+    return `<span class="vpill">${this._t("home.cycle.verdict." + k)}</span>`;
   }
 
   /** One calm card above the content, only while something is genuinely missing. */
@@ -983,7 +1005,7 @@ class FdHome extends HTMLElement {
     const days = sr.kind === "pots" && t.daily_budget > 0 ? Math.floor(left / t.daily_budget) : null;
     const end = d.cycle && d.cycle.end ? this._day(d.cycle.end) : "";
     return `<section class="card ${c}">
-  <div class="big">${this._m(sr.remaining, false)}</div><div class="cap">${this._srCaption(sr, d)}${end ? ` · ${this._t("home.today.until", { date: this._e(end) })}` : ""}</div>
+  <div class="vrow"><div class="big">${this._m(sr.remaining, false)}</div>${this._vpill(sr.status, sr.budget, sr.remaining, sr.kind === "own" && sr.noIncome)}</div><div class="cap">${this._srCaption(sr, d)}${end ? ` · ${this._t("home.today.until", { date: this._e(end) })}` : ""}</div>
   ${sr.budget > 0 ? `<div class="meter" role="img" aria-label="${this._e(this._t("home.today.bar"))}: ${this._m(left, false)} / ${this._m(sr.budget, false)}"><i style="width:${pctFill.toFixed(1)}%"></i></div>
     <div class="muted">${this._t("home.today.bar_of", { amount: this._m(sr.budget, false) })}</div>` : ""}
   ${this._srNote(sr)}
@@ -1010,8 +1032,9 @@ class FdHome extends HTMLElement {
     if (!pots.length) {
       const sug = this._suggestions(d).slice(0, 2);
       const cats = window._fd.CAT_LABELS || {};
-      empty = `<div class="muted">${this._t(hh ? "home.pots.empty_household" : "home.pots.empty")}</div>
-        ${sug.length ? `<div class="chips">${sug.map((k) => `<button class="sgc" data-act="sugcreate" data-k="${this._e(k)}">+ ${this._e(cats[k] || k)}</button>`).join("")}</div>` : ""}`;
+      empty = `<div class="muted">${this._t(hh ? "home.pots.empty_household" : "home.pots.empty")} ${this._t("home.pots.explain")}</div>
+        ${sug.length ? `<div class="chips">${sug.map((k) => `<button class="sgc" data-act="sugcreate" data-k="${this._e(k)}">+ ${this._e(cats[k] || k)}</button>`).join("")}</div>`
+          : `<div class="acts" style="justify-content:flex-start"><button class="btn ghost sm" data-act="addpot">+ ${this._t("home.pot.new")}</button></div>`}`;
     }
     return `<section class="card"><div class="h"><span>${this._t(hh ? "home.pots.household" : "home.pots.person")}</span>
       <button class="add" data-act="addpot" data-tip="${this._t("home.pots.add")}" aria-label="${this._t("home.pots.add")}">+</button></div>
@@ -1053,7 +1076,7 @@ class FdHome extends HTMLElement {
     }).join("");
     const pts = (a) => a.map((v, i) => `${X(i)},${Y(v)}`).join(" ");
     const carry = w.carry_over || 0;
-    return `<section class="card ${cc}"><div class="band"><div class="big">${this._m(w.remaining, false)}</div>
+    return `<section class="card ${cc}"><div class="band"><div class="vrow"><div class="big">${this._m(w.remaining, false)}</div>${this._vpill(st, w.week_budget, w.remaining)}</div>
       <div class="cap">${this._t("home.week.left")}</div></div>
     ${Math.abs(carry) >= 0.5 ? `<div class="carry"><b>${carry > 0 ? "+" : "−"}${this._m(Math.abs(carry), false)}</b><span>${this._carryText(d, carry)}</span></div>` : ""}
     <div class="chart"><svg viewBox="0 0 700 140" preserveAspectRatio="none" role="img" aria-label="${this._t("home.week.chart")}">
@@ -1088,7 +1111,7 @@ class FdHome extends HTMLElement {
     if (sr.kind === "loading" || sr.kind === "none") return this._srEmpty(sr);
     const perDay = Math.max(0, sr.remaining) / this._daysLeft(d);
     const inWeek = Math.min(7 - ((new Date().getDay() + 6) % 7), this._daysLeft(d));
-    return `<section class="card ${this._cls(sr.status)}"><div class="band"><div class="big">${this._m(perDay * inWeek, false)}</div>
+    return `<section class="card ${this._cls(sr.status)}"><div class="band"><div class="vrow"><div class="big">${this._m(perDay * inWeek, false)}</div>${this._vpill(sr.status, sr.budget, sr.remaining, sr.kind === "own" && sr.noIncome)}</div>
       <div class="cap">${this._t("home.week.own_left")}</div></div>
       ${this._srNote(sr)}
       <div class="tiles two"><div class="tile"><span>${this._t("home.week.per_day")}</span><b>${this._m(perDay, false)}</b></div>
@@ -1166,7 +1189,8 @@ class FdHome extends HTMLElement {
     const r = d.reserves || [];
     return `<section class="card"><div class="h"><span>${this._t("home.reserves.title")}</span></div>
       ${r.length ? r.map((p) => `<div class="pot st-ok"><i></i><span><b>${this._e(p.name)}</b><small class="muted">${this._t("home.pots.per_day", { amount: this._m(p.per_day, true) })}</small></span><em style="color:var(--fd-t1)">${this._m(p.balance, false)}</em></div>`).join("")
-        : `<div class="muted">${this._t("home.reserves.empty")}</div>`}</section>`;
+        : `<div class="muted">${this._t("home.reserves.empty_body")}</div>
+          <div class="acts" style="justify-content:flex-start"><button class="btn ghost sm" data-act="addpot" data-kind="reserve">+ ${this._t("home.reserves.add")}</button></div>`}</section>`;
   }
 
   _cycle_(d) {
@@ -1738,13 +1762,12 @@ class FdHome extends HTMLElement {
         <button class="btn danger sm" data-act="delyes" data-id="${this._e(p.id)}">${this._t("home.pot.delete")}</button></span></div>` : `<div class="mg"><span><b>${this._e(p.name)}</b><small class="muted">${this._m(p.cycle_budget, false)} · ${p.owner === "shared" ? this._t("home.pot.owner.shared") : this._e(p.owner)}</small></span>
         <span class="btns"><button class="btn ghost sm" data-act="editpot" data-id="${this._e(p.id)}">${this._t("home.pot.edit_btn")}</button>
         <button class="btn danger sm" data-act="delpot" data-id="${this._e(p.id)}">${this._t("home.pot.delete")}</button></span></div>`).join("")
-        : `<div class="muted">${this._t("home.pots.none")}</div>`}
+        : `<div class="muted">${this._t("home.pots.none")} ${this._t("home.pots.explain")}</div>`}
       <div class="acts"><button class="btn dsk" data-act="addpot">+ ${this._t("home.pot.new")}</button></div>
-      <div class="h" style="margin-top:14px"><span>${this._t("home.desk.suggest")}</span></div>
-      ${sug.length ? sug.map((k) => `<div class="sug"><div>${this._t("home.desk.suggest_text", { category: this._e(cats[k] || k) })}</div>
+      ${sug.length ? `<details class="sugd" id="sugd"${this._sugOpen ? " open" : ""}><summary>${this._t("home.desk.suggest_count", { n: sug.length })}</summary>
+      ${sug.map((k) => `<div class="sug"><div>${this._t("home.desk.suggest_text", { category: this._e(cats[k] || k) })}</div>
         <div class="acts" style="margin-top:6px"><button class="btn ghost sm" data-act="sugdismiss" data-k="${this._e(k)}">${this._t("home.desk.suggest_dismiss")}</button>
-        <button class="btn sm dsk" data-act="sugcreate" data-k="${this._e(k)}">${this._t("home.desk.suggest_create")}</button></div></div>`).join("")
-        : `<div class="muted">${this._t("home.desk.suggest_none")}</div>`}</section>`;
+        <button class="btn ghost sm" data-act="sugcreate" data-k="${this._e(k)}">${this._t("home.desk.suggest_create")}</button></div></div>`).join("")}</details>` : ""}</section>`;
   }
 
   // ---- pot sheet --------------------------------------------------------
@@ -1866,7 +1889,7 @@ class FdHome extends HTMLElement {
       case "demo": this.dispatchEvent(new CustomEvent("fd-demo-toggle", { bubbles: true, composed: true })); break;
       case "flip": this._flipped = !this._flipped; this._paint(); break;
       case "more": this._moreNext = !this._moreNext; this._paint(); break;
-      case "addpot": this._openSheet(null); break;
+      case "addpot": this._openSheet(null, t.dataset.kind ? { kind: t.dataset.kind } : undefined); break;
       case "wizard": this._nav("setup"); break;
       case "setupopen": this._openSetup(); break;
       case "planwizard": this.dispatchEvent(new CustomEvent("fd-open-plan-wizard", { bubbles: true, composed: true })); break;
