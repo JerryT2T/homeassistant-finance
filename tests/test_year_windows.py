@@ -390,3 +390,48 @@ def test_review_plan_scales_planned_for_an_overdue_cycle():
     assert rows[0]["planned"] == scale_plan_to_span(2000.0, window) > 2000.0
     short = rv._plan_vs_actual(_plan(), [], (date(2025, 10, 1), date(2025, 10, 31)), ["Anna"], None, today=date(2025, 11, 5))  # noqa: SLF001
     assert short[0]["planned"] == 2000.0
+
+
+def _four_weekly(offsets=(0,)):
+    """Salaries every 28 days from 10 Jan 2025, each moved by ``offsets`` in turn."""
+    today = date(2027, 6, 1)
+    days = [
+        date(2025, 1, 10) + timedelta(days=28 * i + offsets[i % len(offsets)])
+        for i in range(40)
+    ]
+    salaries = [d for d in days if d <= today]
+    txs = [row("k1", "Anna", 3000, d, "ACME GmbH") for d in salaries]
+    return txs, today
+
+
+def _assert_every_month_once(txs, today):
+    windows = windows_of_year(txs, 2026, None, today)
+    assert set(windows) == set(range(1, 13))  # 13 cycles, 12 months: none empty
+    both = [*windows_of_year(txs, 2025, None, today).values(), *windows.values()]
+    assert _contiguous(both)  # no day twice, none lost
+    for month, window in windows.items():
+        assert month_of_cycle(txs, window, today) == (month, 2026)
+    return windows
+
+
+def test_four_weekly_salary_fills_every_month_once():
+    """A 4-weekly salary makes 13 cycles a year: exactly two of them share one
+    month as a merged span of two cycles, never a dropped or doubled cycle."""
+    from custom_components.finance_dashboard.household_summary import SPAN_MAX_DAYS
+
+    txs, today = _four_weekly()
+    windows = _assert_every_month_once(txs, today)
+    long = {m: (w[1] - w[0]).days + 1 for m, w in windows.items()
+            if (w[1] - w[0]).days + 1 > SPAN_MAX_DAYS}
+    assert len(long) == 1
+    ((merged, span),) = long.items()
+    assert span == 56  # two 28-day cycles
+    assert window_of_month(txs, merged, 2026, None, today)[0][0] == windows[merged]
+
+
+def test_four_weekly_salary_with_drifting_paydays_fills_every_month_once():
+    # Paydays moved up to two days either way (weekends, bank holidays); two
+    # paydays stay at least 26 days apart, so each is a salary of its own
+    # (``cycle.SALARY_MIN_GAP_DAYS``).
+    txs, today = _four_weekly(offsets=(0, 2, 1, -1, 0, -2, -1, 1))
+    _assert_every_month_once(txs, today)
