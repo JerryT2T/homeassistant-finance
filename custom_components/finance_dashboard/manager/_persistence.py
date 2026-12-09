@@ -431,6 +431,36 @@ class PersistenceMixin:
         meta.pop(LID_RENAMES_META, None)
         await self._ledger.async_save()
 
+    async def _async_scope_booking_answers(self) -> None:
+        """Re-key one-off answers from a bare ledger id to account + id, once.
+
+        Needs the loaded ledger to know which accounts hold an id; without
+        one (nothing stored, or a ledger that could not be read) the answers
+        keep their old keys, still found by their bare id, until a start that
+        has the ledger.
+        """
+        memory = getattr(self, "_memory", None)
+        if (
+            memory is None
+            or memory.bookings_scoped
+            or not memory.writable
+            or not self._ledger_writable
+        ):
+            return
+        holders: dict[str, list[str]] = {}
+        for akey in self._ledger.account_keys():
+            for tx in self._ledger.transactions(akey):
+                lid = tx.get("_ledger_id")
+                if lid:
+                    holders.setdefault(str(lid), []).append(akey)
+        if not holders:
+            return
+        memory.scope_bookings(holders)
+        try:
+            await memory.async_save()
+        except Exception:  # noqa: BLE001 - kept in memory, repeated at the next start
+            _LOGGER.warning("One-off answers not re-keyed on disk", exc_info=True)
+
     async def _async_rename_booking_refs(self, renames: dict[str, dict[str, str]]) -> None:
         """One-off answers, labels, manual refunds and assignments follow a new ledger id."""
         from ..contracts import async_get_store
@@ -442,9 +472,8 @@ class PersistenceMixin:
             for akey, ids in renames.items()
             for old, new in ids.items()
         }
-        raw = {old: new for ids in renames.values() for old, new in ids.items()}
         memory = getattr(self, "_memory", None)
-        if memory is not None and memory.rename_bookings(raw):
+        if memory is not None and memory.rename_bookings(by_key):
             await memory.async_save()
         labels = await async_get_label_store(self._hass)
         if _rename_keys(labels.bookings, by_key):
@@ -461,8 +490,13 @@ class PersistenceMixin:
         if _rename_keys(structure.assignments, by_key):
             await structure.async_save()
 
-    def _raise_storage_corrupt_issue(self, storage_key: str, error_class: str) -> None:
+    def _raise_storage_corrupt_issue(
+        self, storage_key: str, error_class: str, *, translation_key: str = "storage_corrupt"
+    ) -> None:
         """Raise a Repair issue for a corrupt .storage/ file (R8).
+
+        ``translation_key="storage_read_only"`` is the wording for a store that
+        keeps its unreadable file and refuses saves (budget plan, merchant memory).
 
         Only the storage key name and Python exception class are included
         in the repair issue — never raw exception text or stack traces.
@@ -483,7 +517,7 @@ class PersistenceMixin:
                 is_fixable=False,
                 is_persistent=True,
                 severity=ir.IssueSeverity.WARNING,
-                translation_key="storage_corrupt",
+                translation_key=translation_key,
                 translation_placeholders={
                     "storage_key": storage_key,
                     "error_class": error_class,

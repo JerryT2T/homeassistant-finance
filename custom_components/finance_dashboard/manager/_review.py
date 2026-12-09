@@ -268,9 +268,8 @@ class ReviewMixin:
                 if owner:
                     mem.set_merchant_owner(key, owner)
             elif owner:
-                for ref in group["ledger_refs"]:
-                    lid = ref.split("|", 1)[1]
-                    mem.set_booking_owner(lid, owner)
+                for ref in group["ledger_refs"]:  # "<account_key>|<ledger_id>"
+                    mem.set_booking_owner(ref, owner)
             if category and kind != rv.KIND_CATEGORY:
                 known = mem.known_merchants().get(key if kind == rv.KIND_MERCHANT else "", {})
                 if kind == rv.KIND_MERCHANT:

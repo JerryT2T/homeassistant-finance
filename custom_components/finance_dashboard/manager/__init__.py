@@ -51,6 +51,7 @@ from ..const import (
     OPT_CATEGORY_OVERRIDES,
     OPT_WATER_RATIO,
     OWNER_SHARED,
+    STORAGE_KEY_BUDGET_PLAN,
     STORAGE_KEY_LEDGER,
     STORAGE_KEY_TRANSFER_OVERRIDES,
 )
@@ -293,18 +294,29 @@ class FinanceDashboardManager(
         self._credential_manager = CredentialManager(self._hass)
         await self._credential_manager.async_initialize()
 
-        from ..merchants import MerchantMemory
+        from ..merchants import STORAGE_KEY_MERCHANTS, MerchantMemory
 
         self._memory = MerchantMemory(self._hass)
         try:
             await self._memory.async_load()
-        except Exception:
-            _LOGGER.exception("Merchant memory unreadable — starting empty")
+        except Exception as exc:
+            # The memory runs empty and refuses every save: the first answer
+            # must not overwrite every learned rule (the file is kept).
+            _LOGGER.exception("Merchant memory unreadable — starting empty, the file is kept")
+            self._raise_storage_corrupt_issue(
+                STORAGE_KEY_MERCHANTS, type(exc).__name__, translation_key="storage_read_only"
+            )
         self._categorizer = TransactionCategorizer(memory=self._memory)
 
         # Load the budget plan. A read failure must not block startup — the
-        # store falls back to an empty plan and the UI prompts for an import.
+        # store falls back to an empty, read-only plan (the file is kept).
         await self._plan_store.async_load()
+        if not getattr(self._plan_store, "writable", True):
+            self._raise_storage_corrupt_issue(
+                STORAGE_KEY_BUDGET_PLAN,
+                str(getattr(self._plan_store, "load_error", "") or "Exception"),
+                translation_key="storage_read_only",
+            )
         await self._pot_store.async_load()
 
         # Two-layer storage, encrypted with the credential manager's key.
@@ -343,6 +355,7 @@ class FinanceDashboardManager(
             await self._migrate_plaintext_cache(legacy)
 
         await self._async_migrate_ledger_ids()
+        await self._async_scope_booking_answers()
 
         # Processing changed since the ledger was written -> rebuild it from
         # the raw archive (no bank call).  Failure keeps the old ledger.

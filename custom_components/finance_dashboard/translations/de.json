@@ -183,6 +183,10 @@
       "title": "Finance: Transaktions-Cache beschädigt",
       "description": "Die Cache-Datei `{storage_key}` konnte nicht gelesen werden ({error_class}). Die Integration wurde mit leerem Cache gestartet. Klicke auf „Aktualisieren“, um den Cache neu aufzubauen."
     },
+    "storage_read_only": {
+      "title": "Finance: Gespeicherte Daten nicht lesbar",
+      "description": "Die gespeicherte Datei `{storage_key}` konnte nicht gelesen werden ({error_class}). Sie bleibt unverändert: Finance läuft ohne diese Daten und lehnt jede Änderung daran ab, damit nichts sie überschreibt. Prüfe die Datei und das Home-Assistant-Protokoll und starte Home Assistant dann neu."
+    },
     "consent_expiring": {
       "title": "Finance: Bankverbindung läuft bald ab",
       "fix_flow": {
@@ -405,6 +409,9 @@
     },
     "credentials_missing": {
       "message": "Es sind keine Enable-Banking-Zugangsdaten gespeichert. Authentifiziere die Finance-Integration neu."
+    },
+    "storage_read_only": {
+      "message": "Nicht gespeichert: Die gespeicherte Datei {storage_key} konnte nicht gelesen werden und ist vor dem Überschreiben geschützt. Siehe den Reparaturhinweis."
     }
   }
 }

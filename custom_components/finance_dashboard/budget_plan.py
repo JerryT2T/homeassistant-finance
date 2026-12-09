@@ -46,6 +46,7 @@ from .const import (
     STORAGE_KEY_BUDGET_PLAN,
     STORAGE_VERSION,
 )
+from .storage_guard import StorageReadOnlyError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -494,15 +495,22 @@ class BudgetPlanStore:
         """Initialize the store."""
         self._store = Store(hass, STORAGE_VERSION, STORAGE_KEY_BUDGET_PLAN)
         self._plan: BudgetPlan | None = None
+        # A load error keeps the file: the empty plan is for reads only and
+        # every save is refused (``storage_guard``).  ``load_error`` is the
+        # exception class, for the repair issue.
+        self.writable = True
+        self.load_error: str | None = None
 
     async def async_load(self) -> BudgetPlan:
-        """Load the plan, falling back to an empty plan on any read error."""
+        """Load the plan, falling back to an empty, read-only plan on a read error."""
         if self._plan is not None:
             return self._plan
         try:
             raw = await self._store.async_load()
-        except Exception:
-            _LOGGER.exception("Budget plan load failed — starting from an empty plan")
+        except Exception as exc:
+            _LOGGER.exception("Budget plan load failed — empty plan, the file is kept unwritten")
+            self.writable = False
+            self.load_error = type(exc).__name__
             raw = None
         self._plan = BudgetPlan.from_dict(raw)
         if not self._plan.is_empty():
@@ -515,7 +523,9 @@ class BudgetPlanStore:
         return self._plan
 
     async def async_save(self, plan: BudgetPlan) -> None:
-        """Persist the plan."""
+        """Persist the plan; refused while the stored file could not be read."""
+        if not self.writable:
+            raise StorageReadOnlyError(STORAGE_KEY_BUDGET_PLAN)
         self._plan = plan
         await self._store.async_save(plan.to_dict())
 

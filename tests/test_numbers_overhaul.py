@@ -490,9 +490,9 @@ def test_old_ledger_ids_migrate_and_one_off_answers_follow():
     assert led.migrate_fingerprint_ids() == {}  # idempotent
 
     memory = MerchantMemory(store=MagicMock())
-    memory.learn_booking(old_id, "media")
-    assert memory.rename_bookings({old_id: new_id})
-    assert memory.booking_rule({"_ledger_id": new_id}) == {"category": "media"}
+    memory.learn_booking(f"k|{old_id}", "media")
+    assert memory.rename_bookings({f"k|{old_id}": f"k|{new_id}"})
+    assert memory.booking_rule({"_ledger_id": new_id, "_account_key": "k"}) == {"category": "media"}
 
 
 def test_a_refetch_after_migration_finds_the_same_row():

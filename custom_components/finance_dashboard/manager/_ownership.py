@@ -79,7 +79,7 @@ class OwnershipMixin:
                 raise QuestionError("no_merchant")
             mem.set_merchant_owner(key, owner)
         else:
-            mem.set_booking_owner(ledger_id, owner)
+            mem.set_booking_owner(mem.booking_ref(tx), owner)
         await self._after_ownership_change(mem)
         return {"ledger_id": ledger_id, "reach": reach, "owner": owner, "merchant": key}
 

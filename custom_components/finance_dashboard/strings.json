@@ -183,6 +183,10 @@
       "title": "Finance: Transaction Cache Corrupt",
       "description": "The transaction cache file `{storage_key}` could not be read ({error_class}). The integration has started with an empty cache. Trigger a manual refresh to repopulate the cache."
     },
+    "storage_read_only": {
+      "title": "Finance: Stored data could not be read",
+      "description": "The stored file `{storage_key}` could not be read ({error_class}). It is kept unchanged: Finance runs without that data and refuses every change to it, so nothing overwrites it. Check the file and the Home Assistant log, then restart Home Assistant."
+    },
     "consent_expiring": {
       "title": "Finance: bank connection expires soon",
       "fix_flow": {
@@ -405,6 +409,9 @@
     },
     "credentials_missing": {
       "message": "No Enable Banking credentials are stored. Re-authenticate the Finance integration."
+    },
+    "storage_read_only": {
+      "message": "Not saved: the stored file {storage_key} could not be read and is protected from being overwritten. See the repair notice."
     }
   }
 }

@@ -338,6 +338,7 @@ class FdQuestions extends HTMLElement {
     this._i = 0;
     this._reach = "merchant";
     this._owner = "";
+    this._ownerTouched = false; // only an owner the user picked is sent
     this._more = false;
     this._details = true;
     this._busy = false;
@@ -406,7 +407,7 @@ class FdQuestions extends HTMLElement {
     this._render();
   }
 
-  _resetCard() { this._reach = "merchant"; this._owner = ""; this._more = false; this._msg = ""; this._rfOther = false; this._rfPick = new Set(); this._rfQuery = ""; }
+  _resetCard() { this._reach = "merchant"; this._owner = ""; this._ownerTouched = false; this._more = false; this._msg = ""; this._rfOther = false; this._rfPick = new Set(); this._rfQuery = ""; }
 
   /** Refund card (#119): "does this refund belong to <expense>?" with confirm / other / no. */
   _refundCardHtml() {
@@ -698,7 +699,7 @@ class FdQuestions extends HTMLElement {
       }
       if (t.dataset.ans) return this._answer(t.dataset.ans);
       if (t.dataset.reach) { this._reach = t.dataset.reach; return this._keepRender(); }
-      if (t.dataset.owner !== undefined) { this._owner = t.dataset.owner; return this._keepRender(); }
+      if (t.dataset.owner !== undefined) { this._owner = t.dataset.owner; this._ownerTouched = true; return this._keepRender(); }
       if (t.dataset.tab) {
         if (t.dataset.tab === "history") return this._openHistory();
         this._tab = "open";
@@ -799,7 +800,9 @@ class FdQuestions extends HTMLElement {
     else if (c.type === "contract" || c.type === "price") body = { id: c.id, type: c.type, answer: category };
     else {
       body = { id: c.id, category, reach: this._reach };
-      if (this._owner || this._reach === "booking") body.owner = this._owner; // "" = like the account, clears an earlier booking owner
+      // Only a picked owner is sent: an untouched card keeps an earlier owner
+      // correction; a click on "like the account" sends "" and clears it.
+      if (this._ownerTouched) body.owner = this._owner;
     }
     try {
       const r = await this._hass.callApi("POST", `${DOMAIN}/questions/answer`, body);

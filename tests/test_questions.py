@@ -112,7 +112,7 @@ async def test_chain_order_booking_then_merchant_then_keywords() -> None:
     assert cat.categorize(tx) == "groceries"  # keyword
     mem.learn_merchant("rossmann", "health", "Anna")
     assert cat.resolve(tx) == ("health", "Anna")  # merchant memory beats keywords
-    mem.learn_booking("L1", "food")
+    mem.learn_booking(mem.booking_ref(tx), "food")
     # one-off category beats the merchant's; the merchant's owner still applies
     assert cat.resolve(tx) == ("food", "Anna")
 
@@ -191,26 +191,27 @@ def test_booking_owner_pins_no_category() -> None:
     cat = TransactionCategorizer(memory=mem)
     tx = _tx("Unknown Kiosk", lid="L9")
     assert cat.resolve(tx) == ("other", None)
-    mem.set_booking_owner("L9", "Anna")
+    mem.set_booking_owner(mem.booking_ref(tx), "Anna")
     assert mem.booking_rule(tx) == {"category": None, "owner": "Anna"}
     assert cat.resolve(tx) == ("other", "Anna")
     mem.learn_merchant("unknown kiosk", "groceries")
     assert cat.resolve(tx) == ("groceries", "Anna")
-    mem.set_booking_owner("L9", None)
+    mem.set_booking_owner(mem.booking_ref(tx), None)
     assert mem.booking_rule(tx) is None
     assert cat.resolve(tx) == ("groceries", None)
 
 
 def test_booking_answer_without_owner_keeps_the_earlier_owner() -> None:
     mem = MerchantMemory(store=FakeStore())
-    mem.set_booking_owner("L1", "Anna")
-    mem.learn_booking("L1", "food")
-    assert mem.booking_rule({"_ledger_id": "L1"}) == {"category": "food", "owner": "Anna"}
-    mem.learn_booking("L1", "health", "shared")
-    assert mem.booking_rule({"_ledger_id": "L1"}) == {"category": "health", "owner": "shared"}
+    tx = {"_ledger_id": "L1", "_account_key": "k"}
+    mem.set_booking_owner("k|L1", "Anna")
+    mem.learn_booking("k|L1", "food")
+    assert mem.booking_rule(tx) == {"category": "food", "owner": "Anna"}
+    mem.learn_booking("k|L1", "health", "shared")
+    assert mem.booking_rule(tx) == {"category": "health", "owner": "shared"}
     # clearing the owner keeps a real one-off category answer
-    mem.set_booking_owner("L1", None)
-    assert mem.booking_rule({"_ledger_id": "L1"}) == {"category": "health"}
+    mem.set_booking_owner("k|L1", None)
+    assert mem.booking_rule(tx) == {"category": "health"}
 
 
 @pytest.mark.asyncio
@@ -453,6 +454,6 @@ def test_forget_merchant_removes_only_that_rule() -> None:
 
 def test_booking_answer_with_explicit_account_owner_clears_the_earlier_owner() -> None:
     mem = MerchantMemory(store=FakeStore())
-    mem.set_booking_owner("L1", "Anna")
-    mem.learn_booking("L1", "food", "")
-    assert mem.booking_rule({"_ledger_id": "L1"}) == {"category": "food"}
+    mem.set_booking_owner("k|L1", "Anna")
+    mem.learn_booking("k|L1", "food", "")
+    assert mem.booking_rule({"_ledger_id": "L1", "_account_key": "k"}) == {"category": "food"}

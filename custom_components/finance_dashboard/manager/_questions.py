@@ -144,6 +144,8 @@ class QuestionsMixin:
         from ..own_accounts import household_name_tokens
 
         mem = self._memory
+        if not getattr(mem, "writable", True):
+            return 0  # the answers could not be saved: spend no AI call on them
         if not await async_granted(self._hass, "categorize"):
             return 0
         cfg = await ai.async_load_config(self._hass)
@@ -261,18 +263,18 @@ class QuestionsMixin:
         if reach == REACH_MERCHANT:
             mem.learn_merchant(question_id, category, owner or None)
         else:
-            lids = [
-                tx["_ledger_id"]
+            refs = [
+                mem.booking_ref(tx)
                 for tx in self._transactions
                 if tx.get("_ledger_id")
                 and tx.get("category") == CATEGORY_OTHER
                 and not tx.get("_transfer_chain_id")
                 and merchant_key(tx) == question_id
             ]
-            if not lids:
+            if not refs:
                 raise QuestionError("unknown_question")
-            for lid in lids:
-                mem.learn_booking(lid, category, owner)
+            for ref in refs:
+                mem.learn_booking(ref, category, owner)
 
         return await self._finish_answer(mem, user_id, derive=True)
 

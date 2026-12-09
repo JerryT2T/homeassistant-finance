@@ -23,6 +23,7 @@ from ..const import (
     ISSUE_CONSENT_EXPIRED_PREFIX,
     ISSUE_CONSENT_EXPIRING_PREFIX,
     LEGACY_BANK_ID,
+    OWNER_SHARED,
     SUBENTRY_TYPE_BANK,
 )
 from ..ownership import card_person
@@ -387,6 +388,14 @@ class BankMixin:
             categorizer.set_own_accounts(OwnAccounts.of(self._accounts))
 
         hh_categories = memory.household_categories() if memory else None
+        # An owner the memory still names after that person was removed is
+        # ignored: the chain falls back to the plan or the account, never to
+        # a phantom split member or spending in no person's figure.
+        valid_owners = self._valid_owners() | {OWNER_SHARED}
+
+        def _known(owner: Any) -> str | None:
+            return owner if owner and str(owner) in valid_owners else None
+
         tx_by_account: dict[str, list[dict[str, Any]]] = {}
         for akey in self._ledger.account_keys():
             uid = uid_for_key.get(akey, akey)
@@ -401,16 +410,19 @@ class BankMixin:
                 tx["_account_person"] = account.get("person", "")
                 tx["_account_household_use"] = bool(account.get("household_use"))
                 tx["_card_person"] = (
-                    card_person(tx, account.get("card_owners")) if tx["_account_type"] == "shared" else ""
+                    _known(card_person(tx, account.get("card_owners"))) or ""
+                    if tx["_account_type"] == "shared"
+                    else ""
                 )
                 tx["_account_ha_users"] = account.get("ha_users", [])
                 tx["category"] = categorizer.categorize(tx) if categorizer else "other"
                 # a booking answer without an owner must not hide the merchant's owner
                 brule = (memory.booking_rule(tx) if memory else None) or {}
                 mrule = (memory.merchant_rule(tx) if memory else None) or {}
-                tx["_owner_override"] = brule.get("owner") or mrule.get("owner")
-                tx["_owner_scope"] = "booking" if brule.get("owner") else "merchant"
-                tx["_series_owner"] = memory.series_owner(tx) if memory else None
+                b_owner = _known(brule.get("owner"))
+                tx["_owner_override"] = b_owner or _known(mrule.get("owner"))
+                tx["_owner_scope"] = "booking" if b_owner else "merchant"
+                tx["_series_owner"] = _known(memory.series_owner(tx)) if memory else None
                 tx["_ai_tendency"] = memory.tendency(tx) if memory else None
                 tx["_household_categories"] = hh_categories
             tx_by_account[uid] = txs

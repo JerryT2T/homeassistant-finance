@@ -744,6 +744,10 @@ class FdSettings extends HTMLElement {
     for (const k of Object.keys(this._draft.owners)) {
       if (this._draft.owners[k] === p.name) this._draft.owners[k] = "";
     }
+    // a card row naming the removed person would fail the save (unknown_card_person)
+    for (const k of Object.keys(this._draft.cards || {})) {
+      this._draft.cards[k] = this._draft.cards[k].filter((c) => c.person !== p.name);
+    }
   }
 
   _color(name) {
