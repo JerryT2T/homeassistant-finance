@@ -1116,13 +1116,41 @@ async def async_fire_notice_due(
 ) -> int:
     """Fire ``finance_dashboard_notice_due`` for deadlines within 30 days.
 
-    Once per contract per deadline. Call from the daily refresh path after the
-    ledger is updated: ``await async_fire_notice_due(hass, effective_txns)``.
-    Cache-only: never talks to the bank. Returns the number of events fired.
+    Once per contract per deadline. Cache-only: never talks to the bank.
+    Returns the number of events fired. The refresh paths call
+    :func:`async_fire_contract_events`, which adds the recurring event.
     """
     store = await async_get_store(hass)
+    contracts = build_contracts(transactions, store, today=today, own_names=own_names)
+    before = set(store.notified)
+    fired = _fire_notice_due(hass, store, contracts)
+    await _save_notified(store, before, today)
+    return fired
+
+
+async def async_fire_contract_events(
+    hass: HomeAssistant,
+    transactions: list[dict[str, Any]],
+    *,
+    today: date | None = None,
+    own_names: set[str] | frozenset[str] = frozenset(),
+) -> dict[str, int]:
+    """Notice-due and recurring-detected events from one contract pass.
+
+    Call after the ledger is updated (daily refresh, user import). Cache-only.
+    """
+    store = await async_get_store(hass)
+    contracts = build_contracts(transactions, store, today=today, own_names=own_names)
+    before = set(store.notified)
+    notice = _fire_notice_due(hass, store, contracts)
+    recurring = _fire_recurring_detected(hass, store, contracts)
+    await _save_notified(store, before, today)
+    return {"notice_due": notice, "recurring_detected": recurring}
+
+
+def _fire_notice_due(hass: HomeAssistant, store: Any, contracts: list[dict[str, Any]]) -> int:
     fired = 0
-    for c in build_contracts(transactions, store, today=today, own_names=own_names):
+    for c in contracts:
         if not c["notice_due_soon"] or c["status"] == "ended" or c.get("candidate"):
             continue
         marker = f"{c['id']}|{c['next_deadline']}"
@@ -1142,14 +1170,67 @@ async def async_fire_notice_due(
         )
         store.notified.add(marker)
         fired += 1
-    if fired:
-        # forget markers of deadlines long gone so the set cannot grow forever
+    return fired
+
+
+RECURRING_MARKER = "recurring:"
+RECURRING_SEEDED = f"{RECURRING_MARKER}*"
+
+
+def _fire_recurring_detected(
+    hass: HomeAssistant, store: Any, contracts: list[dict[str, Any]]
+) -> int:
+    """``finance_dashboard_recurring_detected`` once per newly confirmed series.
+
+    Only detected, confirmed (non-candidate) series that are not ended count.
+    The first pass ever only remembers what already exists: an update must
+    not announce every contract the household has had for years.
+    """
+    from .events import fire_recurring_detected
+
+    seeded = RECURRING_SEEDED in store.notified
+    fired = 0
+    for c in contracts:
+        if (
+            c.get("candidate")
+            or c.get("status") == STATUS_ENDED
+            or c.get("source", SOURCE_DETECTED) != SOURCE_DETECTED
+        ):
+            continue
+        marker = f"{RECURRING_MARKER}{c['id']}"
+        if marker in store.notified:
+            continue
+        store.notified.add(marker)
+        if not seeded:
+            continue
+        amount = c.get("plan_amount")
+        if amount is None:
+            amount = c.get("last_amount") or 0.0
+        fire_recurring_detected(
+            hass,
+            str(c.get("display_name") or c.get("creditor") or ""),
+            abs(float(amount)),
+            str(c.get("interval") or "monthly"),
+        )
+        fired += 1
+    if not seeded:
+        store.notified.add(RECURRING_SEEDED)
+    return fired
+
+
+async def _save_notified(store: Any, before: set[str], today: date | None) -> None:
+    """Persist new markers (an event fired, or the recurring set was seeded)."""
+    if store.notified != before:
+        # forget markers of deadlines long gone so the set cannot grow forever;
+        # recurring markers carry no date and stay (one per series)
         cutoff = (today or date.today()).isoformat()
-        store.notified = {m for m in store.notified if m.split("|")[-1] >= cutoff}
+        store.notified = {
+            m for m in store.notified
+            if m.startswith(RECURRING_MARKER) or m.split("|")[-1] >= cutoff
+        }
         await store.async_save()
     else:
         await store.async_save_if_changed()
-    return fired
 
 
 # ---------------------------------------------------------------------------

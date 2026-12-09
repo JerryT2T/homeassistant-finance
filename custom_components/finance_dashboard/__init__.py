@@ -360,6 +360,9 @@ async def _async_register_services(hass: HomeAssistant, manager, coordinator) ->
             await manager.async_refresh_transactions()
         # Push fresh data to all entities via coordinator
         await coordinator.async_refresh()
+        from .notify import async_after_refresh
+
+        await async_after_refresh(hass, manager)  # cache only, deduped, never raises
         return manager.get_refresh_status()
 
     async def handle_get_balance(call) -> dict:

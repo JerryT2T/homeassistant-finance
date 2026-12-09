@@ -81,6 +81,7 @@ const FB = {
     "setup.notif.double_charge": "Doppelt abgebucht",
     "setup.notif.missing_salary": "Gehalt nicht eingegangen",
     "setup.notif.consent_expiring": "Bankzugang läuft bald ab",
+    "setup.notif.pot_shortfall": "Rücklagen nicht gedeckt",
     "setup.notif.digest_enabled": "Wochenübersicht",
     "setup.notif.factor": "Hoch heißt: mehr als so viel mal das Übliche",
     "setup.notif.factor_label": "Faktor",
@@ -151,6 +152,7 @@ const FB = {
     "setup.notif.double_charge": "Charged twice",
     "setup.notif.missing_salary": "Salary not received",
     "setup.notif.consent_expiring": "Bank access expires soon",
+    "setup.notif.pot_shortfall": "Reserves not covered",
     "setup.notif.digest_enabled": "Weekly overview",
     "setup.notif.factor": "Large means more than this factor times the usual",
     "setup.notif.factor_label": "Factor",
@@ -390,6 +392,7 @@ class FdSetup extends HTMLElement {
           ${sw("double_charge", n.double_charge !== false, tr("setup.notif.double_charge"))}
           ${sw("missing_salary", n.missing_salary !== false, tr("setup.notif.missing_salary"))}
           ${sw("consent_expiring", n.consent_expiring !== false, tr("setup.notif.consent_expiring"))}
+          ${sw("pot_shortfall", n.pot_shortfall !== false, tr("setup.notif.pot_shortfall"))}
           ${sw("digest_enabled", n.digest_enabled !== false, tr("setup.notif.digest_enabled"))}`;
         return `${this._head("notif")}${sw("enabled", n.enabled !== false, tr("setup.notif.enabled"))}${detail}`;
       }

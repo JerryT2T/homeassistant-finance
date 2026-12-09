@@ -2,8 +2,9 @@
 
 Rhythm (product concept): the integration speaks only when something is off,
 plus one calm digest per calendar week. Detection is pure (``detect_*``);
-delivery runs from the daily refresh path (``async_after_refresh``) - never
-from a poll.
+delivery (``async_after_refresh``) runs after the scheduled daily refresh and
+after every user-triggered import (button, service, "Neu importieren") - it
+reads the cache the fetch just wrote, never the bank, and never from a poll.
 
 Exceptions
 ----------
@@ -14,6 +15,13 @@ Exceptions
                       ±5-day salary tolerance
 * ``consent_expiring`` a bank consent that is expiring/expired (the repair issue
                       from ``manager/_banks.py`` stays the fix path)
+* ``pot_shortfall``   the reserve pots on an account add up to more than its
+                      real balance (``pots.pot_coverage``); ``amount`` is the
+                      top-up. Once per account, cycle and top-up (10 EUR steps)
+
+Contract events: ``finance_dashboard_notice_due`` (deadline within 30 days)
+and ``finance_dashboard_recurring_detected`` (a newly confirmed series, once
+per series) fire from the same contract pass (``contracts.async_fire_contract_events``).
 
 Delivery
 --------
@@ -277,6 +285,46 @@ def detect_all(
     return found
 
 
+SHORTFALL_STEP = 10  # EUR: the top-up is rounded to this before it becomes part of the id
+
+
+def detect_pot_shortfall(
+    coverage: dict[str, Any],
+    accounts: list[dict[str, Any]],
+    cycle_start: date,
+    today: date,
+) -> list[dict[str, Any]]:
+    """Accounts whose reserve pots are not covered by the real balance.
+
+    ``coverage`` is :func:`pots.pot_coverage`. The id holds the account, the
+    cycle and the top-up rounded to ``SHORTFALL_STEP``: the same gap is
+    reported once per cycle, a clearly larger one again. No account name in
+    the exception - the persistent notification is visible to every user.
+    """
+    from .account_identity import account_key
+
+    owner_of = {
+        account_key(a): (
+            "shared"
+            if a.get("type") == "shared"
+            else str(a.get("person") or "") or "shared"
+        )
+        for a in accounts
+    }
+    out = []
+    for row in coverage.get("accounts") or []:
+        top_up = float(row.get("top_up") or 0)
+        if row.get("status") != "shortfall" or top_up <= 0:
+            continue
+        key = str(row.get("account_key") or "")
+        step = round(top_up / SHORTFALL_STEP) * SHORTFALL_STEP
+        out.append(
+            _exc("pot_shortfall", f"{key}:{cycle_start.isoformat()}:{step}",
+                 owner_of.get(key, "shared"), "", top_up, today)
+        )
+    return out
+
+
 def consent_exceptions(banks: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
     out = []
     for b in banks:
@@ -312,6 +360,7 @@ _KIND_DE = {
     "missing_salary": "erwartetes Gehalt fehlt",
     "consent_expiring": "Bankzugang läuft bald ab",
     "consent_expired": "Bankzugang abgelaufen",
+    "pot_shortfall": "Rücklagen sind auf dem Konto nicht gedeckt",
 }
 
 
@@ -381,6 +430,23 @@ def deliver_exception(hass: HomeAssistant, exc: dict[str, Any]) -> None:
     )
 
 
+def _pot_shortfalls(
+    manager: Any, transactions: list[dict[str, Any]], today: date
+) -> list[dict[str, Any]]:
+    """Pot coverage from the cached balances, as the reserves card computes it."""
+    from .household_summary import cycle_windows
+    from .pots import pot_coverage
+
+    pots = getattr(manager, "pots", None) or []
+    if not pots:
+        return []
+    accounts = getattr(manager, "_accounts", None) or []
+    coverage = pot_coverage(pots, accounts, manager.get_cached_balances())
+    booked = [t for t in transactions if t.get("_status", "booked") == "booked"]
+    window = cycle_windows(booked, today, manager.persons)[0][0]
+    return detect_pot_shortfall(coverage, accounts, window[0] if window else today, today)
+
+
 async def async_after_refresh(hass: HomeAssistant, manager: Any, now: datetime | None = None) -> None:
     """Run exception checks + the weekly digest. Cache only; never raises."""
     try:
@@ -419,6 +485,11 @@ async def _run(hass: HomeAssistant, manager: Any, now: datetime | None) -> None:
     found = detect_all(transactions, manager.persons, today, settings)
     if settings.get("consent_expiring"):
         found += consent_exceptions(manager.get_bank_status(), today)
+    if settings.get("pot_shortfall"):
+        try:
+            found += _pot_shortfalls(manager, transactions, today)
+        except Exception:  # noqa: BLE001 - a coverage gap must not stop the other checks
+            _LOGGER.exception("Pot coverage check failed")
 
     for exc in found:
         if exc["id"] in notified:
@@ -426,11 +497,12 @@ async def _run(hass: HomeAssistant, manager: Any, now: datetime | None) -> None:
         deliver_exception(hass, exc)
         notified[exc["id"]] = today.isoformat()
 
-    # Contract notice deadlines ≤30 days away (fires once per deadline).
-    from .contracts import async_fire_notice_due, own_account_names
+    # Contract notice deadlines ≤30 days away (once per deadline) and newly
+    # confirmed recurring series (once per series), from one contract pass.
+    from .contracts import async_fire_contract_events, own_account_names
 
     accounts = getattr(manager, "_accounts", []) or []
-    await async_fire_notice_due(
+    await async_fire_contract_events(
         hass,
         counted_transactions(manager._transactions, accounts),  # noqa: SLF001
         own_names=own_account_names(accounts),

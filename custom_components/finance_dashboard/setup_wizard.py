@@ -48,6 +48,7 @@ DEFAULT_NOTIFICATIONS: dict[str, Any] = {
     "double_charge": True,
     "missing_salary": True,
     "consent_expiring": True,
+    "pot_shortfall": True,
     "digest_enabled": True,
 }
 

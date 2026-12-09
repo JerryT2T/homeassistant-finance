@@ -52,6 +52,16 @@ split, refresh errors as a count; `categories` and `last_refresh_stats` are not 
 `finance_dashboard_notice_due` (`contracts.py`) and `finance_dashboard_points_awarded`
 (`points_target.py`).
 
+The notification pass (`notify.async_after_refresh`) runs after the scheduled daily refresh and
+after every user-triggered import (`POST /refresh`, the refresh button, `refresh_transactions`). It
+reads the cache the import just wrote and never calls the bank; every event is deduped. Exception
+kinds: `large_debit`, `double_charge`, `missing_salary`, `consent_expiring` / `consent_expired`
+and `pot_shortfall` (the reserve pots on an account exceed its cached balance; `amount` is the
+top-up, `person` the account owner or `shared`; once per account, cycle and top-up in 10 EUR
+steps). `recurring_detected` fires once per newly confirmed detected series (no candidates, no
+ended series) from the same contract pass as `notice_due`; the first pass only records the
+existing series, so an update does not announce every known contract.
+
 `budget_exceeded` (`budget_limits.py`) is checked once after the daily refresh, never from a
 summary, a GET or the coordinator, and also when in-app notifications are off. Spending is
 `household_summary.figures` over the current income cycle; it fires once per category per cycle

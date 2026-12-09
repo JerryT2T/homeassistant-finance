@@ -149,6 +149,12 @@ class FinanceDashboardRefreshTriggerView(HomeAssistantView):
                 except Exception:
                     _LOGGER.exception("Coordinator refresh after live fetch failed")
 
+        # Exceptions and contract events on what was just imported: reads the
+        # cache only (no further bank call), deduped, never raises.
+        from ..notify import async_after_refresh
+
+        await async_after_refresh(hass, manager)
+
         status = manager.get_refresh_status()
         return self.json({"ok": True, "status": status})
 

@@ -65,6 +65,9 @@ class RefreshButton(FinanceMainEntity, ButtonEntity):
             _LOGGER.exception("Button refresh failed")
             raise HomeAssistantError("Refresh failed — see the log") from err
         await self.coordinator.async_refresh()
+        from .notify import async_after_refresh
+
+        await async_after_refresh(self.hass, manager)  # cache only, deduped, never raises
 
     async def _async_require_admin(self) -> None:
         """Only admins spend the bank's budget, as on ``POST /refresh``.
