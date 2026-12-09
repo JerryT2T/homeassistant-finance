@@ -74,6 +74,7 @@ from ..household_summary import (
 from ..labels import apply_contract_categories, contract_categories
 from ..ownership import account_kind, apply_owner_set, clean_card_owners, owner_set_label
 from ..plan_match import assign_positions
+from ..storage_guard import check_writable
 from ..tx_dates import effective_date_str, effective_day
 from ..transfer_detector import (
     apply_overrides,
@@ -937,6 +938,7 @@ class FinanceDashboardManager(
         """Parse a workbook in the executor and replace the plan with it."""
         from ..spreadsheet_import import parse_workbook
 
+        check_writable(self._plan_store)
         plan, report = await self._hass.async_add_executor_job(parse_workbook, source)
         await self._plan_store.async_save(plan)
         _LOGGER.info(
@@ -954,6 +956,7 @@ class FinanceDashboardManager(
         ``PositionExistsError`` when the owner already has that name. See
         ``BudgetPlan.edit_position``.
         """
+        check_writable(self._plan_store)  # before the cached plan is edited
         plan = await self._plan_store.async_load()
         position = plan.edit_position(data)
         await self._plan_store.async_save(plan)
@@ -961,6 +964,7 @@ class FinanceDashboardManager(
 
     async def async_delete_cost_position(self, position_id: str) -> bool:
         """Delete a cost position by id."""
+        check_writable(self._plan_store)
         plan = await self._plan_store.async_load()
         removed = plan.remove_position(position_id)
         if removed:
@@ -975,6 +979,7 @@ class FinanceDashboardManager(
         """
         from ..budget_plan import IncomeEntry
 
+        check_writable(self._plan_store)
         plan = await self._plan_store.async_load()
         current = plan.income.get(str(data.get("person") or ""))
         entry = IncomeEntry.from_dict({**(current.to_dict() if current else {}), **data})

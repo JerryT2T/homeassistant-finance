@@ -25,8 +25,9 @@ from ..household_summary import (
     figures,
     plan_persons,
 )
+from ..storage_guard import StorageReadOnlyError, check_writable
 from ..year_view import account_earliest, covers
-from ._helpers import _get_manager, admin_denied
+from ._helpers import _get_manager, admin_denied, read_only_response
 from .setup import FinanceDashboardPlanPrefillView, _body
 
 
@@ -126,6 +127,10 @@ class FinanceDashboardPlanWizardView(HomeAssistantView):
             if getattr(manager, "demo_mode", False):
                 return self.json({"error": "demo_mode"}, status_code=400)
             # Rebuild: plan positions + income go, pots and goals stay.
+            try:
+                check_writable(manager._plan_store)
+            except StorageReadOnlyError as err:
+                return read_only_response(self, err)
             plan = await manager._plan_store.async_load()  # noqa: SLF001
             plan.positions = []
             plan.income = {}
@@ -199,7 +204,10 @@ class FinanceDashboardPlanWizardIncomeView(HomeAssistantView):
             payloads = pw.validate_income(body, names)
         except pw.PlanWizardError as e:
             return self.json({"error": e.code, "detail": e.detail}, status_code=400)
-        saved = [await manager.async_set_income(p) for p in payloads]
+        try:
+            saved = [await manager.async_set_income(p) for p in payloads]
+        except StorageReadOnlyError as err:
+            return read_only_response(self, err)
         return self.json({"ok": True, "income": saved})
 
 

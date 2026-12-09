@@ -785,7 +785,7 @@ class FdQuestions extends HTMLElement {
 
   _errText(e) {
     const code = e && ((e.body && e.body.error) || e.error);
-    const map = { unavailable: "questions.err_unavailable", admin_required: "questions.err_admin" };
+    const map = { unavailable: "questions.err_unavailable", admin_required: "questions.err_admin", storage_read_only: "questions.err_read_only" };
     return tr(map[code] || "questions.err");
   }
 
@@ -801,7 +801,8 @@ class FdQuestions extends HTMLElement {
     else {
       body = { id: c.id, category, reach: this._reach };
       // Only a picked owner is sent: an untouched card keeps an earlier owner
-      // correction; a click on "like the account" sends "" and clears it.
+      // correction (booking and merchant reach alike); a click on "like the
+      // account" sends "" and clears it.
       if (this._ownerTouched) body.owner = this._owner;
     }
     try {

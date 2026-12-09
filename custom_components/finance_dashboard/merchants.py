@@ -183,8 +183,17 @@ class MerchantMemory:
 
     async def async_save(self) -> None:
         if not self.writable:
+            # The refused change must not live on in memory either (a re-derive
+            # would show it until the next restart): back to the empty state
+            # the failed load left.
+            self._data = self._empty()
             raise StorageReadOnlyError(STORAGE_KEY_MERCHANTS)
         await self._store.async_save(self._data)
+
+    def check_writable(self) -> None:
+        """Raise :class:`StorageReadOnlyError` before a change that could not be saved."""
+        if not self.writable:
+            raise StorageReadOnlyError(STORAGE_KEY_MERCHANTS)
 
     # --- one-off answers: keyed by account and ledger id --------------------
     @staticmethod

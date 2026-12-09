@@ -38,7 +38,8 @@ from ..budget_plan import PositionExistsError
 from ..const import DOMAIN, OWNER_SHARED
 from ..household_summary import CYCLES
 from ..sheet_source import SheetSourceError, decode_upload, fetch_google_sheet
-from ._helpers import _get_manager, admin_denied, is_admin
+from ..storage_guard import StorageReadOnlyError
+from ._helpers import _get_manager, admin_denied, is_admin, read_only_response
 from .refunds import load_refund_inputs
 
 _LOGGER = logging.getLogger(__name__)
@@ -205,6 +206,8 @@ class FinanceDashboardPlanPositionView(HomeAssistantView):
             position = await manager.async_set_cost_position(data)
         except PositionExistsError:
             return self.json({"error": "position_exists"}, status_code=409)
+        except StorageReadOnlyError as err:
+            return read_only_response(self, err)
         except ValueError as err:
             return self.json({"error": str(err)}, status_code=400)
         except Exception:
@@ -226,7 +229,10 @@ class FinanceDashboardPlanPositionView(HomeAssistantView):
         if not position_id:
             return self.json({"error": "Missing id"}, status_code=400)
 
-        removed = await manager.async_delete_cost_position(position_id)
+        try:
+            removed = await manager.async_delete_cost_position(position_id)
+        except StorageReadOnlyError as err:
+            return read_only_response(self, err)
         if not removed:
             return self.json({"error": "Unknown position"}, status_code=404)
         return self.json({"ok": True})
@@ -255,6 +261,8 @@ class FinanceDashboardPlanIncomeView(HomeAssistantView):
 
         try:
             entry = await manager.async_set_income(data)
+        except StorageReadOnlyError as err:
+            return read_only_response(self, err)
         except ValueError as err:
             return self.json({"error": str(err)}, status_code=400)
         except Exception:
@@ -309,6 +317,8 @@ class FinanceDashboardPlanImportView(HomeAssistantView):
 
         try:
             report = await manager.async_import_spreadsheet(path)
+        except StorageReadOnlyError as err:
+            return read_only_response(self, err)
         except FileNotFoundError:
             return self.json({"error": "File not found"}, status_code=404)
         except ImportError as err:
@@ -326,6 +336,8 @@ async def _import_bytes(view: HomeAssistantView, manager, data: bytes) -> web.Re
     """Replace the plan with an in-memory workbook; shared by upload and link."""
     try:
         report = await manager.async_import_spreadsheet_bytes(data)
+    except StorageReadOnlyError as err:
+        return read_only_response(view, err)
     except ImportError as err:
         return view.json({"error": str(err)}, status_code=500)
     except ValueError as err:

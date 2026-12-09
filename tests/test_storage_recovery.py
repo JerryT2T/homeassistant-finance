@@ -192,6 +192,10 @@ async def test_unreadable_merchant_memory_refuses_every_save() -> None:
     with pytest.raises(StorageReadOnlyError):
         await mem.async_save()
     assert raw.saved == []
+    # the refused change does not live on in memory (a re-derive would show it)
+    assert mem.known_merchants() == {}
+    with pytest.raises(StorageReadOnlyError):
+        mem.check_writable()
 
 
 @pytest.mark.asyncio
@@ -200,6 +204,7 @@ async def test_unreadable_stores_raise_a_repair_and_answers_are_not_saved() -> N
     from custom_components.finance_dashboard.const import STORAGE_KEY_BUDGET_PLAN
     from custom_components.finance_dashboard.data_store import Ledger
     from custom_components.finance_dashboard.manager import FinanceDashboardManager
+    from custom_components.finance_dashboard.manager._questions import QuestionError
     from custom_components.finance_dashboard.merchants import STORAGE_KEY_MERCHANTS
     from custom_components.finance_dashboard.storage_guard import StorageReadOnlyError
     from tests.fakes import FakeEncryptedStore, FakeStore
@@ -237,10 +242,102 @@ async def test_unreadable_stores_raise_a_repair_and_answers_are_not_saved() -> N
     mgr._transactions = [
         {"_ledger_id": "L1", "_account_key": "k", "creditorName": "Kiosk", "category": "other"}
     ]
-    with pytest.raises(StorageReadOnlyError):
+    with pytest.raises(QuestionError) as answer_err:
         await mgr.async_answer_question(
             question_id="kiosk", category="food", reach="merchant", user_id="u1"
         )
+    assert answer_err.value.code == "storage_read_only"
+    assert mgr._memory.known_merchants() == {}  # refused before anything changed
     with pytest.raises(StorageReadOnlyError):
         await mgr._plan_store.async_save(mgr._plan_store.plan)
     assert plan_raw.saved == [] and all(not s.saved for s in stores)
+
+    # a plan edit is refused before the cached plan changes
+    with pytest.raises(StorageReadOnlyError):
+        await mgr.async_set_cost_position({"name": "Rent", "amount": 900.0, "owner": "shared"})
+    with pytest.raises(StorageReadOnlyError):
+        await mgr.async_set_income({"person": "Anna", "deposit": 2000.0})
+    assert mgr.budget_plan.is_empty() and plan_raw.saved == []
+
+
+@pytest.mark.asyncio
+async def test_refused_plan_save_drops_the_in_place_edit() -> None:
+    """A caller that edits the cached plan and then saves leaves nothing behind."""
+    from custom_components.finance_dashboard.budget_plan import BudgetPlanStore
+    from custom_components.finance_dashboard.storage_guard import StorageReadOnlyError
+
+    store = BudgetPlanStore.__new__(BudgetPlanStore)
+    store._store = _UnreadableStore()
+    store._plan = None
+    store.writable, store.load_error = True, None
+
+    plan = await store.async_load()
+    plan.edit_position({"name": "Rent", "amount": 900.0, "owner": "shared"})
+    with pytest.raises(StorageReadOnlyError):
+        await store.async_save(plan)
+    assert store.plan.is_empty() and (await store.async_load()).is_empty()
+    with pytest.raises(StorageReadOnlyError):
+        store.check_writable()
+
+
+class _ReadOnlyQMgr:
+    """Questions + ownership on a merchant memory whose file could not be read."""
+
+    def __init__(self):
+        from custom_components.finance_dashboard.merchants import MerchantMemory
+
+        self._memory = MerchantMemory(store=_UnreadableStore())
+        self._memory.writable = False
+        self._demo_mode = False
+        self._transactions = [
+            {"_ledger_id": "L1", "_account_key": "k", "creditorName": "Kiosk", "category": "other"}
+        ]
+        self._transfer_overrides = {}
+        self._accounts = []
+        self.persons = [{"name": "Anna"}]
+        self._hass = MagicMock()
+        self.derived = 0
+
+    def _derive_from_ledger(self, _o=None):
+        self.derived += 1
+
+    async def async_apply_owner_change(self):
+        self.derived += 1
+
+
+def _read_only_mgr():
+    from custom_components.finance_dashboard.manager import FinanceDashboardManager
+    from custom_components.finance_dashboard.manager._ownership import OwnershipMixin
+    from custom_components.finance_dashboard.manager._questions import QuestionsMixin
+
+    class _M(_ReadOnlyQMgr, OwnershipMixin, QuestionsMixin):
+        def _valid_owners(self):
+            return FinanceDashboardManager._valid_owners(self)
+
+    return _M()
+
+
+@pytest.mark.asyncio
+async def test_read_only_memory_refuses_owner_corrections_before_any_change() -> None:
+    from custom_components.finance_dashboard.manager._questions import QuestionError
+
+    m = _read_only_mgr()
+    with pytest.raises(QuestionError) as err:
+        await m.async_correct_owner(ledger_id="k|L1", owner="Anna", reach="merchant")
+    assert err.value.code == "storage_read_only"
+    with pytest.raises(QuestionError):
+        await m.async_set_series_owner(series_id="series:x", owner="Anna")
+    assert m._memory.known_merchants() == {} and m.derived == 0
+
+
+@pytest.mark.asyncio
+async def test_read_only_memory_keeps_a_contract_answer_without_counting_it() -> None:
+    """The answer lives in its own store; only the counters (in memory) are skipped."""
+    m = _read_only_mgr()
+    with patch("custom_components.finance_dashboard.manager._questions.dt_util") as du:
+        from datetime import datetime
+
+        du.now.return_value = datetime(2026, 10, 28, 12, 0).astimezone()
+        out = await m.async_count_contract_answer("u1")
+    assert out["point_awarded"] is False and out["answered_household"] == 0
+    assert m._memory._store.saved == []

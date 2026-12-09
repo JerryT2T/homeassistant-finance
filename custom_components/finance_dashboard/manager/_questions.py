@@ -20,6 +20,7 @@ from ..const import CATEGORY_OTHER, DEFAULT_CATEGORIES, DOMAIN
 from ..merchants import POINT_EVERY, _counterparty, merchant_key
 from ..points_target import async_award, person_of_user
 from ..refund_matcher import QUESTION_PREFIX, refund_questions
+from ..storage_guard import StorageReadOnlyError, check_writable
 from ..transfer_detector import transfer_questions
 
 _LOGGER = logging.getLogger(__name__)
@@ -41,6 +42,18 @@ class QuestionError(Exception):
         super().__init__(code)
         self.code = code
         self.detail = detail
+
+
+def require_writable(store: Any) -> None:
+    """``QuestionError("storage_read_only")`` before a change the store would refuse.
+
+    Checked before anything is changed: a refused save must not leave the
+    change in memory, where a re-derive would show it until the next restart.
+    """
+    try:
+        check_writable(store)
+    except StorageReadOnlyError as err:
+        raise QuestionError("storage_read_only", err.api_detail()) from err
 
 
 class QuestionsMixin:
@@ -259,8 +272,13 @@ class QuestionsMixin:
             raise QuestionError("invalid_reach")
         if owner not in (None, "") and (not isinstance(owner, str) or owner not in self._valid_owners()):
             raise QuestionError("invalid_owner")
+        require_writable(mem)
 
         if reach == REACH_MERCHANT:
+            # Like a one-off answer: an owner the card did not send keeps an
+            # earlier owner correction ("für alle von X merken"); "" clears it.
+            if owner is None:
+                owner = (mem.known_merchants().get(question_id) or {}).get("owner")
             mem.learn_merchant(question_id, category, owner or None)
         else:
             refs = [
@@ -423,8 +441,12 @@ class QuestionsMixin:
     async def _finish_answer(self, mem: Any, user_id: str | None, *, derive: bool) -> dict[str, Any]:
         today = dt_util.now().date()
         who = self._answerer(user_id)
-        point = mem.record_answer(today, who)
-        await mem.async_save()
+        point = False
+        if getattr(mem, "writable", True):
+            point = mem.record_answer(today, who)
+            await mem.async_save()
+        # else: the counters live in the unreadable memory and are not counted;
+        # a refund, transfer or contract answer is in its own store and stays.
         if derive:
             self._derive_from_ledger(self._transfer_overrides)
             refresh = getattr(self, "_async_refresh_contract_categories", None)

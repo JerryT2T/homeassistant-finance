@@ -61,11 +61,11 @@ class _QMgr(QuestionsMixin):
             t["category"], t["_owner_override"] = self._categorizer.resolve(t)
 
 
-def _answer(m, **kw):
+def _answer(m, reach="booking", **kw):
     with patch("custom_components.finance_dashboard.manager._questions.dt_util") as du:
         du.now.return_value = NOW
         return asyncio.run(m.async_answer_question(
-            question_id="unknown kiosk", category="food", reach="booking", user_id="u1", **kw))
+            question_id="unknown kiosk", category="food", reach=reach, user_id="u1", **kw))
 
 
 def test_booking_answer_without_owner_keeps_the_owner_correction() -> None:
@@ -91,6 +91,42 @@ def test_booking_answer_with_like_the_account_clears_the_owner() -> None:
 
     assert m._memory.booking_rule(booking) == {"category": "food"}
     assert booking["_owner_override"] is None
+
+
+def test_merchant_answer_without_owner_keeps_the_merchant_owner() -> None:
+    # "für alle von Kiosk merken: Anna", then the category on the default reach
+    booking = _booking("L1", "k")
+    m = _QMgr([booking])
+    m._memory.set_merchant_owner("unknown kiosk", "Anna")
+    m._derive_from_ledger()
+    assert booking["category"] == "other" and booking["_owner_override"] == "Anna"
+
+    _answer(m, reach="merchant")  # the owner row was not touched
+
+    assert m._memory.known_merchants()["unknown kiosk"] == {"category": "food", "owner": "Anna"}
+    assert booking["category"] == "food" and booking["_owner_override"] == "Anna"
+
+
+def test_merchant_answer_with_like_the_account_clears_the_merchant_owner() -> None:
+    booking = _booking("L1", "k")
+    m = _QMgr([booking])
+    m._memory.set_merchant_owner("unknown kiosk", "Anna")
+    m._derive_from_ledger()
+
+    _answer(m, reach="merchant", owner="")
+
+    assert m._memory.known_merchants()["unknown kiosk"] == {"category": "food"}
+    assert booking["_owner_override"] is None
+
+
+def test_merchant_answer_with_a_picked_owner_replaces_the_merchant_owner() -> None:
+    booking = _booking("L1", "k")
+    m = _QMgr([booking])
+    m._memory.set_merchant_owner("unknown kiosk", "Anna")
+
+    _answer(m, reach="merchant", owner="Ben")
+
+    assert m._memory.known_merchants()["unknown kiosk"] == {"category": "food", "owner": "Ben"}
 
 
 def test_question_card_sends_an_owner_only_when_one_was_picked() -> None:

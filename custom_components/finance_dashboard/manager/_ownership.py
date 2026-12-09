@@ -15,7 +15,7 @@ from homeassistant.util import dt as dt_util
 
 from ..const import CATEGORY_OTHER, DEFAULT_CATEGORIES, OWNER_SHARED
 from ..merchants import merchant_key
-from ._questions import REACH_BOOKING, REACH_MERCHANT, QuestionError
+from ._questions import REACH_BOOKING, REACH_MERCHANT, QuestionError, require_writable
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,6 +43,7 @@ class OwnershipMixin:
         mem = getattr(self, "_memory", None)
         if mem is None or getattr(self, "_demo_mode", False):
             raise QuestionError("unavailable")
+        require_writable(mem)  # every caller changes the memory
         return mem
 
     async def _after_ownership_change(self, mem: Any) -> None:
@@ -153,7 +154,8 @@ class OwnershipMixin:
             "asked": 0, "categorized": 0, "tendencies": 0, "skipped_budget": 0, "reason": None,
         }
         mem = getattr(self, "_memory", None)
-        if mem is None or getattr(self, "_demo_mode", False):
+        if mem is None or getattr(self, "_demo_mode", False) or not getattr(mem, "writable", True):
+            # a read-only memory could not keep the results: spend no AI call
             return {**out, "reason": REASON_UNAVAILABLE}
         if not await async_granted(self._hass, "categorize"):
             return {**out, "reason": REASON_NO_CONSENT}

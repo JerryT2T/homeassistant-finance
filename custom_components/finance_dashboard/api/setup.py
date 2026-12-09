@@ -41,7 +41,8 @@ from ..household_summary import counted_transactions, pending_debits
 from ..life_areas import LIFE_AREAS
 from ..merchants import POINT_EVERY
 from ..pots import Pot
-from ._helpers import _get_manager, admin_denied
+from ..storage_guard import StorageReadOnlyError
+from ._helpers import _get_manager, admin_denied, read_only_response
 
 
 async def _body(request: web.Request) -> dict | None:
@@ -392,11 +393,14 @@ class FinanceDashboardPlanPrefillView(HomeAssistantView):
             return self.json({"error": err.code, "detail": err.detail}, status_code=400)
         existing = {p.id for p in manager.budget_plan.positions}
         created, skipped = [], []
-        for pos in positions:
-            if pos.id in existing:
-                skipped.append(pos.id)  # never overwrite a plan position the user has
-                continue
-            created.append(await manager.async_set_cost_position(pos.to_dict()))
+        try:
+            for pos in positions:
+                if pos.id in existing:
+                    skipped.append(pos.id)  # never overwrite a plan position the user has
+                    continue
+                created.append(await manager.async_set_cost_position(pos.to_dict()))
+        except StorageReadOnlyError as err:
+            return read_only_response(self, err)
         return self.json({"ok": True, "created": created, "skipped": skipped}, status_code=201)
 
 

@@ -273,7 +273,9 @@ ${this._msg ? `<div class="msg" role="alert">${e(this._msg)}</div>` : ""}</div>`
     } catch (err) {
       this._busy = false;
       const d = err && err.body && (err.body.detail || err.body.error);
-      this._msg = `${tr("ownchip.error")}${d ? `: ${d}` : ""}`;
+      this._msg = err && err.body && err.body.error === "storage_read_only"
+        ? tr("questions.err_read_only")
+        : `${tr("ownchip.error")}${d ? `: ${d}` : ""}`;
       this._render();
     }
   }

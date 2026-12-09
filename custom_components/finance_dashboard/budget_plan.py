@@ -522,9 +522,19 @@ class BudgetPlanStore:
             )
         return self._plan
 
-    async def async_save(self, plan: BudgetPlan) -> None:
-        """Persist the plan; refused while the stored file could not be read."""
+    def check_writable(self) -> None:
+        """Raise :class:`StorageReadOnlyError` before an edit that could not be saved."""
         if not self.writable:
+            raise StorageReadOnlyError(STORAGE_KEY_BUDGET_PLAN)
+
+    async def async_save(self, plan: BudgetPlan) -> None:
+        """Persist the plan; refused while the stored file could not be read.
+
+        Callers edit the cached plan in place before saving, so a refused save
+        also drops that edit: back to the empty plan the failed load left.
+        """
+        if not self.writable:
+            self._plan = BudgetPlan.from_dict(None)
             raise StorageReadOnlyError(STORAGE_KEY_BUDGET_PLAN)
         self._plan = plan
         await self._store.async_save(plan.to_dict())

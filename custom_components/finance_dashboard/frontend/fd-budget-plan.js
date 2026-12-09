@@ -937,6 +937,7 @@ ${field("e-tax", "tax", T("hh.income.tax", "Steuerausgleich", "Tax adjustment"),
   _errText(err) {
     const code = err && err.body && err.body.error;
     if (code === "position_exists") return T("hh.edit.exists", "Für diese Person gibt es schon eine Position mit diesem Namen.", "This owner already has a position with that name.");
+    if (code === "storage_read_only") return T("hh.edit.read_only", "Nicht gespeichert: Der gespeicherte Haushaltsplan konnte nicht gelesen werden und ist vor dem Überschreiben geschützt.", "Not saved: the stored budget plan could not be read and is protected from being overwritten.");
     const detail = code || (err && err.message) || "";
     const base = T("hh.edit.error", "Speichern fehlgeschlagen", "Saving failed");
     return detail ? `${base}: ${detail}` : base;
