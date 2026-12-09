@@ -143,6 +143,22 @@ def test_resolve_person_maps_ha_user() -> None:
     assert resolve_person(SimpleNamespace(id="u-max", name="x"), ACCOUNTS) == "Max"
 
 
+def test_resolve_person_never_maps_a_user_by_a_shared_display_name() -> None:
+    """A display name is no identity: another HA user named "Anna" is not Anna."""
+    other = SimpleNamespace(id="u-other", name="Anna")
+    assert resolve_person(other, ACCOUNTS) is None
+    assert resolve_person(SimpleNamespace(id="u-anna", name="x"), ACCOUNTS) == "Anna"
+    # a plain id entry never matches a display name either
+    plain = [{"type": "personal", "person": "Max", "ha_users": ["u-max"]}]
+    assert resolve_person(SimpleNamespace(id="u-x", name="u-max"), plain) is None
+
+
+def test_resolve_person_keeps_legacy_name_only_entries() -> None:
+    legacy = [{"type": "personal", "person": "Anna", "ha_users": [{"name": "anna"}]}]
+    assert resolve_person(SimpleNamespace(id="u-1", name="Anna"), legacy) == "Anna"
+    assert resolve_person(SimpleNamespace(id="u-1", name="Ann"), legacy) is None
+
+
 def test_demo_home_serves_same_contract() -> None:
     from custom_components.finance_dashboard.demo import generate_demo_home
 

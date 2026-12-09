@@ -22,6 +22,7 @@ Sign convention: plan sign (expense positive) throughout, converted with
 
 from __future__ import annotations
 
+import logging
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -74,6 +75,8 @@ from .questions import merchant_history, select_questions  # noqa: E402
 from .text_norm import remittance_text
 from .tx_dates import effective_day
 
+_LOGGER = logging.getLogger(__name__)
+
 HORIZONS = ("today", "week", "cycle", "year")
 VIEWS = ("person", "household")
 # Freshness follows the refresh schedule, not a fixed age: exactly one
@@ -98,6 +101,11 @@ def resolve_person(
     First through the configured persons (``entry.data["persons"]``, which work
     before any account is assigned), then - as fallback - through the accounts'
     ``ha_users``.
+
+    The person drives authorization (visible accounts, pots), so a user is
+    matched by id. A display name is not an identity: two HA users may share
+    one. Only a legacy ``{"name": ...}`` entry that has no id at all still
+    matches by name, until an admin saves the assignments again.
     """
     if user is None:
         return None
@@ -112,14 +120,33 @@ def resolve_person(
         if not person or acc.get("type") == "shared":
             continue
         for entry in acc.get("ha_users") or []:
-            if isinstance(entry, dict):
-                eid = str(entry.get("id") or entry.get("user_id") or "")
-                ename = str(entry.get("name") or "").lower()
-            else:
-                eid, ename = str(entry), str(entry).lower()
-            if (eid and eid in ids) or (ename and ename in names):
+            if not isinstance(entry, dict):
+                if str(entry) in ids:
+                    return person
+                continue
+            eid = str(entry.get("id") or entry.get("user_id") or "")
+            if eid:
+                if eid in ids:
+                    return person
+                continue
+            ename = str(entry.get("name") or "").lower()
+            if ename and ename in names:
+                _legacy_name_hint()
                 return person
     return None
+
+
+_LEGACY_HINT = {"logged": False}
+
+
+def _legacy_name_hint() -> None:
+    """Say once that an account still maps a HA user by display name only."""
+    if not _LEGACY_HINT["logged"]:
+        _LEGACY_HINT["logged"] = True
+        _LOGGER.info(
+            "An account maps a Home Assistant user by display name only; "
+            "save the person assignments again to map it by user id"
+        )
 
 
 def setup_block(
