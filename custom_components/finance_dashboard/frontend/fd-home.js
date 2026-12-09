@@ -781,7 +781,8 @@ class FdHome extends HTMLElement {
     }
     this._cd.setAttribute("layout", this._wide ? "full" : "strip");
     // Person view without pots or plan: the hero's tiles ARE this cycle's income and
-    // spending, so the strip would repeat them; on phones nothing else is left to show.
+    // spending (when it counts the household's cycle), so the strip would repeat them; on
+    // phones nothing else is left to show.
     const same = this._heroIsCycleScope(d);
     this._cd.toggleAttribute("nostrip", same);
     if (same && !this._wide) { this._cd.remove(); return; }
@@ -999,7 +1000,7 @@ class FdHome extends HTMLElement {
       return { kind: "own", budget, spent, remaining, status: this._statusOf(spent, budget * soll), ...(extra || {}) };
     };
     const pb = d.view === "person" ? d.person_budget : null;
-    if (pb && pb.budget > 0) return mk(pb.budget, pb.spent || 0, { source: pb.source });
+    if (pb && pb.budget > 0) return mk(pb.budget, pb.spent || 0, { source: pb.source, prevIncome: pb.income_window === "previous" });
     const s = this._sum[d.view];
     if (s === undefined || s === null) return { kind: "loading" };
     if (s === false) return { kind: "none" };
@@ -1181,6 +1182,15 @@ class FdHome extends HTMLElement {
         <div class="tile"><span>${this._t("home.cycle.per_day")}</span><b>${this._m(Math.max(0, sr.remaining) / this._daysLeft(d), false)}</b></div></div></section>`;
   }
 
+  /** Household, phones: money on accounts nobody owns yet. Desktop names it in fd-cycle-detail. */
+  _unassigned(d) {
+    const u = d.unassigned;
+    if (this._wide || d.view !== "household" || !u || !(u.expenses || u.income)) return "";
+    const text = this._t("home.cycle.unassigned", { expenses: this._m(u.expenses, false), income: this._m(u.income, false) });
+    const link = this._isAdmin ? ` <button class="link" data-act="settings" data-section="accounts">${this._t("home.setup.assign_cta")}</button>` : "";
+    return `<div style="margin:0 0 12px" class="muted">${text}${link}</div>`;
+  }
+
   /** "Haushaltsplan erstellen" while the plan gate is open (or unknown); else the expected date.
    *  Nothing for non-admins: the plan wizard and its gate are admin-only (403 there is no "unknown"). */
   _planCta(cls) {
@@ -1290,7 +1300,7 @@ class FdHome extends HTMLElement {
   _cycle_(d) {
     // H1 · Held oben, Kassenbuch darunter: hero, then ledger | Als Nächstes + Einrichten.
     // fd-cycle-detail sits under the grid on mobile (desktop: analysis cards below, see _sideHtml).
-    return this._hero(d) + this._insight(d) + this._settle(d) + this._fixed(d) + this._goals(d)
+    return this._hero(d) + this._unassigned(d) + this._insight(d) + this._settle(d) + this._fixed(d) + this._goals(d)
       + `<div class="hl-grid"><div class="hl-main">${this._ledger(d)}</div><div class="hl-side">${this._next(d)}${this._strip(d)}</div></div>`
       + (this._wide ? "" : `<div id="cdslot"></div>`);
   }
@@ -1363,10 +1373,16 @@ class FdHome extends HTMLElement {
     return this._t(hh ? "home.hero.scope_accounts_hh" : "home.hero.scope_accounts");
   }
 
-  /** True when fd-cycle-detail's strip would repeat the hero's tiles (same scope, same figures). */
+  /**
+   * True when fd-cycle-detail's strip would repeat the hero's tiles: same scope and the same
+   * cycle. The hero follows the person's own payday, the detail the household's cycle; when
+   * the two differ, or the hero's income is last cycle's, the strip stays.
+   */
   _heroIsCycleScope(d) {
     const sr = this._spielraum(d);
-    return d.view === "person" && sr.kind === "own" && sr.source === "history";
+    const cy = d.cycle || {};
+    return d.view === "person" && sr.kind === "own" && sr.source === "history" && !sr.prevIncome
+      && !!cy.start && cy.start === cy.household_start && cy.end === cy.household_end;
   }
 
   /** Recent bookings by day (admin only: the API sends no rows to anyone else). */

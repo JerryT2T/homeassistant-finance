@@ -193,6 +193,24 @@ class HouseholdModel:
 
         return results
 
+    def shared_cost_ratios(self, shared_costs: float) -> dict[str, float]:
+        """Each member's fraction of the shared costs, as :meth:`calculate_split` charges them.
+
+        Unrounded, so it can be applied to another total of shared spending
+        (the actual one of a year). Without shared costs to weight the category
+        overrides by, the model's own ratios decide.
+        """
+        n = len(self.members)
+        if not n:
+            return {}
+        if self.split_mode == SPLIT_MODEL_POOLED_EQUAL:
+            return {m.name: 1.0 / n for m in self.members}
+        ratios = self._calculate_ratios()
+        if shared_costs > 0 and self.shared_cost_items and self.category_overrides:
+            shares = self._calculate_category_split(self.shared_cost_items, ratios)
+            return {name: share / shared_costs for name, share in shares.items()}
+        return {m.name: ratios.get(m.name, 0.0) for m in self.members}
+
     def _calculate_pooled_equal(
         self,
         shared_costs: float,

@@ -368,7 +368,8 @@ def test_person_display_name_falls_back_to_name() -> None:
 
 def test_person_budget_from_history() -> None:
     pb = _home("person", "Anna")["person_budget"]
-    assert pb == {"budget": 3100.0, "spent": 60.0, "remaining": 3040.0, "source": "history"}
+    assert pb == {"budget": 3100.0, "spent": 60.0, "remaining": 3040.0, "source": "history",
+                  "income_window": "current"}
 
 
 def test_person_budget_from_plan_uses_own_items_only() -> None:

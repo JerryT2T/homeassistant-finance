@@ -8,7 +8,9 @@ Ownership and privacy (decided rules):
 
 - An account belongs to a person (``type`` personal) or to the household
   (``type`` shared). Personal pots are fed only from the owner's accounts,
-  shared pots only from shared accounts.
+  shared pots only from shared accounts. An account without an owner stays
+  ``open``, as in the summary and the year view: it feeds no pot and only the
+  household's ``unassigned`` total.
 - **Person view**: only that person's own pots, bookings and items.
 - **Household view**: shared pots in full; every person only as a *total*
   (budget / spent / status) - never a pot name, merchant or booking of a
@@ -46,7 +48,13 @@ from .counted import (
     is_salary_candidate,
     net_counted,
 )
-from .household_summary import month_of_cycle, month_of_window, plan_persons
+from .household_summary import (
+    OWNER_OPEN,
+    month_of_cycle,
+    month_of_window,
+    owner_of,
+    plan_persons,
+)
 from .iban_mask import iban_last4
 from .cycle import (
     calendar_cycle,
@@ -89,7 +97,6 @@ NEXT_TOP_N = 3
 DID_YOU_KNOW_MIN_SHARE = 0.30
 RECENT_DAYS = 14
 RECENT_MAX = 30
-OWNER_OPEN = "open"
 
 def resolve_person(
     user: Any,
@@ -203,11 +210,7 @@ def _booking(
     pending = tx.get("_status") == "pending"
     income = is_income_line(tx)
     if income:  # income belongs to the account it landed on
-        owner = (
-            POT_OWNER_SHARED
-            if tx.get("_account_type") == "shared"
-            else str(tx.get("_account_person") or "") or POT_OWNER_SHARED
-        )
+        owner = owner_of(tx)
     else:  # the one chain: account default -> plan position -> user correction
         position = None
         if plan is not None:
@@ -218,7 +221,8 @@ def _booking(
             )
             position = best_position(tx, positions, plan_people)
         owner = resolve_owner(tx, position)
-        owner = POT_OWNER_SHARED if owner in (OWNER_OPEN, OWNER_SHARED) else owner
+    if owner == OWNER_SHARED:
+        owner = POT_OWNER_SHARED
     return {
         "lid": str(tx.get("_ledger_id") or ""),
         "merchant": merchant_key(tx),
@@ -726,7 +730,7 @@ def _person_budget(
     categories an own fixed position already covers (they are inside the fixed
     costs, counting them again would eat the Spielraum twice).
     ``history``: own income received in the cycle (previous cycle when none yet)
-    against all own spending.
+    against all own spending; ``income_window`` says which of the two.
     """
     start, end = cycle
 
@@ -738,12 +742,13 @@ def _person_budget(
             and b["category"] not in skip and start <= b["date"] <= end
         )
 
-    def _result(budget: float, spent: float, source: str) -> dict[str, Any]:
+    def _result(budget: float, spent: float, source: str, **extra: Any) -> dict[str, Any]:
         return {
             "budget": round(budget, 2),
             "spent": round(spent, 2),
             "remaining": round(budget - spent, 2),
             "source": source,
+            **extra,
         }
 
     if plan is not None and not plan.is_empty():
@@ -762,9 +767,11 @@ def _person_budget(
     prev = (start - timedelta(days=span), start - timedelta(days=1))
     own_income = _incomes(scope, person)
     budget = sum(a for d, a in own_income if start <= d <= end)
+    income_window = "current"
     if budget <= 0:
         budget = sum(a for d, a in own_income if prev[0] <= d <= prev[1])
-    return _result(budget, _own_spent(set()), "history")
+        income_window = "previous"
+    return _result(budget, _own_spent(set()), "history", income_window=income_window)
 
 
 HISTORY_CYCLES = 6
@@ -822,9 +829,12 @@ def build_home(  # noqa: PLR0912, PLR0915
 ) -> dict[str, Any]:
     """Assemble the home contract. ``view`` degrades to household without a person."""
     today = now.date()
-    transactions = net_counted(
-        counted_transactions(transactions, accounts, include_pending=True), refund_allocations
-    )
+    # Refunds are netted over the booked lines alone, as the summary and the
+    # sensors do; a pending line must not decide where a booked credit goes.
+    counted = counted_transactions(transactions, accounts, include_pending=True)
+    pending = [t for t in counted if t.get("_status", "booked") != "booked"]
+    booked = [t for t in counted if t.get("_status", "booked") == "booked"]
+    transactions = pending + net_counted(booked, refund_allocations)
     plan_people = plan_persons(plan, accounts)
     user_mapped = bool(person)
     persons_cfg = persons
@@ -850,7 +860,7 @@ def build_home(  # noqa: PLR0912, PLR0915
     # always go by the household cycle (``household_summary``).
     by_person: dict[str, list] = defaultdict(list)
     for b in all_bookings:
-        if b["owner"] != POT_OWNER_SHARED:
+        if b["owner"] not in (POT_OWNER_SHARED, OWNER_OPEN):
             by_person[b["owner"]].extend(_salaries([b], b["owner"]))
     hh_starts = [s for s, _ in household_starts(dict(by_person))]
     if view == "person":
@@ -993,6 +1003,9 @@ def build_home(  # noqa: PLR0912, PLR0915
             "day": min(max((today - start).days + 1, 0), cycle_days(cycle)),
             "anchor": anchor,
             "rule": rule,
+            # the household's cycle, the one /household_summary counts
+            "household_start": household_window[0].isoformat(),
+            "household_end": household_window[1].isoformat(),
         },
         "status": head["status"],
         "remaining": head["balance"],
@@ -1021,6 +1034,16 @@ def build_home(  # noqa: PLR0912, PLR0915
     out["setup"] = setup_block(accounts, persons_cfg, len(pots), user_mapped=user_mapped)
 
     if view == "household":
+        # Money on accounts nobody owns yet: named, instead of passing as shared.
+        open_rows = [
+            b
+            for b in scope
+            if b["owner"] == OWNER_OPEN and not b["pending"] and start <= b["date"] <= end
+        ]
+        out["unassigned"] = {
+            "income": round(sum(a for _d, a in _incomes(open_rows, None)), 2),
+            "expenses": round(sum(b["amount"] for b in open_rows if _expense(b)), 2),
+        }
         persons = sorted({p.owner for p in pots if not p.is_shared})
         out["persons"] = [
             {

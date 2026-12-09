@@ -256,10 +256,14 @@ Home screen (`api/home.py`, `home.py`, `pots.py`, `cycle.py`):
   for the current cycle, plan sign, own items only. `source: "plan"` when the plan has income or
   positions for the person: `budget` = own net plan income - own fixed costs, `spent` = own booked
   expenses in the cycle except categories an own fixed position already covers. `source: "history"`
-  otherwise: `budget` = own income booked in the cycle (previous cycle if none yet), `spent` = all
-  own booked expenses. `remaining = budget - spent`; transfers, chain bookings and pending items
+  otherwise: `budget` = own income booked in the cycle (previous cycle if none yet; `income_window`
+  `current` | `previous` says which), `spent` = all own booked expenses. `remaining = budget - spent`; transfers, chain bookings and pending items
   are excluded. The key is absent in the household view. (Demo payloads do not carry the new
   fields yet.)
+  `cycle` also carries `household_start` / `household_end`, the household's cycle that
+  `/household_summary` counts (in the person view `start` / `end` are the person's own cycle).
+  Household view only: `unassigned {income, expenses}` = the cycle's booked money on accounts
+  without an owner. It is in `totals` but never in a pot, `recent`, `next` or `did_you_know`.
 - `POST|PUT|DELETE /pots` - pot CRUD. Admins manage every pot; other users only their own
   personal pots (also checked against the existing owner on update/delete, so a pot cannot be
   taken over). Ids are server-generated on create. `PUT` is a partial edit: a field the body leaves out
@@ -345,7 +349,8 @@ Year view and benchmark (cache only, `year_view.py`, `benchmark.py`):
   variable, through, cycles_counted}` year to date; `categories` top 8 `{category, amount, share,
   delta_prev?}` (`delta_prev` only with a complete prior year; `categories_scope` `own` | `shared`);
   `fixed_year` `{yearly, monthly, count, link: "contracts", items}`; `split` `{shared, persons: {name: total},
-  open?, own?: {person, total, shared_share}}` (other persons as totals only); `outliers` `{count, total,
+  open?, own?: {person, total, shared_share}}` (other persons as totals only; `shared_share` charges each cycle's shared spending by the
+  configured split model, as the split card does); `outliers` `{count, total,
   items}` (items admin only, each with `ledger_id`, `owner`, `owner_source`, `owner_confidence`);
   `vs_last_year` `{through, spent, spent_last_year, delta, delta_pct, income(_last_year), saved(_last_year)}`
   **only present** when every counted account has bookings from before the prior-year window opens;
@@ -372,7 +377,9 @@ household and stores nothing):
   those groups' merchants (consent + monthly budget; `reason` when refused) and returns `{..., groups}`;
   `POST /review/complete` stores `reviewed_at` and the seen groups.
 - `GET /review/report` -> `{hh_year, hh_cycle (plan vs actual per position), p_year, p_cycle (full detail for the
-  viewer, totals for others), settle {cycle, year}, diff (before/after/delta), reviewed_at}`.
+  viewer, totals for others), settle {cycle, year}, diff (before/after/delta), reviewed_at}`. "Year" is the same
+  span everywhere in the review (groups, snapshots, `settle.year`, `diff`): the year view's cycles so far
+  (`household_summary.year_span`), so a December salary opens January's cycle here too.
 - `GET /transactions` (admin) rows carry `ledger_id` (`"<account_key>|<id>"`, accepted by `/ownership/correct`),
   `owner` (`"shared"` | person | `""`), `owner_source`, `owner_confidence`.
 

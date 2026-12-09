@@ -34,7 +34,7 @@ from .counted import (
     movement_reasons,
 )
 from .household_settle import settlement_balances
-from .household_summary import Classifier, OWNER_OPEN, owner_fields
+from .household_summary import Classifier, OWNER_OPEN, owner_fields, year_span
 from .iban_mask import iban_last4
 from .labels import booking_key
 from .merchants import merchant_key
@@ -72,6 +72,17 @@ def series_index(series: list[dict[str, Any]] | None) -> dict[str, dict[str, Any
         for ref in s.get("ledger_ids") or []:
             out[ref] = s
     return out
+
+
+def review_window(
+    txs: list[dict[str, Any]], persons_cfg: list[dict[str, Any]] | None, today: date
+) -> tuple[date, date]:
+    """The span every part of the review covers: the year view's cycles so far.
+
+    Groups, snapshots, confirm lookups and the report all read it, so a group
+    the review lists is found again and the report's year figures agree.
+    """
+    return year_span(txs, today.year, persons_cfg, today)
 
 
 def _booking(tx: dict[str, Any], clf: Classifier) -> dict[str, Any]:
@@ -296,7 +307,8 @@ def fixed_groups(
             {
                 "group_id": gid, "kind": KIND_SERIES, "key": str(s["id"]),
                 "label": str(s.get("display_name") or s.get("creditor") or ""),
-                "amount": round(float(s.get("annual_cost") or 0), 2), "count": len(members),
+                "amount": round(float(s.get("annual_total", s.get("annual_cost")) or 0), 2),
+                "count": len(members),
                 "owner": owner, "source": "confirmed" if done else ("plan" if matched else source),
                 "confidence": confidence,
                 "reason": "confirmed" if done else ("plan_match" if matched else "no_plan_position"),
@@ -342,11 +354,12 @@ def build_review(  # noqa: PLR0913, PLR0914
     today: date,
     ai_merchants: dict[str, str] | None = None,
     ai: dict[str, Any] | None = None,
+    persons_cfg: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """The ``GET /review`` payload: six steps with groups, plus the check."""
     state = state or {}
     seen = set(state.get("seen") or [])
-    window = (date(today.year, 1, 1), today)
+    window = review_window(txs, persons_cfg, today)
     sidx = series_index(series_list)
     egroups = expense_groups(txs, clf, window, sidx, state)
     # cat: "other" merchants/series by euro impact, plus AI-suggested categories
@@ -480,8 +493,7 @@ def hint(review: dict[str, Any], state: dict[str, Any], year_expenses: float) ->
 
 
 def snapshot(
-    txs: list[dict[str, Any]], clf: Classifier, window: tuple[date, date], review: dict[str, Any],
-    cycle: tuple[date, date] | None = None,
+    txs: list[dict[str, Any]], clf: Classifier, window: tuple[date, date], review: dict[str, Any]
 ) -> dict[str, Any]:
     """Key figures at one moment, to show what the review moved."""
     owners: dict[str, float] = defaultdict(float)
@@ -490,7 +502,7 @@ def snapshot(
         if day and window[0] <= day <= window[1] and not is_income_line(tx):
             owners[clf.classify_detail(tx, day)[0]] += -amount_of(tx)
     open_groups = [g for s in review["steps"] for g in s["groups"] if not g["auto"] and s["id"] != "check"]
-    settle = settlement_balances(txs, clf, cycle or window)
+    settle = settlement_balances(txs, clf, window)
     return {
         "owners": {k: round(v, 2) for k, v in owners.items()},
         "open_groups": sum(s["open_count"] for s in review["steps"] if s["id"] != "check"),
@@ -573,6 +585,7 @@ def build_report(  # noqa: PLR0913, PLR0914
     review: dict[str, Any],
     state: dict[str, Any],
     ledger_earliest: dict[str, str | None] | None = None,
+    split_options: tuple | None = None,
 ) -> dict[str, Any]:
     """G6: ``hh_year``, ``hh_cycle``, ``p_year``, ``p_cycle``, ``settle``, ``diff``.
 
@@ -580,15 +593,23 @@ def build_report(  # noqa: PLR0913, PLR0914
     own person carries the full detail.
     """
     from .household_summary import cycle_windows, figures
-    from .year_view import _shared_share, build_year
+    from .year_view import build_year, shared_share, year_basis
 
     booked = [t for t in txs if t.get("_status", "booked") == "booked"]
     cycle = cycle_windows(booked, today, persons_cfg)[0][0]
-    hh_year = build_year(
-        txs=booked, plan=plan, clf=clf, persons=persons_cfg, today=today, view="household",
-        person=None, contracts=contracts, is_admin=False, ledger_earliest=ledger_earliest,
-    )
-    fig = figures(booked, cycle, clf)
+    cycle_month = _month_of(booked, cycle, today)
+    # One pass over the ledger: every person's year splits the same figures.
+    basis = year_basis(booked, clf, persons_cfg, today, ledger_earliest)
+
+    def year_of(view: str, person: str | None) -> dict[str, Any]:
+        return build_year(
+            txs=booked, plan=plan, clf=clf, persons=persons_cfg, today=today, view=view,
+            person=person, contracts=contracts, is_admin=False, ledger_earliest=ledger_earliest,
+            split_options=split_options, basis=basis,
+        )
+
+    hh_year = year_of("household", None)
+    fig = basis.figs.get(cycle) or figures(booked, cycle, clf)
     totals = {
         "income": round(fig["income"], 2), "expenses": round(fig["expenses"], 2),
         "saved": round(fig["income"] - fig["expenses"], 2),
@@ -608,17 +629,14 @@ def build_report(  # noqa: PLR0913, PLR0914
         # The person's income also carries their part of the shared spending.
         part = round(
             fig["owners"].get(OWNER_SHARED, {}).get("expenses", 0.0)
-            * _shared_share(plan, name, list(person_names)),
+            * shared_share(plan, name, list(person_names), split_options, *cycle_month),
             2,
         )
         p_cycle[name] = {
             "restricted": not full, "income": inc, "expenses": exp,
             "shared_share": part, "saved": round(inc - exp - part, 2),
         }
-        yr = build_year(
-            txs=booked, plan=plan, clf=clf, persons=persons_cfg, today=today, view="person",
-            person=name, contracts=contracts, is_admin=False, ledger_earliest=ledger_earliest,
-        )
+        yr = year_of("person", name)
         p_year[name] = {"restricted": not full, **{k: yr["balance"][k] for k in ("income", "expenses", "saved", "savings_rate")}}
         if full:
             p_cycle[name].update(
@@ -626,8 +644,8 @@ def build_report(  # noqa: PLR0913, PLR0914
                 positions=_plan_vs_actual(plan, booked, cycle, person_names, name, today=today),
             )
             p_year[name].update(categories=yr["categories"], split=yr["split"], cycles=yr["cycles"])
-    year_window = (date(today.year, 1, 1), today)
-    after = snapshot(booked, clf, year_window, review, cycle)
+    year_window = review_window(booked, persons_cfg, today)
+    after = snapshot(booked, clf, year_window, review)
     return {
         "hh_year": hh_year,
         "hh_cycle": hh_cycle,

@@ -3,7 +3,7 @@
 Pure assembly from cached data -- no I/O, no clock, never a bank call.
 
 One counting rule: ``txs`` are the counted, refund-netted bookings
-(:mod:`counted`); every figure is :func:`household_summary.figures` inside a
+(:mod:`counted`); every figure is :func:`household_summary.figures_many` inside a
 window from :func:`household_summary.windows_of_year` (the household's
 consecutive cycles, each going by exactly one month, so no day is counted
 twice and no cycle is lost). Owners come from the one chain (``Classifier``); this module
@@ -28,17 +28,18 @@ from __future__ import annotations
 
 import calendar
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
 from .budget_plan import BudgetPlan
 from .const import DEFAULT_SPLIT_MODEL, OWNER_SHARED
 from .counted import amount_of, is_income_line
-from .household import model_from_plan
+from .household import HouseholdModel, model_from_plan
 from .household_summary import (
     OWNER_OPEN,
     Classifier,
-    figures,
+    figures_many,
     owner_fields,
     scale_plan_to_span,
     windows_of_year,
@@ -134,17 +135,24 @@ def _rate(income: float, expenses: float) -> float | None:
     return round((income - expenses) / income, 4) if income > 0 else None
 
 
+def _split_model(
+    plan: BudgetPlan, month: int, year: int, split_options: tuple | None
+) -> tuple[HouseholdModel, float]:
+    """The configured split model of that month and its planned shared costs."""
+    opts = tuple(split_options or (DEFAULT_SPLIT_MODEL, "none", {}))
+    mode, remainder, ratios = opts[:3]
+    overrides = opts[3] if len(opts) > 3 else {}  # the 4th value is optional
+    return model_from_plan(
+        plan, month, year, split_mode=mode, remainder_mode=remainder, custom_ratios=ratios,
+        category_overrides=overrides,
+    )
+
+
 def _split(
     plan: BudgetPlan, month: int, year: int, split_options: tuple | None
 ) -> dict[str, Any]:
     """The plan's split of that month, keyed by person (the configured model)."""
-    opts = tuple(split_options or (DEFAULT_SPLIT_MODEL, "none", {}))
-    mode, remainder, ratios = opts[:3]
-    overrides = opts[3] if len(opts) > 3 else {}  # the 4th value is optional
-    model, shared = model_from_plan(
-        plan, month, year, split_mode=mode, remainder_mode=remainder, custom_ratios=ratios,
-        category_overrides=overrides,
-    )
+    model, shared = _split_model(plan, month, year, split_options)
     return {r.person: r for r in model.calculate_split(shared)}
 
 
@@ -180,13 +188,27 @@ def _month_budget(
     return round(value, 2) if value > 0 else None
 
 
-def _shared_share(
-    plan: BudgetPlan | None, person: str | None, persons_seen: list[str]
+def shared_share(
+    plan: BudgetPlan | None,
+    person: str | None,
+    persons_seen: list[str],
+    split_options: tuple | None,
+    month: int,
+    year: int,
 ) -> float:
-    """The person's part of shared spending (income ratio of the plan, else equal)."""
-    if plan is not None and not plan.is_empty() and plan.persons:
-        return plan.income_rel(person or "")
-    return 1 / len(persons_seen) if person in persons_seen else 0.0
+    """The person's part of that month's shared spending.
+
+    The configured split model decides, as on the split card; without a plan
+    everyone carries the same part.
+    """
+    equal = 1 / len(persons_seen) if person in persons_seen else 0.0
+    if plan is None or plan.is_empty() or not plan.persons:
+        return equal
+    try:
+        model, shared = _split_model(plan, month, year, split_options)
+        return model.shared_cost_ratios(shared).get(person or "", 0.0)
+    except Exception:  # noqa: BLE001 - a broken split must not break the year view
+        return equal
 
 
 def _scope_categories(fig: dict[str, Any], view: str, person: str | None) -> dict[str, float]:
@@ -283,6 +305,57 @@ def _outliers(
     return out
 
 
+@dataclass(frozen=True)
+class YearBasis:
+    """What every view of one year shares: its windows and their figures.
+
+    ``used`` are the cycles that count; ``prior`` the same months a year
+    earlier, cut at the same day, or ``None`` when the year before is not
+    covered (A9). ``figs`` holds the figures of both.
+    """
+
+    booked: list[dict[str, Any]]
+    first_booking: date | None
+    windows: list[tuple[int, Window | None]]
+    used: list[tuple[int, Window]]
+    prior: list[tuple[int, Window]] | None
+    cutoff: date
+    figs: dict[Window, dict[str, Any]]
+
+
+def year_basis(
+    txs: list[dict[str, Any]],
+    clf: Classifier,
+    persons: list[dict[str, Any]] | None,
+    today: date,
+    ledger_earliest: dict[str, str | None] | None = None,
+) -> YearBasis:
+    """The :class:`YearBasis` of ``today``'s year, in one pass over the ledger."""
+    year = today.year
+    booked = [t for t in txs if t.get("_status", "booked") == "booked"]
+    earliest = account_earliest(booked, ledger_earliest)
+    first_booking = min((d for d in earliest.values() if d), default=None)
+    windows = month_windows(booked, year, persons, today)
+    used = [
+        (month, w)
+        for month, w in windows
+        if w is not None and w[0] <= today and first_booking is not None and w[0] >= first_booking
+    ]
+    cutoff = _same_day_last_year(today)
+    prior: list[tuple[int, Window]] | None = None
+    if used:
+        cur_month = used[-1][0]
+        before = [
+            (m, w)
+            for m, w in month_windows(booked, year - 1, persons, today)
+            if m <= cur_month and w is not None
+        ]
+        if len(before) == cur_month and covers(earliest, before[0][1][0]):
+            prior = [(m, (a, min(b, cutoff))) for m, (a, b) in before]
+    figs = figures_many(booked, [w for _m, w in (*used, *(prior or []))], clf)
+    return YearBasis(booked, first_booking, windows, used, prior, cutoff, figs)
+
+
 def build_year(  # noqa: PLR0912, PLR0914, PLR0915
     *,
     txs: list[dict[str, Any]],
@@ -298,20 +371,25 @@ def build_year(  # noqa: PLR0912, PLR0914, PLR0915
     benchmark_teaser: list[dict[str, Any]] | None = None,
     review: dict[str, Any] | None = None,
     split_options: tuple | None = None,
+    basis: YearBasis | None = None,
 ) -> dict[str, Any]:
-    """The year payload (see module doc and ``docs/dev/entities-and-services.md``)."""
+    """The year payload (see module doc and ``docs/dev/entities-and-services.md``).
+
+    ``basis`` (from :func:`year_basis` with the same inputs) lets several views
+    of one year share the household's windows and figures.
+    """
     year = today.year
-    booked = [t for t in txs if t.get("_status", "booked") == "booked"]
-    earliest = account_earliest(booked, ledger_earliest)
-    first_booking = min((d for d in earliest.values() if d), default=None)
-    windows = month_windows(booked, year, persons, today)
+    if basis is None:
+        basis = year_basis(txs, clf, persons, today, ledger_earliest)
+    booked, first_booking, used = basis.booked, basis.first_booking, basis.used
+    counts = {month for month, _w in used}
 
     cycles: list[dict[str, Any]] = []
     ytd: dict[str, float] = {}
     cats: dict[str, float] = defaultdict(float)
     per_owner: dict[str, float] = defaultdict(float)
-    used: list[tuple[int, Window]] = []
-    for month, window in windows:
+    shared_by_month: list[tuple[int, float]] = []
+    for month, window in basis.windows:
         month_end = date(year, month, calendar.monthrange(year, month)[1])
         row: dict[str, Any] = {
             "month": month,
@@ -334,11 +412,13 @@ def build_year(  # noqa: PLR0912, PLR0914, PLR0915
         if window and row["budget"]:
             # one month's plan must not be compared with two months' spending
             row["budget"] = scale_plan_to_span(row["budget"], window)
-        if window and not row["future"] and not row["before_history"]:
-            fig = figures(booked, window, clf)
+        if window and month in counts:
+            fig = basis.figs[window]
             b = _bucket(fig, view, person)
             row["spent"], row["income"] = _r(b["expenses"]), _r(b["income"])
-            row["spent_shared"] = _r(fig["owners"].get(OWNER_SHARED, {}).get("expenses", 0.0))
+            spent_shared = fig["owners"].get(OWNER_SHARED, {}).get("expenses", 0.0)
+            row["spent_shared"] = _r(spent_shared)
+            shared_by_month.append((month, spent_shared))
             if row["budget"]:
                 days = (window[1] - window[0]).days + 1
                 done = min(days, (today - window[0]).days + 1) if row["current"] else days
@@ -348,18 +428,23 @@ def build_year(  # noqa: PLR0912, PLR0914, PLR0915
                 cats[cat] += v
             for owner, vals in fig["owners"].items():
                 per_owner[owner] += vals["expenses"]
-            used.append((month, window))
         cycles.append(row)
 
     income, expenses = ytd.get("income", 0.0), ytd.get("expenses", 0.0)
     persons_seen = [o for o in per_owner if o not in (OWNER_SHARED, OWNER_OPEN)]
+
+    def person_part(rows: list[tuple[int, float]], of_year: int) -> float:
+        """The viewed person's part of each month's shared spending, by the split model."""
+        if view != "person":
+            return 0.0
+        return sum(
+            spent * shared_share(plan, person, persons_seen, split_options, month, of_year)
+            for month, spent in rows
+        )
+
     # A person's income also pays their part of the shared spending; without it
     # "saved" was income minus own purchases only (a 97 % savings rate).
-    shared_part = (
-        per_owner.get(OWNER_SHARED, 0.0) * _shared_share(plan, person, persons_seen)
-        if view == "person"
-        else 0.0
-    )
+    shared_part = person_part(shared_by_month, year)
     balance = {
         "income": _r(income),
         "expenses": _r(expenses),
@@ -376,35 +461,27 @@ def build_year(  # noqa: PLR0912, PLR0914, PLR0915
     # --- prior year (A9): same cycles, up to the same day ---------------------
     vs_last_year: dict[str, Any] | None = None
     prior_cats: dict[str, float] = defaultdict(float)
-    if used:
-        cur_month = used[-1][0]
-        prior = month_windows(booked, year - 1, persons, today)
-        prior_used = [(m, w) for m, w in prior if m <= cur_month and w is not None]
-        if len(prior_used) == cur_month and covers(earliest, prior_used[0][1][0]):
-            cutoff = _same_day_last_year(today)
-            pytd: dict[str, float] = {}
-            pshared = 0.0
-            for month, (a, b_) in prior_used:
-                fig = figures(booked, (a, min(b_, cutoff)), clf)
-                _add(pytd, _bucket(fig, view, person))
-                pshared += fig["owners"].get(OWNER_SHARED, {}).get("expenses", 0.0)
-                for cat, v in _scope_categories(fig, view, person).items():
-                    prior_cats[cat] += v
-            pe, pi = pytd.get("expenses", 0.0), pytd.get("income", 0.0)
-            pshared_part = (
-                pshared * _shared_share(plan, person, persons_seen) if view == "person" else 0.0
-            )
-            vs_last_year = {
-                "through": cutoff.isoformat(),
-                "spent": _r(expenses),
-                "spent_last_year": _r(pe),
-                "delta": _r(expenses - pe),
-                "delta_pct": round((expenses - pe) / pe, 4) if pe > 0 else None,
-                "income": _r(income),
-                "income_last_year": _r(pi),
-                "saved": _r(income - expenses - shared_part),
-                "saved_last_year": _r(pi - pe - pshared_part),
-            }
+    if basis.prior is not None:
+        pytd: dict[str, float] = {}
+        pshared: list[tuple[int, float]] = []
+        for month, window in basis.prior:
+            fig = basis.figs[window]
+            _add(pytd, _bucket(fig, view, person))
+            pshared.append((month, fig["owners"].get(OWNER_SHARED, {}).get("expenses", 0.0)))
+            for cat, v in _scope_categories(fig, view, person).items():
+                prior_cats[cat] += v
+        pe, pi = pytd.get("expenses", 0.0), pytd.get("income", 0.0)
+        vs_last_year = {
+            "through": basis.cutoff.isoformat(),
+            "spent": _r(expenses),
+            "spent_last_year": _r(pe),
+            "delta": _r(expenses - pe),
+            "delta_pct": round((expenses - pe) / pe, 4) if pe > 0 else None,
+            "income": _r(income),
+            "income_last_year": _r(pi),
+            "saved": _r(income - expenses - shared_part),
+            "saved_last_year": _r(pi - pe - person_part(pshared, year - 1)),
+        }
 
     top = sorted(((c, v) for c, v in cats.items() if v > 0), key=lambda kv: -kv[1])[:TOP_CATEGORIES]
     total_cats = sum(v for v in cats.values() if v > 0) or 1.0
@@ -474,17 +551,18 @@ def actual_year(
     earliest = account_earliest(booked, ledger_earliest)
     income = 0.0
     cats: dict[str, float] = defaultdict(float)
-    n = 0
-    for _month, window in month_windows(booked, year, persons, today):
-        # Only cycles every counted account already reaches: a bank linked
-        # later must not pull the averages down with months it has no data for.
-        if window is None or window[1] >= today or not covers(earliest, window[0]):
-            continue
-        fig = figures(booked, window, clf)
+    # Only cycles every counted account already reaches: a bank linked later must
+    # not pull the averages down with months it has no data for.
+    windows = [
+        w
+        for _month, w in month_windows(booked, year, persons, today)
+        if w is not None and w[1] < today and covers(earliest, w[0])
+    ]
+    for fig in figures_many(booked, windows, clf).values():
         income += fig["income"]
         for (_owner, cat), value in fig["categories"].items():
             cats[cat] += value
-        n += 1
+    n = len(windows)
     return {
         "year": year,
         "months_covered": n,
