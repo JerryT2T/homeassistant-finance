@@ -203,6 +203,7 @@ Plan sign everywhere (expense positive); income positive.
   passed); `category_cap` adds nothing. `left_over = income - fixed - pots - goals`, `balanced = left_over >= 0`.
   `share` = income share; `pocket_money = income - shared_total * share - own_total` (own = the person's
   positions, pots and goals). `history` averages `household_summary.figures` over the last finished
-  cycles (`household_summary.closed_windows`, up to 12) that every counted account's history covers,
+  cycles (`household_summary.closed_windows`, up to 12; calendar months only while no salary is known,
+  never the stand-in before the first salary) that every counted account's history covers,
   counted bookings with refunds netted, so it matches the home screen for the same months;
   `months: 0` and `null` averages without a covered cycle. The gate stays a pure data-depth check.

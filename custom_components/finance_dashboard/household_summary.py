@@ -173,18 +173,24 @@ def closed_windows(
     Walked back with :func:`cycle_windows` itself, so the source and the
     fallback order (detected salaries, then a confirmed payday, then calendar
     months) are the ones every other view uses; ``cycle_windows`` alone gives
-    only two finished cycles, too few for a history average. A calendar month
-    before the first salary ends the day before the cycle after it, so no day
-    is in two windows. Whether the ledger covers a window is the caller's
-    question (``year_view.covers``).
+    only two finished cycles, too few for a history average. Calendar months
+    count only while no salary is known at all: once one is, the walk stops at
+    the first salary, because the stand-in before it holds spending but not the
+    income that opened its real cycle (which lies before the ledger), and an
+    average over it would read a pseudo-cycle as a finished one. Whether the
+    ledger covers a window is the caller's question (``year_view.covers``).
     """
+    salary_known = bool(household_starts(person_incomes(transactions)))
     out: list[tuple[date, date]] = []
     probe = today
     later: date | None = None  # start of the cycle after the one probed
     for _ in range(max(0, n) + 1):
         if len(out) >= n:
             break
-        window = cycle_windows(transactions, probe, persons)[0][0]
+        windows, rule, _anchor = cycle_windows(transactions, probe, persons)
+        if salary_known and rule == "calendar_fallback":
+            break  # before the first salary: no finished cycle, only a stand-in
+        window = windows[0]
         if window is None:
             break
         start, end = window

@@ -302,6 +302,25 @@ def test_history_reads_the_shared_finished_cycles_and_figures() -> None:
                  "avg_left_over": 2075.0}
 
 
+def test_history_skips_the_calendar_stand_in_before_the_first_salary() -> None:
+    """Ledger starts just after a payday (Dec 16; salary on the 15th): Jan 1-14
+    is only the calendar stand-in before the first salary in the ledger. Its
+    real cycle opened with the Dec 15 salary outside the ledger, so averaging
+    it in would add a cycle of spending without income."""
+    from custom_components.finance_dashboard.api import plan_wizard as view_mod
+
+    first = _booked(12, 16, -100.0, "groceries")
+    first["bookingDate"] = date(2025, 12, 16).isoformat()  # the history starts here
+    txs = [first] + [_booked(m, 15, 3000.0, "income") for m in (1, 2, 3, 4)]
+    txs += [_booked(1, 5, -200.0, "groceries")]  # Jan 1-14: stand-in, out
+    txs += [_booked(m, 20, -400.0, "groceries") for m in (1, 2, 3)]
+    mgr = SimpleNamespace(persons=[{"name": "Anna"}], budget_plan=BudgetPlan(),
+                          _accounts=[], _ledger=None)
+    h = view_mod.history(mgr, txs, date(2026, 4, 20))
+    assert h == {"months": 3, "avg_income": 3000.0, "avg_spent": 400.0,
+                 "avg_left_over": 2600.0}
+
+
 def test_goal_monthly_past_target_asks_nothing_and_keeps_pocket_money() -> None:
     today = date(2026, 12, 9)
     late = {"kind": "target_by_date", "owner": "Anna", "target_amount": 6000,

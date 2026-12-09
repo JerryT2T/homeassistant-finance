@@ -174,13 +174,13 @@ def test_closed_windows_follow_the_cycle_rule_and_skip_the_running_cycle() -> No
     from custom_components.finance_dashboard.household_summary import closed_windows
 
     txs = [_salary(m, day=27) for m in (2, 3, 4)]
-    # today Apr 20: the running cycle Mar 27.. is out; before the first salary
-    # the calendar months stand in, February ending the day before it
+    # today Apr 20: the running cycle Mar 27.. is out; the calendar stand-in
+    # before the first salary (Feb 1-26) lacks the income that opened its real
+    # cycle, so it is no finished cycle and the walk stops at the first salary
     assert closed_windows(txs, TODAY, None, 3) == [
-        (date(2026, 1, 1), date(2026, 1, 31)),
-        (date(2026, 2, 1), date(2026, 2, 26)),
         (date(2026, 2, 27), date(2026, 3, 26)),
     ]
+    # without any known salary the calendar months are the cycles
     assert closed_windows([], TODAY, None, 2) == [
         (date(2026, 2, 1), date(2026, 2, 28)),
         (date(2026, 3, 1), date(2026, 3, 31)),
