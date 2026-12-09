@@ -211,13 +211,17 @@ def _paypal_matches(transactions: list[dict[str, Any]], pp_ids: set[str]) -> lis
 
 
 def _paypal_movement(transactions: list[dict[str, Any]], pp_ids: set[str]) -> dict[int, str]:
-    """``id(tx)`` -> reason for the lines that only move money to PayPal."""
+    """``id(tx)`` -> reason for the lines that only move money to PayPal.
+
+    A rejected pair counts both its bookings; its funding credit stays the
+    user's own money moved to PayPal and is never income.
+    """
     out: dict[int, str] = {}
     for tx, bought, credit, rejected in _paypal_matches(transactions, pp_ids):
-        if rejected:
-            continue
         if credit is not None:
             out[id(credit)] = MOVEMENT_TOPUP
+        if rejected:
+            continue
         if credit is not None or bought is not None:
             out[id(tx)] = MOVEMENT_PAYPAL if bought is not None else MOVEMENT_TOPUP
         elif _PAY_LATER.search(str(tx.get("remittanceInformationUnstructured") or "")):

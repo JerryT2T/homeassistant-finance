@@ -378,7 +378,8 @@ household and stores nothing):
   those groups' merchants (consent + monthly budget; `reason` when refused) and returns `{..., groups}`;
   `POST /review/complete` stores `reviewed_at` and the seen groups.
 - `POST /review/link` `{booking "<account_key>|<ledger_id>" of the bank debit, action reject|restore}` undoes one
-  automatic PayPal pair (kind `paypal`): rejected, the debit and its PayPal line both count. Stored in the merchant
+  automatic PayPal pair (kind `paypal`): rejected, the debit and its PayPal line both count, a funding credit in the
+  pair stays a top-up. Stored in the merchant
   memory, stamped `_paypal_link_rejected` when the ledger is derived.
 - `GET /review/report` -> `{hh_year, hh_cycle (plan vs actual per position), p_year, p_cycle (full detail for the
   viewer, totals for others), settle {cycle, year}, diff (before/after/delta), reviewed_at}`. "Year" is the same

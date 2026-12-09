@@ -12,6 +12,7 @@ from custom_components.finance_dashboard.counted import (
     MOVEMENT_PAYPAL,
     MOVEMENT_TOPUP,
     counted_transactions,
+    is_income_line,
     movement_reasons,
     paypal_mirrors,
 )
@@ -105,14 +106,16 @@ def test_rejected_debit_leaves_its_line_to_another_debit():
     assert movement_reasons([first, second, line], ACCOUNTS) == {id(second): MOVEMENT_PAYPAL}
 
 
-def test_rejected_pair_frees_the_funding_credit_too():
+def test_rejected_pair_never_turns_its_funding_credit_into_income():
     debit, line = tx("a1", -85, 10, PAYPAL), pp_line(-85, 10, "Modehaus")
     credit = pp_line(85, 10, "Bank Einzug")
     txs = [debit, credit, line]
     reasons = movement_reasons(txs, ACCOUNTS)
     assert reasons == {id(debit): MOVEMENT_PAYPAL, id(credit): MOVEMENT_TOPUP}
+    assert is_income_line(credit)  # only its pairing keeps it out of the income
     debit["_paypal_link_rejected"] = True
-    assert counted_transactions(txs, ACCOUNTS) == txs
+    assert movement_reasons(txs, ACCOUNTS) == {id(credit): MOVEMENT_TOPUP}
+    assert counted_transactions(txs, ACCOUNTS) == [debit, line]
 
 
 def test_the_stamp_is_derived_and_never_stored():
