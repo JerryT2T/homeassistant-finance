@@ -241,14 +241,15 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .prog .row { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--fd-t2); }
 .prog .row b { color: var(--fd-t1); font-weight: 500; white-space: nowrap; }
 .meter { height: 8px; margin-top: 8px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); overflow: hidden; }
-.meter > i { display: block; height: 100%; border-radius: inherit; background: var(--fd-a500); transition: width .5s ease; }
+/* Progress grows by transform, not width: no layout work per frame (#152). */
+.meter > i { display: block; width: 100%; height: 100%; background: var(--fd-a500); transform-origin: left center; transition: transform var(--fd-dur-slow) var(--fd-ease); }
 .pips { display: flex; gap: 4px; margin-top: 6px; }
 .pips i { flex: 1; height: 4px; border-radius: 2px; background: var(--fd-sunk); }
 .pips i.on { background: var(--fd-a500); }
 .stage { position: relative; touch-action: pan-y; }
-.card { margin: 0; padding: 18px 16px 12px; border-radius: 20px; box-shadow: var(--fd-sh2); transition: transform .25s ease, opacity .25s ease; user-select: none; }
+.card { margin: 0; padding: 18px 16px 12px; border-radius: 20px; box-shadow: var(--fd-sh2); transition: transform var(--fd-dur) var(--fd-ease), opacity var(--fd-dur) var(--fd-ease); user-select: none; }
 .card.leave { opacity: 0; transform: translateX(-60px) rotate(-3deg); }
-.card.enter { animation: enter .3s ease; }
+.card.enter { animation: enter var(--fd-dur-slow) var(--fd-ease); }
 @keyframes enter { from { opacity: 0; transform: translateY(14px) scale(.98); } to { opacity: 1; transform: none; } }
 .cnt { font-size: 12px; color: var(--fd-t2); }
 .merchant { margin: 2px 0 4px; font-size: 22px; font-weight: 500; overflow-wrap: anywhere; }
@@ -506,7 +507,7 @@ class FdQuestions extends HTMLElement {
     const week = Math.min(m.week_answered, WEEK_CAP);
     return `<div class="prog" aria-live="polite">
   <div class="row"><span>${left === 1 ? tr("questions.progress_point_one") : tr("questions.progress_point", { n: left })}</span><b>★ ${tr("questions.points", { n: m.points })}</b></div>
-  <div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="${every}" aria-valuenow="${into}"><i style="width:${(into / every) * 100}%"></i></div>
+  <div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="${every}" aria-valuenow="${into}"><i style="transform:scaleX(${Math.max(0, Math.min(1, into / every))})"></i></div>
   <div class="row" style="margin-top:8px"><span>${tr("questions.progress_week", { n: week, m: WEEK_CAP })}</span></div>
   <div class="pips" aria-hidden="true">${Array.from({ length: WEEK_CAP }, (_, k) => `<i class="${k < week ? "on" : ""}"></i>`).join("")}</div>
 </div>`;

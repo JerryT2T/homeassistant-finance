@@ -213,6 +213,10 @@ class FinanceStatusChip extends HTMLElement {
   border-radius: 50%;
   animation: chip-spin 0.8s linear infinite;
 }
+/* No endless spin for reduced motion (#152): a static dot says "busy" instead. */
+@media (prefers-reduced-motion: reduce) {
+  .spinner { width: 6px; height: 6px; border: 0; background: var(--chip-ac); opacity: .7; animation: none; }
+}
 
 /* Checkmark */
 .check svg {

@@ -156,7 +156,11 @@ ${SHARED_CSS}
 [hidden] { display: none !important; }
 #menu { display: block; color: var(--fd-t1); }
 #viewSub { min-width: 0; }
-.subbody { min-width: 0; }
+/* A subpage fades up on a user's open (#152) instead of a hard cut. */
+#viewSub.enter { animation: fd-sub-in var(--fd-dur) var(--fd-ease); }
+@keyframes fd-sub-in { from { opacity: 0; transform: translateY(12px); } }
+/* Reserve the body's height so the loading -> content swap does not shift the page. */
+.subbody { min-width: 0; min-height: 60vh; }
 /* Store link: a quiet footer for desktop pointers only - a phone never sees it. */
 .foot { display: none; margin-top: 48px; text-align: right; font-size: var(--fd-fs-cap); color: var(--fd-t2); opacity: .45; }
 .foot:hover, .foot:focus-within { opacity: 1; }
@@ -169,7 +173,7 @@ ${SHARED_CSS}
   border: 1px solid var(--fd-line); border-left: 4px solid var(--fd-a500); border-radius: 12px;
   background: var(--fd-card); color: var(--fd-t1); box-shadow: var(--fd-sh2); font-size: 13px;
   overflow-wrap: anywhere; opacity: 0; visibility: hidden; transform: translate(-50%, 8px);
-  transition: opacity .15s, transform .15s, visibility .15s; }
+  transition: opacity var(--fd-dur) var(--fd-ease), transform var(--fd-dur) var(--fd-ease), visibility var(--fd-dur); }
 .toast.show { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
 .toast.success { border-left-color: var(--fd-ok); }
 .toast.warn { border-left-color: var(--fd-attn); }
@@ -231,7 +235,10 @@ ${SHARED_CSS}
     const sh = this.shadowRoot;
     const { tSync } = window._fd;
     const host = sh.getElementById("viewSub");
-    if (this._sub !== target || !this._subEl) {
+    // Leaving Start: remember where it was scrolled, _closeSub() returns there (#152).
+    if (!this._sub) this._homeScroll = window.scrollY || 0;
+    const fresh = this._sub !== target || !this._subEl;
+    if (fresh) {
       host.innerHTML = "";
       if (cfg.header) {
         const hd = document.createElement("fd-subpage-header");
@@ -263,6 +270,12 @@ ${SHARED_CSS}
       catch (_) { /* sandboxed iframe: the in-page back button still works */ }
     }
     window.scrollTo?.({ top: 0 });
+    if (push && fresh) {
+      host.classList.remove("enter");
+      void host.offsetWidth; // restart the animation when one subpage replaces another
+      host.classList.add("enter");
+      host.addEventListener("animationend", () => host.classList.remove("enter"), { once: true });
+    }
     // Land on the page title, not the back button: focusing the button on
     // load showed its ring and the "Zurück (Esc)" tooltip (#183).
     requestAnimationFrame(() => {
@@ -294,8 +307,13 @@ ${SHARED_CSS}
     host.innerHTML = "";
     host.hidden = true;
     this.toggleAttribute("sub", false);
+    host.classList.remove("enter");
     sh.getElementById("viewHome").hidden = false;
     sh.querySelector("fd-home")?.reload?.();
+    // Back to where Start was scrolled, once it has painted again (#152).
+    const y = this._homeScroll || 0;
+    this._homeScroll = 0;
+    if (y) requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo?.({ top: y })));
   }
 
   /**

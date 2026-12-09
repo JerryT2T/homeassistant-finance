@@ -81,8 +81,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .layout { display: block; }
 .side { display: none; }
 .main { min-width: 0; touch-action: pan-y; min-height: 40vh; padding-bottom: calc(var(--fd-nav-h) + 32px); }
-.main.slide-l { animation: slidel .2s ease-out; }
-.main.slide-r { animation: slider .2s ease-out; }
+.main.slide-l { animation: slidel var(--fd-dur) var(--fd-ease); }
+.main.slide-r { animation: slider var(--fd-dur) var(--fd-ease); }
 /* The slide-in would push the page sideways at its peak: clip only while it runs. */
 .layout:has(> .main.slide-l), .layout:has(> .main.slide-r) { overflow-x: clip; }
 @keyframes slidel { from { opacity: 0; transform: translateX(24px); } }
@@ -147,7 +147,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .tank > b { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px dashed var(--fd-a900); }
 .tank > .ta { position: absolute; right: 14px; bottom: 10px; max-width: calc(100% - 28px); text-align: right; font-size: 28px; font-weight: 500; line-height: 1.05; color: var(--fd-t1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tank > .ta small { display: block; font-size: 12px; font-weight: 400; color: var(--fd-t2); }
-.flip { animation: flipin .28s ease-out; }
+.flip { animation: flipin var(--fd-dur-slow) var(--fd-ease); }
 @keyframes flipin { from { opacity: 0; transform: rotateY(60deg); } }
 .info { flex: none; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: var(--fd-touch); height: var(--fd-touch); margin: -10px 0 -10px -6px; border: 0; border-radius: 50%; background: transparent; color: var(--fd-a700); font-size: 15px; vertical-align: middle; }
 .verdict { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
@@ -338,7 +338,7 @@ input:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a500); o
 .moreset { grid-column: 1 / -1; margin-bottom: 12px; }
 .moreset > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: var(--fd-touch); padding: 0 14px; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh1); color: var(--fd-t1); font-weight: 500; cursor: pointer; list-style: none; }
 .moreset > summary::-webkit-details-marker { display: none; }
-.moreset > summary::after { content: "\\25B8"; color: var(--fd-t2); transition: transform .15s ease; }
+.moreset > summary::after { content: "\\25B8"; color: var(--fd-t2); transition: transform var(--fd-dur-fast) var(--fd-ease); }
 .moreset[open] > summary { margin-bottom: 12px; }
 .moreset[open] > summary::after { transform: rotate(90deg); }
 .moreset > summary:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
