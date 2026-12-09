@@ -2,6 +2,35 @@
 
 All notable changes to the Finance will be documented in this file.
 
+## [0.44.0] — 2026-12-09
+
+### Added
+- Haushaltsplan: cost positions and income can be edited in place
+- Transactions: an "Exportieren" button downloads the filtered list as CSV; quick filters; the owner chip only shows where it differs from the account default
+- Contracts: ask the AI from the search field, with undo; restore candidates you dismissed or answered "Kein Vertrag"
+- Home: a status word and the setup strip on Heute and Woche, savings-goal progress on the cycle, a "Wusstest du schon?" hint for the household, explained empty states
+- Notifications: pot shortfall, new recurring series, and the checks also run after your own import
+- Split: a per-category override for the ratio models
+- Subpages fade in and the back button restores the Start scroll position
+
+### Changed
+- Services that can spend the bank's daily budget are admin-only; non-admins no longer see the recurring list, the household split or refresh error texts
+- AI payloads never contain person names, whole amounts, month dates or card numbers
+- Diagnostics redact account numbers, names and card owners
+- The data-status chip follows the daily refresh slot instead of a fixed 6 hours
+- One person palette, theme-safe text on status colours, one type scale
+
+### Fixed
+- Refresh status and the monthly summary no longer crash when every bank is blocked
+- refresh_accounts counts against the bank's daily limit, keeps account identity and backs off on a 429; a short pause never shortens a longer block
+- The daily scheduled refresh is no longer skipped after an earlier manual refresh
+- Year view, week pots, the household split, home totals and list totals follow the one counting rule
+- The missing-salary alert works for paydays at the end of the month and uses the income cycle
+- Recurring detection ignores your own transfers; the total balance keeps every account; notice deadlines no longer drift after a short month
+- set_budget_limit and the budget_exceeded trigger address the real entity
+- CSV exports expire and cannot carry spreadsheet formulas
+- Editing a pot keeps its account binding; subpages reload after a wizard closes; the account filter on Transaktionen is filled; Esc in a wizard closes only the wizard
+
 ## [0.43.2] — 2026-12-06
 
 ### Changed
