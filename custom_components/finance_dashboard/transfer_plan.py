@@ -64,6 +64,21 @@ ROW_TRANSFER = "transfer"
 ROW_DEBIT = "debit"
 ROW_SUBTOTAL = "subtotal"
 
+# The steps of the plan. Panel texts: ``hh.transfer.row.<key>`` in the locales.
+ROW_LABELS = {
+    "deposit_salary": "Einzahlung Gehalt",
+    "move_insurance": "Umbuchung Privatversicherungen",
+    "move_tax": "Umbuchung Steuerausgleich",
+    "balance_available": "Saldo Geld zur Verfügung",
+    "move_shared": "Umbuchung Lebenshaltungskosten",
+    "move_individual": "Umbuchung Fixkosten Individuell",
+    "debit_insurance": "Abbuchung Privatversicherungen",
+    "debit_shared_fixed": "Abbuchung Lebenshaltungskosten (ohne Puffer)",
+    "debit_buffer": "Abbuchung Essen- und Haushaltspuffer",
+    "debit_individual": "Abbuchung Fixkosten Individuell",
+    "balance_after_fixed": "Saldo Geld zur Verfügung nach Fixkosten",
+}
+
 
 @dataclass
 class PlanAccount:
@@ -88,17 +103,26 @@ class TransferRow:
     ``amounts`` maps account id to a signed delta: negative leaves the account,
     positive arrives. A transfer row therefore contains both legs, which is
     what makes the zero-sum check meaningful.
+
+    ``key`` names the step (``ROW_LABELS``); the panel words it in its own
+    language, ``label`` is the German wording for the service response.
     """
 
     order: int
-    label: str
+    key: str
     kind: str
     amounts: dict[str, float] = field(default_factory=dict)
+
+    @property
+    def label(self) -> str:
+        """German wording of the step."""
+        return ROW_LABELS[self.key]
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize for the API."""
         return {
             "order": self.order,
+            "key": self.key,
             "label": self.label,
             "kind": self.kind,
             "amounts": {k: round(v, 2) for k, v in self.amounts.items()},
@@ -284,23 +308,23 @@ def build_transfer_plan(
     unplaced: list[dict[str, Any]] = []
     order = 0
 
-    def add_row(label: str, kind: str, amounts: dict[str, float]) -> None:
+    def add_row(key: str, kind: str, amounts: dict[str, float]) -> None:
         nonlocal order
         amounts = {k: v for k, v in amounts.items() if abs(v) > 0.001}
         if not amounts:
             return
         order += 1
-        rows.append(TransferRow(order=order, label=label, kind=kind, amounts=amounts))
+        rows.append(TransferRow(order=order, key=key, kind=kind, amounts=amounts))
         for account_id, delta in amounts.items():
             balances[account_id] = balances.get(account_id, 0.0) + delta
 
-    def snapshot(label: str) -> None:
+    def snapshot(key: str) -> None:
         nonlocal order
         order += 1
         rows.append(
             TransferRow(
                 order=order,
-                label=label,
+                key=key,
                 kind=ROW_SUBTOTAL,
                 amounts={k: round(v, 2) for k, v in balances.items()},
             )
@@ -350,7 +374,7 @@ def build_transfer_plan(
         if not entry:
             continue
         deposits[primary.id] = deposits.get(primary.id, 0.0) + entry.deposit
-    add_row("Einzahlung Gehalt", ROW_DEPOSIT, deposits)
+    add_row("deposit_salary", ROW_DEPOSIT, deposits)
 
     # -- 2. move mandatory insurance to the account that debits it ----------
     # The insurance amount is part of the income breakdown (it is deducted
@@ -369,7 +393,7 @@ def build_transfer_plan(
             insurance_moves[primary.id] = insurance_moves.get(primary.id, 0.0) - amount
             insurance_moves[target.id] = insurance_moves.get(target.id, 0.0) + amount
         insurance_debits[target.id] = insurance_debits.get(target.id, 0.0) - amount
-    add_row("Umbuchung Privatversicherungen", ROW_TRANSFER, insurance_moves)
+    add_row("move_insurance", ROW_TRANSFER, insurance_moves)
 
     # -- 3. tax-class settlement -------------------------------------------
     tax_moves: dict[str, float] = {}
@@ -379,9 +403,9 @@ def build_transfer_plan(
         if not entry or not primary or not entry.tax_adjustment:
             continue
         tax_moves[primary.id] = tax_moves.get(primary.id, 0.0) + entry.tax_adjustment
-    add_row("Umbuchung Steuerausgleich", ROW_TRANSFER, tax_moves)
+    add_row("move_tax", ROW_TRANSFER, tax_moves)
 
-    snapshot("Saldo Geld zur Verfügung")
+    snapshot("balance_available")
 
     # -- 4. fund the shared costs, liquidity-aware -------------------------
     shared_net = plan.cost_shared(month, year)
@@ -405,7 +429,7 @@ def build_transfer_plan(
                 continue
             shared_moves[primary.id] = shared_moves.get(primary.id, 0.0) - amount
             shared_moves[pass_through.id] = shared_moves.get(pass_through.id, 0.0) + amount
-    add_row("Umbuchung Lebenshaltungskosten", ROW_TRANSFER, shared_moves)
+    add_row("move_shared", ROW_TRANSFER, shared_moves)
 
     # -- 5. fund individual positions debited from a foreign account -------
     # e.g. one person's mobile contract paid from the joint account: the cost
@@ -423,10 +447,10 @@ def build_transfer_plan(
             continue
         foreign_moves[owner_primary.id] = foreign_moves.get(owner_primary.id, 0.0) - amount
         foreign_moves[debit_account.id] = foreign_moves.get(debit_account.id, 0.0) + amount
-    add_row("Umbuchung Fixkosten Individuell", ROW_TRANSFER, foreign_moves)
+    add_row("move_individual", ROW_TRANSFER, foreign_moves)
 
     # -- 6. the actual debits ---------------------------------------------
-    add_row("Abbuchung Privatversicherungen", ROW_DEBIT, insurance_debits)
+    add_row("debit_insurance", ROW_DEBIT, insurance_debits)
 
     def debit_group(predicate) -> dict[str, float]:
         group: dict[str, float] = {}
@@ -457,22 +481,22 @@ def build_transfer_plan(
         return group
 
     add_row(
-        "Abbuchung Lebenshaltungskosten (ohne Puffer)",
+        "debit_shared_fixed",
         ROW_DEBIT,
         debit_group(lambda p: p.is_shared and p.kind == POSITION_KIND_FIXED),
     )
     add_row(
-        "Abbuchung Essen- und Haushaltspuffer",
+        "debit_buffer",
         ROW_DEBIT,
         debit_group(lambda p: p.is_shared and p.kind == POSITION_KIND_BUFFER),
     )
     add_row(
-        "Abbuchung Fixkosten Individuell",
+        "debit_individual",
         ROW_DEBIT,
         debit_group(lambda p: not p.is_shared),
     )
 
-    snapshot("Saldo Geld zur Verfügung nach Fixkosten")
+    snapshot("balance_after_fixed")
 
     # -- 7. invariant: pass-through accounts must net to zero --------------
     imbalances: dict[str, float] = {}

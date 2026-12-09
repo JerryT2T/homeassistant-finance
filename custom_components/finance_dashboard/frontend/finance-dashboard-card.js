@@ -171,20 +171,20 @@ class FinanceDashboardCardEditor extends HTMLElement {
       this.innerHTML = `
         <div style="padding: 16px;">
           <div style="margin-bottom: 12px;">
-            <label style="display: block; margin-bottom: 4px; font-weight: 500;">
-              Transaktionen anzeigen
-            </label>
+            <label data-t="card.editor.show_tx" style="display: block; margin-bottom: 4px; font-weight: 500;"></label>
             <ha-switch id="fd-show-txn"></ha-switch>
           </div>
           <div>
-            <label style="display: block; margin-bottom: 4px; font-weight: 500;">
-              Max. Transaktionen
-            </label>
+            <label data-t="card.editor.max_tx" style="display: block; margin-bottom: 4px; font-weight: 500;"></label>
             <ha-textfield id="fd-max-txn" type="number" min="1" max="50"
               style="width: 100%;"></ha-textfield>
           </div>
         </div>
       `;
+      // t() waits for the locale: the editor can open before any card loaded it
+      for (const el of this.querySelectorAll("[data-t]")) {
+        window._fd.t(el.dataset.t).then((text) => { el.textContent = text; });
+      }
       this.querySelector("#fd-show-txn").addEventListener("change", (e) => {
         this._config.show_transactions = e.target.checked;
         this._dispatch();
@@ -214,5 +214,5 @@ window._fd.defineOnce("finance-dashboard-card", FinanceDashboardCard);
 window._fd.registerCard({
   type: "finance-dashboard-card",
   name: "Finance",
-  description: "Kontostand und Transaktionen auf einen Blick.",
+  description: "Total balance, accounts and bank connection warnings.",
 });

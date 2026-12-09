@@ -98,7 +98,7 @@ split, refresh errors as a count; `categories` and `last_refresh_stats` are not 
 | `finance_dashboard_recurring_detected` | a newly confirmed detected series; once per series | `creditor` (display name), `amount` (plan or last amount, positive), `frequency` |
 | `finance_dashboard_notice_due` | a contract's notice deadline is within 30 days; once per deadline | `series_id`, `creditor`, `display_name`, `deadline`, `effective_end`, `days_left`, `owner` |
 | `finance_dashboard_exception` | an exception of an enabled kind (below); once per exception | `kind`, `person` (owner or `shared`), `merchant`, `amount` (left out for consent kinds), `date`; `price_increase` adds `previous`, `change_pct`, `special_termination` |
-| `finance_dashboard_weekly_digest` | once per ISO week when the digest is on | `week`, `status`, `top_changes` (`category`, `delta`), `questions_open`, `text` (German summary with the cycle's free amount) |
+| `finance_dashboard_weekly_digest` | once per ISO week when the digest is on | `week`, `status`, `top_changes` (`category`, `delta`), `questions_open`, `text` (summary in the HA language, de/en, with the cycle's free amount) |
 | `finance_dashboard_points_awarded` | every seventh answered question (`merchants.POINT_EVERY`) | `user_id`, `person`, `points`, `answered_total` |
 
 No event carries an IBAN or account number.
@@ -172,7 +172,7 @@ to the last 4 digits everywhere. `tests/test_docs_routes.py` fails when a regist
 | GET | `/export.csv` | admin | cache | The list's filter as a CSV download built in memory (no file) |
 | GET | `/summary` | all (reduced) | cache | Counted figures of one income cycle; non-admin: aggregates only |
 | GET | `/household_summary` | all (reduced) | cache | Cycle summary (`?cycle=current|previous`); other persons as totals |
-| GET | `/refresh_status` | all (reduced) | cache | Refresh snapshot plus `import` (id, running, outcome) of the user import; non-admins get the stats without free text |
+| GET | `/refresh_status` | all (reduced) | cache | Refresh snapshot plus `import` (id, running, outcome) of the user import; errors are codes with parameters (`shell.err.<code>` in the panel locales), non-admins get only their number |
 | POST | `/refresh` | admin | **bank** | User import; needs `{"trigger": "user_import"}` (else 400), attended with PSU headers; starts the import and returns at once |
 | POST | `/reprocess` | admin | write | "Aktualisieren": rebuild from the stored raw data, no bank call |
 | GET | `/freshness` | all (reduced) | cache | Data freshness, import log, monthly validity; non-admin: `as_of` / `last_import` / `daily_refresh` |

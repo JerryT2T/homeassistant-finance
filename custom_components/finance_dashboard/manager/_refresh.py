@@ -45,15 +45,12 @@ _GLOBAL_RATE_LIMIT_KEY = "_global_rate_limit_until"
 _OAUTH_STATES_MAX = 32
 _OAUTH_STATES_EVICT = 16
 
-# Toast text for a pagination the client had to stop (``truncated_reason``).
-_TRUNCATED_TEXT = {
-    "pagination_loop": "unvollständig — die Bank lieferte Seiten im Kreis",
-    "page_limit": "unvollständig — Seitenlimit erreicht",
-}
+# A pagination the client had to stop (``truncated_reason``) is a refresh error.
+_TRUNCATED_REASONS = ("pagination_loop", "page_limit")
 
 
-def _transport_error(exc: Exception) -> tuple[str, str]:
-    """``(budget error code, user-facing text)`` of a failure without HTTP status.
+def _transport_error(exc: Exception) -> str:
+    """The error code of a failure without HTTP status.
 
     The exception's own text is English, names host and port, or is empty
     (``TimeoutError``), so it never reaches the user.
@@ -61,10 +58,10 @@ def _transport_error(exc: Exception) -> tuple[str, str]:
     from ..enablebanking_client import MalformedResponse
 
     if isinstance(exc, MalformedResponse):
-        return "malformed_response", "Ungültige Antwort der Bank"
+        return "malformed_response"
     if isinstance(exc, TimeoutError):
-        return "timeout", "Bank nicht erreichbar (Zeitüberschreitung)"
-    return "network", "Keine Verbindung zu Enable Banking"
+        return "timeout"
+    return "network"
 
 
 def _window_too_long(exc: Exception) -> bool:
@@ -468,10 +465,7 @@ class RefreshMixin:
                 accounts=0,
                 transactions=len(self._transactions),
                 new=0,
-                errors=[
-                    "Enable-Banking-Zugangsdaten fehlen oder sind ungültig — "
-                    "bitte die Integration neu authentifizieren"
-                ],
+                errors=[{"code": "no_credentials"}],
             )
             return []
 
@@ -481,7 +475,7 @@ class RefreshMixin:
         date_to = self._bank_now().strftime("%Y-%m-%d")
         targets = await self._async_bank_targets()
 
-        errors: list[str] = []
+        errors: list[dict[str, Any]] = []
         hit_uids: set[str] = set()
         new_ids: set[str] = set()
         fresh_balances: dict[str, Any] = {}
@@ -520,7 +514,7 @@ class RefreshMixin:
 
             if self._consent_state(bank["valid_until"]) == "expired":
                 self._budget.record_error(bank_id, "consent_expired")
-                errors.append(f"{title}: Zustimmung abgelaufen — bitte Bank neu verbinden")
+                errors.append({"code": "consent_expired", "bank": title})
                 continue
 
             decision = self._budget.decide(bank_id, attended=attended, scheduled=scheduled)
@@ -530,8 +524,13 @@ class RefreshMixin:
                 if decision.reason in ("blocked", "budget_exhausted"):
                     rate_limited_round = True
                     errors.append(
-                        f"{title}: Tageslimit der Bank-API erreicht "
-                        f"({self._budget.limit}/Tag pro Konto)"
+                        {
+                            "code": "budget_exhausted",
+                            "bank": title,
+                            "limit": self._budget.limit,
+                        }
+                        if decision.reason == "budget_exhausted"
+                        else {"code": "rate_limited", "bank": title}
                     )
                 # "scheduled_done": today's scheduled fetch already ran. Not
                 # a bank limit and not an error — the bank keeps its slots.
@@ -560,7 +559,7 @@ class RefreshMixin:
                 # Full history only on attended calls: every rejected window is
                 # one more bank call, which the background cap cannot afford.
                 backfill = attended and not days and self._needs_backfill(akey, session_ref)
-                truncated_text: str | None = None
+                truncated_reason: str | None = None
                 meta: dict[str, Any] = {"account_key": akey, "date_to": date_to}
                 sink = self._raw_sink(bank_id, uid, attended, meta)
 
@@ -592,10 +591,10 @@ class RefreshMixin:
                         # Pages 1..n are in the ledger; the failure of page
                         # n+1 is handled like one that brought nothing.
                         raise txns["error"]
-                    truncated_text = _TRUNCATED_TEXT.get(txns.get("truncated_reason"))
-                    if truncated_text:
+                    truncated_reason = txns.get("truncated_reason")
+                    if truncated_reason in _TRUNCATED_REASONS:
                         self._budget.record_error(bank_id, "pagination_truncated", akey)
-                        errors.append(f"{name}: {truncated_text}")
+                        errors.append({"code": truncated_reason, "account": name})
                     if backfill and not txns.get("stepped_down"):
                         self._ledger.meta.setdefault("history", {})[akey] = {
                             "backfilled": True,
@@ -634,7 +633,7 @@ class RefreshMixin:
                     _LOGGER.warning(
                         "Rate limit hit for bank %s — blocked until %s", bank_id[:8], until
                     )
-                    errors.append(f"Rate-Limit bei {title} — Tageslimit (4/Tag) aufgebraucht")
+                    errors.append({"code": "rate_limited", "bank": title})
                     break  # only THIS bank stops; other banks continue
                 except aiohttp.ClientResponseError as exc:
                     if exc.status in (401, 403):
@@ -643,18 +642,20 @@ class RefreshMixin:
                             clock_skews[bank_id] = exc.skew_seconds
                     self._budget.record_error(bank_id, f"http_{exc.status}", akey)
                     _LOGGER.error("Fetch failed for account %s: HTTP %s", uid[:8], exc.status)
-                    errors.append(f"{name}: HTTP {exc.status}")
+                    errors.append({"code": "http", "account": name, "status": exc.status})
                 except (TimeoutError, aiohttp.ClientError) as exc:
-                    code, text = _transport_error(exc)
+                    code = _transport_error(exc)
                     _LOGGER.warning("Fetch failed for account %s: %s", uid[:8], type(exc).__name__)
                     self._budget.record_error(bank_id, code, akey)
-                    errors.append(f"{name}: {text}")
+                    errors.append({"code": code, "account": name})
                 except Exception as exc:
                     _LOGGER.exception("Failed to fetch account %s", uid[:8])
                     self._budget.record_error(bank_id, type(exc).__name__, akey)
-                    errors.append(f"{name}: Unerwarteter Fehler ({type(exc).__name__})")
+                    errors.append(
+                        {"code": "unexpected", "account": name, "error": type(exc).__name__}
+                    )
                 else:
-                    if not truncated_text:
+                    if truncated_reason not in _TRUNCATED_REASONS:
                         self._budget.record_success(bank_id, account_key=akey)
 
         accounts_hit = len(hit_uids)
@@ -764,7 +765,7 @@ class RefreshMixin:
         )
 
         # "rate_limited" only when nothing was fetched: one bank at its limit
-        # must not hide what the others brought (its text is in ``errors``, so
+        # must not hide what the others brought (its code is in ``errors``, so
         # such a run is "partial").
         if rate_limited_round and accounts_hit == 0:
             outcome = "rate_limited"
@@ -843,9 +844,14 @@ class RefreshMixin:
         accounts: int,
         transactions: int,
         new: int,
-        errors: list[str],
+        errors: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        """Assemble a refresh-stats dict for the status endpoint."""
+        """Assemble a refresh-stats dict for the status endpoint.
+
+        ``errors`` entries are ``{"code": ..., <params>}``; the panel words
+        them (``shell.err.<code>`` in its locales). Stats stored by an older
+        version hold plain sentences.
+        """
         finished = dt_util.now()
         return {
             "outcome": outcome,
@@ -983,7 +989,7 @@ class RefreshMixin:
     async def _async_settle_auth_rejections(
         self,
         client: Any,
-        errors: list[str],
+        errors: list[dict[str, Any]],
         *,
         auth_rejected: dict[str, Any],
         clock_skews: dict[str, int],
@@ -995,7 +1001,7 @@ class RefreshMixin:
         Blames a bank's consent only when nothing else explains the rejection:
         no account of that bank answered, the key was not rejected, and a wrong
         clock seen with the rejection was cleared by an accepted request.
-        ``errors`` collects the texts for the user.
+        ``errors`` collects the coded errors for the user (``_build_stats``).
         """
         accepted: bool | None = True if banks_ok else None
         skew: int | None = None
@@ -1007,19 +1013,12 @@ class RefreshMixin:
         if skew is not None:
             # A wrong clock gets every request rejected: neither the key nor
             # a consent is at fault. First, because the list is capped.
-            errors.insert(
-                0,
-                f"Die Systemuhr von Home Assistant geht um {abs(skew)} Sekunden falsch — "
-                "bitte die Zeitsynchronisation prüfen",
-            )
+            errors.insert(0, {"code": "clock_skew", "seconds": abs(skew)})
         elif accepted is False:
             # Not N expired consents: one rejected application key. The
             # bank repairs' fix (subentry reconfigure) would fail on it.
             self._start_main_reauth("Enable Banking rejected the application key")
-            errors.append(
-                "Enable Banking hat den Anwendungsschlüssel abgelehnt — "
-                "bitte die Integration neu authentifizieren"
-            )
+            errors.append({"code": "app_key_rejected"})
         if accepted is False:
             return
         for bank_id, valid_until in auth_rejected.items():

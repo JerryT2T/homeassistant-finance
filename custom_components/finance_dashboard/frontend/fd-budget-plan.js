@@ -978,7 +978,7 @@ ${field("e-tax", "tax", T("hh.income.tax", "Steuerausgleich", "Tax adjustment"),
         if (v === undefined) return `<td class="muted">–</td>`;
         return `<td${v === 0 ? ' class="muted"' : ""}>${eur(v)}</td>`;
       }).join("");
-      return `<tr class="${r.kind === "subtotal" ? "sub" : ""}"><td>${escHtml(r.label)}</td>${cells}</tr>`;
+      return `<tr class="${r.kind === "subtotal" ? "sub" : ""}"><td>${escHtml(T(`hh.transfer.row.${r.key}`, r.label, r.label))}</td>${cells}</tr>`;
     }).join("");
 
     const unplaced = tp.unplaced || [];
@@ -992,7 +992,10 @@ ${field("e-tax", "tax", T("hh.income.tax", "Steuerausgleich", "Tax adjustment"),
       badge = `<span class="badge warn">${T("hh.transfer.off", "Plan geht nicht auf", "Plan does not balance")}: ${imbalances.map((v) => eur(v)).join(", ")}</span>`;
     }
     const unplacedNote = unplaced.length
-      ? `<div class="empty">${unplaced.map((u) => escHtml(u.detail || u.reason)).join("<br>")}</div>` : "";
+      ? `<div class="empty">${unplaced.map((u) => {
+        const text = u.detail || u.reason;
+        return escHtml(T(`hh.transfer.reason.${u.reason}`, text, text, { person: u.person || "", position: u.position || "" }));
+      }).join("<br>")}</div>` : "";
     const settle = Object.entries(tp.settlements || {})
       .filter(([, s]) => Math.abs(s.settlement_delta) > 0.5)
       .map(([person, s]) => `${escHtml(person)}: ${s.settlement_delta > 0 ? T("hh.transfer.advance", "streckt vor", "advances") : T("hh.transfer.carried", "wird getragen", "is carried")} ${eur(Math.abs(s.settlement_delta))}`)

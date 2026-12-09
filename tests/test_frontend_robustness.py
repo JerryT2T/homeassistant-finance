@@ -49,6 +49,111 @@ def test_new_keys_exist_in_both_locales() -> None:
         assert en.get(key), key
 
 
+def test_locales_have_the_same_keys_and_placeholders() -> None:
+    de, en = _locale("de"), _locale("en")
+    assert de.keys() == en.keys()
+    for key, text in de.items():
+        assert set(re.findall(r"\$\w+", text)) == set(re.findall(r"\$\w+", en[key])), key
+
+
+def test_every_locale_key_is_used() -> None:
+    """A dead or misspelled key fails: each is a literal or starts like a built one."""
+    paths = [*FRONTEND.glob("*.js"), *FRONTEND.parent.rglob("*.py")]
+    src = "\n".join(p.read_text(encoding="utf-8") for p in paths)
+    literals = set(re.findall(r"""["'`]([a-z]\w*(?:\.\w+)+)["'`]""", src))
+    # `prefix.${x}` and "prefix." + x
+    built = tuple(set(re.findall(r"""["'`]([a-z]\w*\.[\w.]*)(?:\$\{|["']\s*\+)""", src)))
+    dead = [
+        key
+        for key in _locale("de")
+        if key not in literals
+        and not key.startswith(built)
+        and not (key.endswith("_one") and key.removesuffix("_one") in literals)  # _plural()
+    ]
+    assert dead == []
+
+
+ERROR_CODES = {
+    "no_credentials": (),
+    "app_key_rejected": (),
+    "clock_skew": ("seconds",),
+    "consent_expired": ("bank",),
+    "budget_exhausted": ("bank", "limit"),
+    "rate_limited": ("bank",),
+    "http": ("account", "status"),
+    "timeout": ("account",),
+    "network": ("account",),
+    "malformed_response": ("account",),
+    "pagination_loop": ("account",),
+    "page_limit": ("account",),
+    "unexpected": ("account", "error"),
+}
+
+
+def test_every_import_error_has_a_text() -> None:
+    """The codes of ``_refresh.py`` and the placeholders of their panel texts."""
+    refresh = (FRONTEND.parent / "manager" / "_refresh.py").read_text(encoding="utf-8")
+    assert set(re.findall(r'"code": "(\w+)"', refresh)) <= ERROR_CODES.keys()
+    for lang in ("de", "en"):
+        texts = {k: v for k, v in _locale(lang).items() if k.startswith("shell.err.")}
+        assert {k.removeprefix("shell.err.") for k in texts} == ERROR_CODES.keys()
+        for code, params in ERROR_CODES.items():
+            assert set(re.findall(r"\$(\w+)", texts[f"shell.err.{code}"])) == set(params), code
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
+def test_internal_error_codes_never_reach_the_user() -> None:
+    shown = ("fr.bank.err.", "shell.err.")
+    texts = json.dumps({k: v for k, v in _locale("de").items() if k.startswith(shown)})
+    fr = _src("fd-freshness.js")
+    panel = _src("finance-dashboard-panel.js")
+    harness = f"""
+const L = {texts};
+const tSync = (key, vars = {{}}) => {{
+  let text = L[key] || key;
+  for (const [k, v] of Object.entries(vars)) text = text.replace("$" + k, String(v));
+  return text;
+}};
+const tr = tSync;
+globalThis.window = {{ _fd: {{ tSync }} }};
+{_block(fr, r"^const BANK_ERRORS = .*?;$")}
+{_block(fr, r"^function bankError.*?^}$")}
+const p = {{ {_block(panel, r"^  _importErrors.*?^  }$")} }};
+console.log(JSON.stringify({{
+  bank: [
+    "timeout", "http_429", "http_403", "http_503", "http_422", "ClientConnectorError", "KeyError",
+  ].map(bankError),
+  coded: p._importErrors([
+    {{ code: "consent_expired", bank: "Testbank" }}, {{ code: "http", account: "Giro", status: 403 }},
+  ]),
+  old: p._importErrors(["Giro: HTTP 403"]),
+  none: p._importErrors([]),
+}}));
+"""
+    assert _run_node(harness) == {
+        "bank": [
+            "Bank nicht erreichbar (Zeitüberschreitung)",
+            "Bank-Limit erreicht (HTTP 429)",
+            "Zugriff abgelehnt (HTTP 403)",
+            "Fehler auf dem Bank-Server (HTTP 503)",
+            "unerwarteter Fehler (HTTP 422)",
+            "keine Verbindung zu Enable Banking",
+            "unerwarteter Fehler",
+        ],
+        "coded": " Testbank: Zustimmung abgelaufen – bitte die Bank neu verbinden."
+        " · Giro: HTTP 403",
+        "old": " Giro: HTTP 403",
+        "none": "",
+    }
+
+
+def test_card_picker_and_editor_are_localised() -> None:
+    src = _src("finance-dashboard-card.js")
+    assert "Transaktionen" not in src and "Kontostand" not in src
+    for key in re.findall(r'data-t="([^"]+)"', src):
+        assert _locale("de").get(key) and _locale("en").get(key), key
+
+
 def test_history_import_account_change_drops_the_old_preview() -> None:
     src = _src("fd-history-import.js")
     m = re.search(r'ev\.target\.id === "hist-acc"\) \{(.*?)\n      \}', src, re.S)

@@ -112,7 +112,8 @@ async def test_an_account_that_answered_clears_its_bank(rejected, exc):
     assert mgr._consent_errors == {}
     status = mgr.get_bank_status()[0]
     assert status["consent_state"] == "ok"
-    assert any("HTTP 403" in e for e in mgr.last_refresh_stats["errors"])
+    errors = mgr.last_refresh_stats["errors"]
+    assert any(e["code"] == "http" and e["status"] == 403 for e in errors)
 
 
 @pytest.mark.asyncio
@@ -163,8 +164,8 @@ async def test_a_wrong_clock_is_reported_instead_of_a_rejected_key():
     mgr._entry.async_start_reauth.assert_not_called()
     assert mgr._consent_errors == {}
     errors = mgr.last_refresh_stats["errors"]
-    assert "Systemuhr" in errors[0] and "300" in errors[0]
-    assert not any("Anwendungsschlüssel" in e for e in errors)
+    assert errors[0] == {"code": "clock_skew", "seconds": 300}
+    assert not any(e["code"] == "app_key_rejected" for e in errors)
 
 
 @pytest.mark.asyncio
@@ -185,7 +186,7 @@ async def test_a_wrong_clock_is_named_although_another_bank_failed_otherwise(oth
     assert client.catalog_calls == 1
     assert mgr._consent_errors == {}
     mgr._entry.async_start_reauth.assert_not_called()
-    assert "Systemuhr" in mgr.last_refresh_stats["errors"][0]
+    assert mgr.last_refresh_stats["errors"][0]["code"] == "clock_skew"
 
 
 @pytest.mark.asyncio
@@ -243,7 +244,7 @@ async def test_a_refresh_without_a_usable_key_starts_the_reauth(stored):
     with patch("homeassistant.helpers.aiohttp_client.async_get_clientsession"):
         assert await _auth_issues(mgr) == set()
     mgr._entry.async_start_reauth.assert_called_once_with(mgr._hass)
-    assert "authentifizieren" in mgr.last_refresh_stats["errors"][0]
+    assert mgr.last_refresh_stats["errors"] == [{"code": "no_credentials"}]
 
 
 # ---------------------------------------------------------------------------

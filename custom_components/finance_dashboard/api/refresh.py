@@ -104,8 +104,8 @@ class FinanceDashboardRefreshStatusView(HomeAssistantView):
     ``import`` (id, running, outcome) of the user import.
     Used by the frontend to poll while a refresh is in flight and to
     render cache-age + last-stats in the header without ever hitting
-    the banking API. Non-admins get the stats without the free-text
-    errors (account names, exception text), like ``GET /summary``.
+    the banking API. Non-admins get the stats without the
+    errors (account and bank names), like ``GET /summary``.
     """
 
     url = f"/api/{DOMAIN}/refresh_status"

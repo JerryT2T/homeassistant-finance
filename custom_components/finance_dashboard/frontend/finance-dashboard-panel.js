@@ -661,9 +661,22 @@ ${SHARED_CSS}
     return { reason: "running" };
   }
 
+  /** " a · b" for the first import errors: {code, ...params}; a plain string is from an older version. */
+  _importErrors(errors) {
+    const { tSync } = window._fd;
+    const texts = errors.map((e) => {
+      if (!e || typeof e !== "object") return String(e || "");
+      const key = `shell.err.${e.code}`;
+      const s = tSync(key, e);
+      return s === key ? String(e.code) : s;
+    }).filter(Boolean).slice(0, 2);
+    return texts.length ? ` ${texts.join(" · ")}` : "";
+  }
+
   _toastImport(d) {
     const { tSync } = window._fd;
     const s = (d.status && d.status.stats) || {};
+    const errors = Array.isArray(s.errors) ? s.errors : [];
     const reason = d.reason || s.outcome || "error";
     if (reason === "ok") {
       this._toast(tSync("shell.toast.import_ok", {
@@ -673,22 +686,22 @@ ${SHARED_CSS}
         duration: `${((s.duration_ms || 0) / 1000).toFixed(1)} s`,
       }), "success");
     } else if (reason === "partial") {
-      const errs = (s.errors || []).slice(0, 2).join(" · ");
-      this._toast(`${tSync("shell.toast.import_partial", { accounts: s.accounts || 0, tx: s.transactions || 0 })}${errs ? ` ${errs}` : ""}`, "warn");
+      this._toast(tSync("shell.toast.import_partial", { accounts: s.accounts || 0, tx: s.transactions || 0 }) + this._importErrors(errors), "warn");
     } else if (reason === "debounced") {
       this._toast(tSync("shell.toast.import_debounced"), "info");
     } else if (reason === "running") {
       this._toast(tSync("shell.toast.import_running"), "info");
     } else if (reason === "rate_limited") {
-      this._toast(tSync("shell.toast.import_rate_limited"), "warn");
+      // another bank's expired consent must not hide behind the limit
+      const rest = errors.filter((e) => e && typeof e === "object" && !["rate_limited", "budget_exhausted"].includes(e.code));
+      this._toast(tSync("shell.toast.import_rate_limited") + this._importErrors(rest), "warn");
     } else if (reason === "admin_required") {
       this._toast(tSync("shell.toast.admin"), "warn");
     } else if (reason === "demo" || reason === "demo_mode") {
       // the backend ran its demo branch: no bank call, no failure
       this._toast(tSync("shell.toast.demo"), "info"); // _afterDataChange re-reads the state
     } else {
-      const errs = (s.errors || []).slice(0, 2).join(" · ");
-      this._toast(`${tSync("shell.toast.import_error")}${errs ? ` ${errs}` : ""}`, "error");
+      this._toast(tSync("shell.toast.import_error") + this._importErrors(errors), "error");
     }
   }
 

@@ -598,7 +598,7 @@ def public_summary(summary: dict[str, Any]) -> dict[str, Any]:
     """The monthly summary a non-admin may read: aggregates only.
 
     Drops the recurring list and the per-person household split (the person
-    scoped split is ``/household``), and the free-text refresh errors.
+    scoped split is ``/household``), and the refresh errors (account and bank names).
     """
     out = {k: v for k, v in (summary or {}).items() if k not in _PRIVATE_SUMMARY_KEYS}
     if "last_refresh_stats" in out:

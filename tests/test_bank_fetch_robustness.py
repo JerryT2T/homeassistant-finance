@@ -130,8 +130,7 @@ async def test_a_failed_first_backfill_does_not_repeat_its_last_step():
     mgr = _one_bank(client)
     await mgr.async_refresh_transactions(psu_ip="10.0.0.9")
     assert client.spans == list(HISTORY_BACKFILL_DAYS)  # an empty ledger asks for 90 days too
-    text = "Bank nicht erreichbar (Zeitüberschreitung)"
-    assert mgr.last_refresh_stats["errors"] == [f"acc-u1: {text}"]
+    assert mgr.last_refresh_stats["errors"] == [{"code": "timeout", "account": "acc-u1"}]
     assert not mgr._needs_backfill(KEY, SESSION)
 
 
@@ -149,32 +148,62 @@ async def test_the_ladder_never_hides_a_rate_limit_or_an_auth_error(exc):
 
 
 # ---------------------------------------------------------------------------
-# User-facing text
+# User-facing reason
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("exc", "text", "code"),
+    ("exc", "error", "code"),
     [
-        (TimeoutError(), "Bank nicht erreichbar (Zeitüberschreitung)", "timeout"),
+        (TimeoutError(), {"code": "timeout"}, "timeout"),
         (
             aiohttp.ClientConnectionError("Cannot connect to host api.example:443"),
-            "Keine Verbindung zu Enable Banking",
+            {"code": "network"},
             "network",
         ),
-        (MalformedResponse("no JSON"), "Ungültige Antwort der Bank", "malformed_response"),
-        (KeyError("secret detail"), "Unerwarteter Fehler (KeyError)", "KeyError"),
+        (MalformedResponse("no JSON"), {"code": "malformed_response"}, "malformed_response"),
+        (KeyError("secret detail"), {"code": "unexpected", "error": "KeyError"}, "KeyError"),
     ],
 )
-async def test_a_failure_reads_as_a_reason(exc, text, code):
+async def test_a_failure_reads_as_a_reason(exc, error, code):
     client = WindowClient(lambda span: exc)
     mgr = _one_bank(client)
     await mgr.async_refresh_transactions()  # background: one window, no ladder
     assert len(client.spans) == 1
     assert mgr.last_refresh_stats["outcome"] == "error"
-    assert mgr.last_refresh_stats["errors"] == [f"acc-u1: {text}"]
+    assert mgr.last_refresh_stats["errors"] == [{**error, "account": "acc-u1"}]
     assert _error(mgr) == code
+
+
+@pytest.mark.asyncio
+async def test_a_429_is_a_rate_limit_not_a_spent_daily_budget():
+    mgr = _one_bank(WindowClient(lambda span: RateLimitExceeded("429")))
+    await mgr.async_refresh_transactions()
+    assert mgr.last_refresh_stats["errors"] == [{"code": "rate_limited", "bank": "Bank"}]
+    # blocked for six hours, not for the day
+    await mgr.async_refresh_transactions()
+    assert mgr.last_refresh_stats["errors"] == [{"code": "rate_limited", "bank": "Bank"}]
+    # only the bank's own daily cap is the daily cap
+    mgr = _one_bank(FakeClient())
+    for _ in range(mgr._budget.limit):
+        mgr._budget.record_attempt("b1", KEY, attended=False)
+    await mgr.async_refresh_transactions()
+    assert mgr.last_refresh_stats["errors"] == [
+        {"code": "budget_exhausted", "bank": "Bank", "limit": mgr._budget.limit}
+    ]
+
+
+@pytest.mark.asyncio
+async def test_an_expired_consent_names_its_bank():
+    sub = _sub("b1", ["u1"], "2020-01-01T00:00:00+00:00", name="Testbank")
+    mgr = _manager([sub], [_account("u1", "DE111")], FakeClient())
+    with (
+        patch("homeassistant.helpers.issue_registry.async_create_issue"),
+        patch("homeassistant.helpers.issue_registry.async_delete_issue"),
+    ):
+        await mgr.async_refresh_transactions(psu_ip="10.0.0.9")
+    assert mgr.last_refresh_stats["errors"] == [{"code": "consent_expired", "bank": "Testbank"}]
 
 
 @pytest.mark.asyncio
@@ -340,20 +369,20 @@ async def test_a_backfill_broken_off_on_a_later_page_steps_down(exc, whole):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("exc", "text"),
+    ("exc", "error"),
     [
-        (_http(502), "HTTP 502"),
-        (_http(422), "HTTP 422"),
-        (TimeoutError(), "Bank nicht erreichbar (Zeitüberschreitung)"),
+        (_http(502), {"code": "http", "status": 502}),
+        (_http(422), {"code": "http", "status": 422}),
+        (TimeoutError(), {"code": "timeout"}),
     ],
 )
-async def test_a_backfill_broken_off_at_every_step_pauses(exc, text):
+async def test_a_backfill_broken_off_at_every_step_pauses(exc, error):
     client = BrokenOffClient(lambda span: exc)
     mgr = _one_bank(client)
     await mgr.async_refresh_transactions(psu_ip="10.0.0.9")
     assert client.spans == list(HISTORY_BACKFILL_DAYS)
     assert mgr.last_refresh_stats["accounts"] == 1
-    assert mgr.last_refresh_stats["errors"] == [f"acc-u1: {text}"]
+    assert mgr.last_refresh_stats["errors"] == [{**error, "account": "acc-u1"}]
     assert not mgr._ledger.meta["history"][KEY].get("backfilled")
     # The next click is the normal window, not the ten years again.
     mgr._budget._bank("b1")["last_attended_at"] = None
@@ -382,7 +411,7 @@ async def test_a_backfill_broken_off_by_the_network_is_asked_for_again():
     mgr = _one_bank(client)
     await mgr.async_refresh_transactions(psu_ip="10.0.0.9")
     assert client.spans == [3650]
-    assert mgr.last_refresh_stats["errors"] == ["acc-u1: Keine Verbindung zu Enable Banking"]
+    assert mgr.last_refresh_stats["errors"] == [{"code": "network", "account": "acc-u1"}]
     assert mgr._needs_backfill(KEY, SESSION)
 
 
@@ -489,18 +518,12 @@ async def test_a_200_without_json_is_a_malformed_response(monkeypatch, body):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("reason", "text"),
-    [
-        ("pagination_loop", "unvollständig — die Bank lieferte Seiten im Kreis"),
-        ("page_limit", "unvollständig — Seitenlimit erreicht"),
-    ],
-)
-async def test_a_truncated_pagination_is_partial(reason, text):
+@pytest.mark.parametrize("reason", ["pagination_loop", "page_limit"])
+async def test_a_truncated_pagination_is_partial(reason):
     mgr = _one_bank(PageClient(truncated=True, truncated_reason=reason))
     await mgr.async_refresh_transactions(psu_ip="10.0.0.9")
     assert mgr.last_refresh_stats["outcome"] == "partial"
-    assert mgr.last_refresh_stats["errors"] == [f"acc-u1: {text}"]
+    assert mgr.last_refresh_stats["errors"] == [{"code": reason, "account": "acc-u1"}]
     assert _error(mgr) == "pagination_truncated"
 
 

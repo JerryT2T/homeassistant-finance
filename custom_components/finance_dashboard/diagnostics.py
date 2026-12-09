@@ -129,7 +129,7 @@ def _collect(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
         "ledger_transactions": [len(ledger.transactions(k)) for k in keys],
         "balance_points": [len(manager.get_balance_history(k)) for k in keys],
         "banks": manager.get_bank_status(),
-        # The errors are free text (account and bank names, exception text) that
+        # The errors name accounts and banks, as parameters or in free text, that
         # key redaction cannot reach: only their number is reported.
         "last_refresh_stats": public_refresh_stats(manager.last_refresh_stats),
     }

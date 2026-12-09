@@ -228,12 +228,18 @@ summary { min-height: var(--fd-touch); display: flex; align-items: center; color
 .empty .btn { margin-top: 10px; }
 `;
 
-// The budget's error codes with a text of their own; any other code is shown as is.
+// The budget's error codes with a text of their own.
 const BANK_ERRORS = new Set(["timeout", "network", "malformed_response", "pagination_truncated", "consent_expired", "rate_limited"]);
 
 function bankError(code) {
   if (BANK_ERRORS.has(code)) return tr(`fr.bank.err.${code}`);
-  return String(code).startsWith("http_") ? `HTTP ${String(code).slice(5)}` : code;
+  // an HTTP status or an exception class name, grouped like sensor.classify_error
+  const status = Number((/^http_(\d+)$/.exec(code) || [])[1]);
+  const kind = status === 401 || status === 403 ? "unauthorized"
+    : status === 429 ? "rate_limited"
+      : status >= 500 ? "server_error"
+        : !status && /timeout|connect|client|network|dns/i.test(code) ? "network" : "other";
+  return tr(`fr.bank.err.${kind}`) + (status ? ` (HTTP ${status})` : "");
 }
 
 const AI_NAMES = { xai: "Grok (xAI)", anthropic: "Claude", openai: "ChatGPT" };
