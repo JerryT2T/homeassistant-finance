@@ -105,8 +105,10 @@ class QuestionsMixin:
             return
         coro = self._async_ai_categorize()
         try:
-            self._ai_task = self._hass.async_create_background_task(
-                coro, "finance_dashboard_ai_categorize"
+            # Owned by the config entry: HA cancels the pass on unload or
+            # reload, so an old manager never keeps calling the AI provider.
+            self._ai_task = self._entry.async_create_background_task(
+                self._hass, coro, "finance_dashboard_ai_categorize"
             )
         except Exception:  # noqa: BLE001 - AI is optional, never break a derive
             coro.close()

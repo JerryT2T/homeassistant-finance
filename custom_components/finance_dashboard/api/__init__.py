@@ -15,6 +15,7 @@ import logging
 
 from homeassistant.core import HomeAssistant
 
+from ..const import DOMAIN
 from ._helpers import _get_manager, _get_setup_client
 from .ai_consent import VIEWS as AI_CONSENT_VIEWS
 from .history_import import VIEWS as HISTORY_IMPORT_VIEWS
@@ -151,8 +152,19 @@ __all__ = [  # noqa: RUF022  # grouped by category, not alphabetical
 ]
 
 
+_API_FLAG = "api_registered"
+
+
 async def async_register_api(hass: HomeAssistant) -> None:
-    """Register all Finance HTTP API endpoints."""
+    """Register all Finance HTTP API endpoints, once per process.
+
+    aiohttp routes cannot be removed, so a reload must not add a second copy
+    of every route. The views resolve the manager per request and answer
+    without one, so registering them once is enough for every later entry.
+    """
+    store = hass.data.setdefault(DOMAIN, {})
+    if store.get(_API_FLAG) is True:
+        return
     hass.http.register_view(FinanceDashboardBalanceView())
     hass.http.register_view(FinanceDashboardTransactionsView())
     hass.http.register_view(FinanceDashboardExportView())
@@ -209,4 +221,5 @@ async def async_register_api(hass: HomeAssistant) -> None:
     hass.http.register_view(FinanceDashboardPlanWizardResultView())
     for view in (*AI_CONSENT_VIEWS, *PLAN_IDEAS_VIEWS, *LABEL_VIEWS, *REFUND_VIEWS, *HISTORY_IMPORT_VIEWS, *OWNERSHIP_VIEWS, *REVIEW_VIEWS):
         hass.http.register_view(view())
+    store[_API_FLAG] = True
     _LOGGER.debug("Finance API endpoints registered")

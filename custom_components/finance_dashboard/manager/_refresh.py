@@ -18,7 +18,12 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util
 
-from ..const import DEFAULT_FETCH_DAYS, HISTORY_BACKFILL_DAYS, INCREMENTAL_OVERLAP_DAYS
+from ..const import (
+    DEFAULT_FETCH_DAYS,
+    HISTORY_BACKFILL_DAYS,
+    INCREMENTAL_OVERLAP_DAYS,
+    MAX_FETCH_DAYS,
+)
 
 if TYPE_CHECKING:
     pass
@@ -121,7 +126,10 @@ class RefreshMixin:
         """Start of the fetch window for one account."""
         now = self._bank_now()
         if days:
-            return (now - timedelta(days=int(days))).strftime("%Y-%m-%d")
+            # Clamped like the service schema: a huge window would overflow
+            # after record_attempt has already spent a budget slot.
+            span = min(max(int(days), 1), MAX_FETCH_DAYS)
+            return (now - timedelta(days=span)).strftime("%Y-%m-%d")
         floor = now - timedelta(days=DEFAULT_FETCH_DAYS)
         last = self._ledger.last_booked_date(account_key_)
         if last:
@@ -697,7 +705,14 @@ class RefreshMixin:
     # ------------------------------------------------------------------
 
     async def _async_get_client(self):
-        """Get or create Enable Banking client with current credentials."""
+        """Get or create Enable Banking client with current credentials.
+
+        ``None`` once the manager is shut down: an unloaded entry never
+        rebuilds a client and never reaches the bank.
+        """
+        if getattr(self, "_shut_down", False):
+            _LOGGER.debug("Manager shut down — no Enable Banking client")
+            return None
         if self._banking_client:
             return self._banking_client
 

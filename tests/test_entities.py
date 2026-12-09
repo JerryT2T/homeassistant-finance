@@ -456,3 +456,28 @@ def test_number_has_translation_and_main_device():
     assert num.unique_id == f"{DOMAIN}_budget_housing"
     assert num.translation_key == "budget_limit"
     assert num.device_info["identifiers"] == {(DOMAIN, "main_entry1")}
+
+
+def test_monthly_summary_is_unknown_without_a_summary():
+    """The cache fallback publishes ``summary: {}``; that must read as unknown, not 0 EUR."""
+    c = _coord()
+    c.data["summary"] = {}
+    c.data["refresh_status"] = {"is_refreshing": True, "demo_mode": False}
+    ent = sensor_mod.MonthlySummarySensor(c, FakeEntry(c.manager, c))
+    assert ent.native_value is None
+    attrs = ent.extra_state_attributes
+    for key in ("month", "year", "total_income", "total_expenses", "transaction_count"):
+        assert key not in attrs
+    assert attrs["is_refreshing"] is True
+    assert "cache_is_stale" in attrs and "demo_mode" in attrs
+
+    c.data["summary"] = None
+    assert ent.native_value is None
+
+
+def test_monthly_summary_reports_a_real_zero_balance():
+    c = _coord()
+    c.data["summary"] = {"balance": 0, "total_income": 0, "month": 5, "year": 2026}
+    ent = sensor_mod.MonthlySummarySensor(c, FakeEntry(c.manager, c))
+    assert ent.native_value == 0
+    assert ent.extra_state_attributes["month"] == 5

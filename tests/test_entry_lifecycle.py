@@ -1,0 +1,214 @@
+"""Config entry lifecycle: single entry, no bank after shutdown, views once, daily refresh.
+
+Runs against fakes (no running hass), like the other entity and service tests.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+PKG = Path(__file__).resolve().parent.parent / "custom_components" / "finance_dashboard"
+
+
+# -- single config entry ------------------------------------------------------------
+
+
+def test_manifest_allows_a_single_config_entry() -> None:
+    manifest = json.loads((PKG / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["single_config_entry"] is True
+
+
+@pytest.mark.asyncio
+async def test_second_user_flow_aborts() -> None:
+    from custom_components.finance_dashboard.config_flow import FinanceDashboardConfigFlow
+
+    flow = FinanceDashboardConfigFlow()
+    flow._async_current_entries = lambda *a, **kw: [SimpleNamespace(entry_id="first")]
+    flow.async_abort = lambda **kw: {"type": "abort", **kw}
+    flow.async_show_form = MagicMock()
+    with patch(
+        "custom_components.finance_dashboard.config_flow._async_validate_credentials"
+    ) as validate:
+        result = await flow.async_step_user({"application_id": "x", "private_key_pem": "y"})
+    assert result == {"type": "abort", "reason": "single_instance_allowed"}
+    validate.assert_not_called()  # the first entry's credentials stay untouched
+    flow.async_show_form.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_first_user_flow_still_shows_the_form() -> None:
+    from custom_components.finance_dashboard import config_flow
+
+    flow = config_flow.FinanceDashboardConfigFlow()
+    flow.hass = MagicMock()
+    flow._async_current_entries = lambda *a, **kw: []
+    flow.async_show_form = lambda **kw: {"type": "form", **kw}
+    with patch.object(config_flow, "get_redirect_url", return_value=None):
+        result = await flow.async_step_user()
+    assert result["type"] == "form" and result["step_id"] == "user"
+
+
+def test_single_instance_abort_is_translated() -> None:
+    for rel in ("strings.json", "translations/en.json", "translations/de.json"):
+        data = json.loads((PKG / rel).read_text(encoding="utf-8"))
+        assert data["config"]["abort"]["single_instance_allowed"], rel
+
+
+# -- no bank call after shutdown --------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_shutdown_blocks_client_rebuild_and_cancels_the_ai_pass() -> None:
+    from custom_components.finance_dashboard.manager import FinanceDashboardManager
+    from custom_components.finance_dashboard.manager._refresh import RefreshMixin
+
+    ai_task = MagicMock()
+    ai_task.done.return_value = False
+    creds = MagicMock()
+    creds.async_get_api_credentials = AsyncMock(return_value={"application_id": "a"})
+    mgr = SimpleNamespace(
+        _demo_mode=True,  # skips persistence; nothing else needed
+        _balances={"a": 1},
+        _banking_client=object(),
+        _ai_task=ai_task,
+        _credential_manager=creds,
+    )
+    await FinanceDashboardManager.async_shutdown(mgr)
+    assert mgr._shut_down is True
+    assert mgr._banking_client is None and mgr._balances == {}
+    ai_task.cancel.assert_called_once()
+
+    assert await RefreshMixin._async_get_client(mgr) is None
+    creds.async_get_api_credentials.assert_not_awaited()  # no rebuild, no bank
+
+
+@pytest.mark.asyncio
+async def test_a_running_manager_still_returns_its_client() -> None:
+    from custom_components.finance_dashboard.manager._refresh import RefreshMixin
+
+    client = object()
+    mgr = SimpleNamespace(_shut_down=False, _banking_client=client)
+    assert await RefreshMixin._async_get_client(mgr) is client
+
+
+def test_explicit_fetch_window_is_clamped() -> None:
+    """A huge ``days`` must not overflow after a budget slot is already spent."""
+    from datetime import UTC, datetime
+
+    from custom_components.finance_dashboard.manager._refresh import RefreshMixin
+
+    now = datetime(2026, 6, 1, tzinfo=UTC)
+    mgr = SimpleNamespace(_bank_now=lambda: now)
+    assert RefreshMixin._fetch_date_from(mgr, "k", 1_000_000) == "2025-06-01"
+    assert RefreshMixin._fetch_date_from(mgr, "k", -5) == "2026-05-31"
+    assert RefreshMixin._fetch_date_from(mgr, "k", 30) == "2026-05-02"
+
+
+# -- HTTP views registered once ------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_api_views_are_registered_once_per_process() -> None:
+    from custom_components.finance_dashboard.api import async_register_api
+
+    hass = SimpleNamespace(data={}, http=MagicMock())
+    await async_register_api(hass)
+    first = hass.http.register_view.call_count
+    assert first > 0
+    await async_register_api(hass)  # entry reload
+    assert hass.http.register_view.call_count == first
+
+
+# -- scheduled daily refresh (the only background bank call) -------------------------
+
+
+class _Entry:
+    def __init__(self, options=None) -> None:
+        self.options = options or {}
+        self.unloaders: list = []
+
+    def async_on_unload(self, fn) -> None:
+        self.unloaders.append(fn)
+
+
+def _manager(demo=False):
+    manager = MagicMock()
+    manager.demo_mode = demo
+    manager.async_refresh_transactions = AsyncMock()
+    manager.async_update_consent_issues = AsyncMock()
+    manager.last_refresh_stats = {"outcome": "ok"}
+    return manager
+
+
+def _schedule(options=None, demo=False):
+    """Register the daily refresh; return (callback, kwargs, entry, manager, coordinator, track)."""
+    from custom_components import finance_dashboard as integ
+
+    captured: dict = {}
+    unsub = MagicMock()
+
+    def _track(hass, callback, **kwargs):
+        captured["callback"] = callback
+        captured["kwargs"] = kwargs
+        return unsub
+
+    entry = _Entry(options)
+    manager = _manager(demo)
+    coordinator = MagicMock()
+    coordinator.async_refresh = AsyncMock()
+    with patch.object(integ, "async_track_time_change", side_effect=_track) as track:
+        integ._register_daily_refresh(MagicMock(), entry, manager, coordinator)
+    return captured, entry, manager, coordinator, track, unsub
+
+
+def test_daily_refresh_registers_once_at_the_default_slot() -> None:
+    captured, entry, _m, _c, track, unsub = _schedule({})
+    track.assert_called_once()
+    assert captured["kwargs"] == {"hour": 6, "minute": 30, "second": 0}
+    assert entry.unloaders == [unsub]
+
+
+def test_daily_refresh_follows_the_configured_slot() -> None:
+    captured, *_rest = _schedule({"daily_refresh_hour": 4, "daily_refresh_minute": 5})
+    assert captured["kwargs"] == {"hour": 4, "minute": 5, "second": 0}
+
+
+@pytest.mark.asyncio
+async def test_daily_refresh_is_scheduled_background_without_psu_headers() -> None:
+    captured, _entry, manager, coordinator, _track, _unsub = _schedule({})
+    with patch(
+        "custom_components.finance_dashboard.notify.async_after_refresh", new=AsyncMock()
+    ) as after:
+        await captured["callback"](None)
+    manager.async_refresh_transactions.assert_awaited_once_with(scheduled=True)
+    kwargs = manager.async_refresh_transactions.await_args.kwargs
+    assert "psu_ip" not in kwargs and "psu_ua" not in kwargs
+    coordinator.async_refresh.assert_awaited_once()
+    after.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_daily_refresh_skips_demo_mode() -> None:
+    captured, _entry, manager, coordinator, _track, _unsub = _schedule({}, demo=True)
+    await captured["callback"](None)
+    manager.async_refresh_transactions.assert_not_awaited()
+    coordinator.async_refresh.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_daily_refresh_swallows_a_failure() -> None:
+    captured, _entry, manager, coordinator, _track, _unsub = _schedule({})
+    manager.async_refresh_transactions.side_effect = RuntimeError("bank down")
+    await captured["callback"](None)  # must not raise into the scheduler
+    coordinator.async_refresh.assert_not_awaited()
+
+
+def test_daily_refresh_disabled_registers_nothing() -> None:
+    _captured, entry, _m, _c, track, _unsub = _schedule({"daily_refresh_enabled": False})
+    track.assert_not_called()
+    assert entry.unloaders == []

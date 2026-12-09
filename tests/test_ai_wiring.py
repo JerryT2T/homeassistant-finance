@@ -46,6 +46,7 @@ class _Mgr(QuestionsMixin):
         self._hass = MagicMock()
         self._hass.data = {}
         self._hass.services.has_service.side_effect = lambda d, s: d == "ai_task"
+        self._entry = MagicMock()
         self.derived = 0
         self._derive_from_ledger()
 
@@ -310,15 +311,31 @@ def test_schedule_is_background_and_single_flight() -> None:
     mgr = _Mgr([_tx("Zorblax Quux", -30)])
     task = MagicMock()
     task.done.return_value = False
-    mgr._hass.async_create_background_task.side_effect = lambda coro, name: (coro.close(), task)[1]
+    mgr._entry.async_create_background_task.side_effect = (
+        lambda hass, coro, name: (coro.close(), task)[1]
+    )
     mgr.schedule_ai_categorization()
     mgr.schedule_ai_categorization()  # still running -> no second task
-    assert mgr._hass.async_create_background_task.call_count == 1
+    assert mgr._entry.async_create_background_task.call_count == 1
+
+
+def test_schedule_task_is_owned_by_the_config_entry() -> None:
+    """HA cancels an entry-owned task on unload/reload; a hass task would outlive it."""
+    mgr = _Mgr([_tx("Zorblax Quux", -30)])
+    mgr._entry.async_create_background_task.side_effect = (
+        lambda hass, coro, name: (coro.close(), MagicMock())[1]
+    )
+    mgr.schedule_ai_categorization()
+    mgr._entry.async_create_background_task.assert_called_once()
+    hass_arg, _coro, name = mgr._entry.async_create_background_task.call_args.args
+    assert hass_arg is mgr._hass
+    assert name == "finance_dashboard_ai_categorize"
+    mgr._hass.async_create_background_task.assert_not_called()
 
 
 def test_schedule_never_raises() -> None:
     mgr = _Mgr([])
-    mgr._hass.async_create_background_task.side_effect = RuntimeError("boom")
+    mgr._entry.async_create_background_task.side_effect = RuntimeError("boom")
     mgr.schedule_ai_categorization()
 
 

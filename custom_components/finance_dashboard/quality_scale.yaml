@@ -4,7 +4,7 @@ rules:
   # --- Bronze ---
   action-setup:
     status: done
-    comment: Services are registered in async_setup_entry (kept there because the closures need the manager).
+    comment: Services are registered once in async_setup with voluptuous schemas; each handler resolves the loaded entry at call time and raises ServiceValidationError (not_loaded) without one.
   appropriate-polling:
     status: exempt
     comment: No polling at all. Live fetches are user-triggered plus exactly one scheduled refresh per day; the coordinator has update_interval=None.
@@ -47,6 +47,7 @@ rules:
     comment: Setup does not raise ConfigEntryNotReady/AuthFailed yet because it never calls the bank (cache only).
   unique-config-entry:
     status: done
+    comment: manifest single_config_entry plus an abort (single_instance_allowed) in the user step.
 
   # --- Silver ---
   action-exceptions:
@@ -54,6 +55,7 @@ rules:
     comment: The refresh button and services raise HomeAssistantError.
   config-entry-unloading:
     status: done
+    comment: Platforms unload, the manager refuses bank calls after shutdown, the AI pass is an entry-owned task, the HTTP views are registered once per process.
   docs-configuration-parameters:
     status: todo
   docs-installation-parameters:

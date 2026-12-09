@@ -27,7 +27,8 @@
     },
     "abort": {
       "already_configured": "Finance is already configured.",
-      "reconfigure_successful": "The Enable Banking credentials were updated."
+      "reconfigure_successful": "The Enable Banking credentials were updated.",
+      "single_instance_allowed": "Only one Finance entry is allowed. Use Reconfigure on the existing entry to change the credentials."
     }
   },
   "options": {
@@ -342,6 +343,11 @@
         "finance": "Finance & obligations",
         "other": "Other"
       }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "The Finance integration is not loaded. Enable or set up the entry and try again."
     }
   }
 }

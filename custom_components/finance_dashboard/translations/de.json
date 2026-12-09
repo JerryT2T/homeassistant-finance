@@ -27,7 +27,8 @@
     },
     "abort": {
       "already_configured": "Finance ist bereits eingerichtet.",
-      "reconfigure_successful": "Die Enable-Banking-Zugangsdaten wurden aktualisiert."
+      "reconfigure_successful": "Die Enable-Banking-Zugangsdaten wurden aktualisiert.",
+      "single_instance_allowed": "Es ist nur ein Finance-Eintrag möglich. Nutze „Neu konfigurieren“ am bestehenden Eintrag, um die Zugangsdaten zu ändern."
     }
   },
   "options": {
@@ -342,6 +343,11 @@
         "finance": "Finanzen & Verpflichtungen",
         "other": "Sonstiges"
       }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "Die Finance-Integration ist nicht geladen. Aktiviere den Eintrag oder richte ihn ein und versuche es dann erneut."
     }
   }
 }

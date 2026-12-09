@@ -28,6 +28,15 @@ Cost positions and income are edited over HTTP only (`POST`/`DELETE /budget_plan
 `refresh_accounts` only re-reads account metadata (IBAN, name). Both are background calls (no
 request context) and count against the bank's daily budget.
 
+Registration: once, in `async_setup`, each with a voluptuous schema mirroring `services.yaml`
+(`SERVICE_SCHEMAS` in `__init__.py`: `days` 1..365, `month` 1..12, `year` 2020..2100, a known
+budget category and a limit 0..10000, ISO dates for `export_csv`, no unknown keys). Every
+handler resolves the loaded config entry at call time; with none (unloaded, disabled, still
+setting up) it raises `ServiceValidationError` `not_loaded` and never reaches the manager. A
+shut-down manager also refuses to build a bank client. `toggle_demo`, `POST /demo/toggle` and
+the `demo_mode` option share `async_apply_demo_mode` (real-data backup, option persisted,
+applied live without a reload); `enable_total_balance_sensor` reloads the entry.
+
 Admin-only (like `POST /refresh`): `refresh_accounts`, `refresh_transactions`,
 `categorize_transactions`, `set_budget_limit`, `export_csv`, `toggle_demo`, `import_spreadsheet`,
 `reprocess_data`, `get_transfer_plan` (like `GET /transfer_plan`) and the refresh button. A non-admin user gets `admin_required`; a call without a

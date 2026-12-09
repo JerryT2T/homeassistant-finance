@@ -145,6 +145,8 @@ class FinanceDashboardManager(
         self._entry = entry
         self._credential_manager = None
         self._banking_client = None
+        # Set by async_shutdown: no bank client is ever built again afterwards.
+        self._shut_down = False
         self._categorizer = None
         # LEGACY plaintext cache — read once for migration, then deleted.
         self._transaction_store = Store(hass, TRANSACTION_CACHE_VERSION, TRANSACTION_CACHE_KEY)
@@ -423,6 +425,11 @@ class FinanceDashboardManager(
 
     async def async_shutdown(self) -> None:
         """Clean shutdown — persist cache, clear sensitive data from memory."""
+        self._shut_down = True
+        # HA cancels the entry-owned AI task on unload; cancel it here as well.
+        ai_task = getattr(self, "_ai_task", None)
+        if ai_task is not None and not ai_task.done():
+            ai_task.cancel()
         # Only persist real transactions — never overwrite cache with demo data
         if not self._demo_mode:
             await self._persist_transactions()

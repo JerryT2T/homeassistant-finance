@@ -193,6 +193,10 @@ class FinanceDashboardConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Collect Enable Banking API credentials and create the entry."""
+        # One entry only (manifest single_config_entry): the credential store
+        # is global, so a second entry would overwrite the first one's key.
+        if self._async_current_entries():
+            return self.async_abort(reason="single_instance_allowed")
         errors: dict[str, str] = {}
         if user_input is not None:
             application_id = user_input["application_id"].strip()

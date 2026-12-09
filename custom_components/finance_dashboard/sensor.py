@@ -476,10 +476,15 @@ class MonthlySummarySensor(FinanceMainEntity, SensorEntity):
 
     @property
     def native_value(self) -> float | None:
-        """Current-month balance (income - expenses)."""
+        """Current-month balance (income - expenses); unknown without a summary.
+
+        ``None``, never an invented 0: with state class TOTAL a 0 would enter
+        the long-term statistics as a real value.
+        """
         if not self.coordinator.data:
             return None
-        return self.coordinator.data.get("summary", {}).get("balance", 0)
+        summary = self.coordinator.data.get("summary") or {}
+        return summary.get("balance")
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -491,8 +496,19 @@ class MonthlySummarySensor(FinanceMainEntity, SensorEntity):
         """
         if not self.coordinator.data:
             return {}
-        summary = self.coordinator.data.get("summary", {})
+        summary = self.coordinator.data.get("summary") or {}
         status = self.coordinator.data.get("refresh_status", {}) or {}
+        refresh = {
+            "last_refresh_stats": public_refresh_stats(status.get("stats")),
+            "is_refreshing": status.get("is_refreshing", False),
+            "cache_age_seconds": status.get("cache_age_seconds"),
+            "cache_is_stale": status.get("cache_is_stale", False),
+            "demo_mode": status.get("demo_mode", False),
+            "rate_limited_until": summary.get("rate_limited_until"),
+        }
+        if "balance" not in summary:
+            # No summary yet: refresh status only, no aggregates made up as 0.
+            return refresh
         return {
             "total_income": summary.get("total_income", 0),
             "total_expenses": summary.get("total_expenses", 0),
@@ -503,10 +519,5 @@ class MonthlySummarySensor(FinanceMainEntity, SensorEntity):
             "fixed_costs": summary.get("fixed_costs", 0),
             "variable_costs": summary.get("variable_costs", 0),
             "last_refresh": summary.get("last_refresh"),
-            "rate_limited_until": summary.get("rate_limited_until"),
-            "last_refresh_stats": public_refresh_stats(status.get("stats")),
-            "is_refreshing": status.get("is_refreshing", False),
-            "cache_age_seconds": status.get("cache_age_seconds"),
-            "cache_is_stale": status.get("cache_is_stale", False),
-            "demo_mode": status.get("demo_mode", False),
+            **refresh,
         }

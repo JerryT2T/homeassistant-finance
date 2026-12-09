@@ -36,28 +36,23 @@ class FinanceDashboardDemoToggleView(HomeAssistantView):
             )
 
         manager = _get_manager(hass)
+        entry = hass.data.get(DOMAIN, {}).get("entry")
 
-        if not manager:
+        if not manager or entry is None:
             # Without a manager, demo mode has no meaning — there is no
             # coordinator to push into, no entities to update, and no
             # persistence path. Return 503 so the frontend can guide the
             # user to complete the setup wizard first.
             return self.json({"error": "Not configured"}, status_code=503)
 
+        # The same path as the toggle_demo service and the options dialog:
+        # real-data backup, options persisted (survives a restart), entities
+        # refreshed.
+        from .. import async_apply_demo_mode
+
         enabled = not manager.demo_mode
-        manager.set_demo_mode(enabled)
-
-        # Persist to entry.options so demo survives HA restarts
-        entry = hass.data.get(DOMAIN, {}).get("entry")
-        if entry:
-            new_options = {**entry.options, "demo_mode": enabled}
-            hass.config_entries.async_update_entry(entry, options=new_options)
-
-        # Trigger coordinator refresh so entities update
-        domain_data = hass.data.get(DOMAIN, {})
-        coordinator = domain_data.get(f"{entry.entry_id}_coordinator") if entry else None
-        if coordinator:
-            await coordinator.async_refresh()
+        coordinator = hass.data.get(DOMAIN, {}).get(f"{entry.entry_id}_coordinator")
+        await async_apply_demo_mode(hass, entry, manager, coordinator, enabled)
         return self.json({"demo_mode": enabled})
 
 
