@@ -13,14 +13,16 @@ ledger being derived again:
   (ingest, reprocess, an answer, an owner or transfer override);
 - ``_contract_cat_rev``: bumped when contract categories rewrite booking
   categories in place (``remember_contract_categories``);
-- the label, refund and contract stores' ``revision``: bumped inside their
-  own saves, so no write path can skip it;
+- the label and refund stores' ``revision``: bumped inside their own saves,
+  so no write path can skip it;
 - the ledger list's identity and length, the accounts and the transfer
   overrides, and the day (contract deadlines move with it).
 
-The contract list additionally keys on the contract store's state: an
-override is tried in memory before it is saved (``split``). Demo mode
-bypasses the cache. Cache only, never a bank call.
+The contract list additionally keys on the contract store's state instead of
+a revision: an override is tried in memory before it is saved (``split``).
+Every key is read in the same synchronous step as the build it belongs to: an
+``await`` in between could file old data under a newer key. Demo mode bypasses
+the cache. Cache only, never a bank call.
 """
 
 from __future__ import annotations
@@ -41,13 +43,10 @@ def _revision(store: Any) -> tuple[int, int] | None:
 
 def data_key(host: Any) -> tuple[Any, ...]:
     """Everything a view over the whole ledger reads, as one comparable key."""
-    from ..contracts import _STORE_KEY
-
     hass_data = getattr(getattr(host, "_hass", None), "data", None)
     domain = hass_data.get(DOMAIN) if isinstance(hass_data, dict) else None
     domain = domain if isinstance(domain, dict) else {}
-    contracts = domain.get(_STORE_KEY)
-    txs = getattr(host, "_transactions", None) or []
+    txs = getattr(host, "_transactions", None)  # no "or []": a new list is a new id
     state = json.dumps(
         {
             "accounts": getattr(host, "_accounts", None) or [],
@@ -60,11 +59,9 @@ def data_key(host: Any) -> tuple[Any, ...]:
         getattr(host, "_derive_version", 0),
         getattr(host, "_contract_cat_rev", 0),
         id(txs),
-        len(txs),
+        len(txs or ()),
         _revision(domain.get("_label_store")),
         _revision(domain.get("_refund_store")),
-        _revision(contracts),
-        _revision(getattr(contracts, "structure", None)),
         hashlib.sha256(state.encode()).hexdigest(),
         date.today().isoformat(),
     )
@@ -131,12 +128,15 @@ class DerivedMixin:
             copier=dict,
         )
 
-    async def async_contracts(self, dismissed: list | None = None) -> list[dict[str, Any]]:
-        """Expense contracts from the cache (the contracts tab's list), built once per data version.
+    async def async_contracts(
+        self, dismissed: list | None = None, *, persist: bool = True
+    ) -> list[dict[str, Any]]:
+        """Expense contracts (the contracts tab's list), built once per data version.
 
         A ``dismissed`` list collects the series answered "Kein Vertrag"
-        (#158). Learned aliases are saved by the store (skipped while its
-        file could not be read). The caller gets its own copy.
+        (#158). ``persist=False`` never writes (the Start page): learned
+        aliases stay in memory and the next persisting caller saves them.
+        The caller gets its own copy.
         """
         from ..contracts import async_get_store, build_contracts, own_account_names
         from ..household_summary import counted_transactions, pending_debits
@@ -152,21 +152,22 @@ class DerivedMixin:
             )
             return contracts, found
 
+        def key() -> tuple[Any, ...]:
+            return (self._data_key(), id(store), contract_store_digest(store))
+
         if getattr(self, "_demo_mode", False):
             contracts, found = build()
-            await store.async_save_if_changed()
         else:
             cache = self._derived_cache_dict()
-            key = (self._data_key(), id(store), contract_store_digest(store))
             hit = cache.get("contracts")
-            if hit is not None and hit[0] == key:
+            if hit is not None and hit[0] == key():
                 contracts, found = copy.deepcopy(hit[1])
             else:
                 contracts, found = build()
-                await store.async_save_if_changed()
-                # re-key after the pass: learned aliases are part of the store state
-                key = (self._data_key(), id(store), contract_store_digest(store))
-                cache["contracts"] = (key, copy.deepcopy((contracts, found)))
+                # keyed after the pass: learned aliases are part of the store state
+                cache["contracts"] = (key(), copy.deepcopy((contracts, found)))
+        if persist:
+            await store.async_save_if_changed()
         if dismissed is not None:
             dismissed.extend(found)
         return contracts

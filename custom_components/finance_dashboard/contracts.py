@@ -350,8 +350,6 @@ class ContractStore:
         # False after a load error: the file is kept, saves are refused.
         self.writable = True
         self.load_error: str | None = None
-        # bumped on every save and learned alias: part of the manager's cache key
-        self.revision = 0
 
     async def async_load(self) -> None:
         try:
@@ -393,7 +391,6 @@ class ContractStore:
         aliases and notified markers stay in memory: they are relearned, and
         a marker kept in memory stops an event from firing twice.
         """
-        self.revision = getattr(self, "revision", 0) + 1
         if not getattr(self, "writable", True):
             self.contracts, self.manual = {}, {}
             raise StorageReadOnlyError(STORAGE_KEY_CONTRACTS)
@@ -412,7 +409,6 @@ class ContractStore:
         if key and self.aliases.get(key) != sid:
             self.aliases[key] = sid
             self._aliases_changed = True
-            self.revision = getattr(self, "revision", 0) + 1
 
     async def async_save_if_changed(self) -> None:
         """Persist aliases learned during a detection pass.
@@ -530,7 +526,6 @@ class ContractStructure:
         # False after a load error: the file is kept, saves are refused.
         self.writable = True
         self.load_error: str | None = None
-        self.revision = 0  # bumped on every save (cache key)
 
     async def async_load(self) -> None:
         try:
@@ -561,7 +556,6 @@ class ContractStructure:
 
     async def async_save(self) -> None:
         """Persist; refused (and the in-memory edits dropped) while read-only."""
-        self.revision = getattr(self, "revision", 0) + 1
         if not getattr(self, "writable", True):
             self.merges, self.splits, self.assignments = {}, {}, {}
             raise StorageReadOnlyError(STORAGE_KEY_OVERRIDES)

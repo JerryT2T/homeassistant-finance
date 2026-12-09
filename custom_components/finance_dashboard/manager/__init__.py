@@ -788,11 +788,11 @@ class FinanceDashboardManager(
         txs = self._transactions
         if (
             categories == getattr(self, "_contract_categories", None)
-            and getattr(self, "_contract_cat_applied_to", None) == id(txs)
+            and getattr(self, "_contract_cat_applied_to", None) is txs
         ):
             return
         self._contract_categories = categories
-        self._contract_cat_applied_to = id(txs)
+        self._contract_cat_applied_to = txs
         apply_contract_categories(txs, categories)
         self._contract_cat_rev = getattr(self, "_contract_cat_rev", 0) + 1
 
@@ -1743,9 +1743,11 @@ class FinanceDashboardManager(
             confirmed: True = user agrees it's a chain, False = reject
         """
         self._transfer_overrides[chain_id] = confirmed
-        await self._transfer_override_store.async_save(self._transfer_overrides)
-        # Apply to in-memory transactions immediately
+        # Apply to in-memory transactions immediately, before the save: the
+        # overrides are part of the data-version key (``_derived``), so a read
+        # during the save must not cache unchanged rows under the new key.
         apply_overrides(self._transactions, self._transfer_overrides)
+        await self._transfer_override_store.async_save(self._transfer_overrides)
         _LOGGER.info(
             "Transfer chain %s %s",
             chain_id,

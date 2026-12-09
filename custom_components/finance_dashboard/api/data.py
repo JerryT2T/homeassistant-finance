@@ -350,10 +350,19 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
         limit = _int_param(request, "limit", DEFAULT_PAGE_LIMIT, 1, MAX_PAGE_LIMIT)
         offset = _int_param(request, "offset", 0, 0, 10**9)
 
+        # Loads the stores (awaits) first: the rows, their reasons and the netted
+        # lines below are read in one step, or a re-derive could mix two ledgers.
+        refunds = await _refund_analysis(request, manager)
+        allocations = refunds.get("allocations")
         rows = manager.get_cached_transactions(limit=10**9)
-        cached = isinstance(manager, DerivedMixin)
-        if cached:  # the same row objects as the ledger: their ids match
+        lines = None
+        if isinstance(manager, DerivedMixin):  # the ledger's own row objects: their ids match
             movement = manager.movement_view()
+            lines = manager._derived(  # noqa: SLF001
+                "list_lines",
+                lambda: _netted_lines(rows, manager._accounts, allocations),  # noqa: SLF001
+                copier=list,
+            )
         else:
             movement = movement_reasons(rows, manager._accounts)  # noqa: SLF001
         filtered = _filter_rows(rows, request, movement)
@@ -361,7 +370,6 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
 
         page = filtered[offset : offset + limit]
         resolved = await _resolve_page(request, manager, page)
-        refunds = await _refund_analysis(request, manager)
         refund_state = await _refund_states(request, manager, refunds)
         sanitized = []
         clf = manager._classifier()  # noqa: SLF001
@@ -417,15 +425,6 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
 
             sanitized.append(entry)
 
-        allocations = refunds.get("allocations")
-        if cached:
-            lines = manager._derived(  # noqa: SLF001
-                "list_lines",
-                lambda: _netted_lines(rows, manager._accounts, allocations),  # noqa: SLF001
-                copier=list,
-            )
-        else:
-            lines = None
         return self.json(
             {
                 "privacy": "admin_full",

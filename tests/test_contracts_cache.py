@@ -75,13 +75,85 @@ async def test_a_contract_decision_in_memory_invalidates() -> None:
     assert len(calls) == 2
 
 
-async def test_a_contract_store_save_invalidates() -> None:
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda h, s: setattr(h, "_derive_version", 1),  # ledger, answer, owner: a re-derive
+        lambda h, s: setattr(h, "_contract_cat_rev", 1),
+        lambda h, s: h._accounts[0].update(person="Max"),
+        lambda h, s: h._transfer_overrides.update({"chain:1": False}),
+        lambda h, s: setattr(h, "_transactions", [{"bookingDate": "2026-01-01"}]),
+        lambda h, s: s.contracts.update(s1=contracts_mod.Contract("s1", start="2026-01-01")),
+        lambda h, s: s.manual.update(m={"name": "Hausrat", "interval": "yearly", "created": ""}),
+        lambda h, s: s.structure.merges.update(a=["b"]),
+        lambda h, s: s.structure.splits.update(payee="amount"),
+        lambda h, s: s.structure.assignments.update(key="s1"),
+    ],
+)
+async def test_every_input_of_the_contract_list_invalidates(change) -> None:
     host, store, calls = _Host(), _store(), []
-    host._hass.data[DOMAIN] = {contracts_mod._STORE_KEY: store}  # noqa: SLF001
+    host._transfer_overrides = {}
+    store.structure = contracts_mod.ContractStructure(None, store=FakeStore())
     await _contracts(host, store, calls)
-    store.revision = getattr(store, "revision", 0) + 1  # what ContractStore.async_save does
+    await _contracts(host, store, calls)
+    assert len(calls) == 1
+    change(host, store)
     await _contracts(host, store, calls)
     assert len(calls) == 2
+
+
+async def test_the_start_page_never_saves_but_a_contracts_read_does() -> None:
+    """GET /home reads the list without a write; what it learned is saved by the next reader."""
+    from custom_components.finance_dashboard.api import questions
+
+    host, store = _Host(), _store()
+    host.get_questions = lambda _user: {"questions": []}
+    request = MagicMock()
+    with (
+        patch.object(contracts_mod, "async_get_store", AsyncMock(return_value=store)),
+        patch.object(contracts_mod, "build_contracts", lambda *_a, **_k: []),
+    ):
+        await questions.async_question_queue(request, host)  # the badge
+        await host._contracts_list()  # the hint and year inputs
+        store.async_save_if_changed.assert_not_awaited()
+        await host.async_contracts()  # a cache hit still saves what was learned
+        store.async_save_if_changed.assert_awaited_once()
+
+
+async def test_a_rederive_during_the_save_is_not_cached_as_current() -> None:
+    host, store, calls = _Host(), _store(), []
+
+    async def save_while_rederiving():
+        host._derive_version = 1
+
+    store.async_save_if_changed = save_while_rederiving
+
+    def fake_build(*_a, **_k):
+        calls.append(1)
+        return []
+
+    with (
+        patch.object(contracts_mod, "async_get_store", AsyncMock(return_value=store)),
+        patch.object(contracts_mod, "build_contracts", fake_build),
+    ):
+        await host.async_contracts()
+        await host.async_contracts()
+    assert len(calls) == 2
+
+
+async def test_a_chain_decision_reaches_the_rows_before_its_save() -> None:
+    mgr, _labels, _refunds = _manager()
+    for row in mgr._transactions:
+        row.update(_transfer_chain_id="c1", _transfer_confirmed=None)
+    assert mgr._counted_view() == []
+    seen = []
+
+    async def save(_overrides):
+        seen.append(len(mgr._counted_view()))  # a read while the save is pending
+
+    mgr._transfer_override_store = SimpleNamespace(async_save=save)
+    await mgr.async_confirm_transfer_chain("c1", False)
+    assert seen[0] > 0 and len(mgr._counted_view()) == seen[0]
 
 
 async def test_demo_mode_bypasses_the_contract_cache() -> None:
@@ -123,21 +195,10 @@ def test_derive_from_ledger_bumps_version() -> None:
 
 
 async def test_every_store_save_bumps_its_revision() -> None:
-    labels = LabelStore(None, store=FakeStore())
-    refunds = RefundStore(None, store=FakeStore())
-    structure = contracts_mod.ContractStructure(None, store=FakeStore())
-    for store in (labels, refunds, structure):
+    for store in (LabelStore(None, store=FakeStore()), RefundStore(None, store=FakeStore())):
         before = store.revision
         await store.async_save()
         assert store.revision == before + 1
-
-    contract_store = blank_store()
-    contract_store._store = FakeStore()  # noqa: SLF001
-    contract_store.revision = 0
-    await contract_store.async_save()
-    assert contract_store.revision == 1
-    contract_store.learn_alias("netflix", "s1")  # a learned alias changes the detection input
-    assert contract_store.revision == 2
 
 
 # ---------------------------------------------------------------------------

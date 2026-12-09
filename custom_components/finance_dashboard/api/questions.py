@@ -50,8 +50,8 @@ async def async_question_queue(request: web.Request, manager) -> dict:
     ``manager._questions.merge_question_queue``: ``GET /questions`` serves it
     and the Start badge counts it, so both show the same number. The
     contracts come from the memoised list (``DerivedMixin.async_contracts``):
-    a GET neither reruns detection nor rewrites booking categories (the
-    derive keeps those current).
+    a GET neither reruns detection, nor saves the contract store, nor rewrites
+    booking categories (the derive keeps those current).
     """
     from .contracts import _contracts_for
 
@@ -60,7 +60,7 @@ async def async_question_queue(request: web.Request, manager) -> dict:
     contracts = None
     try:
         if isinstance(manager, DerivedMixin):
-            contracts = await manager.async_contracts()
+            contracts = await manager.async_contracts(persist=False)
         else:
             _store, contracts = await _contracts_for(request, manager)
     except Exception:  # noqa: BLE001 - contract questions are an addition

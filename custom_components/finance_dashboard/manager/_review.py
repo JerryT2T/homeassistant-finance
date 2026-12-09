@@ -56,8 +56,9 @@ class ReviewMixin:
 
         The one memoised contract list (``DerivedMixin.async_contracts``):
         repeated year/review/home requests with unchanged data run detection once.
+        Never writes: ``GET /home`` reads it.
         """
-        return await self.async_contracts()
+        return await self.async_contracts(persist=False)
 
     def _ai_merchant_suggestions(self) -> dict[str, str]:
         mem = self._review_memory()

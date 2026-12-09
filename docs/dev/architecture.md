@@ -136,9 +136,11 @@ Fernet encryption, decryption and parsing run in the executor. The on-disk envel
 - **Data-version cache** (`manager/_derived.py`): contract detection, the refund matcher, the
   counted view, the movement reasons and the booking list's netted totals are built once per data
   version and served as copies. The key holds `_derive_version` (every re-derive),
-  `_contract_cat_rev` (contract categories rewritten in place), the label / refund / contract
-  stores' `revision` (bumped inside their own saves), the ledger list, accounts, transfer
-  overrides and the day; the contract list also keys on the contract store's state. Demo mode
+  `_contract_cat_rev` (contract categories rewritten in place), the label / refund stores'
+  `revision` (bumped inside their own saves), the ledger list, accounts, transfer overrides and
+  the day; the contract list also keys on the contract store's state. Read the key in the same
+  synchronous step as the build. `GET /home` reads contracts with `persist=False`: it never
+  saves. Demo mode
   bypasses it. A new input to one of these views must become part of that key.
 - **History backfill**: the first attended fetch of an account per bank session requests
   `HISTORY_BACKFILL_DAYS` (3650 → 730 → 365 → 90, stepping down on HTTP 400/422). Background fetches
