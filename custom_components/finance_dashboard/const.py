@@ -70,6 +70,17 @@ MAX_FETCH_DAYS = 365
 # as the bank gives, stepping down when it rejects the period.
 HISTORY_BACKFILL_DAYS = (3650, 730, 365, DEFAULT_FETCH_DAYS)
 TRANSACTION_MAX_PAGES = 200
+# A bank whose full-history window timed out or failed (5xx) is asked for it
+# again only after this many days, or after a re-link.
+BACKFILL_RETRY_DAYS = 7
+
+# Seconds one Enable Banking request may take.  A transaction page gets longer:
+# FinTS-backed banks assemble years of bookings before they answer.
+REQUEST_TIMEOUT_SECONDS = 30
+TRANSACTION_TIMEOUT_SECONDS = 90
+REQUEST_CONNECT_TIMEOUT_SECONDS = 15
+# Pause before the one retry of an attended call (a background call has none).
+ATTENDED_RETRY_DELAY_SECONDS = 2.5
 
 # Bank config subentries + consent expiry
 SUBENTRY_TYPE_BANK = "bank"

@@ -568,7 +568,8 @@ class FinanceDashboardManager(
                 acc_id = account.get("id")
                 if not acc_id:
                     continue
-                self._budget.record_attempt(bank_id, account_key(account), attended=False)
+                akey = account_key(account)
+                self._budget.record_attempt(bank_id, akey, attended=False)
                 try:
                     details = await client.async_get_account_details(acc_id)
                 except RateLimitExceeded as rle:
@@ -582,12 +583,12 @@ class FinanceDashboardManager(
                     break  # only THIS bank stops
                 except Exception as exc:
                     _LOGGER.warning("Failed to refresh account %s", str(acc_id)[:8])
-                    self._budget.record_error(bank_id, type(exc).__name__)
+                    self._budget.record_error(bank_id, type(exc).__name__, akey)
                     continue
                 updates[id(account)] = _merge_account_details(
                     account, (details or {}).get("account") or {}
                 )
-                self._budget.record_success(bank_id)
+                self._budget.record_success(bank_id, account_key=akey)
 
         if updates:
             self.async_set_accounts([updates.get(id(a), a) for a in self._accounts])

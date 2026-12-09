@@ -781,7 +781,8 @@ async def test_429_blocks_only_the_affected_bank():
     status = {s["bank_id"]: s for s in mgr.get_bank_status()}
     assert status["b1"]["blocked_until"] is not None
     assert status["b2"]["blocked_until"] is None and status["b2"]["last_success"]
-    assert mgr.last_refresh_stats["outcome"] == "rate_limited"
+    # b2 was fetched: the limit of b1 does not name the whole run
+    assert mgr.last_refresh_stats["outcome"] == "partial"
     assert mgr.rate_limited_until is None  # b2 is still fetchable
     # next background refresh skips b1 without calling it
     client.tx_calls.clear()

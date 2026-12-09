@@ -228,6 +228,14 @@ summary { min-height: var(--fd-touch); display: flex; align-items: center; color
 .empty .btn { margin-top: 10px; }
 `;
 
+// The budget's error codes with a text of their own; any other code is shown as is.
+const BANK_ERRORS = new Set(["timeout", "network", "malformed_response", "pagination_truncated", "consent_expired", "rate_limited"]);
+
+function bankError(code) {
+  if (BANK_ERRORS.has(code)) return tr(`fr.bank.err.${code}`);
+  return String(code).startsWith("http_") ? `HTTP ${String(code).slice(5)}` : code;
+}
+
 const AI_NAMES = { xai: "Grok (xAI)", anthropic: "Claude", openai: "ChatGPT" };
 
 const OUTCOME_CLS = { ok: "ok", rebuilt: "ok", partial: "near", rate_limited: "near", empty: "unk", unavailable: "unk", error: "over" };
@@ -382,7 +390,7 @@ class FdFreshness extends HTMLElement {
     if (b.last_attended_at) facts.push(`<span>${escHtml(tr("fr.bank.last_manual", { date: fmtDate(b.last_attended_at, true) }))}</span>`);
     if (blocked) facts.push(`<span class="warn">${escHtml(tr("fr.bank.blocked", { date: fmtDate(b.blocked_until, true) }))}</span>`);
     if (b.last_success) facts.push(`<span>${escHtml(tr("fr.bank.last_success", { date: fmtDate(b.last_success, true) }))}</span>`);
-    if (b.last_error) facts.push(`<span class="warn">${escHtml(tr("fr.bank.last_error", { error: b.last_error }))}</span>`);
+    if (b.last_error) facts.push(`<span class="warn">${escHtml(tr("fr.bank.last_error", { error: bankError(b.last_error) }))}</span>`);
     const renew = state === "ok" || !this._isAdmin ? "" : `<button class="btn sm" data-act="manage">${escHtml(tr("fr.bank.renew"))}</button>`;
     return `<div class="bk"><div style="min-width:0;flex:1">
     <div class="nm">${escHtml(b.title || "Bank")} <span class="chip ${cls}">${escHtml(badge)}</span></div>

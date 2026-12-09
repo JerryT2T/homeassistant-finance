@@ -99,8 +99,4 @@ class BudgetLimitNumber(AdminGatedEntityMixin, NumberEntity, RestoreEntity):
         await self._async_require_admin()
         self._attr_native_value = value
         self.async_write_ha_state()
-        _LOGGER.debug(
-            "Budget limit for %s set to %.2f EUR",
-            self._category,
-            value,
-        )
+        _LOGGER.debug("Budget limit for %s updated", self._category)

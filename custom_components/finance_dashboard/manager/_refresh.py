@@ -19,12 +19,14 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.util import dt as dt_util
 
 from ..const import (
+    BACKFILL_RETRY_DAYS,
     DEFAULT_FETCH_DAYS,
     HISTORY_BACKFILL_DAYS,
     INCREMENTAL_OVERLAP_DAYS,
     MAX_FETCH_DAYS,
 )
 from ..iban_mask import mask_iban
+from ..tx_dates import parse_utc
 
 if TYPE_CHECKING:
     pass
@@ -40,6 +42,40 @@ _GLOBAL_RATE_LIMIT_KEY = "_global_rate_limit_until"
 # Maximum number of in-memory OAuth state tokens (F5)
 _OAUTH_STATES_MAX = 32
 _OAUTH_STATES_EVICT = 16
+
+# Toast text for a pagination the client had to stop (``truncated_reason``).
+_TRUNCATED_TEXT = {
+    "pagination_loop": "unvollständig — die Bank lieferte Seiten im Kreis",
+    "page_limit": "unvollständig — Seitenlimit erreicht",
+}
+
+
+def _transport_error(exc: Exception) -> tuple[str, str]:
+    """``(budget error code, user-facing text)`` of a failure without HTTP status.
+
+    The exception's own text is English, names host and port, or is empty
+    (``TimeoutError``), so it never reaches the user.
+    """
+    from ..enablebanking_client import MalformedResponse
+
+    if isinstance(exc, MalformedResponse):
+        return "malformed_response", "Ungültige Antwort der Bank"
+    if isinstance(exc, TimeoutError):
+        return "timeout", "Bank nicht erreichbar (Zeitüberschreitung)"
+    return "network", "Keine Verbindung zu Enable Banking"
+
+
+def _window_too_long(exc: Exception) -> bool:
+    """Whether the bank may have choked on the window's length (5xx, slow answer).
+
+    A connection that never came up (``ClientConnectionError``, which covers
+    the connect timeout) says nothing about the window.
+    """
+    import aiohttp
+
+    if isinstance(exc, aiohttp.ClientResponseError):
+        return exc.status >= 500
+    return isinstance(exc, TimeoutError) and not isinstance(exc, aiohttp.ClientConnectionError)
 
 
 class RefreshMixin:
@@ -131,16 +167,36 @@ class RefreshMixin:
             # after record_attempt has already spent a budget slot.
             span = min(max(int(days), 1), MAX_FETCH_DAYS)
             return (now - timedelta(days=span)).strftime("%Y-%m-%d")
-        floor = now - timedelta(days=DEFAULT_FETCH_DAYS)
+        floor = (now - timedelta(days=DEFAULT_FETCH_DAYS)).strftime("%Y-%m-%d")
         last = self._ledger.last_booked_date(account_key_)
         if last:
             try:
                 start = datetime.fromisoformat(last[:10]) - timedelta(days=INCREMENTAL_OVERLAP_DAYS)
-                start = start.replace(tzinfo=floor.tzinfo)
-                return max(start, floor).strftime("%Y-%m-%d")
             except ValueError:
-                pass
-        return floor.strftime("%Y-%m-%d")
+                return floor
+            # A window that broke off half-way left a hole below the newest
+            # booking: ask for all of it again until it came through.
+            open_from = (self._ledger.meta.get("refetch_from") or {}).get(account_key_)
+            begin = min(start.strftime("%Y-%m-%d"), open_from or "9999")
+            return max(begin, floor)
+        return floor
+
+    def _note_window(self, account_key_: str, date_from: str, *, complete: bool) -> None:
+        """Remember where an incomplete window began; forget it once covered."""
+        open_windows = self._ledger.meta.get("refetch_from") or {}
+        known = open_windows.get(account_key_)
+        if not complete:
+            open_windows[account_key_] = min(date_from, known or date_from)
+        elif known:
+            # The incremental window never reaches below the default span, so
+            # covering that much is all that will ever be asked for again.
+            floor = (self._bank_now() - timedelta(days=DEFAULT_FETCH_DAYS)).strftime("%Y-%m-%d")
+            if date_from > max(known, floor):
+                return
+            del open_windows[account_key_]
+        else:
+            return
+        self._ledger.meta["refetch_from"] = open_windows
 
     def _raw_sink(self, bank_id: str, uid: str, attended: bool, meta: dict[str, Any] | None = None):
         """Callback handing unaltered bank JSON to the raw archive.
@@ -170,10 +226,28 @@ class RefreshMixin:
         """Whether this account still lacks its full-history fetch.
 
         Once per account per bank session: a fresh consent (re-link) is the
-        moment a bank opens its deepest history again.
+        moment a bank opens its deepest history again.  A bank that timed out
+        or failed on the long window is left alone for ``BACKFILL_RETRY_DAYS``
+        (or until the next re-link), so the clicks in between stay quick.
         """
         done = (self._ledger.meta.get("history") or {}).get(account_key_) or {}
-        return not done.get("backfilled") or done.get("session") != session_ref
+        if done.get("backfilled") and done.get("session") == session_ref:
+            return False
+        failed_at = parse_utc(done.get("backfill_failed_at"))
+        return not (
+            failed_at
+            and done.get("backfill_failed_session") == session_ref
+            and dt_util.utcnow() - failed_at < timedelta(days=BACKFILL_RETRY_DAYS)
+        )
+
+    def _mark_backfill_failed(self, account_key_: str, session_ref: str) -> None:
+        """Note a full-history request the bank did not manage (see above)."""
+        history = self._ledger.meta.setdefault("history", {})
+        history[account_key_] = {
+            **(history.get(account_key_) or {}),
+            "backfill_failed_at": dt_util.utcnow().isoformat(),
+            "backfill_failed_session": session_ref,
+        }
 
     async def _async_enrich_account(
         self,
@@ -229,11 +303,14 @@ class RefreshMixin:
 
         ``ladder`` holds window lengths in days (longest first) or a single
         precomputed start.  HTTP 400/422 means "period not allowed" for most
-        ASPSPs and moves to the next step; anything else is raised.
+        ASPSPs and moves to the next step, as does a timeout or 5xx (the bank
+        cannot assemble that much; the result then carries ``stepped_down``).
+        Anything else is raised, a 429 and an auth error above all.
         """
         import aiohttp
 
         last_exc: Exception | None = None
+        stepped_down = False
         for step in ladder:
             date_from = (
                 step
@@ -246,17 +323,22 @@ class RefreshMixin:
                 txns = await client.async_get_transactions(
                     uid, date_from, date_to, psu_ip=psu_ip, on_response=sink, psu_ua=psu_ua
                 )
-            except aiohttp.ClientResponseError as exc:
-                if exc.status not in (400, 422) or step == ladder[-1]:
+            except (TimeoutError, aiohttp.ClientError) as exc:
+                status = getattr(exc, "status", None)
+                too_long = _window_too_long(exc)
+                if not (too_long or status in (400, 422)) or step == ladder[-1]:
                     raise
                 _LOGGER.info(
-                    "Account %s: bank rejected a %s-day window (HTTP %s) — stepping down",
+                    "Account %s: bank rejected a %s-day window (%s) — stepping down",
                     uid[:8],
                     step,
-                    exc.status,
+                    f"HTTP {status}" if status else type(exc).__name__,
                 )
+                stepped_down = stepped_down or too_long
                 last_exc = exc
                 continue
+            if stepped_down:
+                txns["stepped_down"] = True
             if len(ladder) > 1 and not txns.get("booked"):
                 # An empty answer to a full-history request is no proof the
                 # account's past vanished: merge, never erase (live + replay).
@@ -272,6 +354,46 @@ class RefreshMixin:
             )
             return date_from, txns
         raise last_exc or RuntimeError("empty fetch ladder")
+
+    async def _async_fetch_backfill(
+        self,
+        client,
+        uid: str,
+        *,
+        account_key_: str,
+        session_ref: str,
+        date_to: str,
+        psu_ip: str | None,
+        sink,
+        meta: dict[str, Any],
+        psu_ua: str | None = None,
+    ) -> tuple[str, dict[str, Any]]:
+        """Fetch the whole history; a bank that cannot gets the normal window.
+
+        The click still has to bring today's bookings when every step of the
+        ladder times out or fails.
+        """
+        import aiohttp
+
+        try:
+            date_from, txns = await self._async_fetch_window(
+                client, uid, HISTORY_BACKFILL_DAYS, date_to, psu_ip, sink, meta, psu_ua=psu_ua
+            )
+        except (TimeoutError, aiohttp.ClientError) as exc:
+            if not _window_too_long(exc):
+                raise
+            self._mark_backfill_failed(account_key_, session_ref)
+            start = self._fetch_date_from(account_key_, None)
+            if start == meta.get("date_from"):
+                raise  # the ladder's last step was this very window
+            date_from, txns = await self._async_fetch_window(
+                client, uid, (start,), date_to, psu_ip, sink, meta, psu_ua=psu_ua
+            )
+            txns["stepped_down"] = True
+        else:
+            if txns.get("stepped_down"):
+                self._mark_backfill_failed(account_key_, session_ref)
+        return date_from, txns
 
     async def _do_refresh(
         self,
@@ -373,6 +495,10 @@ class RefreshMixin:
                 # even while this fetch is still running.
                 self._budget.record_attempt(bank_id, "", attended=True)
 
+            self._budget.prune_errors(
+                bank_id, {account_key(a) for a in bank["accounts"] if a.get("id")}
+            )
+
             for account in bank["accounts"]:
                 uid = account.get("id")
                 if not uid:
@@ -387,7 +513,7 @@ class RefreshMixin:
                 # Full history only on attended calls: every rejected window is
                 # one more bank call, which the background cap cannot afford.
                 backfill = attended and not days and self._needs_backfill(akey, session_ref)
-                ladder = HISTORY_BACKFILL_DAYS if backfill else (self._fetch_date_from(akey, days),)
+                truncated_text: str | None = None
                 meta: dict[str, Any] = {"account_key": akey, "date_to": date_to}
                 sink = self._raw_sink(bank_id, uid, attended, meta)
 
@@ -396,9 +522,23 @@ class RefreshMixin:
                         enriched |= await self._async_enrich_account(
                             client, account, psu_ip, psu_ua
                         )
-                    date_from, txns = await self._async_fetch_window(
-                        client, uid, ladder, date_to, psu_ip, sink, meta, psu_ua=psu_ua
-                    )
+                    if backfill:
+                        date_from, txns = await self._async_fetch_backfill(
+                            client,
+                            uid,
+                            account_key_=akey,
+                            session_ref=session_ref,
+                            date_to=date_to,
+                            psu_ip=psu_ip,
+                            sink=sink,
+                            meta=meta,
+                            psu_ua=psu_ua,
+                        )
+                    else:
+                        start = self._fetch_date_from(akey, days)
+                        date_from, txns = await self._async_fetch_window(
+                            client, uid, (start,), date_to, psu_ip, sink, meta, psu_ua=psu_ua
+                        )
                     new = self._ledger.ingest(
                         akey,
                         txns.get("booked", []),
@@ -409,7 +549,17 @@ class RefreshMixin:
                     new_ids.update(f"{akey}|{t['_ledger_id']}" for t in new)
                     accounts_hit += 1
                     self._import_banks.append(title)
-                    if backfill:
+                    reason = txns.get("truncated_reason")
+                    self._note_window(akey, date_from, complete=not reason)
+                    if txns.get("error"):
+                        # Pages 1..n are in the ledger; the failure of page
+                        # n+1 is handled like one that brought nothing.
+                        raise txns["error"]
+                    truncated_text = _TRUNCATED_TEXT.get(reason)
+                    if truncated_text:
+                        self._budget.record_error(bank_id, "pagination_truncated", akey)
+                        errors.append(f"{name}: {truncated_text}")
+                    if backfill and not txns.get("stepped_down"):
                         self._ledger.meta.setdefault("history", {})[akey] = {
                             "backfilled": True,
                             "session": session_ref,
@@ -452,15 +602,21 @@ class RefreshMixin:
                 except aiohttp.ClientResponseError as exc:
                     if exc.status in (401, 403):
                         auth_rejected[bank_id] = bank["valid_until"]
-                    self._budget.record_error(bank_id, f"http_{exc.status}")
+                    self._budget.record_error(bank_id, f"http_{exc.status}", akey)
                     _LOGGER.error("Fetch failed for account %s: HTTP %s", uid[:8], exc.status)
                     errors.append(f"{name}: HTTP {exc.status}")
+                except (TimeoutError, aiohttp.ClientError) as exc:
+                    code, text = _transport_error(exc)
+                    _LOGGER.warning("Fetch failed for account %s: %s", uid[:8], type(exc).__name__)
+                    self._budget.record_error(bank_id, code, akey)
+                    errors.append(f"{name}: {text}")
                 except Exception as exc:
                     _LOGGER.exception("Failed to fetch account %s", uid[:8])
-                    self._budget.record_error(bank_id, type(exc).__name__)
-                    errors.append(f"{name}: {str(exc)[:120]}")
+                    self._budget.record_error(bank_id, type(exc).__name__, akey)
+                    errors.append(f"{name}: Unerwarteter Fehler ({type(exc).__name__})")
                 else:
-                    self._budget.record_success(bank_id)
+                    if not truncated_text:
+                        self._budget.record_success(bank_id, account_key=akey)
 
         if auth_rejected:
             if (
@@ -570,7 +726,10 @@ class RefreshMixin:
             len(self._recurring_patterns),
         )
 
-        if rate_limited_round:
+        # "rate_limited" only when nothing was fetched: one bank at its limit
+        # must not hide what the others brought (its text is in ``errors``, so
+        # such a run is "partial").
+        if rate_limited_round and accounts_hit == 0:
             outcome = "rate_limited"
         elif (skipped.get("debounced") or skipped.get("scheduled_done")) and not (
             accounts_hit or errors
