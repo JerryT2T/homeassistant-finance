@@ -438,6 +438,9 @@ class FdReview extends HTMLElement {
     this._done = null;          // reviewed_at after "Abschließen"
     this._persons = [];
     this._started = false;
+    this._seq = 0;              // newest load/refresh; older answers are dropped
+    // On the shadow root itself, which outlives every render: registered once.
+    this.shadowRoot.addEventListener("fd-owner-changed", () => this._refresh());
   }
 
   get hass() { return this._hass; }
@@ -460,6 +463,7 @@ class FdReview extends HTMLElement {
 
   async load() {
     if (!this._hass) return;
+    const seq = ++this._seq;
     await window._fd.t("review.title");
     this._state = "loading";
     this._render();
@@ -471,6 +475,7 @@ class FdReview extends HTMLElement {
       await this._hass.callApi("POST", this._q("review/start"), {});
       let res = await this._hass.callApi("GET", this._q("review"));
       if (res && res.reviewed_at) res = await this._hass.callApi("GET", this._q("review", "since=last"));
+      if (seq !== this._seq) return;
       this._data = res;
       const s = res.start_step;
       const idx = typeof s === "number" ? s : STEPS.indexOf(s);
@@ -488,8 +493,11 @@ class FdReview extends HTMLElement {
 
   /** Re-read the groups after a booking-level correction, keeping position and expanded groups. */
   async _refresh() {
+    if (this._state !== "ok") return; // a running load() reads everything anyway
+    const seq = ++this._seq;
     try {
       const res = await this._hass.callApi("GET", this._q("review"));
+      if (seq !== this._seq) return;
       this._data = res;
       this._render();
     } catch (e) { console.warn("fd-review: refresh failed:", e); }
@@ -864,7 +872,6 @@ class FdReview extends HTMLElement {
     on("[data-tab]", (el) => { this._tab = el.dataset.tab; this._render(); });
     on("[data-complete]", () => this._complete());
     on("[data-close]", () => this._nav({ target: "back" }));
-    sh.addEventListener("fd-owner-changed", () => this._refresh());
   }
 
   _nav(detail) { this.dispatchEvent(new CustomEvent("fd-navigate", { bubbles: true, composed: true, detail })); }
