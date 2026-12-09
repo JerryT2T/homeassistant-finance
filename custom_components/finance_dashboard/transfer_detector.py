@@ -40,12 +40,22 @@ from .const import (
     TRANSFER_TIME_WINDOW_DAYS,
 )
 from .own_accounts import OwnAccounts
+from .text_norm import remittance_text
 from .tx_dates import effective_day
 
 _LOGGER = logging.getLogger(__name__)
 
 CHAIN_ID_PREFIX = "chain:"
 REFUND_ID_PREFIX = "refund:"
+
+# A giro debit that settles a credit card. Card accounts carry no IBAN, so the
+# IBAN evidence never fires for them, and the issuer's creditor text often
+# names neither the card account nor its institution ("LBB" for "Landesbank
+# Berlin"). The purpose text then is the only evidence left.
+_CARD_SETTLEMENT = re.compile(
+    r"(?:kredit)?karten?abrechnung|ausgleich\s+kreditkarte|(?:visa|mastercard|amex)\b.*abrechnung",
+    re.IGNORECASE,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -426,7 +436,15 @@ def _has_evidence(
     # A known account name on one leg, nobody else on the other.
     out_known = any(_names(name, creditor) for name in account_names)
     in_known = any(_names(name, debtor) for name in account_names)
-    return (out_known or in_known) and (out_known or not creditor) and (in_known or not debtor)
+    if (out_known or in_known) and (out_known or not creditor) and (in_known or not debtor):
+        return True
+    # A card settlement into a linked card account (known, without an IBAN).
+    in_account = str(in_txn.get("_account_id") or "")
+    return (
+        in_account in ibans
+        and not ibans[in_account]
+        and _CARD_SETTLEMENT.search(remittance_text(out_txn)) is not None
+    )
 
 
 def _score_pair(
