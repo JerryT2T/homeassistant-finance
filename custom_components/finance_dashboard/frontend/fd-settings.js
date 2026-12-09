@@ -51,7 +51,7 @@ function aiTestText(t) {
   return tr("settings.ai.test_fail", { time, why: why === "ai.err." + t.error ? (t.error || "?") : why });
 }
 const GOAL_KINDS = ["target_by_date", "category_cap", "savings_rate", "reserve_topup"];
-const NOTIF = ["large_debit", "double_charge", "missing_salary", "consent_expiring", "pot_shortfall", "digest_enabled"];
+const NOTIF = ["large_debit", "double_charge", "missing_salary", "consent_expiring", "pot_shortfall", "price_increase", "projected_shortfall", "digest_enabled"];
 
 // Fallback texts: used until locales/*.json carry the settings.* keys.
 const FB = {
@@ -165,6 +165,8 @@ const FB = {
     "settings.notif.missing_salary": "Gehalt nicht eingegangen",
     "settings.notif.consent_expiring": "Bankzugang läuft bald ab",
     "settings.notif.pot_shortfall": "Rücklagen nicht gedeckt",
+    "settings.notif.price_increase": "Preiserhöhung bei einem Vertrag",
+    "settings.notif.projected_shortfall": "Budget reicht voraussichtlich nicht bis Zyklusende",
     "settings.notif.digest_enabled": "Wochenübersicht",
     "settings.ai.toggle": "KI-Kategorisierung erlauben",
     "settings.ai.privacy": "Gesendet werden nur Händlername und Verwendungszweck, nie Betrag, IBAN oder Datum. Ohne Zustimmung bleibt alles lokal.",
@@ -347,6 +349,8 @@ const FB = {
     "settings.notif.missing_salary": "Salary not received",
     "settings.notif.consent_expiring": "Bank access expires soon",
     "settings.notif.pot_shortfall": "Reserves not covered",
+    "settings.notif.price_increase": "Contract price increase",
+    "settings.notif.projected_shortfall": "Budget likely won't last until cycle end",
     "settings.notif.digest_enabled": "Weekly digest",
     "settings.ai.toggle": "Allow AI categorisation",
     "settings.ai.privacy": "Only merchant name and remittance text are sent, never amount, IBAN or date. Without consent everything stays local.",

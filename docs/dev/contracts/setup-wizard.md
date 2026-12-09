@@ -72,11 +72,17 @@ upcoming bookings without a key are kept.
 ## Exceptions and digest
 
 Run from the daily refresh (`__init__._register_daily_refresh`, after the consent-issue update)
-through `notify.async_after_refresh`; never raises; skipped in demo mode and when
-`notifications.enabled` is false. Each exception is delivered once (hashed id kept 60 days).
+through `notify.async_after_refresh`; never raises; skipped in demo mode. `notifications.enabled`
+false gates the exceptions and the digest only: the automation events `budget_exceeded`,
+`notice_due` and `recurring_detected` fire either way. Each exception is delivered once (hashed id
+kept 60 days).
 
 Event `finance_dashboard_exception`: `{kind, person, merchant, amount, date}`.
-`kind`: `large_debit | double_charge | missing_salary | consent_expiring | consent_expired`.
+`kind`: `large_debit | double_charge | missing_salary | consent_expiring | consent_expired |
+pot_shortfall | price_increase | projected_shortfall`, each with its own toggle (default on).
+`price_increase` adds `previous`, `change_pct` and `special_termination` (the persistent
+notification then says "Sonderkündigung möglich"). `projected_shortfall`: `amount` is the gap in
+whole euros, `date` the cycle end.
 `person` = account owner or `"shared"` (automations route on it). `amount` is rounded absolute
 (null for consent) - allowed because `events.py` events carry amounts. No IBAN/account number.
 The `persistent_notification` is visible to all HA users, so it is generic: kind + person, and

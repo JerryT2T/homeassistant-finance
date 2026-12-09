@@ -364,6 +364,8 @@
   "setup.notif.missing_salary": "Gehalt nicht eingegangen",
   "setup.notif.consent_expiring": "Bankzugang läuft bald ab",
   "setup.notif.pot_shortfall": "Rücklagen nicht gedeckt",
+  "setup.notif.price_increase": "Preiserhöhung bei einem Vertrag",
+  "setup.notif.projected_shortfall": "Budget reicht voraussichtlich nicht bis Zyklusende",
   "setup.notif.digest_enabled": "Wochenübersicht",
   "setup.notif.factor": "Hoch heißt: mehr als so viel mal das Übliche",
   "setup.notif.factor_label": "Faktor",

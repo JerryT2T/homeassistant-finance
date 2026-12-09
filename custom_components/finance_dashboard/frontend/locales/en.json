@@ -364,6 +364,8 @@
   "setup.notif.missing_salary": "Salary not received",
   "setup.notif.consent_expiring": "Bank access expires soon",
   "setup.notif.pot_shortfall": "Reserves not covered",
+  "setup.notif.price_increase": "Contract price increase",
+  "setup.notif.projected_shortfall": "Budget likely won't last until cycle end",
   "setup.notif.digest_enabled": "Weekly overview",
   "setup.notif.factor": "Large means more than this factor times the usual",
   "setup.notif.factor_label": "Factor",

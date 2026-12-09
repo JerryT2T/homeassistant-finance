@@ -75,9 +75,20 @@ reads the cache the import just wrote and never calls the bank; every event is d
 kinds: `large_debit`, `double_charge`, `missing_salary`, `consent_expiring` / `consent_expired`
 and `pot_shortfall` (the reserve pots on an account exceed its cached balance; `amount` is the
 top-up, `person` the account owner or `shared`; once per account, cycle and top-up in 10 EUR
-steps). `recurring_detected` fires once per newly confirmed detected series (no candidates, no
+steps), `price_increase` (a confirmed contract's price rose after a steady price, at most 35 days
+ago, not yet answered on the contracts page; `amount` the new price plus `previous`, `change_pct`,
+`special_termination`; once per series and new price) and `projected_shortfall` (the scope's spend
+pots end the cycle over budget: spent + daily allowance x days left + known debits still to come in
+those pots, from the cached home `projection`; gap at least 5 % of the budget and 20 EUR, from
+day 4 of the cycle; household = shared pots with `person` `shared`, plus each person; once per
+scope and cycle; `amount` the gap, `date` the cycle end). Each kind has its own toggle.
+`recurring_detected` fires once per newly confirmed detected series (no candidates, no
 ended series) from the same contract pass as `notice_due`; the first pass only records the
 existing series, so an update does not announce every known contract.
+
+`notice_due` and `recurring_detected` are automation triggers like `budget_exceeded`: the contract
+pass runs before the `notifications.enabled` gate, so they fire (and seed their markers in the
+contract store) with in-app notifications off. That switch gates the exceptions and the digest only.
 
 `budget_exceeded` (`budget_limits.py`) is checked once after the daily refresh, never from a
 summary, a GET or the coordinator, and also when in-app notifications are off. Spending is

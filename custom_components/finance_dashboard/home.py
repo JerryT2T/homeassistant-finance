@@ -63,6 +63,7 @@ from .pots import (
     cycle_days,
     pot_accepts_account,
     pot_cycle_history,
+    pot_projection,
     pot_status,
     status_for,
     week_bounds,
@@ -1008,6 +1009,14 @@ def build_home(  # noqa: PLR0912, PLR0915
                 income = plan.income_net(person) if person else plan.income_net_total()
             covered = income >= fixed
         out["fixed_costs_covered"] = covered
+
+    if horizon == "cycle":
+        # Cache-only inputs for notify.detect_projected_shortfall: the visible
+        # spend pots (household: shared, person: own) and their debits to come.
+        spend_visible = [p for p in visible if p.kind == POT_KIND_SPEND]
+        out["projection"] = pot_projection(
+            spend_visible, [status_by_id[p.id] for p in spend_visible], future, end
+        )
 
     if horizon == "cycle" and goals:
         out["goals"] = _goal_rows(
