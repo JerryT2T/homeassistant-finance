@@ -39,9 +39,10 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
-from .account_identity import account_key, normalize_iban
+from .account_identity import account_key
 from .const import DOMAIN
 from .counted import amount_of, movement_reasons
+from .iban_mask import iban_last4
 from .tx_dates import effective_date_str, effective_day
 
 _LOGGER = logging.getLogger(__name__)
@@ -102,12 +103,12 @@ def account_last4(accounts: list[dict[str, Any]]) -> dict[str, str]:
     """Account key -> the IBAN's last four digits (never more)."""
     out: dict[str, str] = {}
     for acc in accounts or []:
-        iban = normalize_iban(acc.get("iban"))
-        if not iban:
+        last4 = iban_last4(acc.get("iban"))
+        if not last4:
             continue
-        out[account_key(acc)] = iban[-4:]
+        out[account_key(acc)] = last4
         if acc.get("id"):
-            out[str(acc["id"])] = iban[-4:]
+            out[str(acc["id"])] = last4
     return out
 
 

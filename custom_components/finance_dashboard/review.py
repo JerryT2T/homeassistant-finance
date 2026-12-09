@@ -35,6 +35,7 @@ from .counted import (
 )
 from .household_settle import settlement_balances
 from .household_summary import Classifier, OWNER_OPEN, owner_fields
+from .iban_mask import iban_last4
 from .labels import booking_key
 from .merchants import merchant_key
 from .ownership import CONFIDENCE_AUTO, KIND_OPEN, account_kind
@@ -191,12 +192,11 @@ def account_groups(
         key = account_key(acc)
         kind = account_kind(acc)
         owner = OWNER_SHARED if kind == "household" else str(acc.get("person") or OWNER_OPEN)
-        iban = str(acc.get("iban") or "").replace(" ", "")
         out.append(
             {
                 "group_id": group_id(KIND_ACCOUNT, key), "kind": KIND_ACCOUNT, "key": key,
                 "label": str(acc.get("name") or acc.get("institution") or key),
-                "iban_last4": iban[-4:] if len(iban) >= 4 else "",
+                "iban_last4": iban_last4(acc.get("iban")),
                 "amount": round(spent.get(key, 0.0), 2), "count": 0,
                 "owner": owner, "owner_set": kind, "household": kind == "person_household",
                 "source": "account", "confidence": 0 if kind == KIND_OPEN else 100,

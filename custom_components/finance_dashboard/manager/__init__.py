@@ -59,6 +59,7 @@ from ..fetch_budget import FetchBudget
 from ..household import HouseholdMember, HouseholdModel, model_from_plan, override_fractions
 from ..pots import Pot, PotStore
 from ..counted import counted_transactions, is_income_line, movement_reasons, net_counted
+from ..iban_mask import iban_last4
 from ..household_summary import (
     OWNER_OPEN,
     Classifier,
@@ -1004,7 +1005,7 @@ class FinanceDashboardManager(
                     "key": account_key(acc),
                     "name": str(acc.get("custom_name") or acc.get("name") or institution),
                     "institution": institution,
-                    "iban_last4": iban[-4:] if iban else "",
+                    "iban_last4": iban_last4(iban),
                     "owner": owner_set["owner"],
                     "household": owner_set["household"],
                     "owner_kind": account_kind(acc),

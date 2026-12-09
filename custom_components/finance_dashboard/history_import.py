@@ -41,6 +41,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from .const import DEFAULT_FETCH_DAYS
+from .iban_mask import mask_ibans
 from .import_match import amount_cents, match_pairs, tx_party
 from .number_parse import parse_amount
 from .tx_dates import effective_day
@@ -97,12 +98,6 @@ _SYNONYMS: dict[str, tuple[str, ...]] = {
 # date/amount synonyms in order of preference: "valuta" must not beat "buchungstag"
 _FIELDS = ("date", "amount", "debit", "credit", "counterparty", "payer", "text", "currency")
 
-# any grouping, also a short last group (DE89 3704 0044 0532 0130 00) (Codex #121)
-_IBAN = re.compile(
-    r"\b[A-Z]{2}\d{2}(?:[A-Z0-9]{11,30}"
-    r"|[\s-][A-Z0-9]{4}(?:[\s-](?=[A-Z0-9]*\d)[A-Z0-9]{1,4}){2,7})\b",
-    re.I,
-)
 _LONG_DIGITS = re.compile(r"\b\d{10,}\b")
 # Card numbers printed in groups: 4-4-4-4(-x) (Visa, Mastercard) and 4-6-5
 # (Amex). Only groups of four count, so ISO dates (4-2-2) and amounts with
@@ -837,7 +832,9 @@ def mask_sensitive(text: str) -> str:
 
     Dates and amounts stay: the AI needs them to read the bookings.
     """
-    text = _IBAN.sub("[IBAN]", text)
+    # the one IBAN rule (iban_mask): any spelling, letter-only groups, and the
+    # word or year right behind the IBAN stays
+    text = mask_ibans(text, "[IBAN]")
     text = _CARD.sub("[CARD]", text)
     text = _ACCOUNT_LABELLED.sub(lambda m: f"{m.group(1)}{m.group(2)}[NUM]", text)
     return _LONG_DIGITS.sub("[NUM]", text)

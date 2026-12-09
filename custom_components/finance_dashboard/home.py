@@ -46,6 +46,7 @@ from .counted import (
     net_counted,
 )
 from .household_summary import plan_persons
+from .iban_mask import iban_last4
 from .cycle import (
     calendar_cycle,
     household_cycle,
@@ -223,8 +224,7 @@ def _counterparty_name(tx: dict[str, Any], amount: float) -> str:
 def _counter_iban_last4(tx: dict[str, Any], amount: float) -> str:
     """Last four IBAN digits of the counterparty, never more (IBAN masking rule)."""
     key = "creditorAccount" if amount < 0 else "debtorAccount"
-    iban = str((tx.get(key) or {}).get("iban") or "").replace(" ", "")
-    return iban[-4:] if len(iban) >= 4 else ""
+    return iban_last4((tx.get(key) or {}).get("iban"))
 
 
 def _incomes(bookings: list[dict[str, Any]], owner: str | None) -> list[tuple[date, float]]:

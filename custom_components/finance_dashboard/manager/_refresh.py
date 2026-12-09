@@ -24,6 +24,7 @@ from ..const import (
     INCREMENTAL_OVERLAP_DAYS,
     MAX_FETCH_DAYS,
 )
+from ..iban_mask import mask_iban
 
 if TYPE_CHECKING:
     pass
@@ -429,7 +430,7 @@ class RefreshMixin:
                     fresh_balances[uid] = {
                         "account_name": account.get("name", "Unknown"),
                         "iban": iban,
-                        "iban_masked": (f"****{iban[-4:]}" if len(iban) >= 4 else "****"),
+                        "iban_masked": mask_iban(iban, "****"),
                         "institution": account.get("institution", ""),
                         "logo": account.get("logo", ""),
                         "balances": bals,

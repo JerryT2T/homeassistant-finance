@@ -37,6 +37,7 @@ from .entity import (
     bank_device_info,
 )
 from .freshness import public_refresh_stats
+from .iban_mask import mask_iban
 from .runtime import get_runtime
 from .tx_dates import parse_utc
 
@@ -197,10 +198,8 @@ class AccountBalanceSensor(_AccountEntity):
         self._attr_unique_id = balance_unique_id(DOMAIN, account)
         self._attr_native_unit_of_measurement = self._currency
 
-        iban = account.get("iban", "")
-        iban_masked = f"****{iban[-4:]}" if len(iban) >= 4 else ""
         self._base_attrs = {
-            "iban_masked": iban_masked,
+            "iban_masked": mask_iban(account.get("iban")),
             "institution": account.get("institution", ""),
             "account_type": account.get("type", "personal"),
             "person": account.get("person", ""),
@@ -424,11 +423,9 @@ class TotalBalanceSensor(FinanceMainEntity, SensorEntity):
             amount = amount_of(pick_balance(_raw_balances(self.coordinator, account["id"])))
             if amount is None:
                 continue
-            iban = str(account.get("iban") or "")
-            label = (
-                f"****{iban[-4:]}"
-                if len(iban) >= 4
-                else str(account.get("custom_name") or account.get("name") or "?")
+            label = mask_iban(
+                account.get("iban"),
+                str(account.get("custom_name") or account.get("name") or "?"),
             )
             out.append((label, amount))
         return out

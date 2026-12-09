@@ -199,15 +199,15 @@ class PersistenceMixin:
     def history_accounts(self) -> list[dict]:
         """Accounts a history file can be imported into (key, name, IBAN tail)."""
         from ..account_identity import account_key
+        from ..iban_mask import mask_iban
 
         out = []
         for a in self._accounts:
-            iban = str(a.get("iban") or "")
             out.append(
                 {
                     "key": account_key(a),
                     "name": a.get("custom_name") or a.get("name", ""),
-                    "iban_masked": f"****{iban[-4:]}" if len(iban) >= 4 else "",
+                    "iban_masked": mask_iban(a.get("iban")),
                 }
             )
         return out

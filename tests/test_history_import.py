@@ -424,9 +424,9 @@ def test_xlsx_roundtrip():
 )
 def test_every_iban_spelling_is_masked(iban):
     # Codex #121: a short last group left the IBAN readable
-    from custom_components.finance_dashboard.history_import import _IBAN
+    from custom_components.finance_dashboard.history_import import mask_sensitive
 
-    assert _IBAN.sub("X", f"Miete {iban} Juni") == "Miete X Juni"
+    assert mask_sensitive(f"Miete {iban} Juni") == "Miete [IBAN] Juni"
 
 
 # --- DKB: payer and payee in two columns (#43) ---------------------------------------
