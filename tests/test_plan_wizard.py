@@ -267,10 +267,10 @@ def test_history_averages_average_the_cycle_figures() -> None:
     assert pw.history_averages([])["months"] == 0
 
 
-def _booked(m, d, amount, cat):
-    t = _salary(m, day=d, amount=amount) if cat == "income" else {
+def _booked(m, d, amount, cat, y=2026):
+    t = _salary(m, day=d, amount=amount, year=y) if cat == "income" else {
         "transactionAmount": {"amount": str(amount), "currency": "EUR"},
-        "bookingDate": date(2026, m, d).isoformat(),
+        "bookingDate": date(y, m, d).isoformat(),
         "creditorName" if amount < 0 else "debtorName": "Shop",
         "category": cat,
         "_status": "booked",
@@ -345,6 +345,35 @@ async def test_gate_counts_the_salary_cycles_the_history_averages(monkeypatch) -
     current = view_mod.cycle_windows(txs, today, mgr.persons)[0][0]
     assert current[0] == date(2026, 11, 27)
     assert gate["ready_from"] == (current[1] + timedelta(days=1)).isoformat()
+
+
+async def test_gate_stays_open_when_a_short_history_account_is_linked(monkeypatch) -> None:
+    """k1 holds salaries on the 27th since Jan 2025; a card account k2 was linked
+    later and the bank gave 90 days (from 15 Sep 2026). The household ledger
+    still covers years of cycles, so the gate stays ready; only the history the
+    averages read is limited to the cycles both accounts cover."""
+    from custom_components.finance_dashboard.api import plan_wizard as view_mod
+
+    today = date(2026, 12, 9)
+    txs = []
+    for y, m in [(2025, m) for m in range(1, 13)] + [(2026, m) for m in range(1, 12)]:
+        txs += [_booked(m, 27, 2500.0, "income", y=y), _booked(m, 5, -300.0, "groceries", y=y)]
+    card = [_booked(m, 20, -40.0, "groceries") for m in (9, 10, 11)]
+    for t in card:
+        t["_account_key"] = "k2"
+    card[0]["bookingDate"] = "2026-09-15"
+    txs += card
+    first = {"k1": "2025-01-05", "k2": "2026-09-15"}
+    ledger = SimpleNamespace(meta={}, account_keys=lambda: ["k1", "k2"],
+                             first_booked_date=lambda k: first[k])
+    mgr = SimpleNamespace(persons=[{"name": "Anna"}], budget_plan=BudgetPlan(), _accounts=[],
+                          _transactions=txs, _ledger=ledger)
+    monkeypatch.setattr(view_mod, "counted_transactions", lambda t, a: list(t))
+    gate = await view_mod._gate(mgr, today)
+    assert gate["ready"] is True and gate["cycles"] >= pw.REQUIRED_CYCLES
+    assert gate["ready_from"] is None
+    # The averages stay strict: only the cycles from 27 Sep on hold k2's bookings.
+    assert view_mod.history(mgr, txs, today)["months"] == 2
 
 
 def test_goal_monthly_past_target_asks_nothing_and_keeps_pocket_money() -> None:
@@ -428,10 +457,15 @@ async def test_endpoints_state_gate_income_result(api, monkeypatch) -> None:
     assert r._status == 400
 
     r = await _view(m.FinanceDashboardPlanWizardGateView).get(_request(True))
-    # Ledger since 2026-07-01 but no counted booking: no covered cycle to average,
-    # so the gate is not ready either (it counts the history's cycles).
-    assert r._data["cycles"] == 0 and r._data["ready"] is False
-    assert r._data["ready_from"] > TODAY.isoformat()
+    # Ledger since 2026-07-01 but no counted booking: no covered cycle to average.
+    # The household has a plan already, so the wizard stays open to edit it.
+    assert r._data["cycles"] == 0 and r._data["ready"] is True
+    assert r._data["ready_from"] is None
+    api.mgr.budget_plan = BudgetPlan()
+    pw_gate = (await _view(m.FinanceDashboardPlanWizardGateView).get(_request(True)))._data
+    assert pw_gate["cycles"] == 0 and pw_gate["ready"] is False  # no plan: gated
+    assert pw_gate["ready_from"] > TODAY.isoformat()
+    api.mgr.budget_plan = _plan()
 
     r = await _view(m.FinanceDashboardPlanWizardIncomeView).put(
         _request(True, body={"income": [{"person": "Anna", "amount_net": 2400}]}))

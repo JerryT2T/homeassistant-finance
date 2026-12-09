@@ -151,13 +151,14 @@ def _ready_from(day: int, earliest: date, required: int) -> date:
     return _on(day, y + total // 12, total % 12 + 1)
 
 
-def build_gate(
+def build_gate(  # noqa: PLR0913
     earliest: date | None,
     today: date,
     day: int,
     *,
     cycles: int | None = None,
     ready_from: date | None = None,
+    has_plan: bool = False,
 ) -> dict[str, Any]:
     """Gate payload: are ``REQUIRED_CYCLES`` finished cycles there to plan from?
 
@@ -166,11 +167,12 @@ def build_gate(
     covers), so the gate and the history agree on what a cycle is; without it
     the payday cycles since ``earliest`` stand in. ``ready_from`` is the
     caller's projection of the day the last missing cycle closes; without one
-    the payday estimate stands in.
+    the payday estimate stands in. ``has_plan`` opens the gate regardless: a
+    plan that exists stays editable through the wizard.
     """
     if cycles is None:
         cycles = len(full_cycles(day, earliest, today))
-    ready = cycles >= REQUIRED_CYCLES
+    ready = cycles >= REQUIRED_CYCLES or has_plan
     if ready or earliest is None:
         when = None
     else:

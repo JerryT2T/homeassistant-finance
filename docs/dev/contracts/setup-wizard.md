@@ -187,10 +187,13 @@ Plan sign everywhere (expense positive); income positive.
     Pots/goals use `"shared"` as shared owner, the plan `__shared__`. Pots carry optional `auto`
     (`null` | `"remainder"`) in every pot dict.
 - `GET /plan_wizard/gate` -> `{ready, cycles, required: 3, earliest_booked, ready_from}`. `cycles` =
-  the finished cycles the result's history averages (`household_summary.closed_windows` the ledger
-  covers for every counted account): detected salary cycles, else the confirmed payday, else calendar
-  months; once a salary is known the stand-in before the first one does not count. `ready_from` = the
-  day the 3rd cycle closes, projected from the running cycle (`null` when ready or without data).
+  the finished cycles of the one cycle rule (`household_summary.closed_windows`) the household's
+  ledger reaches back to (any counted account): detected salary cycles, else the confirmed payday,
+  else calendar months; once a salary is known the stand-in before the first one does not count. The
+  result's history averages only those every counted account covers, so a later-linked account with
+  90 days shortens the averages but does not close the gate. `ready` = `cycles >= 3`, or a plan
+  exists (the wizard stays open to edit it). `ready_from` = the day the 3rd cycle closes, projected
+  from the running cycle (`null` when ready or without data).
 - `GET /plan_wizard/income_suggestions` -> `{suggestions: [{person, amount_net, source, samples}]}`:
   largest recurring credit on the person's own accounts (`detect_recurring`, as the payday
   suggestion). Persons without a recognised salary are omitted.

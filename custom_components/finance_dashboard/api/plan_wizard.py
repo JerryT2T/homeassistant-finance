@@ -58,13 +58,34 @@ def _earliest(manager, txns: list[dict]) -> dict[str, date | None]:
 
 
 def covered_windows(manager, txns: list[dict], today: date, n: int) -> list[tuple[date, date]]:
-    """The last ``n`` finished cycles the ledger covers, oldest first.
+    """The last ``n`` finished cycles every counted account covers, oldest first.
 
-    The one cycle rule (``household_summary.closed_windows``): the gate counts
-    exactly the cycles the history averages, so "ready" promises that history.
+    The one cycle rule (``household_summary.closed_windows``) with the strict
+    coverage the history averages over (``year_view.covers``): a window an
+    account has no bookings for yet would read that account's spending as nil.
     """
     earliest = _earliest(manager, txns)
     return [w for w in closed_windows(txns, today, manager.persons, n) if covers(earliest, w[0])]
+
+
+def _household_covers(earliest: dict[str, date | None], start: date) -> bool:
+    """The household's ledger reaches back to ``start`` (any counted account)."""
+    return any(d is not None and d <= start for d in earliest.values())
+
+
+def gate_windows(manager, txns: list[dict], today: date, n: int) -> list[tuple[date, date]]:
+    """The finished cycles the gate counts: the same cycles as the history
+    (``closed_windows``), covered by the household's earliest booking.
+
+    Looser than :func:`covered_windows` on purpose: an account linked later
+    (a card the bank gave 90 days for) only shortens the history the averages
+    read, it must not close the gate on years of data the other accounts hold.
+    """
+    earliest = _earliest(manager, txns)
+    return [
+        w for w in closed_windows(txns, today, manager.persons, n)
+        if _household_covers(earliest, w[0])
+    ]
 
 
 def _projected_ready_from(manager, txns: list[dict], today: date, missing: int) -> date | None:
@@ -78,19 +99,27 @@ def _projected_ready_from(manager, txns: list[dict], today: date, missing: int) 
         return None
     start, end = current
     length = timedelta(days=(end - start).days + 1)
-    later = missing - 1 if covers(_earliest(manager, txns), start) else missing
+    later = missing - 1 if _household_covers(_earliest(manager, txns), start) else missing
     return end + timedelta(days=1) + later * length
 
 
+def _has_plan(manager) -> bool:
+    plan = getattr(manager, "budget_plan", None)
+    return plan is not None and not plan.is_empty()
+
+
 async def _gate(manager, today: date) -> dict:
+    """Gate payload. A household that already has a plan is never gated: the
+    wizard re-runs on it (confirm mode) even when its history got shorter."""
     txns = await _history_txns(manager)
-    cycles = len(covered_windows(manager, txns, today, HISTORY_CYCLES))
+    cycles = len(gate_windows(manager, txns, today, HISTORY_CYCLES))
     return pw.build_gate(
         pw.earliest_booked(getattr(manager, "_ledger", None)),
         today,
         pw.household_payday(manager.persons),
         cycles=cycles,
         ready_from=_projected_ready_from(manager, txns, today, pw.REQUIRED_CYCLES - cycles),
+        has_plan=_has_plan(manager),
     )
 
 
