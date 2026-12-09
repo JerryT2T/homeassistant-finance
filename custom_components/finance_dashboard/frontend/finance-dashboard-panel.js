@@ -399,7 +399,7 @@ ${SHARED_CSS}
     wrap.setAttribute("role", "dialog");
     wrap.setAttribute("aria-modal", "true");
     wrap.setAttribute("aria-label", tSync("home.categorize.title"));
-    wrap.style.cssText = "position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.4);padding:12px;";
+    wrap.style.cssText = "position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:var(--fd-scrim, rgba(0,0,0,.4));padding:12px;";
     const box = document.createElement("div");
     box.style.cssText = "width:min(720px,100%);max-height:90dvh;overflow:auto;border-radius:16px;background:var(--fd-card);";
     const close = document.createElement("button");

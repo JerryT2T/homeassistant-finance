@@ -77,7 +77,7 @@ button.chip:hover { border-color: var(--fd-a500); }
 .scrim { position: fixed; inset: 0; z-index: 59; background: transparent; }
 @media (max-width: 519px) {
   .pop { left: 0 !important; right: 0; bottom: 0; top: auto !important; width: auto; border-radius: var(--fd-r-card) var(--fd-r-card) 0 0; padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
-  .scrim { background: rgba(0,0,0,.35); }
+  .scrim { background: var(--fd-scrim); }
 }
 `;
 

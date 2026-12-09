@@ -262,6 +262,13 @@ export const SHARED_CSS = `
   --fd-touch: 44px;
   /* Text on an accent fill follows the theme (a light --primary-color gets dark text). */
   --fd-on-accent: var(--text-primary-color, #fff);
+  /* Text on a status fill (#154): the status hues are mixed towards the text colour,
+     so they are dark on light themes and light on dark ones - the card colour is the
+     readable opposite in both. Person and household hues are fixed and dark: white. */
+  --fd-on-status: var(--fd-card);
+  --fd-on-person: #fff;
+  /* Modal backdrop behind sheets and dialogs (#154). */
+  --fd-scrim: rgba(0, 0, 0, .4);
   /* Type scale (#181): caption is the floor, nothing smaller. */
   --fd-fs-cap: 12px;
   --fd-fs-body: 13px;

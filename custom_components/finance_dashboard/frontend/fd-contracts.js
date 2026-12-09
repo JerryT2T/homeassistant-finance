@@ -542,7 +542,7 @@ button.ct { min-height: var(--fd-touch); }
 .nrow2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .nrow2 input { box-sizing: border-box; width: 100%; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
 .tot > div.hl { outline: 2px solid var(--fd-a500); }
-.scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: rgba(0,0,0,.4); animation: ct-fade .2s ease-out; }
+.scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: var(--fd-scrim); animation: ct-fade .2s ease-out; }
 .scrim > .sheet { animation: ct-rise .2s ease-out; }
 @keyframes ct-fade { from { opacity: 0; } }
 @keyframes ct-rise { from { transform: translateY(16px); opacity: 0; } }

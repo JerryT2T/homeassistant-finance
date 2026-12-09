@@ -393,8 +393,8 @@ details.autos > summary { cursor: pointer; min-height: var(--fd-touch); display:
 .crit { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
 .crit li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 4px 10px; padding: 8px 10px; border-radius: 10px; background: var(--fd-sunk); }
 .crit .ic { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; }
-.crit .ok .ic, .crit li.ok .ic { background: var(--fd-ok); color: #fff; }
-.crit li.bad .ic { background: var(--fd-near); color: #fff; }
+.crit .ok .ic, .crit li.ok .ic { background: var(--fd-ok); color: var(--fd-on-status); }
+.crit li.bad .ic { background: var(--fd-near); color: var(--fd-on-status); }
 .crit .w { font-size: var(--fd-fs-cap); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--fd-t2); }
 .crit li.ok .w { color: color-mix(in srgb, var(--fd-ok) 72%, var(--fd-t1)); }
 .crit li.bad .w { color: color-mix(in srgb, var(--fd-near) 72%, var(--fd-t1)); }

@@ -259,11 +259,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .toggle button > span { display: flex; flex-direction: column; min-width: 0; line-height: 1.15; }
 .toggle button b { max-width: 12ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .toggle button small { font-size: 12px; white-space: nowrap; opacity: .85; }
-.toggle button[aria-checked="true"] { background: var(--pc); color: #fff; }
-.toggle button[aria-checked="true"] > i { background: #fff; color: var(--pc); }
+.toggle button[aria-checked="true"] { background: var(--pc); color: var(--fd-on-person); }
+.toggle button[aria-checked="true"] > i { background: var(--fd-on-person); color: var(--pc); }
 .toggle [data-tip]::after { top: auto; bottom: calc(100% + 10px); }
 .live { position: fixed; left: 50%; bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--fd-nav-h) + 16px); transform: translateX(-50%); z-index: 40; max-width: calc(100vw - 24px); padding: 8px 14px; border-radius: var(--fd-r-pill); background: var(--fd-card); border: 1px solid var(--fd-line); box-shadow: var(--fd-sh2); }
-.scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: rgba(0,0,0,.4); }
+.scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: var(--fd-scrim); }
 .sheet { box-sizing: border-box; width: min(480px, 100%); max-height: 90dvh; overflow: auto; padding: 16px; border-radius: 18px 18px 0 0; background: var(--fd-card); box-shadow: var(--fd-sh2); }
 .sheet label, .lbl { display: block; margin: 12px 0 4px; font-size: 12px; color: var(--fd-t2); }
 input[type=text], input[type=number], select { box-sizing: border-box; width: 100%; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }

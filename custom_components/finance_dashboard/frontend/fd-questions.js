@@ -35,7 +35,8 @@
 const DOMAIN = "finance_dashboard";
 const WEEK_CAP = 10;
 const RF_SHOWN = 7; // refund pick list: rows shown at once, the rest via search
-const PERSON_COLORS = ["var(--fd-person-a)", "var(--fd-person-b)", "#ef6c00", "#5e35b1", "#6d4c41"];
+// Person colours come from the one list (#154/#180), so a person has the same colour on every page.
+const PERSON_COLORS = (window._fd && window._fd.MEMBER_COLORS) || ["var(--fd-person-a)", "var(--fd-person-b)"];
 
 const FB = {
   de: {
@@ -590,7 +591,7 @@ class FdQuestions extends HTMLElement {
   ${people.length ? `<div class="sub">${tr("questions.owner")}</div>
   <div class="seg" role="group" aria-label="${tr("questions.owner")}">
     <button data-owner="" aria-pressed="${this._owner === ""}">${tr("questions.owner_none")}</button>
-    ${people.map((p, n) => `<button data-owner="${escHtml(p)}" aria-pressed="${this._owner === p}"><span class="pd" style="background:${PERSON_COLORS[n % 5]}"></span>${escHtml(p)}</button>`).join("")}
+    ${people.map((p, n) => `<button data-owner="${escHtml(p)}" aria-pressed="${this._owner === p}"><span class="pd" style="background:${PERSON_COLORS[n % PERSON_COLORS.length]}"></span>${escHtml(p)}</button>`).join("")}
     <button data-owner="shared" aria-pressed="${this._owner === "shared"}"><span class="pd" style="background:var(--fd-household)"></span>${tr("questions.owner_shared")}</button>
   </div>` : ""}
   ${this._msg ? `<div class="msg" role="alert">${escHtml(this._msg)}</div>` : ""}

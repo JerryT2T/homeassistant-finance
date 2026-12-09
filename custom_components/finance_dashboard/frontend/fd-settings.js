@@ -409,7 +409,8 @@ function tr(key, vars = {}) {
   return s;
 }
 
-const PERSON_COLORS = ["var(--fd-person-a)", "var(--fd-person-b)", "#ef6c00", "#5e35b1", "#6d4c41"];
+// Person colours come from the one list (#154/#180), so a person has the same colour on every page.
+const PERSON_COLORS = (window._fd && window._fd.MEMBER_COLORS) || ["var(--fd-person-a)", "var(--fd-person-b)"];
 
 const CSS = `
 :host { display: block; min-width: 0; }
@@ -463,7 +464,7 @@ summary { min-height: var(--fd-touch); display: flex; align-items: center; color
 .acc .nm span { display: block; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .seg { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; min-width: 0; }
 .seg button { flex: none; min-height: 40px; padding: 0 12px 0 6px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: transparent; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
-.seg .av { flex: none; width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--c, var(--fd-t3)); color: #fff; font-size: var(--fd-fs-cap); font-weight: 600; }
+.seg .av { flex: none; width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--c, var(--fd-t3)); color: var(--fd-on-person); font-size: var(--fd-fs-cap); font-weight: 600; }
 .seg .lb { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .seg button[aria-checked="true"] { background: var(--fd-a50); border-color: var(--c, var(--fd-a500)); color: var(--fd-a900); font-weight: 500; }
 .opts { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }

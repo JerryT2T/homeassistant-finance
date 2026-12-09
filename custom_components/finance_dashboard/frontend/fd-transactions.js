@@ -151,7 +151,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .row .cat i { font-style: normal; opacity: .8; }
 .row .lb { grid-column: 1 / -1; min-width: 0; }
 .row .lb:empty { display: none; }
-.scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: rgba(0,0,0,.4); }
+.scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: var(--fd-scrim); }
 .dlg { box-sizing: border-box; width: min(480px, 100%); max-height: 90dvh; overflow: auto; padding: 16px; border-radius: 18px 18px 0 0; background: var(--fd-card); box-shadow: var(--fd-sh2); }
 @media (min-width: 520px) { .scrim { align-items: center; } .dlg { border-radius: 18px; } }
 .dlg h3 { margin: 0 0 2px; font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }

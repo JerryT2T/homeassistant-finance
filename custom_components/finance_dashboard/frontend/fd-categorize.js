@@ -83,7 +83,7 @@ const CSS = `
 .fdc { padding: 16px; font-size: 13px; color: var(--primary-text-color); }
 .fdc-info { color: var(--secondary-text-color); font-size: 12px; margin: 0 0 14px; padding: 10px; background: var(--primary-background-color); border-radius: 8px; }
 .fdc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-@media (max-width: 560px) { .fdc-grid { grid-template-columns: 1fr; } }
+@media (max-width: 519px) { .fdc-grid { grid-template-columns: 1fr; } }
 .fdc-txns { max-height: 480px; overflow-y: auto; }
 .fdc-cats { display: flex; flex-direction: column; gap: 6px; }
 .fdc-txn { padding: 10px 12px; background: var(--primary-background-color); border: 1px solid var(--divider-color); border-radius: 8px; margin-bottom: 6px; }
