@@ -307,6 +307,8 @@ class FinanceDashboardManager(
             self._raise_storage_corrupt_issue(
                 STORAGE_KEY_MERCHANTS, type(exc).__name__, translation_key="storage_read_only"
             )
+        else:
+            self._clear_storage_corrupt_issue(STORAGE_KEY_MERCHANTS)
         self._categorizer = TransactionCategorizer(memory=self._memory)
 
         # Load the budget plan. A read failure must not block startup — the
@@ -318,6 +320,8 @@ class FinanceDashboardManager(
                 str(getattr(self._plan_store, "load_error", "") or "Exception"),
                 translation_key="storage_read_only",
             )
+        else:
+            self._clear_storage_corrupt_issue(STORAGE_KEY_BUDGET_PLAN)
         await self._pot_store.async_load()
 
         # Two-layer storage, encrypted with the credential manager's key.

@@ -214,6 +214,18 @@ def test_old_bare_id_answers_still_apply_until_rekeyed() -> None:
     assert mem.booking_rule(_booking("id:back", "k9")) == {"category": "health"}
 
 
+def test_an_owner_change_before_rekeying_keeps_the_old_category_answer() -> None:
+    mem, _store = _legacy_memory()
+    mem.set_booking_owner("k1|id:gone", "Anna")
+    assert mem.booking_rule(_booking("id:gone", "k1")) == {"category": "health", "owner": "Anna"}
+    assert "id:gone" in mem._data["bookings"]  # another holder keeps the bare answer
+    # removing the owner reaches the old bare owner too
+    mem.set_booking_owner("k1|id:one", None)
+    assert mem.booking_rule(_booking("id:one", "k1")) is None
+    assert mem.scope_bookings({"id:one": ["k1"], "id:gone": ["k1"]})
+    assert mem._data["bookings"]["k1|id:gone"] == {"category": "health", "owner": "Anna"}
+
+
 def test_rekeying_copies_to_every_holder_drops_orphans_and_runs_once() -> None:
     mem, store = _legacy_memory()
     mem.learn_booking("k1|id:one", "food")  # newer than the bare answer

@@ -644,6 +644,8 @@ class RawArchive:
         self._cred = cred
         self.retention_days = max(int(retention_days or 0), 0)
         self._pending: list[dict[str, Any]] = []
+        # written month files whose index entry could not be saved yet
+        self._unindexed: set[str] = set()
         self._stores: dict[str, EncryptedStore] = {}
         from homeassistant.helpers.storage import Store as _Store
 
@@ -710,6 +712,12 @@ class RawArchive:
         :class:`StorageDecryptError` is raised once the rest is written, so
         the caller can surface the damaged month.
         """
+        if self._unindexed:
+            persisted = await self._load_index()
+            missing = sorted(self._unindexed - set(persisted))
+            if missing:
+                await self._index_store.async_save({"months": sorted({*persisted, *missing})})
+            self._unindexed.clear()
         if not self._pending:
             await self.async_prune(now)
             return 0
@@ -737,7 +745,9 @@ class RawArchive:
                 written += len(snaps)
                 if name not in index:
                     index.append(name)
+                    self._unindexed.add(name)  # until the index is on disk
                     await self._index_store.async_save({"months": sorted(index)})
+                    self._unindexed.discard(name)
             except Exception:
                 # Whatever is not written stays queued (oldest first) — never
                 # a written month again, a duplicate snapshot would double rows.
@@ -816,7 +826,7 @@ class RawArchive:
         rebuild from a partial archive would silently lose history.
         """
         snapshots: list[dict[str, Any]] = []
-        for month in sorted(await self._load_index()):
+        for month in sorted({*await self._load_index(), *self._unindexed}):
             snapshots.extend(await self.async_read_month(month))
         snapshots.extend(self._pending)
         snapshots.sort(key=lambda s: str(s.get("fetched_at") or ""))

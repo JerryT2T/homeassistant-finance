@@ -341,3 +341,40 @@ async def test_read_only_memory_keeps_a_contract_answer_without_counting_it() ->
         out = await m.async_count_contract_answer("u1")
     assert out["point_awarded"] is False and out["answered_household"] == 0
     assert m._memory._store.saved == []
+
+
+@pytest.mark.asyncio
+async def test_a_readable_memory_and_plan_clear_an_old_read_only_repair() -> None:
+    """The persistent repair must not outlive the unreadable file."""
+    from custom_components.finance_dashboard.const import STORAGE_KEY_BUDGET_PLAN
+    from custom_components.finance_dashboard.data_store import Ledger
+    from custom_components.finance_dashboard.manager import FinanceDashboardManager
+    from custom_components.finance_dashboard.merchants import STORAGE_KEY_MERCHANTS
+    from tests.fakes import FakeEncryptedStore, FakeStore
+
+    with (
+        patch(
+            "custom_components.finance_dashboard.credential_manager.CredentialManager"
+        ) as MockCred,
+        patch(
+            "custom_components.finance_dashboard.categorizer.TransactionCategorizer"
+        ) as MockCat,
+        patch("custom_components.finance_dashboard.merchants.Store", FakeStore),
+    ):
+        MockCred.return_value = AsyncMock()
+        MockCat.return_value = MagicMock()
+        mgr = FinanceDashboardManager(_make_mock_hass(), _make_mock_entry())
+        mgr._plan_store._store = FakeStore()
+        mgr._ledger = Ledger(FakeEncryptedStore())
+        mgr._transaction_store = FakeStore()
+        with (
+            patch.object(mgr, "_raise_storage_corrupt_issue") as raised,
+            patch.object(mgr, "_clear_storage_corrupt_issue") as cleared,
+        ):
+            await mgr.async_initialize()
+
+    assert not [c for c in raised.call_args_list if c.kwargs.get("translation_key")]
+    assert {c.args[0] for c in cleared.call_args_list} == {
+        STORAGE_KEY_MERCHANTS,
+        STORAGE_KEY_BUDGET_PLAN,
+    }

@@ -504,6 +504,18 @@ class PersistenceMixin:
         if _rename_keys(structure.assignments, by_key):
             await structure.async_save()
 
+    def _clear_storage_corrupt_issue(self, storage_key: str) -> None:
+        """Drop the repair of a store that loads fine again (a persistent issue
+        would keep claiming that Finance refuses every change)."""
+        try:
+            from homeassistant.helpers import issue_registry as ir
+
+            from ..const import DOMAIN
+
+            ir.async_delete_issue(self._hass, DOMAIN, f"storage_corrupt_{storage_key}")
+        except Exception:
+            _LOGGER.debug("Could not clear storage_corrupt repair issue", exc_info=True)
+
     def _raise_storage_corrupt_issue(
         self, storage_key: str, error_class: str, *, translation_key: str = "storage_corrupt"
     ) -> None:

@@ -232,6 +232,27 @@ async def test_a_failed_month_write_keeps_its_snapshots_queued():
     assert len(await raw.async_read_month("2026_03")) == 1
 
 
+@pytest.mark.asyncio
+async def test_a_failed_index_save_is_retried_on_the_next_flush():
+    raw = _archive()
+    raw.record(_snapshot("2026-04-30T06:00:00+00:00"))
+    real_save = raw._index_store.async_save
+
+    async def boom(_data):
+        raise OSError("transient")
+
+    raw._index_store.async_save = boom
+    with pytest.raises(OSError):
+        await raw.async_flush()
+    assert len(await raw.async_read_month("2026_04")) == 1  # the month file is on disk
+    assert raw._pending == []  # its snapshots are not queued a second time
+
+    raw._index_store.async_save = real_save  # the disk is back; no new April snapshot
+    await raw.async_flush()
+    assert (await raw._index_store.async_load())["months"] == ["2026_04"]
+    assert len(await raw.async_read_all()) == 1
+
+
 # ---------------------------------------------------------------------------
 # Cached balances follow the linked accounts
 # ---------------------------------------------------------------------------

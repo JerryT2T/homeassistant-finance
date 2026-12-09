@@ -323,6 +323,13 @@ class MerchantMemory:
         """
         bookings = self._data["bookings"]
         rule = bookings.get(ref)
+        if rule is None and not self.bookings_scoped:
+            # not yet re-keyed: continue the old bare-id answer (its category stays)
+            # (copied: another account may still hold the bare answer)
+            bare = bookings.get(ref.partition("|")[2])
+            if bare is not None:
+                rule = dict(bare)
+                self._store_booking(ref, rule)
         if owner:
             if rule is None:
                 self._store_booking(ref, {"category": None, "owner": owner})
@@ -332,6 +339,8 @@ class MerchantMemory:
             rule.pop("owner", None)
             if not rule.get("category"):
                 bookings.pop(ref, None)
+                if not self.bookings_scoped:
+                    bookings.pop(ref.partition("|")[2], None)  # else the bare owner comes back
 
     def learn_booking(self, ref: str, category: str, owner: str | None = None) -> None:
         """One-off category answer; an earlier owner stays unless ``owner`` is given.
