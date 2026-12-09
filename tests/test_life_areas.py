@@ -294,8 +294,13 @@ def test_demo_data_speaks_only_life_areas():
 
 def test_const_taxonomy_is_life_areas():
     """const.py aliases life_areas.py: one taxonomy, not two copies (#112)."""
+    import json
+    from pathlib import Path
+
     from custom_components.finance_dashboard import const, life_areas
-    from custom_components.finance_dashboard.number import CATEGORY_ICONS
+
+    pkg = Path(const.__file__).parent
+    number_icons = json.loads((pkg / "icons.json").read_text(encoding="utf-8"))["entity"]["number"]
 
     assert const.CATEGORY_HOUSING_COLD == life_areas.HOUSING_COLD
     assert const.CATEGORY_OTHER == life_areas.OTHER
@@ -304,5 +309,5 @@ def test_const_taxonomy_is_life_areas():
     assert const.INCOME_CATEGORIES == list(INCOME_AREAS)
     # payment buckets are set by the categorizer, never budgeted
     assert not set(life_areas.PAYMENT_BUCKETS) & set(DEFAULT_CATEGORIES)
-    # every budgetable area has a budget-limit icon
-    assert set(DEFAULT_CATEGORIES) <= set(CATEGORY_ICONS)
+    # every budgetable area has a budget-limit icon (icons.json, per translation key)
+    assert {f"budget_limit_{c}" for c in DEFAULT_CATEGORIES} <= set(number_icons)

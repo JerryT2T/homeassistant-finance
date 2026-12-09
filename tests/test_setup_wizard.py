@@ -159,6 +159,35 @@ def test_pot_suggestions_need_two_samples_and_skip_existing() -> None:
     assert wiz.suggest_pots(txs, existing, TODAY) == []
 
 
+def test_pot_suggestions_net_refunds_and_follow_the_owner_chain() -> None:
+    txs = [_salary(m, day=1) for m in (1, 2, 3, 4)]
+    txs += [_tx(-200, 10, month=m) for m in (1, 2, 3)]
+    txs += [_tx(150, 12, month=1)]  # a shop credit nets January's groceries to 50
+    # paid from Anna's account, but a merchant rule makes it the household's
+    txs += [_tx(-100, 8, "Kino", "leisure", month=m, _owner_override="shared") for m in (1, 2, 3)]
+    out = wiz.suggest_pots(txs, [], TODAY)
+    got = {(s["owner"], s["category"]): (s["cycle_budget"], s["samples"]) for s in out}
+    assert got == {("Anna", "groceries"): (200.0, 3), ("shared", "leisure"): (100.0, 3)}
+
+
+def test_closed_windows_follow_the_cycle_rule_and_skip_the_running_cycle() -> None:
+    from custom_components.finance_dashboard.household_summary import closed_windows
+
+    txs = [_salary(m, day=27) for m in (2, 3, 4)]
+    # today Apr 20: the running cycle Mar 27.. is out; the calendar stand-in
+    # before the first salary (Feb 1-26) lacks the income that opened its real
+    # cycle, so it is no finished cycle and the walk stops at the first salary
+    assert closed_windows(txs, TODAY, None, 3) == [
+        (date(2026, 2, 27), date(2026, 3, 26)),
+    ]
+    # without any known salary the calendar months are the cycles
+    assert closed_windows([], TODAY, None, 2) == [
+        (date(2026, 2, 1), date(2026, 2, 28)),
+        (date(2026, 3, 1), date(2026, 3, 31)),
+    ]
+    assert closed_windows(txs, TODAY, None, 0) == []
+
+
 def test_pot_acceptance_validation() -> None:
     assert wiz.validate_pot_acceptance(
         {"accept": [{"category": "groceries", "owner": "Anna", "cycle_budget": 230}]}

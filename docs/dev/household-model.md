@@ -23,6 +23,9 @@ of the split: entry option `category_overrides` `{life_area: {person: pct}}` (Se
 Bereich", `PUT /setup/split`). It applies to the ratio models (equal / proportional / custom) and only to
 the areas it names; `pooled_equal` pays shared costs from the pool and ignores it. The plan path passes
 the month's shared positions as cost items (`model_from_plan`), so a shared credit nets inside its area.
+Only the persons the split pays may be named (the plan's persons, or without a plan the configured and
+account persons); a stored row whose members' shares miss 100 % (it names a renamed person) is not
+applied, the model's ratios decide that area, so no part of its cost goes to no one.
 
 ## Account owner sets and who owns an expense (`ownership.py`)
 
@@ -75,7 +78,10 @@ it, and of two cycles of the same month the later one goes by the free month aft
 neither applies are they merged,
 and any span longer than 35 days (merged, or stretched by an overdue salary) gets the plan budget scaled to its
 length (`budget` per average month). So no day is counted twice and no cycle is lost when payday drifts across the 15th. A cycle before the first booking is
-`before_history`, one after today `future`; the prior-year comparison needs every counted account to reach back
+`before_history`, one after today `future`, a month already over that no cycle goes by (merged into its
+neighbour) `merged`; the summary, plan against actual and the review name a cycle by the same month
+(`month_of_cycle`), and the sequence is built from a fixed origin with a year of look-ahead, so a cycle at
+the turn of the year goes by the same month in both years' views; the prior-year comparison needs every counted account to reach back
 to the prior-year window start, else the whole `vs_last_year` block and every `delta_prev` are omitted. The
 benchmark's actual side (`actual_year`) averages only finished cycles every counted account already
 reaches, so a bank linked later does not pull the monthly averages down. In the

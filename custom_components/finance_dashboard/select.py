@@ -11,6 +11,7 @@ from collections.abc import Callable
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -59,6 +60,7 @@ class _OptionsBackedSelect(SelectEntity):
     - Reactive sync when the options flow updates the entry
     """
 
+    _attr_entity_category = EntityCategory.CONFIG
     _option_key: str = ""
     _default_key: str = ""
     _label_map: dict[str, str] = {}  # noqa: RUF012
@@ -116,7 +118,6 @@ class SplitModelSelect(_OptionsBackedSelect):
 
     _attr_has_entity_name = True
     _attr_translation_key = "split_model"
-    _attr_icon = "mdi:scale-balance"
     _option_key = "split_model"
     _default_key = "proportional"
     _label_map = SPLIT_MODELS
@@ -132,7 +133,6 @@ class RemainderModeSelect(_OptionsBackedSelect):
 
     _attr_has_entity_name = True
     _attr_translation_key = "remainder_mode"
-    _attr_icon = "mdi:arrow-split-vertical"
     _option_key = "remainder_mode"
     _default_key = "none"
     _label_map = REMAINDER_MODES

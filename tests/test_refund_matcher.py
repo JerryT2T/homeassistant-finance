@@ -14,6 +14,7 @@ from custom_components.finance_dashboard.labels import LabelStore
 from custom_components.finance_dashboard.manager._questions import QuestionError, QuestionsMixin
 from custom_components.finance_dashboard.household_summary import build_household_summary
 from custom_components.finance_dashboard.refund_matcher import (
+    NAME_ONLY_CAP,
     analyse,
     cited_dates,
     match_refunds,
@@ -219,6 +220,20 @@ def test_insurer_name_alone_never_auto_applies():
     assert result["proposals"] and result["proposals"][0]["confidence"] < 0.7
 
 
+def test_refund_payer_is_read_sign_aware():
+    """A bank that fills the creditor of a credit with the account holder (#15)."""
+    from custom_components.finance_dashboard.refund_matcher import is_refund_source, view_row
+
+    bill = row(date(2026, 8, 3), -80, "Praxis Dr. Muster")
+    refund = row(date(2026, 8, 28), 80, "AOK Bayern", "Zahlung 4711", creditorName="Max Mustermann")
+    assert is_refund_source(refund)
+    assert view_row(refund)["party"] == "AOK Bayern"
+    result = analyse([bill, refund])
+    assert result["allocations"] == {}
+    assert [p["refund"] for p in result["proposals"]] == [refund["transactionId"]]
+    assert result["proposals"][0]["confidence"] <= NAME_ONLY_CAP
+
+
 def test_krankengeld_is_no_refund():
     bill = row(date(2026, 8, 3), -450, "Praxis Dr. Muster")
     pay = row(date(2026, 8, 28), 450, "Techniker Krankenkasse", "Krankengeld 08/2026")
@@ -246,9 +261,12 @@ def test_only_same_currency_matches():
 class _Memory:
     answered = 0
 
-    def record_answer(self, _today):
+    def record_answer(self, _today, _who=None):
         self.answered += 1
         return False
+
+    def answered_of(self, _who):
+        return self.answered
 
     def week_answered(self, _today):
         return self.answered

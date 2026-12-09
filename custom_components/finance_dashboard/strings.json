@@ -16,6 +16,14 @@
           "application_id": "Application ID",
           "private_key_pem": "Private Key (PEM)"
         }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate Enable Banking",
+        "description": "The stored Enable Banking credentials are missing or were rejected, for example because the application was deactivated or its key was replaced outside Home Assistant. Enter the current Application ID and private key. Your connected banks and their history stay as they are.\n\nThe registered redirect URL must be: `{redirect_url}`",
+        "data": {
+          "application_id": "Application ID",
+          "private_key_pem": "Private Key (PEM)"
+        }
       }
     },
     "error": {
@@ -27,7 +35,9 @@
     },
     "abort": {
       "already_configured": "Finance is already configured.",
-      "reconfigure_successful": "The Enable Banking credentials were updated."
+      "reconfigure_successful": "The Enable Banking credentials were updated.",
+      "reauth_successful": "The Enable Banking credentials were renewed.",
+      "single_instance_allowed": "Only one Finance entry is allowed. Use Reconfigure on the existing entry to change the credentials."
     }
   },
   "options": {
@@ -50,7 +60,7 @@
   "services": {
     "refresh_accounts": {
       "name": "Refresh accounts",
-      "description": "Refresh the list of linked bank accounts from Enable Banking. Admin only."
+      "description": "Refresh the list of linked bank accounts from Enable Banking. Counts against Enable Banking's limit of 4 calls per day per bank. Admin only."
     },
     "refresh_transactions": {
       "name": "Refresh transactions",
@@ -306,8 +316,32 @@
       }
     },
     "number": {
-      "budget_limit": {
-        "name": "Budget {category}"
+      "budget_limit_housing_cold": {
+        "name": "Budget Housing (cold)"
+      },
+      "budget_limit_housing_warm": {
+        "name": "Budget Housing (warm)"
+      },
+      "budget_limit_groceries": {
+        "name": "Budget Groceries & household"
+      },
+      "budget_limit_mobility": {
+        "name": "Budget Mobility"
+      },
+      "budget_limit_health": {
+        "name": "Budget Health & protection"
+      },
+      "budget_limit_leisure": {
+        "name": "Budget Leisure"
+      },
+      "budget_limit_media": {
+        "name": "Budget Media & communication"
+      },
+      "budget_limit_finance": {
+        "name": "Budget Finance & obligations"
+      },
+      "budget_limit_other": {
+        "name": "Budget Other"
       }
     },
     "select": {
@@ -342,6 +376,35 @@
         "finance": "Finance & obligations",
         "other": "Other"
       }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "The Finance integration is not loaded. Enable or set up the entry and try again."
+    },
+    "demo_active": {
+      "message": "Refreshing is disabled while demo mode is active."
+    },
+    "refresh_failed": {
+      "message": "The refresh failed. See the Home Assistant log for details."
+    },
+    "path_required": {
+      "message": "Enter the path to the .xlsx file."
+    },
+    "path_not_allowed": {
+      "message": "This path is not allowed. Add its directory to allowlist_external_dirs in configuration.yaml, or place the file in the config directory."
+    },
+    "file_not_found": {
+      "message": "File not found: {path}"
+    },
+    "import_failed": {
+      "message": "The spreadsheet could not be imported: {error}"
+    },
+    "unknown_category": {
+      "message": "There is no budget limit for the category {category}."
+    },
+    "credentials_missing": {
+      "message": "No Enable Banking credentials are stored. Re-authenticate the Finance integration."
     }
   }
 }

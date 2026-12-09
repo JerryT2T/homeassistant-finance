@@ -294,10 +294,11 @@ async def test_notice_due_event_fires_once(monkeypatch):
     sid = series_id("versicherung", True)
     store.contracts[sid] = Contract(sid, start="2025-10-01")
     today = date(2026, 6, 20)
-    n = await mod.async_fire_notice_due(hass, rows, today=today)
-    assert n == 1 and fired[0][0] == "finance_dashboard_notice_due"
+    first = await mod.async_fire_contract_events(hass, rows, today=today)
+    assert first["notice_due"] == 1 and fired[0][0] == "finance_dashboard_notice_due"
     assert "amount" not in fired[0][1]
-    assert await mod.async_fire_notice_due(hass, rows, today=today) == 0
+    again = await mod.async_fire_contract_events(hass, rows, today=today)
+    assert again["notice_due"] == 0
 
 
 def test_set_account_savings_flags_known_key_without_mutating_source() -> None:

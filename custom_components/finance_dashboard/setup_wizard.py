@@ -26,8 +26,7 @@ from homeassistant.helpers.storage import Store
 
 from . import plan_wizard
 from .const import CATEGORY_OTHER, CATEGORY_TRANSFERS, DOMAIN, INCOME_CATEGORIES
-from .counted import amount_of, income_payer, is_salary_candidate
-from .cycle import cycle_windows, salary_starts
+from .counted import amount_of
 from .recurring import detect_recurring
 from .tx_dates import effective_day
 
@@ -49,6 +48,8 @@ DEFAULT_NOTIFICATIONS: dict[str, Any] = {
     "missing_salary": True,
     "consent_expiring": True,
     "pot_shortfall": True,
+    "price_increase": True,
+    "projected_shortfall": True,
     "digest_enabled": True,
 }
 
@@ -329,52 +330,40 @@ def suggest_paydays(
 # ---------------------------------------------------------------------------
 
 
-def _history_windows(transactions: list[dict[str, Any]], today: date) -> list[tuple[date, date]]:
-    incomes = [
-        (d, a, income_payer(t))
-        for t in transactions
-        if (a := amount_of(t)) > 0
-        and is_salary_candidate(t)
-        and t.get("_status", "booked") == "booked"
-        and (d := day_of(t)) is not None
-    ]
-    windows = [w for w in cycle_windows(salary_starts(incomes)) if w[1] < today]
-    windows = windows[-CYCLES_BACK:]
-    if len(windows) >= MIN_SAMPLES and all(10 <= (e - s).days + 1 <= 45 for s, e in windows):
-        return windows
-    out = []
-    y, m = today.year, today.month
-    for _ in range(CYCLES_BACK):
-        m -= 1
-        if m == 0:
-            y, m = y - 1, 12
-        out.append((date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1])))
-    return list(reversed(out))
-
-
 def suggest_pots(
     transactions: list[dict[str, Any]],
     existing: list[Any],
     today: date,
+    *,
+    persons: list[dict[str, Any]] | None = None,
+    clf: Any = None,
 ) -> list[dict[str, Any]]:
-    """Per owner + variable category: median spend of the last cycles, rounded to 10."""
-    windows = _history_windows(transactions, today)
+    """Per owner + variable category: median spend of the last cycles, rounded to 10.
+
+    One counting rule: ``transactions`` are counted and netted, the cycles are
+    the last finished ones every view uses (``household_summary.closed_windows``)
+    and each cycle's spend per (owner, category) is ``figures()``'s, so a
+    refund lowers its category and the owner is the one chain's (a matched
+    plan position or a correction overrides the account). ``clf`` is that
+    chain's :class:`household_summary.Classifier`; without one the account
+    owner decides. Unassigned spending is the household's.
+    """
+    from .const import OWNER_SHARED
+    from .household_summary import OWNER_OPEN, Classifier, closed_windows, figures
+
+    clf = clf or Classifier(None, None)
+    windows = closed_windows(transactions, today, persons, CYCLES_BACK)
     spent: dict[tuple[str, str], list[float]] = defaultdict(lambda: [0.0] * len(windows))
-    for t in transactions:
-        amount = amount_of(t)
-        cat = str(t.get("category") or CATEGORY_OTHER)
-        day = day_of(t)
-        if amount >= 0 or day is None or cat in _SKIP or cat in _NOT_VARIABLE:
-            continue
-        if t.get("_status", "booked") != "booked":
-            continue
-        for i, (s, e) in enumerate(windows):
-            if s <= day <= e:
-                spent[(tx_owner(t), cat)][i] += -amount
+    for i, window in enumerate(windows):
+        for (owner, cat), value in figures(transactions, window, clf)["categories"].items():
+            if cat in _SKIP or cat in _NOT_VARIABLE:
+                continue
+            key = "shared" if owner in (OWNER_SHARED, OWNER_OPEN) else owner
+            spent[(key, cat)][i] += value
     covered = {(p.owner, k) for p in existing for k in p.category_keys}
     out = []
     for (owner, cat), values in sorted(spent.items()):
-        samples = [v for v in values if v > 0]
+        samples = [v for v in values if v > 0]  # a cycle a credit netted below 0 spent nothing
         if len(samples) < MIN_SAMPLES or (owner, cat) in covered:
             continue
         budget = max(POT_ROUNDING, round(median(samples) / POT_ROUNDING) * POT_ROUNDING)

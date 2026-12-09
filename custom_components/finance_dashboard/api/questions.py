@@ -42,7 +42,7 @@ class FinanceDashboardQuestionsView(_AdminView):
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
         await load_refund_inputs(request.app["hass"])  # manual allocations survive a restart
-        data = manager.get_questions()
+        data = manager.get_questions(request["hass_user"].id)
         try:
             data = await _with_contract_questions(request, manager, data)
         except Exception:  # noqa: BLE001 - contract questions are an addition
@@ -150,7 +150,7 @@ class FinanceDashboardQuestionAnswerView(_AdminView):
                 question_id=body.get("id"),
                 category=body.get("category"),
                 reach=body.get("reach"),
-                owner=body.get("owner") or None,
+                owner=body["owner"] if body.get("owner") == "" else (body.get("owner") or None),
                 choice=body.get("choice"),
                 expenses=body.get("expenses"),
                 user_id=request["hass_user"].id,

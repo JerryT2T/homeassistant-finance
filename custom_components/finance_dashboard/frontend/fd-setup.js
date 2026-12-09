@@ -82,6 +82,8 @@ const FB = {
     "setup.notif.missing_salary": "Gehalt nicht eingegangen",
     "setup.notif.consent_expiring": "Bankzugang läuft bald ab",
     "setup.notif.pot_shortfall": "Rücklagen nicht gedeckt",
+    "setup.notif.price_increase": "Preiserhöhung bei einem Vertrag",
+    "setup.notif.projected_shortfall": "Budget reicht voraussichtlich nicht bis Zyklusende",
     "setup.notif.digest_enabled": "Wochenübersicht",
     "setup.notif.factor": "Hoch heißt: mehr als so viel mal das Übliche",
     "setup.notif.factor_label": "Faktor",
@@ -153,6 +155,8 @@ const FB = {
     "setup.notif.missing_salary": "Salary not received",
     "setup.notif.consent_expiring": "Bank access expires soon",
     "setup.notif.pot_shortfall": "Reserves not covered",
+    "setup.notif.price_increase": "Contract price increase",
+    "setup.notif.projected_shortfall": "Budget likely won't last until cycle end",
     "setup.notif.digest_enabled": "Weekly overview",
     "setup.notif.factor": "Large means more than this factor times the usual",
     "setup.notif.factor_label": "Factor",
@@ -393,6 +397,8 @@ class FdSetup extends HTMLElement {
           ${sw("missing_salary", n.missing_salary !== false, tr("setup.notif.missing_salary"))}
           ${sw("consent_expiring", n.consent_expiring !== false, tr("setup.notif.consent_expiring"))}
           ${sw("pot_shortfall", n.pot_shortfall !== false, tr("setup.notif.pot_shortfall"))}
+          ${sw("price_increase", n.price_increase !== false, tr("setup.notif.price_increase"))}
+          ${sw("projected_shortfall", n.projected_shortfall !== false, tr("setup.notif.projected_shortfall"))}
           ${sw("digest_enabled", n.digest_enabled !== false, tr("setup.notif.digest_enabled"))}`;
         return `${this._head("notif")}${sw("enabled", n.enabled !== false, tr("setup.notif.enabled"))}${detail}`;
       }
@@ -434,7 +440,8 @@ class FdSetup extends HTMLElement {
   _regionLabel() {
     const r = this._st.region || {};
     const name = (STATES.find(([c]) => c === r.state) || [])[1];
-    return name ? `${name}${r.postcode ? ` · ${window._fd.escHtml(String(r.postcode))}` : ""}` : tr("setup.status.skipped");
+    // plain text: the caller escapes it once
+    return name ? `${name}${r.postcode ? ` · ${String(r.postcode)}` : ""}` : tr("setup.status.skipped");
   }
 
   _doneBody() {
@@ -445,7 +452,7 @@ class FdSetup extends HTMLElement {
     const persons = (this._st.persons || []);
     const paydays = persons.filter((p) => p.payday).length;
     const rows = [
-      ["persons", persons.length ? persons.map((p) => this._dn(p)).join(", ") : mark("persons")],
+      ["persons", persons.length ? escHtml(persons.map((p) => this._dn(p)).join(", ")) : mark("persons")],
       ["accounts", mark("accounts")],
       ["payday", persons.length ? `${paydays} / ${persons.length}` : mark("payday")],
       ["region", escHtml(this._regionLabel())],

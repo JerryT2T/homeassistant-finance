@@ -4,7 +4,7 @@ rules:
   # --- Bronze ---
   action-setup:
     status: done
-    comment: Services are registered in async_setup_entry (kept there because the closures need the manager).
+    comment: Services are registered once in async_setup with voluptuous schemas; each handler resolves the loaded entry at call time and raises ServiceValidationError (not_loaded) without one.
   appropriate-polling:
     status: exempt
     comment: No polling at all. Live fetches are user-triggered plus exactly one scheduled refresh per day; the coordinator has update_interval=None.
@@ -44,16 +44,18 @@ rules:
     status: done
   test-before-setup:
     status: todo
-    comment: Setup does not raise ConfigEntryNotReady/AuthFailed yet because it never calls the bank (cache only).
+    comment: Setup raises ConfigEntryAuthFailed when no Enable Banking credentials are stored, but never calls Enable Banking (cache only); a rejected key is caught by the next refresh, which starts reauth.
   unique-config-entry:
     status: done
+    comment: manifest single_config_entry plus an abort (single_instance_allowed) in the user step.
 
   # --- Silver ---
   action-exceptions:
     status: done
-    comment: The refresh button and services raise HomeAssistantError.
+    comment: The refresh button and services raise ServiceValidationError for input errors, HomeAssistantError for failures and Unauthorized for a non-admin caller.
   config-entry-unloading:
     status: done
+    comment: Platforms unload, the manager refuses bank calls after shutdown, the AI pass is an entry-owned task, the HTTP views are registered once per process.
   docs-configuration-parameters:
     status: todo
   docs-installation-parameters:
@@ -71,7 +73,7 @@ rules:
     comment: PARALLEL_UPDATES = 0 on all cache-only platforms.
   reauthentication-flow:
     status: done
-    comment: Per-bank reconfigure flow plus consent_expiring / consent_expired repair issues.
+    comment: Main-entry reauth (async_step_reauth) when no application key is stored or Enable Banking rejects it (every bank and the quota-free /aspsps catalog answer 401/403); per-bank consent is renewed via the subentry reconfigure and the consent_expiring / consent_expired repairs.
   test-coverage:
     status: todo
     comment: Not measured against the 95 percent bar yet.
@@ -105,16 +107,17 @@ rules:
     comment: A new bank subentry reloads the entry; an available-balance sensor appears once a bank reports one.
   entity-category:
     status: done
+    comment: Budget-limit numbers and the split selects are EntityCategory.CONFIG; bank health sensors are diagnostic.
   entity-device-class:
     status: done
   entity-disabled-by-default:
-    status: todo
-    comment: Per-category budget numbers could default to disabled.
+    status: exempt
+    comment: The per-category budget numbers must stay enabled because budget_limits reads each limit from the entity state and a disabled entity has none.
   entity-translations:
     status: done
   exception-translations:
-    status: todo
-    comment: Exceptions still carry English text.
+    status: done
+    comment: Every raised exception uses translation_domain/translation_key (strings.json exceptions).
   icon-translations:
     status: done
   reconfiguration-flow:

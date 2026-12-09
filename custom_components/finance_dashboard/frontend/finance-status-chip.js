@@ -18,10 +18,48 @@
 
 const STATES = {
   idle: { icon: "dot", label: null, cls: "idle" },
-  loading: { icon: "spinner", label: "Aktualisiert\u2026", cls: "loading" },
-  success: { icon: "check", label: "Aktualisiert", cls: "success" },
-  error: { icon: "alert", label: "Fehler", cls: "error" },
+  loading: { icon: "spinner", label: "chip.loading", cls: "loading" },
+  success: { icon: "check", label: "chip.success", cls: "success" },
+  error: { icon: "alert", label: "chip.error", cls: "error" },
 };
+
+// Used until the locale file is loaded (the chip renders before the first fetch).
+const FB = {
+  de: {
+    "chip.loading": "Aktualisiert …",
+    "chip.success": "Aktualisiert",
+    "chip.error": "Fehler",
+    "chip.retry_hint": "Klicken zum Wiederholen",
+    "chip.as_of": "Stand $time",
+    "chip.no_data": "Noch kein Import",
+    "chip.ready": "Bereit",
+    "chip.warn_open": "Integration öffnen",
+    "chip.editor_hint": "Zeigt den Datenstand des Finance Dashboard und weist auf Probleme mit der Bankverbindung hin.",
+  },
+  en: {
+    "chip.loading": "Updating …",
+    "chip.success": "Updated",
+    "chip.error": "Error",
+    "chip.retry_hint": "Click to retry",
+    "chip.as_of": "As of $time",
+    "chip.no_data": "No import yet",
+    "chip.ready": "Ready",
+    "chip.warn_open": "Open integration",
+    "chip.editor_hint": "Shows how current the Finance Dashboard data is and points out bank connection problems.",
+  },
+};
+
+function _lang() {
+  return ((window._fd && window._fd._hass && window._fd._hass.language) || navigator.language || "en").toLowerCase();
+}
+
+function tr(key, vars = {}) {
+  let s = window._fd && window._fd.tSync ? window._fd.tSync(key, vars) : key;
+  if (s !== key) return s;
+  s = FB[_lang().startsWith("de") ? "de" : "en"][key] || key;
+  for (const [k, v] of Object.entries(vars)) s = s.replace(new RegExp(`\\$${k}`, "g"), () => String(v));
+  return s;
+}
 
 class FinanceStatusChip extends HTMLElement {
   constructor() {
@@ -36,12 +74,14 @@ class FinanceStatusChip extends HTMLElement {
     this._warning = null;
     this._lastBankCheck = 0;
     this._checking = false;
+    this._noData = false;      // freshness read: nothing imported yet
+    this._freshKnown = false;  // freshness could be read at least once
   }
 
   set hass(hass) {
     this._hass = hass;
     if (!this._rendered) this._render();
-    // Consent / budget warnings: cache read, throttled (hass fires constantly).
+    // Data stand + consent / budget warnings: cache reads, throttled (hass fires constantly).
     if (Date.now() - this._lastBankCheck > 10 * 60 * 1000) this._checkBanks();
   }
 
@@ -54,7 +94,12 @@ class FinanceStatusChip extends HTMLElement {
         window._fd._hass = this._hass;
         await window._fd.t("card.title"); // load the user's locale
       }
-      const status = await this._hass.callApi("GET", "finance_dashboard/bank_status");
+      // Both are cache reads; neither calls the bank.
+      const [fresh, status] = await Promise.all([
+        this._hass.callApi("GET", "finance_dashboard/freshness").catch(() => null),
+        this._hass.callApi("GET", "finance_dashboard/bank_status").catch(() => null),
+      ]);
+      this._applyFreshness(fresh);
       const banks = (status && status.banks) || [];
       const now = Date.now();
       const key = banks.some((b) => b.consent_state === "expired") ? "card.warn_expired"
@@ -62,12 +107,25 @@ class FinanceStatusChip extends HTMLElement {
         : banks.some((b) => b.blocked_until && new Date(b.blocked_until).getTime() > now) ? "card.warn_blocked"
         : banks.some((b) => b.last_error) ? "card.warn_error"
         : null;
-      this._warning = key && window._fd ? window._fd.tSync(key) : null;
+      this._warning = key ? tr(key) : null;
     } catch (_) {
       this._warning = null; // not configured / no access: stay quiet
     } finally {
       this._checking = false;
       this._update();
+    }
+  }
+
+  /** Data stand from GET freshness: as_of once something was imported, else "no import yet". */
+  _applyFreshness(fresh) {
+    if (!fresh) return; // unreadable: keep what we have ("ready" as the last fallback)
+    this._freshKnown = true;
+    const at = fresh.last_import && fresh.as_of ? new Date(fresh.as_of) : null;
+    if (at && !isNaN(at.getTime())) {
+      if (!this._lastUpdate || at > this._lastUpdate) this._lastUpdate = at;
+      this._noData = false;
+    } else {
+      this._noData = !fresh.last_import;
     }
   }
 
@@ -98,7 +156,7 @@ class FinanceStatusChip extends HTMLElement {
     }
 
     this._state = state;
-    this._errorMsg = state === "error" ? (errorMsg || "Fehler") : null;
+    this._errorMsg = state === "error" ? (errorMsg || tr("chip.error")) : null;
 
     if (state === "success") {
       this._lastUpdate = new Date();
@@ -172,6 +230,11 @@ class FinanceStatusChip extends HTMLElement {
 .chip.error:hover {
   border-color: color-mix(in srgb, var(--fd-over) calc(0.5*100%), transparent);
   background: color-mix(in srgb, var(--fd-over) calc(0.1*100%), transparent);
+}
+
+.chip[role="button"]:focus-visible {
+  outline: 2px solid var(--fd-a700, var(--chip-ac));
+  outline-offset: 2px;
 }
 
 .chip.loading {
@@ -253,8 +316,12 @@ class FinanceStatusChip extends HTMLElement {
   <span class="label" id="label"></span>
 </div>`;
 
-    this.shadowRoot.getElementById("chip")
-      .addEventListener("click", () => this._onClick());
+    const chipEl = this.shadowRoot.getElementById("chip");
+    chipEl.addEventListener("click", () => this._onClick());
+    chipEl.addEventListener("keydown", (ev) => {
+      if (chipEl.getAttribute("role") !== "button") return;
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); this._onClick(); }
+    });
     this._update();
   }
 
@@ -280,11 +347,24 @@ class FinanceStatusChip extends HTMLElement {
 
     // Tooltip for error / warning
     if (warn) {
-      chip.title = window._fd.tSync("chip.warn_open");
+      chip.title = tr("chip.warn_open");
     } else if (this._state === "error" && this._errorMsg) {
-      chip.title = `${this._errorMsg} — Klicken zum Wiederholen`;
+      chip.title = `${this._errorMsg} — ${tr("chip.retry_hint")}`;
     } else {
       chip.removeAttribute("title");
+    }
+
+    // The clickable states (warning opens the integration, error retries) are keyboard-operable.
+    const action = warn ? tr("chip.warn_open") : this._state === "error" ? tr("chip.retry_hint") : "";
+    if (action) {
+      chip.setAttribute("role", "button");
+      chip.setAttribute("tabindex", "0");
+      chip.setAttribute("aria-label", `${text} — ${action}`);
+    } else {
+      if (chip === this.shadowRoot.activeElement) chip.blur();
+      chip.removeAttribute("role");
+      chip.removeAttribute("tabindex");
+      chip.removeAttribute("aria-label");
     }
   }
 
@@ -305,16 +385,23 @@ class FinanceStatusChip extends HTMLElement {
 
   _getLabelText(s) {
     if (this._state === "error") {
-      return this._errorMsg || "Fehler";
+      return this._errorMsg || tr("chip.error");
     }
-    if (s.label) return s.label;
-    // idle — show timestamp
-    if (this._lastUpdate) {
-      const hh = String(this._lastUpdate.getHours()).padStart(2, "0");
-      const mm = String(this._lastUpdate.getMinutes()).padStart(2, "0");
-      return `Stand ${hh}:${mm}`;
-    }
-    return "Bereit";
+    if (s.label) return tr(s.label);
+    // idle — show the data stand
+    if (this._lastUpdate) return tr("chip.as_of", { time: this._fmtStamp(this._lastUpdate) });
+    if (this._freshKnown && this._noData) return tr("chip.no_data");
+    return tr("chip.ready");
+  }
+
+  /** Time only for today, otherwise date and time: "Stand 06:30" must not hide that it is from last week. */
+  _fmtStamp(d) {
+    const lang = (this._hass && this._hass.language) || navigator.language || "en";
+    const today = new Date();
+    const sameDay = d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate();
+    return sameDay
+      ? d.toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" })
+      : d.toLocaleString(lang, { dateStyle: "short", timeStyle: "short" });
   }
 
   _onClick() {
@@ -350,7 +437,7 @@ class FinanceStatusChipEditor extends HTMLElement {
     this._config = Object.assign({}, config);
     if (!this.innerHTML) {
       this.innerHTML = `<div style="padding:16px;color:var(--secondary-text-color);font-size:13px;">
-        Status Chip zeigt automatisch den Aktualisierungsstatus des Finance Dashboard.
+        ${window._fd.escHtml(tr("chip.editor_hint"))}
       </div>`;
     }
   }
@@ -368,6 +455,6 @@ window._fd.defineOnce("finance-status-chip-editor", FinanceStatusChipEditor);
 window._fd.registerCard({
   type: "finance-status-chip",
   name: "Finance Status Chip",
-  description: "Zeigt den Aktualisierungsstatus des Finance Dashboard",
+  description: "Shows how current the Finance data is and bank connection warnings.",
   preview: true,
 });

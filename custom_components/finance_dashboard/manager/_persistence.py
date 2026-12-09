@@ -236,11 +236,25 @@ class PersistenceMixin:
     async def async_commit_history_import(
         self, key: str, batch_id: str, txs: list[dict], info: dict
     ) -> int:
-        """Store an import batch in the ledger and re-derive.  No bank call."""
+        """Store an import batch in the ledger and re-derive.  No bank call.
+
+        The ledger reconciles right away: a row a bank row already covers is
+        dropped now, not counted twice until the next fetch runs ``ingest``.
+        The preview applies the same rule, so this is a safety net; the bank
+        rows the preview's duplicates used up (``info["covers"]``) take no
+        part in it, or they would swallow a row the preview let in.  Returns
+        how many rows the batch keeps.
+        """
         async with self._refresh_lock:
             added = self._ledger.add_import_batch(key, batch_id, txs, info)
+            self._ledger.reconcile_imports(key)
+            kept = next(
+                (int(b.get("count") or 0) for b in self._ledger.import_batches()
+                 if b.get("id") == batch_id),
+                added,
+            )
             await self._after_ledger_edit()
-        return added
+        return kept
 
     async def async_undo_history_import(self, batch_id: str) -> int:
         async with self._refresh_lock:

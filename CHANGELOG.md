@@ -2,6 +2,28 @@
 
 All notable changes to the Finance will be documented in this file.
 
+## [0.46.0] — 2026-12-09
+
+### Added
+- Notifications: a price increase of a contract, a projected shortfall in a pot before the cycle ends, and contract events even when notifications are off
+- Settings: the points rule counts per person and shows your own answered count
+- Reauth for the main entry when the Enable Banking key is missing or rejected
+
+### Changed
+- AI payloads also mask names written without umlauts (Mueller, MULLER) and IBANs stop at the IBAN instead of swallowing the next word
+- Summary, plan vs. actual, the review and the year view assign a cycle to the same month; a late salary scales the plan to the longer cycle
+- Plan wizards, savings goals, sheet ideas and split overrides read the one counting rule
+- Faster transfer detection, categorisation and plan matching on long histories
+- Error messages of services are translated
+
+### Fixed
+- History import reads the DKB payer column and uses the ledger's duplicate rule; plan import reads German text amounts and per-cell buffers
+- Answering "Wie das Konto" on a booking resets an earlier owner; owner corrections no longer pin a booking's category
+- A pending booking and its expected recurring twin are counted once in "Als Nächstes" and the pot projection
+- The "credentials missing" repair disappears once the key is back
+- Services, views and background tasks follow the loaded config entry after a reload
+- Six frontend views no longer end in a spinner or a dead end on errors
+
 ## [0.45.0] — 2026-12-09
 
 ### Added

@@ -392,6 +392,18 @@ class TestSpreadsheetImportHelpers:
             ("ab Mai 2026", ("2026-05", None)),
             ("", (None, None)),
             ("irgendein Hinweis", (None, None)),
+            # each bound from its own segment, not the first month and year in the text
+            ("ab Mai 2026 bis April 2027", ("2026-05", "2027-04")),
+            # a leading month without a marker is no start: a missing start only
+            # means "active before", a wrong one would hide the position
+            ("Juni 2026 bis Mai 2027", (None, "2027-05")),
+            # markers and months are whole words: "Spende" holds no "ende",
+            # "Mail" and "Mainz" no "mai"
+            ("Spende Mai 2026", (None, None)),
+            ("Dividende 2026-04", (None, None)),
+            ("Mail nach Mainz, bis 2027", (None, None)),
+            ("bis 31.12.2026", (None, "2026-12")),
+            ("ab 05/2026", ("2026-05", None)),
         ],
     )
     def test_parse_validity(self, comment, expected):

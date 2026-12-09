@@ -51,7 +51,7 @@ function aiTestText(t) {
   return tr("settings.ai.test_fail", { time, why: why === "ai.err." + t.error ? (t.error || "?") : why });
 }
 const GOAL_KINDS = ["target_by_date", "category_cap", "savings_rate", "reserve_topup"];
-const NOTIF = ["large_debit", "double_charge", "missing_salary", "consent_expiring", "pot_shortfall", "digest_enabled"];
+const NOTIF = ["large_debit", "double_charge", "missing_salary", "consent_expiring", "pot_shortfall", "price_increase", "projected_shortfall", "digest_enabled"];
 
 // Fallback texts: used until locales/*.json carry the settings.* keys.
 const FB = {
@@ -165,6 +165,8 @@ const FB = {
     "settings.notif.missing_salary": "Gehalt nicht eingegangen",
     "settings.notif.consent_expiring": "Bankzugang läuft bald ab",
     "settings.notif.pot_shortfall": "Rücklagen nicht gedeckt",
+    "settings.notif.price_increase": "Preiserhöhung bei einem Vertrag",
+    "settings.notif.projected_shortfall": "Budget reicht voraussichtlich nicht bis Zyklusende",
     "settings.notif.digest_enabled": "Wochenübersicht",
     "settings.ai.toggle": "KI-Kategorisierung erlauben",
     "settings.ai.privacy": "Gesendet werden nur Händlername und Verwendungszweck, nie Betrag, IBAN oder Datum. Ohne Zustimmung bleibt alles lokal.",
@@ -198,13 +200,13 @@ const FB = {
     "ai.err.request_failed": "Anfrage fehlgeschlagen",
     "ai.err.no_answer": "leere Antwort oder Fehler beim Anbieter",
     "ai.err.unparsable": "Antwort war keine bekannte Kategorie",
-    "settings.points.intro": "Alle $every beantworteten Fragen löst Finance das Home-Assistant-Ereignis $event aus (mit der Person). Eure Automatisierung vergibt damit die Punkte im eigenen System.",
+    "settings.points.intro": "Immer wenn eine Person weitere $every Fragen selbst beantwortet hat, löst Finance das Home-Assistant-Ereignis $event aus (mit dieser Person). Eure Automatisierung vergibt damit die Punkte im eigenen System.",
     "settings.points.entity": "Hilfs-Entität (optional)",
     "settings.points.entity_hint": "Ein Zähler oder Eingabezahl-Helfer, den deine Automatisierung hochzählt. Finance führt selbst kein Punktekonto.",
     "settings.points.search": "Entität suchen",
     "settings.points.none": "Keine passende Entität gefunden.",
     "settings.points.clear": "Entität entfernen",
-    "settings.points.answered": "Bisher beantwortet: $n",
+    "settings.points.answered": "Von dir bisher beantwortet: $n",
     "settings.goals.intro": "Ziele, die Finance im Blick behält. Du kannst jederzeit weitere anlegen oder entfernen.",
     "settings.goals.empty": "Noch keine Sparziele.",
     "settings.goals.add": "Ziel hinzufügen",
@@ -347,6 +349,8 @@ const FB = {
     "settings.notif.missing_salary": "Salary not received",
     "settings.notif.consent_expiring": "Bank access expires soon",
     "settings.notif.pot_shortfall": "Reserves not covered",
+    "settings.notif.price_increase": "Contract price increase",
+    "settings.notif.projected_shortfall": "Budget likely won't last until cycle end",
     "settings.notif.digest_enabled": "Weekly digest",
     "settings.ai.toggle": "Allow AI categorisation",
     "settings.ai.privacy": "Only merchant name and remittance text are sent, never amount, IBAN or date. Without consent everything stays local.",
@@ -380,13 +384,13 @@ const FB = {
     "ai.err.request_failed": "request failed",
     "ai.err.no_answer": "empty answer or provider error",
     "ai.err.unparsable": "answer was not a known category",
-    "settings.points.intro": "Every $every answered questions Finance fires the Home Assistant event $event (with the person). Your own automation turns it into points in your household's system.",
+    "settings.points.intro": "Each time one person has answered another $every questions themselves, Finance fires the Home Assistant event $event (with that person). Your own automation turns it into points in your household's system.",
     "settings.points.entity": "Helper entity (optional)",
     "settings.points.entity_hint": "A counter or number helper your automation increments. Finance keeps no points ledger itself.",
     "settings.points.search": "Search entity",
     "settings.points.none": "No matching entity found.",
     "settings.points.clear": "Remove entity",
-    "settings.points.answered": "Answered so far: $n",
+    "settings.points.answered": "Answered by you so far: $n",
     "settings.goals.intro": "Goals Finance keeps an eye on. Add or remove them at any time.",
     "settings.goals.empty": "No savings goals yet.",
     "settings.goals.add": "Add goal",

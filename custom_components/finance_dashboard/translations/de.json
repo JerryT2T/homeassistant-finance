@@ -16,6 +16,14 @@
           "application_id": "Application ID",
           "private_key_pem": "Privater Schlüssel (PEM)"
         }
+      },
+      "reauth_confirm": {
+        "title": "Enable Banking neu authentifizieren",
+        "description": "Die gespeicherten Enable-Banking-Zugangsdaten fehlen oder wurden abgelehnt, zum Beispiel weil die Anwendung deaktiviert oder ihr Schlüssel außerhalb von Home Assistant ausgetauscht wurde. Gib die aktuelle Application ID und den privaten Schlüssel ein. Deine verbundenen Banken und ihr Verlauf bleiben unverändert.\n\nDie registrierte Redirect-URL muss lauten: `{redirect_url}`",
+        "data": {
+          "application_id": "Application ID",
+          "private_key_pem": "Privater Schlüssel (PEM)"
+        }
       }
     },
     "error": {
@@ -27,7 +35,9 @@
     },
     "abort": {
       "already_configured": "Finance ist bereits eingerichtet.",
-      "reconfigure_successful": "Die Enable-Banking-Zugangsdaten wurden aktualisiert."
+      "reconfigure_successful": "Die Enable-Banking-Zugangsdaten wurden aktualisiert.",
+      "reauth_successful": "Die Enable-Banking-Zugangsdaten wurden erneuert.",
+      "single_instance_allowed": "Es ist nur ein Finance-Eintrag möglich. Nutze „Neu konfigurieren“ am bestehenden Eintrag, um die Zugangsdaten zu ändern."
     }
   },
   "options": {
@@ -50,7 +60,7 @@
   "services": {
     "refresh_accounts": {
       "name": "Konten aktualisieren",
-      "description": "Aktualisiert die Liste der verknüpften Bankkonten über Enable Banking. Nur für Administratoren."
+      "description": "Aktualisiert die Liste der verknüpften Bankkonten über Enable Banking. Zählt auf das Limit von Enable Banking (4 Abrufe pro Tag und Bank). Nur für Administratoren."
     },
     "refresh_transactions": {
       "name": "Transaktionen aktualisieren",
@@ -306,8 +316,32 @@
       }
     },
     "number": {
-      "budget_limit": {
-        "name": "Budget {category}"
+      "budget_limit_housing_cold": {
+        "name": "Budget Wohnen kalt"
+      },
+      "budget_limit_housing_warm": {
+        "name": "Budget Wohnen warm"
+      },
+      "budget_limit_groceries": {
+        "name": "Budget Lebensmittel & Haushalt"
+      },
+      "budget_limit_mobility": {
+        "name": "Budget Mobilität"
+      },
+      "budget_limit_health": {
+        "name": "Budget Gesundheit & Absicherung"
+      },
+      "budget_limit_leisure": {
+        "name": "Budget Freizeit"
+      },
+      "budget_limit_media": {
+        "name": "Budget Medien & Kommunikation"
+      },
+      "budget_limit_finance": {
+        "name": "Budget Finanzen & Verpflichtungen"
+      },
+      "budget_limit_other": {
+        "name": "Budget Sonstiges"
       }
     },
     "select": {
@@ -342,6 +376,35 @@
         "finance": "Finanzen & Verpflichtungen",
         "other": "Sonstiges"
       }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "Die Finance-Integration ist nicht geladen. Aktiviere den Eintrag oder richte ihn ein und versuche es dann erneut."
+    },
+    "demo_active": {
+      "message": "Aktualisieren ist im Demo-Modus deaktiviert."
+    },
+    "refresh_failed": {
+      "message": "Die Aktualisierung ist fehlgeschlagen. Details stehen im Home-Assistant-Protokoll."
+    },
+    "path_required": {
+      "message": "Gib den Pfad zur .xlsx-Datei an."
+    },
+    "path_not_allowed": {
+      "message": "Dieser Pfad ist nicht erlaubt. Trage sein Verzeichnis unter allowlist_external_dirs in der configuration.yaml ein oder lege die Datei in das Konfigurationsverzeichnis."
+    },
+    "file_not_found": {
+      "message": "Datei nicht gefunden: {path}"
+    },
+    "import_failed": {
+      "message": "Die Tabelle konnte nicht importiert werden: {error}"
+    },
+    "unknown_category": {
+      "message": "Für die Kategorie {category} gibt es kein Budgetlimit."
+    },
+    "credentials_missing": {
+      "message": "Es sind keine Enable-Banking-Zugangsdaten gespeichert. Authentifiziere die Finance-Integration neu."
     }
   }
 }

@@ -1,7 +1,10 @@
 """Number platform — budget limit entities per category.
 
 Creates one Number entity per spending category, allowing users
-to set budget limits directly from their HA dashboard.
+to set budget limits directly from their HA dashboard. Each category has its
+own translation key (``budget_limit_<category>``) for its name and its icon
+(icons.json). They stay enabled by default: ``budget_limits`` reads a limit
+from the entity state, and a disabled entity has none.
 When spending in the current income cycle exceeds the limit, a
 finance_dashboard_budget_exceeded event fires (``budget_limits.py``).
 """
@@ -12,6 +15,7 @@ import logging
 
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -22,18 +26,6 @@ from .entity import main_device_info
 _LOGGER = logging.getLogger(__name__)
 
 PARALLEL_UPDATES = 0
-
-CATEGORY_ICONS = {
-    "housing_cold": "mdi:home",
-    "housing_warm": "mdi:radiator",
-    "groceries": "mdi:cart",
-    "mobility": "mdi:car",
-    "health": "mdi:heart-pulse",
-    "leisure": "mdi:party-popper",
-    "media": "mdi:cellphone-wireless",
-    "finance": "mdi:bank",
-    "other": "mdi:dots-horizontal",
-}
 
 
 async def async_setup_entry(
@@ -63,16 +55,15 @@ class BudgetLimitNumber(NumberEntity, RestoreEntity):
     _attr_native_step = 10
     _attr_native_unit_of_measurement = "EUR"
     _attr_has_entity_name = True
-    _attr_translation_key = "budget_limit"
+    _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(self, entry: ConfigEntry, category: str) -> None:
         """Initialize budget limit number."""
         self._entry = entry
         self._category = category
         self._attr_unique_id = f"{DOMAIN}_budget_{category}"
-        self._attr_translation_placeholders = {"category": category.replace("_", " ").title()}
+        self._attr_translation_key = f"budget_limit_{category}"
         self._attr_device_info = main_device_info(entry)
-        self._attr_icon = CATEGORY_ICONS.get(category, "mdi:cash")
         # Default value: 0 = no limit set. Overridden from restored
         # state in async_added_to_hass() if the entity has been seen
         # before.

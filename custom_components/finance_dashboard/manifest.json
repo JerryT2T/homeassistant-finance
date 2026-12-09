@@ -26,5 +26,6 @@
     "openpyxl>=3.1.0",
     "pypdf==6.21.4"
   ],
-  "version": "0.45.0"
+  "single_config_entry": true,
+  "version": "0.46.0"
 }

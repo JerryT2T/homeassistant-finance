@@ -16,11 +16,9 @@ from collections import defaultdict
 from datetime import date
 from typing import Any
 
-from .budget_plan import actual_amount_to_plan_sign
 from .const import CATEGORY_OTHER
 from .recurring import IRREGULAR_INTERVALS, STATUS_ENDED, detect_series
 from .spreadsheet_import import categorize_position, parse_workbook
-from .tx_dates import effective_date_str
 
 MAX_SHEET_NAMES = 200
 MIN_TOKEN = 4
@@ -67,27 +65,44 @@ def names_match(a: str, b: str) -> bool:
     return difflib.SequenceMatcher(None, na, nb).ratio() >= FUZZY_RATIO
 
 
-def category_monthly(transactions: list[dict[str, Any]]) -> dict[str, float]:
-    """Mean monthly expense per category over the latest months present (plan sign)."""
-    months: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
-    for tx in transactions:
-        if tx.get("_status") != "booked":
-            continue
-        cat = tx.get("category")
-        day = effective_date_str(tx)[:7]
-        if not cat or cat == CATEGORY_OTHER or len(day) != 7:  # noqa: PLR2004
-            continue
-        try:
-            amount = float((tx.get("transactionAmount") or {}).get("amount", 0) or 0)
-        except (TypeError, ValueError):
-            continue
-        if amount < 0:
-            months[cat][day] += actual_amount_to_plan_sign(amount)
-    out: dict[str, float] = {}
-    for cat, per_month in months.items():
-        latest = sorted(per_month)[-HISTORY_MONTHS:]
-        out[cat] = round(sum(per_month[m] for m in latest) / len(latest), 2)
-    return out
+def category_monthly(
+    transactions: list[dict[str, Any]],
+    today: date,
+    *,
+    persons: list[dict[str, Any]] | None = None,
+    clf: Any = None,
+    ledger_earliest: dict[str, str | None] | None = None,
+) -> dict[str, float]:
+    """Mean spend per category and cycle over the last finished cycles (plan sign).
+
+    One counting rule: ``transactions`` are counted and netted, the cycles are
+    the last :data:`HISTORY_MONTHS` finished ones every view uses
+    (``household_summary.closed_windows``; the running cycle stays out), only
+    those every counted account's history covers (``year_view.covers``), and
+    each cycle's spend is ``figures()``'s over all owners, so a refund lowers
+    its category. A covered cycle without spend in a category counts as 0.
+    No covered cycle: no amounts, nothing is guessed.
+    """
+    from .household_summary import Classifier, closed_windows, figures
+    from .year_view import account_earliest, covers
+
+    booked = [t for t in transactions if t.get("_status", "booked") == "booked"]
+    earliest = account_earliest(booked, ledger_earliest)
+    windows = [
+        w
+        for w in closed_windows(booked, today, persons, HISTORY_MONTHS)
+        if covers(earliest, w[0])
+    ]
+    if not windows:
+        return {}
+    clf = clf or Classifier(None, None)
+    totals: dict[str, float] = defaultdict(float)
+    for window in windows:
+        for (_owner, cat), spent in figures(booked, window, clf)["categories"].items():
+            if cat and cat != CATEGORY_OTHER:
+                totals[cat] += spent
+    n = len(windows)
+    return {cat: round(total / n, 2) for cat, total in totals.items() if total > 0}
 
 
 def _series_idea(name: str, series: dict[str, Any]) -> dict[str, Any]:
@@ -151,14 +166,25 @@ async def async_sheet_ideas(
 ) -> dict[str, Any]:
     """Ideas for a workbook. Cache only; AI only with ``sheet_analysis`` consent."""
     from . import ai_consent, ai_provider
-    from .counted import counted_transactions
+    from .counted import counted_transactions, net_counted
+    from .plan_wizard import earliest_booked_by_key
 
     names = await hass.async_add_executor_job(sheet_position_names, workbook)
     txns = counted_transactions(
         getattr(manager, "_transactions", None) or [], getattr(manager, "_accounts", None) or []
     )
     series = detect_series(txns, today=today)
-    ideas = match_locally(names, series, category_monthly(txns))
+    net = getattr(manager, "_net_matched_refunds", None)  # refunds lower their category
+    netted = await net(txns) if net is not None else net_counted(txns)
+    own = getattr(manager, "_classifier", None)
+    monthly = category_monthly(
+        netted,
+        today,
+        persons=getattr(manager, "persons", None),
+        clf=own() if own is not None else None,
+        ledger_earliest=earliest_booked_by_key(getattr(manager, "_ledger", None)),
+    )
+    ideas = match_locally(names, series, monthly)
 
     unmatched = [i for i in ideas if i["matched"] is None]
     needs_consent = False

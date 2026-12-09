@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import unicodedata
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -11,8 +12,10 @@ import pytest
 
 from custom_components.finance_dashboard import ai_provider as ai
 from custom_components.finance_dashboard.categorizer import TransactionCategorizer
+from custom_components.finance_dashboard.manager._ownership import OwnershipMixin
 from custom_components.finance_dashboard.manager._questions import QuestionsMixin
-from custom_components.finance_dashboard.merchants import MerchantMemory
+from custom_components.finance_dashboard.merchants import MerchantMemory, merchant_key
+from custom_components.finance_dashboard.own_accounts import household_name_tokens
 from tests.fakes import FakeStore
 
 PKG = Path(__file__).resolve().parent.parent / "custom_components" / "finance_dashboard"
@@ -43,6 +46,7 @@ class _Mgr(QuestionsMixin):
         self._hass = MagicMock()
         self._hass.data = {}
         self._hass.services.has_service.side_effect = lambda d, s: d == "ai_task"
+        self._entry = MagicMock()
         self.derived = 0
         self._derive_from_ledger()
 
@@ -233,19 +237,105 @@ def test_person_names_never_reach_the_prompt() -> None:
     assert "Lisa" not in prompt and "Beispiel" not in prompt
     assert "Zorblax Quux" in prompt and "[NAME]" in prompt
 
+
+def test_payload_masks_transliterated_names() -> None:
+    """SEPA text writes "MUELLER JOERG" for Jörg Müller; both spellings are masked."""
+    names = household_name_tokens([{"name": "Jörg Müller", "display_name": "Jörg"}], [])
+    upper = ai.build_payload("X", "Miete MUELLER JOERG", names=names)
+    assert upper["remittance"] == "Miete [NAME] [NAME]"
+    mixed = ai.build_payload("X", "Miete Joerg Mueller", names=names)["remittance"].lower()
+    assert "joerg" not in mixed and "mueller" not in mixed
+    # umlaut dropped by a character-set conversion
+    dropped = ai.build_payload("X", "Miete MULLER JORG", names=names)
+    assert dropped["remittance"] == "Miete [NAME] [NAME]"
+    # decomposed umlaut (NFD) in the text and in the configured name
+    nfd = unicodedata.normalize("NFD", "Miete Müller Jörg")
+    assert ai.build_payload("X", nfd, names=names)["remittance"] == "Miete [NAME] [NAME]"
+    assert ai.mask_names("Miete Müller", {unicodedata.normalize("NFD", "müller")}) == (
+        "Miete [NAME]"
+    )
+    # either direction: the configured spelling may be the transliterated one
+    assert ai.mask_names("WEISS Taschengeld", {"weiß"}) == "[NAME] Taschengeld"
+    assert ai.mask_names("Müller", {"mueller"}) == "[NAME]"
+    # still whole words only
+    assert ai.mask_names("Muellerstrasse", {"müller"}) == "Muellerstrasse"
+
+
+class _ReviewMgr(OwnershipMixin):
+    """Just enough manager for :meth:`OwnershipMixin.async_ai_review_pass`."""
+
+    def __init__(self, txs, persons):
+        self._memory = MerchantMemory(store=FakeStore())
+        self._demo_mode = False
+        self._transactions = txs
+        self._accounts = []
+        self.persons = persons
+        self._credential_manager = None
+        self._hass = MagicMock()
+        self._hass.data = {}
+        self._hass.services.has_service.side_effect = lambda d, s: (d, s) == (
+            "ai_task",
+            "generate_data",
+        )
+        self.applied = 0
+
+    async def async_apply_owner_change(self):
+        self.applied += 1
+
+
+def test_review_pass_never_sends_person_names() -> None:
+    """The review pass builds its own payload; it must mask names like the inbox does."""
+    tx = _tx("Zorblax Quux", -80, remit="Rechnung Lisa Beispiel Kd 4711")
+    mgr = _ReviewMgr([tx], [{"name": "Lisa Beispiel", "display_name": "Lisa"}])
+    env = _Env()
+    prompts: list[str] = []
+
+    async def ask_raw(_hass, _cfg, _key, prompt, _max_tokens=ai.DEFAULT_MAX_TOKENS):
+        prompts.append(prompt)
+        return "groceries shared", None
+
+    with (
+        patch.object(ai, "async_load_config", env.load_cfg),
+        patch.object(ai, "async_save_config", env.save_cfg),
+        patch.object(ai, "_ask_raw", ask_raw),
+        patch("custom_components.finance_dashboard.ai_consent.async_granted", env.granted),
+    ):
+        out = asyncio.run(mgr.async_ai_review_pass([merchant_key(tx)]))
+    assert out["reason"] is None and out["asked"] == 1
+    assert len(prompts) == 1
+    prompt = prompts[0]
+    assert "Zorblax Quux" in prompt and "[NAME]" in prompt
+    assert "Lisa" not in prompt and "Beispiel" not in prompt
+
 def test_schedule_is_background_and_single_flight() -> None:
     mgr = _Mgr([_tx("Zorblax Quux", -30)])
     task = MagicMock()
     task.done.return_value = False
-    mgr._hass.async_create_background_task.side_effect = lambda coro, name: (coro.close(), task)[1]
+    mgr._entry.async_create_background_task.side_effect = (
+        lambda hass, coro, name: (coro.close(), task)[1]
+    )
     mgr.schedule_ai_categorization()
     mgr.schedule_ai_categorization()  # still running -> no second task
-    assert mgr._hass.async_create_background_task.call_count == 1
+    assert mgr._entry.async_create_background_task.call_count == 1
+
+
+def test_schedule_task_is_owned_by_the_config_entry() -> None:
+    """HA cancels an entry-owned task on unload/reload; a hass task would outlive it."""
+    mgr = _Mgr([_tx("Zorblax Quux", -30)])
+    mgr._entry.async_create_background_task.side_effect = (
+        lambda hass, coro, name: (coro.close(), MagicMock())[1]
+    )
+    mgr.schedule_ai_categorization()
+    mgr._entry.async_create_background_task.assert_called_once()
+    hass_arg, _coro, name = mgr._entry.async_create_background_task.call_args.args
+    assert hass_arg is mgr._hass
+    assert name == "finance_dashboard_ai_categorize"
+    mgr._hass.async_create_background_task.assert_not_called()
 
 
 def test_schedule_never_raises() -> None:
     mgr = _Mgr([])
-    mgr._hass.async_create_background_task.side_effect = RuntimeError("boom")
+    mgr._entry.async_create_background_task.side_effect = RuntimeError("boom")
     mgr.schedule_ai_categorization()
 
 

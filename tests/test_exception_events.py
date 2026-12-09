@@ -198,3 +198,222 @@ async def test_refresh_trigger_runs_the_notification_pass(monkeypatch) -> None:
     resp = await view.post(request)
     assert resp._status == 200 and resp._data["ok"] is True
     assert calls == [mgr]
+
+
+# --- contract events with notifications off (#12) ---------------------------
+
+
+def _notify_hass(saved: dict | None = None):
+    from custom_components.finance_dashboard.const import DOMAIN
+
+    fired: list[tuple[str, dict]] = []
+    box = SimpleNamespace(saved=saved)
+
+    async def _load():
+        return box.saved
+
+    async def _save(data):
+        box.saved = data
+
+    hass = SimpleNamespace(
+        bus=SimpleNamespace(async_fire=lambda e, d: fired.append((e, d))),
+        data={DOMAIN: {"_setup_wizard_store": SimpleNamespace(async_load=_load, async_save=_save)}},
+    )
+    return hass, fired, box
+
+
+def _notify_manager(transactions: list[dict]) -> SimpleNamespace:
+    return SimpleNamespace(
+        demo_mode=False,
+        _transactions=transactions,
+        _accounts=[],
+        persons=[],
+        get_bank_status=lambda: [],
+        get_home=lambda **k: {"status": "good"},
+    )
+
+
+def _insurance() -> tuple[list[dict], str]:
+    rows = [
+        {**_txn(add_months(date(2026, 3, 10), i), -30.0, "Versicherung"), "category": "health"}
+        for i in range(4)
+    ]
+    return rows, series_id("versicherung", True)
+
+
+async def _no_limits(*_a, **_k) -> bool:
+    return False
+
+
+async def test_contract_events_fire_with_notifications_off(monkeypatch) -> None:
+    from datetime import datetime
+
+    from custom_components.finance_dashboard import contracts as mod
+
+    store = _store()
+    rows, sid = _insurance()
+    store.contracts[sid] = Contract(sid, start="2025-10-01")
+
+    async def _get(_hass):
+        return store
+
+    monkeypatch.setattr(mod, "async_get_store", _get)
+    monkeypatch.setattr(notify, "async_check_budget_limits", _no_limits)
+    persistent = []
+    monkeypatch.setattr(notify, "_persistent", lambda *a: persistent.append(a))
+    hass, fired, _box = _notify_hass({"notifications": {"enabled": False}})
+
+    await notify.async_after_refresh(hass, _notify_manager(rows), datetime(2026, 6, 20, 6, 30))
+
+    assert [e for e, _ in fired] == [mod.EVENT_NOTICE_DUE]
+    assert fired[0][1]["series_id"] == sid
+    assert persistent == []  # in-app notifications stay off
+
+
+async def test_first_pass_with_notifications_off_seeds_recurring(monkeypatch) -> None:
+    from datetime import datetime
+
+    from custom_components.finance_dashboard import contracts as mod
+
+    store = _store()
+    rows = _monthly("Streamingdienst", -12.99)
+    sid = series_id("streamingdienst", True)
+    store.contracts[sid] = Contract(sid, start="2025-10-01")
+
+    async def _get(_hass):
+        return store
+
+    monkeypatch.setattr(mod, "async_get_store", _get)
+    monkeypatch.setattr(notify, "async_check_budget_limits", _no_limits)
+    monkeypatch.setattr(notify, "_persistent", lambda *a: None)
+    hass, fired, box = _notify_hass({"notifications": {"enabled": False}})
+    mgr = _notify_manager(rows)
+
+    await notify.async_after_refresh(hass, mgr, datetime(2026, 6, 20, 6, 30))
+    assert mod.RECURRING_SEEDED in store.notified
+    assert f"{mod.RECURRING_MARKER}{sid}" in store.notified
+
+    # turning notifications on later does not announce the known contract
+    box.saved = {**(box.saved or {}), "notifications": {"enabled": True}}
+    await notify.async_after_refresh(hass, mgr, datetime(2026, 6, 21, 6, 30))
+    assert not [e for e, _ in fired if e.endswith("_recurring_detected")]
+
+
+# --- price increase (#75) -----------------------------------------------------
+
+
+def _priced(amounts: list[float], today: date = TODAY) -> list[dict]:
+    from custom_components.finance_dashboard.contracts import build_contracts
+
+    store = _store()
+    sid = series_id("streamingdienst", True)
+    store.contracts[sid] = Contract(sid, start="2025-10-01")
+    rows = [
+        _txn(add_months(date(2026, 3, 10), i), a, "Streamingdienst")
+        for i, a in enumerate(amounts)
+    ]
+    return build_contracts(rows, store, today=today)
+
+
+def test_price_increase_after_a_steady_price() -> None:
+    found = notify.detect_price_increases(_priced([-10.0, -10.0, -10.0, -12.0]), TODAY)
+    assert len(found) == 1
+    exc = found[0]
+    assert exc["kind"] == "price_increase" and exc["person"] == "shared"
+    assert exc["amount"] == 12.0 and exc["previous"] == 10.0 and exc["change_pct"] == 20.0
+    assert exc["date"] == "2026-06-10" and exc["special_termination"] in (True, False)
+    assert "iban" not in str(exc).lower()
+    # same price again: same id; a second increase is news
+    again = notify.detect_price_increases(_priced([-10.0, -10.0, -10.0, -12.0]), TODAY)
+    assert again[0]["id"] == exc["id"]
+    higher = notify.detect_price_increases(_priced([-10.0, -10.0, -10.0, -14.0]), TODAY)
+    assert higher[0]["id"] != exc["id"]
+
+
+def test_price_decrease_varying_amounts_and_old_steps_stay_quiet() -> None:
+    assert notify.detect_price_increases(_priced([-12.0, -12.0, -12.0, -10.0]), TODAY) == []
+    assert notify.detect_price_increases(_priced([-10.0, -11.5, -9.0, -12.0]), TODAY) == []
+    # the step is older than PRICE_NOTICE_DAYS
+    late = date(2026, 7, 20)
+    assert (late - date(2026, 6, 10)).days > notify.PRICE_NOTICE_DAYS
+    assert notify.detect_price_increases(_priced([-10.0, -10.0, -10.0, -12.0], late), late) == []
+
+
+def test_price_increase_skips_candidates_and_ended() -> None:
+    (item,) = _priced([-10.0, -10.0, -10.0, -12.0])
+    assert notify.detect_price_increases([{**item, "candidate": True}], TODAY) == []
+    assert notify.detect_price_increases([{**item, "status": "ended"}], TODAY) == []
+
+
+def test_price_increase_mentions_special_termination(monkeypatch) -> None:
+    messages = []
+    monkeypatch.setattr(notify, "_persistent", lambda _h, _i, _t, msg: messages.append(msg))
+    hass = SimpleNamespace(bus=MagicMock())
+    (exc,) = notify.detect_price_increases(_priced([-10.0, -10.0, -10.0, -12.0]), TODAY)
+    notify.deliver_exception(hass, {**exc, "special_termination": True})
+    assert "Sonderkündigung möglich" in messages[0]
+    assert "12" not in messages[0]  # no amount in the notification every user sees
+
+
+# --- projected shortfall (#76) ------------------------------------------------
+
+
+def _home_payload(spent: float, upcoming: float = 0.0) -> dict:
+    return {
+        "view": "household",
+        "cycle": {"start": "2026-06-01", "end": "2026-06-30"},
+        "projection": {"budget": 300.0, "spent": spent, "per_day": 10.0, "upcoming": upcoming},
+    }
+
+
+def test_projected_shortfall_from_pace_and_known_debits() -> None:
+    # 250 spent + 10/day x 10 days left = 350 -> 50 over a 300 budget
+    (exc,) = notify.detect_projected_shortfall(_home_payload(250.0), TODAY, "Anna", "person:Anna")
+    assert exc["kind"] == "projected_shortfall" and exc["person"] == "Anna"
+    assert exc["amount"] == 50.0 and exc["date"] == "2026-06-30" and exc["merchant"] == ""
+    # upcoming debits in the pots push an on-pace cycle over
+    (up,) = notify.detect_projected_shortfall(
+        _home_payload(200.0, upcoming=40.0), TODAY, "shared", "household"
+    )
+    assert up["amount"] == 40.0
+
+
+def test_projected_shortfall_threshold_and_early_cycle() -> None:
+    detect = notify.detect_projected_shortfall
+    # 10 EUR over: below max(5 %, 20 EUR)
+    assert detect(_home_payload(210.0), TODAY, "shared", "household") == []
+    # day 3 of the cycle is too early to judge
+    assert detect(_home_payload(300.0), date(2026, 6, 3), "shared", "household") == []
+    # no spend pots, no payload: nothing
+    assert notify.detect_projected_shortfall({"cycle": {}}, TODAY, "shared", "household") == []
+    none_budget = {**_home_payload(500.0), "projection": {"budget": 0, "spent": 500, "per_day": 0}}
+    assert notify.detect_projected_shortfall(none_budget, TODAY, "shared", "household") == []
+
+
+def test_projected_shortfall_once_per_scope_and_cycle() -> None:
+    first = notify.detect_projected_shortfall(_home_payload(250.0), TODAY, "shared", "household")
+    worse = notify.detect_projected_shortfall(_home_payload(280.0), TODAY, "shared", "household")
+    anna = notify.detect_projected_shortfall(_home_payload(250.0), TODAY, "Anna", "person:Anna")
+    assert first[0]["id"] == worse[0]["id"] != anna[0]["id"]
+
+
+def test_home_projection_counts_only_debits_the_pots_cover() -> None:
+    from custom_components.finance_dashboard.budget_plan import BudgetPlan
+    from custom_components.finance_dashboard.home import build_home
+    from tests.test_home import ACCOUNTS, NOW, POTS, TXS, _tx
+
+    txs = [*TXS, _tx("a3", -900.0, "housing_cold", 15, "Landlord", status="pending")]
+    out = build_home(
+        accounts=ACCOUNTS, transactions=txs, plan=BudgetPlan(), pots=POTS, recurring=[], banks=[],
+        as_of=NOW, now=NOW, person=None, view="household", horizon="cycle",
+    )
+    proj = out["projection"]
+    # shared food pot: 80 spent, the 12 EUR pending market counts, the rent does not
+    assert proj["budget"] == 300.0 and proj["spent"] == 80.0 and proj["upcoming"] == 12.0
+    assert proj["per_day"] > 0
+
+
+def test_new_kinds_are_default_notifications() -> None:
+    for kind in ("price_increase", "projected_shortfall"):
+        assert DEFAULT_NOTIFICATIONS[kind] is True
+        assert notify._KIND_DE[kind]

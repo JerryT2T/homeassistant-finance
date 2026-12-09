@@ -35,6 +35,7 @@ from typing import Any
 
 from .labels import booking_key
 from .life_areas import INSURER
+from .text_norm import counterparty_name, remittance_text
 from .tx_dates import cited_days, effective_day
 
 WINDOW_DAYS = 56  # up to 8 weeks between the bill and the refund
@@ -83,11 +84,12 @@ def amount_of(txn: dict[str, Any]) -> float:
 
 
 def _payee(txn: dict[str, Any]) -> str:
-    return str(txn.get("creditorName") or txn.get("debtorName") or "")
+    # sign-aware: many banks fill the creditor of a credit with the account holder
+    return counterparty_name(txn)
 
 
 def _text(txn: dict[str, Any]) -> str:
-    return str(txn.get("remittanceInformationUnstructured") or "")
+    return remittance_text(txn)
 
 
 
@@ -103,8 +105,8 @@ def view_row(txn: dict[str, Any]) -> dict[str, Any]:
         "id": ref_id(txn),
         "date": day.isoformat() if day else "",
         "amount": amount_of(txn),
-        "party": txn.get("creditorName") or txn.get("debtorName") or "",
-        "description": txn.get("remittanceInformationUnstructured") or "",
+        "party": counterparty_name(txn),
+        "description": remittance_text(txn),
     }
 
 

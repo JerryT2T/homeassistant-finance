@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 
+import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, Platform
 from homeassistant.core import HomeAssistant, SupportsResponse
@@ -23,7 +24,19 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_time_change
 
 from .const import (
+    DEFAULT_CATEGORIES,
     DOMAIN,
+    MAX_FETCH_DAYS,
+    SERVICE_CATEGORIZE,
+    SERVICE_EXPORT_CSV,
+    SERVICE_GET_BALANCE,
+    SERVICE_GET_SUMMARY,
+    SERVICE_GET_TRANSFER_PLAN,
+    SERVICE_IMPORT_SPREADSHEET,
+    SERVICE_REFRESH_ACCOUNTS,
+    SERVICE_REFRESH_TRANSACTIONS,
+    SERVICE_REPROCESS_DATA,
+    SERVICE_SET_BUDGET_LIMIT,
     SERVICE_TOGGLE_DEMO,
 )
 from .runtime import FinanceDashboardData
@@ -41,7 +54,13 @@ type FinanceDashboardConfigEntry = ConfigEntry[FinanceDashboardData]
 
 
 def _structure_signature(entry: ConfigEntry) -> tuple:
-    """What forces a reload: the set of banks and accounts, not the options."""
+    """What forces a reload: the set of banks and accounts, and which entities exist.
+
+    Options the selects write (split model, remainder mode) and options read
+    live (raw retention, household view) stay out, so a select never reloads
+    the entry. ``enable_total_balance_sensor`` is in: the sensor is created
+    only at platform setup. ``demo_mode`` is applied live by the listener.
+    """
     import json
 
     from .account_identity import account_key
@@ -54,20 +73,88 @@ def _structure_signature(entry: ConfigEntry) -> tuple:
         )
     )
     accounts = tuple(sorted(account_key(a) for a in entry.data.get("accounts", [])))
-    return (banks, accounts)
+    total_balance = bool((entry.options or {}).get("enable_total_balance_sensor", False))
+    return (banks, accounts, total_balance)
 
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
+# Service schemas, matching services.yaml (whose selectors only constrain the UI).
+_PERIOD_SCHEMA = vol.Schema(
+    {
+        vol.Optional("month"): vol.All(vol.Coerce(int), vol.Range(min=1, max=12)),
+        vol.Optional("year"): vol.All(vol.Coerce(int), vol.Range(min=2020, max=2100)),
+    }
+)
+SERVICE_SCHEMAS: dict[str, vol.Schema] = {
+    SERVICE_REFRESH_ACCOUNTS: vol.Schema({}),
+    SERVICE_REFRESH_TRANSACTIONS: vol.Schema(
+        {vol.Optional("days"): vol.All(vol.Coerce(int), vol.Range(min=1, max=MAX_FETCH_DAYS))}
+    ),
+    SERVICE_IMPORT_SPREADSHEET: vol.Schema({vol.Required("path"): cv.string}),
+    SERVICE_GET_TRANSFER_PLAN: _PERIOD_SCHEMA,
+    SERVICE_GET_BALANCE: vol.Schema({}),
+    SERVICE_GET_SUMMARY: _PERIOD_SCHEMA,
+    SERVICE_CATEGORIZE: vol.Schema({}),
+    SERVICE_SET_BUDGET_LIMIT: vol.Schema(
+        {
+            vol.Required("category"): vol.In(DEFAULT_CATEGORIES),
+            vol.Required("limit"): vol.All(vol.Coerce(float), vol.Range(min=0, max=10000)),
+        }
+    ),
+    SERVICE_TOGGLE_DEMO: vol.Schema({}),
+    SERVICE_REPROCESS_DATA: vol.Schema({}),
+    SERVICE_EXPORT_CSV: vol.Schema(
+        {vol.Optional("date_from"): cv.date, vol.Optional("date_to"): cv.date}
+    ),
+}
+
+
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
-    """Set up the Finance Dashboard integration."""
+    """Set up the Finance Dashboard integration.
+
+    Services live here, once per process, not per config entry: each handler
+    resolves the loaded entry at call time and refuses when there is none, so
+    an unloaded or disabled entry can never be driven into a bank call.
+    """
     hass.data.setdefault(DOMAIN, {})
+    await _async_register_services(hass)
     return True
+
+
+async def _async_has_api_credentials(hass: HomeAssistant) -> bool:
+    """Whether Enable Banking credentials are stored (local read, no bank call).
+
+    A storage error counts as present: it is not the user's key, so it must
+    not start a reauth; the refresh path reports it as before.
+    """
+    from .connect import async_credentials
+
+    try:
+        cred = await async_credentials(hass)
+        return bool(await cred.async_get_api_credentials())
+    except Exception:  # storage trouble: see docstring
+        _LOGGER.exception("Could not read the stored Enable Banking credentials")
+        return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: FinanceDashboardConfigEntry) -> bool:
     """Set up Finance Dashboard from a config entry."""
+    from homeassistant.exceptions import ConfigEntryAuthFailed
+
+    # Without an application key nothing can ever reach Enable Banking: ask
+    # for it through the reauth flow instead of a non-fixable repair later.
+    if not await _async_has_api_credentials(hass):
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN, translation_key="credentials_missing"
+        )
+
+    # The key is there: a stale "credentials missing" repair from an older version goes.
+    from .repairs import clear_credentials_issues
+
+    clear_credentials_issues(hass, ("missing",))
+
     # Initialize the manager (core business logic)
     from .manager import FinanceDashboardManager
     from .taxonomy_migration import async_migrate_taxonomy
@@ -98,8 +185,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: FinanceDashboardConfigEn
 
     coordinator = FinanceDashboardCoordinator(hass, manager, entry)
 
-    # Initialize demo mode from options
+    # Initialize demo mode from options; keep the real data for a later switch-off.
     if entry.options.get("demo_mode", False):
+        _demo_backup(manager)
         manager.set_demo_mode(True)
 
     entry.runtime_data = FinanceDashboardData(manager=manager, coordinator=coordinator)
@@ -107,9 +195,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: FinanceDashboardConfigEn
     hass.data[DOMAIN][entry.entry_id] = manager
     hass.data[DOMAIN][f"{entry.entry_id}_coordinator"] = coordinator
     hass.data[DOMAIN]["entry"] = entry
-
-    # Register services (pass coordinator so refresh service can push updates)
-    await _async_register_services(hass, manager, coordinator)
 
     # A restart drops the export file's deletion timer: remove what outlived it.
     from .export import async_cleanup_exports
@@ -178,19 +263,36 @@ async def async_setup_entry(hass: HomeAssistant, entry: FinanceDashboardConfigEn
 
     _register_daily_refresh(hass, entry, manager, coordinator)
 
-    # Banks / accounts added, removed or re-linked change which devices and
-    # entities exist; options changes (selects write them) must not reload.
-    signature = _structure_signature(entry)
-
-    async def _reload_on_structure_change(hass_: HomeAssistant, updated: ConfigEntry) -> None:
-        if _structure_signature(updated) != signature:
-            _LOGGER.info("Banks or accounts changed — reloading Finance Dashboard")
-            hass_.config_entries.async_schedule_reload(updated.entry_id)
-
-    entry.async_on_unload(entry.add_update_listener(_reload_on_structure_change))
+    entry.async_on_unload(
+        entry.add_update_listener(
+            _entry_update_listener(_structure_signature(entry), manager, coordinator)
+        )
+    )
 
     _LOGGER.info("Finance Dashboard v%s loaded", entry.version)
     return True
+
+
+def _entry_update_listener(signature: tuple, manager, coordinator):
+    """Update listener: reload on a structure change, apply demo mode live.
+
+    Banks / accounts added, removed or re-linked, and the total-balance
+    option, change which devices and entities exist; other options (selects
+    write them) must not reload. Demo mode is applied without a reload; when
+    the service or the panel already applied it, ``manager.demo_mode``
+    matches the options and nothing happens.
+    """
+
+    async def _on_entry_update(hass_: HomeAssistant, updated: ConfigEntry) -> None:
+        if _structure_signature(updated) != signature:
+            _LOGGER.info("Banks, accounts or entity options changed — reloading Finance Dashboard")
+            hass_.config_entries.async_schedule_reload(updated.entry_id)
+            return
+        wanted = bool(updated.options.get("demo_mode", False))
+        if wanted != manager.demo_mode:
+            await async_apply_demo_mode(hass_, updated, manager, coordinator, wanted)
+
+    return _on_entry_update
 
 
 def _register_daily_refresh(
@@ -276,6 +378,63 @@ async def async_unload_entry(hass: HomeAssistant, entry: FinanceDashboardConfigE
     return unload_ok
 
 
+_DEMO_BACKUP_ATTRS = (
+    "_transactions",
+    "_tx_by_account",
+    "_balances",
+    "_last_refresh",
+    "_accounts",
+    "_recurring_patterns",
+)
+
+
+def _demo_backup(manager) -> None:
+    """Keep the real in-memory data before demo data overwrites it."""
+    backup = {}
+    for attr in _DEMO_BACKUP_ATTRS:
+        if hasattr(manager, attr):
+            value = getattr(manager, attr)
+            backup[attr] = value.copy() if isinstance(value, (list, dict)) else value
+    manager._demo_backup = backup
+
+
+def _demo_restore(manager) -> None:
+    """Put the real data back after demo mode was switched off."""
+    backup = getattr(manager, "_demo_backup", None)
+    if not backup:
+        return
+    for attr, value in backup.items():
+        setattr(manager, attr, value)
+    manager._demo_backup = None
+
+
+async def async_apply_demo_mode(
+    hass: HomeAssistant, entry: ConfigEntry, manager, coordinator, enabled: bool
+) -> None:
+    """Switch demo mode on or off: the one path for service, panel and options.
+
+    Takes the real-data backup when switching on and restores it when
+    switching off (after ``set_demo_mode``, which clears the data), persists
+    ``demo_mode`` to the options only when it differs and pushes the result
+    to the entities. The update listener compares the options with
+    ``manager.demo_mode``, which is already set when it runs, so persisting
+    here never toggles twice. No bank call.
+    """
+    if enabled != manager.demo_mode:
+        if enabled:
+            _demo_backup(manager)
+            manager.set_demo_mode(True)
+        else:
+            manager.set_demo_mode(False)
+            _demo_restore(manager)
+    if bool(entry.options.get("demo_mode", False)) != enabled:
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, "demo_mode": enabled}
+        )
+    if coordinator is not None:
+        await coordinator.async_refresh()
+
+
 async def _caller_is_admin(hass: HomeAssistant, call) -> bool:
     """Whether a service call may act as an admin.
 
@@ -290,11 +449,11 @@ async def _caller_is_admin(hass: HomeAssistant, call) -> bool:
 
 
 async def _require_admin(hass: HomeAssistant, call) -> None:
-    """Refuse a service call from a non-admin user (``admin_required``)."""
-    from homeassistant.exceptions import HomeAssistantError
+    """Refuse a service call from a non-admin user with ``Unauthorized``."""
+    from homeassistant.exceptions import Unauthorized
 
     if not await _caller_is_admin(hass, call):
-        raise HomeAssistantError("admin_required")
+        raise Unauthorized(context=getattr(call, "context", None))
 
 
 def _balance_response(balances: dict) -> dict:
@@ -310,28 +469,38 @@ def _balance_response(balances: dict) -> dict:
     }
 
 
-async def _async_register_services(hass: HomeAssistant, manager, coordinator) -> None:
-    """Register integration services.
+def _loaded_entry(hass: HomeAssistant) -> ConfigEntry:
+    """The loaded config entry, resolved at call time.
+
+    Raises ``ServiceValidationError`` (``not_loaded``) when the entry is
+    unloaded, disabled or not set up yet: a service must never run on a
+    shut-down manager.
+    """
+    from homeassistant.exceptions import ServiceValidationError
+
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.state is ConfigEntryState.LOADED:
+            return entry
+    raise ServiceValidationError(translation_domain=DOMAIN, translation_key="not_loaded")
+
+
+def _runtime(hass: HomeAssistant) -> FinanceDashboardData:
+    return _loaded_entry(hass).runtime_data
+
+
+async def _async_register_services(hass: HomeAssistant) -> None:
+    """Register integration services (once, from ``async_setup``).
 
     Everything that calls the bank, writes data or files, or changes global
     state is admin-only (as ``POST /refresh`` is): a non-admin must not spend
-    the bank's daily budget. Cache reads stay open.
+    the bank's daily budget. Cache reads stay open. Every handler looks up the
+    loaded entry when it runs and refuses without one.
     """
-    from .const import (
-        SERVICE_CATEGORIZE,
-        SERVICE_EXPORT_CSV,
-        SERVICE_GET_BALANCE,
-        SERVICE_GET_SUMMARY,
-        SERVICE_GET_TRANSFER_PLAN,
-        SERVICE_IMPORT_SPREADSHEET,
-        SERVICE_REFRESH_ACCOUNTS,
-        SERVICE_REFRESH_TRANSACTIONS,
-        SERVICE_REPROCESS_DATA,
-        SERVICE_SET_BUDGET_LIMIT,
-    )
 
     async def handle_refresh_accounts(call) -> dict:
         await _require_admin(hass, call)
+        rt = _runtime(hass)
+        manager, coordinator = rt.manager, rt.coordinator
         await manager.async_refresh_accounts()
         # Keep entity state in lockstep with the account metadata we
         # just refreshed — otherwise the next dashboard render reads
@@ -353,6 +522,8 @@ async def _async_register_services(hass: HomeAssistant, manager, coordinator) ->
         silently got the default window.
         """
         await _require_admin(hass, call)
+        rt = _runtime(hass)
+        manager, coordinator = rt.manager, rt.coordinator
         days = call.data.get("days")
         if days:
             await manager.async_refresh_transactions(days=int(days))
@@ -366,11 +537,13 @@ async def _async_register_services(hass: HomeAssistant, manager, coordinator) ->
         return manager.get_refresh_status()
 
     async def handle_get_balance(call) -> dict:
+        manager = _runtime(hass).manager
         return _balance_response(await manager.async_get_balance())
 
     async def handle_get_summary(call) -> dict:
         from .api.data import public_summary
 
+        manager = _runtime(hass).manager
         summary = await manager.async_get_monthly_summary(
             call.data.get("month"),
             call.data.get("year"),
@@ -381,21 +554,21 @@ async def _async_register_services(hass: HomeAssistant, manager, coordinator) ->
 
     async def handle_categorize(call) -> None:
         await _require_admin(hass, call)
-        await manager.async_categorize_transactions()
+        await _runtime(hass).manager.async_categorize_transactions()
 
     async def handle_set_budget_limit(call) -> None:
         await _require_admin(hass, call)
-        category = call.data.get("category")
-        limit = call.data.get("limit")
-        if category and limit is not None:
-            await manager.async_set_budget_limit(category, float(limit))
+        manager = _runtime(hass).manager
+        await manager.async_set_budget_limit(call.data["category"], float(call.data["limit"]))
 
     async def handle_export_csv(call) -> dict:
         await _require_admin(hass, call)
+        manager = _runtime(hass).manager
+        date_from = call.data.get("date_from")
+        date_to = call.data.get("date_to")
         path = await manager.async_export_csv(
-            date_from=call.data.get("date_from"),
-            date_to=call.data.get("date_to"),
-            categories=call.data.get("categories"),
+            date_from=date_from.isoformat() if hasattr(date_from, "isoformat") else date_from,
+            date_to=date_to.isoformat() if hasattr(date_to, "isoformat") else date_to,
         )
         return {"path": path}
 
@@ -403,22 +576,11 @@ async def _async_register_services(hass: HomeAssistant, manager, coordinator) ->
         # R14: admin-only gate — toggling demo mode modifies global state
         # and replaces cached transaction data.
         await _require_admin(hass, call)
-
-        enabled = not manager.demo_mode
-        if enabled:
-            # Back up real data before overwriting with demo
-            manager._demo_backup_transactions = list(manager._transactions)
-            manager._demo_backup_tx_by_account = dict(manager._tx_by_account)
-            manager._demo_backup_balances = dict(manager._balances)
-            manager._demo_backup_last_refresh = manager._last_refresh
-        # Restore real data when disabling demo
-        elif hasattr(manager, "_demo_backup_transactions"):
-            manager._transactions = manager._demo_backup_transactions
-            manager._tx_by_account = manager._demo_backup_tx_by_account
-            manager._balances = manager._demo_backup_balances
-            manager._last_refresh = manager._demo_backup_last_refresh
-        manager.set_demo_mode(enabled)
-        await coordinator.async_refresh()
+        entry = _loaded_entry(hass)
+        rt = entry.runtime_data
+        await async_apply_demo_mode(
+            hass, entry, rt.manager, rt.coordinator, not rt.manager.demo_mode
+        )
 
     async def handle_import_spreadsheet(call) -> dict:
         """Import a household workbook into the budget plan.
@@ -427,25 +589,34 @@ async def _async_register_services(hass: HomeAssistant, manager, coordinator) ->
         against Home Assistant's allowlist so the service cannot be used to
         read arbitrary files off the host.
         """
-        from homeassistant.exceptions import HomeAssistantError
+        from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
         await _require_admin(hass, call)
+        rt = _runtime(hass)
+        manager, coordinator = rt.manager, rt.coordinator
 
         path = str(call.data.get("path") or "").strip()
         if not path:
-            raise HomeAssistantError("A 'path' to the .xlsx file is required")
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="path_required")
         if not hass.config.is_allowed_path(path):
-            raise HomeAssistantError(
-                "Path not allowed. Add its directory to allowlist_external_dirs "
-                "in configuration.yaml, or place the file in the config directory."
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="path_not_allowed"
             )
 
         try:
             report = await manager.async_import_spreadsheet(path)
         except FileNotFoundError as err:
-            raise HomeAssistantError(f"File not found: {path}") from err
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="file_not_found",
+                translation_placeholders={"path": path},
+            ) from err
         except (ImportError, ValueError) as err:
-            raise HomeAssistantError(str(err)) from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="import_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
 
         await coordinator.async_refresh()
         return report
@@ -453,6 +624,8 @@ async def _async_register_services(hass: HomeAssistant, manager, coordinator) ->
     async def handle_reprocess_data(call) -> dict:
         """Rebuild the ledger from the raw archive (admin-only, no bank call)."""
         await _require_admin(hass, call)
+        rt = _runtime(hass)
+        manager, coordinator = rt.manager, rt.coordinator
 
         async with manager._refresh_lock:
             result = await manager.async_reprocess(force=True)
@@ -469,59 +642,30 @@ async def _async_register_services(hass: HomeAssistant, manager, coordinator) ->
         plan's income split, which a non-admin user must not read.
         """
         await _require_admin(hass, call)
+        manager = _runtime(hass).manager
         return manager.get_transfer_plan(
             call.data.get("month"),
             call.data.get("year"),
         )
 
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_IMPORT_SPREADSHEET,
-        handle_import_spreadsheet,
-        supports_response=SupportsResponse.OPTIONAL,
-    )
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_GET_TRANSFER_PLAN,
-        handle_get_transfer_plan,
-        supports_response=SupportsResponse.ONLY,
-    )
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_REFRESH_ACCOUNTS,
-        handle_refresh_accounts,
-        supports_response=SupportsResponse.OPTIONAL,
-    )
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_REFRESH_TRANSACTIONS,
-        handle_refresh_transactions,
-        supports_response=SupportsResponse.OPTIONAL,
-    )
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_GET_BALANCE,
-        handle_get_balance,
-        supports_response=SupportsResponse.OPTIONAL,
-    )
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_GET_SUMMARY,
-        handle_get_summary,
-        supports_response=SupportsResponse.OPTIONAL,
-    )
-    hass.services.async_register(DOMAIN, SERVICE_CATEGORIZE, handle_categorize)
-    hass.services.async_register(DOMAIN, SERVICE_SET_BUDGET_LIMIT, handle_set_budget_limit)
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_EXPORT_CSV,
-        handle_export_csv,
-        supports_response=SupportsResponse.OPTIONAL,
-    )
-    hass.services.async_register(DOMAIN, SERVICE_TOGGLE_DEMO, handle_toggle_demo)
-    hass.services.async_register(
-        DOMAIN,
-        SERVICE_REPROCESS_DATA,
-        handle_reprocess_data,
-        supports_response=SupportsResponse.OPTIONAL,
-    )
+    handlers = {
+        SERVICE_IMPORT_SPREADSHEET: (handle_import_spreadsheet, SupportsResponse.OPTIONAL),
+        SERVICE_GET_TRANSFER_PLAN: (handle_get_transfer_plan, SupportsResponse.ONLY),
+        SERVICE_REFRESH_ACCOUNTS: (handle_refresh_accounts, SupportsResponse.OPTIONAL),
+        SERVICE_REFRESH_TRANSACTIONS: (handle_refresh_transactions, SupportsResponse.OPTIONAL),
+        SERVICE_GET_BALANCE: (handle_get_balance, SupportsResponse.OPTIONAL),
+        SERVICE_GET_SUMMARY: (handle_get_summary, SupportsResponse.OPTIONAL),
+        SERVICE_CATEGORIZE: (handle_categorize, SupportsResponse.NONE),
+        SERVICE_SET_BUDGET_LIMIT: (handle_set_budget_limit, SupportsResponse.NONE),
+        SERVICE_EXPORT_CSV: (handle_export_csv, SupportsResponse.OPTIONAL),
+        SERVICE_TOGGLE_DEMO: (handle_toggle_demo, SupportsResponse.NONE),
+        SERVICE_REPROCESS_DATA: (handle_reprocess_data, SupportsResponse.OPTIONAL),
+    }
+    for name, (handler, response) in handlers.items():
+        hass.services.async_register(
+            DOMAIN,
+            name,
+            handler,
+            schema=SERVICE_SCHEMAS[name],
+            supports_response=response,
+        )

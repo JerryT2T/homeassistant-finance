@@ -6,6 +6,9 @@ changes the memory and re-derives, it never mutates the ledger.
 
 from __future__ import annotations
 
+import copy
+import hashlib
+import json
 import logging
 import re
 from collections import Counter
@@ -64,8 +67,18 @@ class QuestionsMixin:
     def _question_kwargs(self) -> dict[str, Any]:
         return {"week_answered": self._week_answered(), "suggest": self._suggest_categories}
 
-    def get_questions(self) -> dict[str, Any]:
-        """Open questions of the household cycle (cache read, admin only)."""
+    def _answerer(self, user_id: str | None) -> str | None:
+        """Points key of an answering HA user: their person, else ``user:<id>``."""
+        if not user_id:
+            return None
+        return person_of_user(self.persons, user_id) or f"user:{user_id}"
+
+    def get_questions(self, user_id: str | None = None) -> dict[str, Any]:
+        """Open questions of the household cycle (cache read, admin only).
+
+        ``answered_total`` is the viewer's own count (a point is earned per
+        answerer); ``answered_household`` counts every answer.
+        """
         data = self.get_home(
             person=None, view="household", horizon="cycle", include_questions=True
         )
@@ -78,7 +91,8 @@ class QuestionsMixin:
             "questions": [*refunds, *transfers, *data.get("questions", [])],
             "questions_open": data.get("questions_open", 0) + len(refunds) + len(transfers),
             "questions_total": data.get("questions_total", 0) + len(refunds) + len(transfers),
-            "answered_total": mem.answered if mem else 0,
+            "answered_total": mem.answered_of(self._answerer(user_id)) if mem else 0,
+            "answered_household": mem.answered if mem else 0,
             "week_answered": mem.week_answered(today) if mem else 0,
             "points": mem.points if mem else 0,
             "points_every": POINT_EVERY,
@@ -105,8 +119,10 @@ class QuestionsMixin:
             return
         coro = self._async_ai_categorize()
         try:
-            self._ai_task = self._hass.async_create_background_task(
-                coro, "finance_dashboard_ai_categorize"
+            # Owned by the config entry: HA cancels the pass on unload or
+            # reload, so an old manager never keeps calling the AI provider.
+            self._ai_task = self._entry.async_create_background_task(
+                self._hass, coro, "finance_dashboard_ai_categorize"
             )
         except Exception:  # noqa: BLE001 - AI is optional, never break a derive
             coro.close()
@@ -239,11 +255,11 @@ class QuestionsMixin:
             raise QuestionError("invalid_category")
         if reach not in (REACH_BOOKING, REACH_MERCHANT):
             raise QuestionError("invalid_reach")
-        if owner is not None and (not isinstance(owner, str) or owner not in self._valid_owners()):
+        if owner not in (None, "") and (not isinstance(owner, str) or owner not in self._valid_owners()):
             raise QuestionError("invalid_owner")
 
         if reach == REACH_MERCHANT:
-            mem.learn_merchant(question_id, category, owner)
+            mem.learn_merchant(question_id, category, owner or None)
         else:
             lids = [
                 tx["_ledger_id"]
@@ -274,10 +290,48 @@ class QuestionsMixin:
             labels.bookings if labels else None,
         )
 
+    def _transfer_questions_key(self) -> tuple[Any, ...]:
+        """Everything the transfer pair search reads (#60).
+
+        The data version covers a re-derive; the bookings' categories are part
+        of it because a contract category can change them afterwards
+        (``remember_contract_categories``) and the search scores ``transfers``;
+        the overrides because an answer is stored before the re-derive.
+        """
+        txs = self._transactions
+        categories = "".join(str(tx.get("category") or "") for tx in txs)
+        state = json.dumps(
+            {
+                "overrides": getattr(self, "_transfer_overrides", None) or {},
+                "accounts": getattr(self, "_accounts", None) or [],
+            },
+            sort_keys=True,
+            default=str,
+        )
+        return (
+            getattr(self, "_derive_version", 0),
+            id(txs),
+            len(txs),
+            hashlib.sha256(categories.encode()).hexdigest(),
+            hashlib.sha256(state.encode()).hexdigest(),
+        )
+
     def get_transfer_questions(self) -> list[dict[str, Any]]:
-        """Question cards for pairs that match on amount and date only (#174); cache only."""
+        """Question cards for pairs that match on amount and date only (#174); cache only.
+
+        The pair search runs once per data version, not on every GET (#60).
+        """
         if getattr(self, "_demo_mode", False):
             return []
+        key = self._transfer_questions_key()
+        cached = getattr(self, "_transfer_questions_cache", None)
+        if cached is not None and cached[0] == key:
+            return copy.deepcopy(cached[1])
+        cards = self._build_transfer_questions()
+        self._transfer_questions_cache = (key, copy.deepcopy(cards))
+        return cards
+
+    def _build_transfer_questions(self) -> list[dict[str, Any]]:
         from ..tx_dates import effective_date_str
 
         def row(tx: dict[str, Any]) -> dict[str, Any]:
@@ -366,7 +420,8 @@ class QuestionsMixin:
 
     async def _finish_answer(self, mem: Any, user_id: str | None, *, derive: bool) -> dict[str, Any]:
         today = dt_util.now().date()
-        point = mem.record_answer(today)
+        who = self._answerer(user_id)
+        point = mem.record_answer(today, who)
         await mem.async_save()
         if derive:
             self._derive_from_ledger(self._transfer_overrides)
@@ -382,10 +437,11 @@ class QuestionsMixin:
                 target=state.get("points_target", ""),
                 user_id=user_id,
                 person=person_of_user(self.persons, user_id),
-                answered=mem.answered,
+                answered=mem.answered_of(who),
             )
         return {
-            "answered_total": mem.answered,
+            "answered_total": mem.answered_of(who),
+            "answered_household": mem.answered,
             "week_answered": mem.week_answered(today),
             "point_awarded": point,
         }

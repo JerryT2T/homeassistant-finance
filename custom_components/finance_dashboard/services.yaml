@@ -1,6 +1,8 @@
 refresh_accounts:
   name: Refresh Accounts
-  description: Refresh the list of linked bank accounts from Enable Banking. Admin only.
+  description: >-
+    Refresh the list of linked bank accounts from Enable Banking. Counts against
+    Enable Banking's limit of 4 calls per day per bank. Admin only.
 
 refresh_transactions:
   name: Refresh Transactions

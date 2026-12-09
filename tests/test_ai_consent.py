@@ -148,6 +148,7 @@ def test_questions_pass_gates_on_categorize_consent() -> None:
 def _tx(name, amount, day, cat="subscriptions"):
     return {
         "_status": "booked",
+        "_account_id": "a1",
         "creditorName": name,
         "bookingDate": day,
         "category": cat,
@@ -208,7 +209,8 @@ def test_sheet_ideas_without_consent_makes_no_ai_call() -> None:
     assert by["Netflix"]["matched"] == "series" and by["Netflix"]["kind"] == "fixed"
     assert by["Netflix"]["amount"] == 12.99  # plan sign: expense positive, from data
     assert by["Lebensmittel"]["matched"] == "category" and by["Lebensmittel"]["kind"] == "pot"
-    assert by["Lebensmittel"]["amount"] == 70.0
+    # finished cycles Jul..Sep (no salary: calendar months), the running October out
+    assert by["Lebensmittel"]["amount"] == round(80 / 3, 2)
     assert by["Zorblax Gizmo"]["matched"] is None and by["Quuxbar Abo"]["matched"] is None
 
 

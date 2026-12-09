@@ -34,6 +34,7 @@ import unicodedata
 from typing import Any
 
 from .contract_kind import KIND_CONTRACT, KIND_REGULAR, KIND_IRREGULAR, KINDS
+from .iban_mask import mask_ibans
 
 STATUSES = ("active", "overdue", "ended", "candidate")
 SORTS = ("deadline", "amount")
@@ -336,7 +337,6 @@ def totals(items: list[dict[str, Any]], *, explicit_status: bool = False) -> dic
 # AI query (purpose "contract_query")
 # --------------------------------------------------------------------------
 
-_IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{3,4}){3,8}\b", re.I)
 _LONG_NUM = re.compile(r"\d[\d.,\s]{4,}\d")
 MAX_QUESTION = 200
 QUERY_MAX_TOKENS = 400
@@ -356,9 +356,7 @@ _CATEGORY_HINTS = {
 
 def clean_question(text: Any) -> str:
     """The user's question, without IBANs and long numbers; amounts like "50" stay."""
-    s = str(text or "")
-    for pattern in (_IBAN, _LONG_NUM):
-        s = pattern.sub(" ", s)
+    s = _LONG_NUM.sub(" ", mask_ibans(str(text or ""), " "))
     return " ".join(s.split())[:MAX_QUESTION]
 
 

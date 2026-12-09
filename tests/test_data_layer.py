@@ -975,3 +975,113 @@ async def test_orphan_bank_sessions_are_removed():
     assert await mgr.async_prune_orphan_sessions() == ["b"]
     mgr._credential_manager.async_remove_bank_session.assert_awaited_once_with("b")
     assert await mgr.async_prune_orphan_sessions() == []
+
+
+@pytest.mark.asyncio
+async def test_pruning_a_removed_bank_deletes_its_consent_issues():
+    """A removed bank's persistent repair would otherwise survive forever."""
+    subs = [_sub("a", ["u1"]), _sub("b", ["u2"])]
+    mgr = _manager(subs, [_account("u1", "DE1"), _account("u2", "DE2")], FakeClient())
+    mgr._ledger.meta["known_banks"] = ["a", "b"]
+    del mgr._entry.subentries["b"]
+    with patch("homeassistant.helpers.issue_registry.async_delete_issue") as delete:
+        assert await mgr.async_prune_orphan_sessions() == ["b"]
+    deleted = {c.args[2] for c in delete.call_args_list}
+    assert deleted == {"consent_expiring_b", "consent_expired_b"}
+
+
+def _registry(*issue_ids, domain="finance_dashboard"):
+    return SimpleNamespace(
+        issues={
+            (domain, i): SimpleNamespace(domain=domain, issue_id=i) for i in issue_ids
+        }
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("demo", [False, True])
+async def test_consent_issues_of_unknown_banks_are_deleted(demo):
+    """Orphans outside ``known_banks`` (older installs) go too, also in demo mode."""
+    mgr = _manager([_sub("a", ["u1"])], [_account("u1", "DE1")], FakeClient())
+    mgr._demo_mode = demo
+    registry = _registry(
+        "consent_expired_x", "consent_expiring_y", "consent_expired_a", "credentials_missing"
+    )
+    other = _registry("consent_expired_z", domain="other_domain")
+    registry.issues.update(other.issues)
+    with patch(
+        "homeassistant.helpers.issue_registry.async_get", return_value=registry
+    ), patch("homeassistant.helpers.issue_registry.async_create_issue"), patch(
+        "homeassistant.helpers.issue_registry.async_delete_issue"
+    ) as delete:
+        await mgr.async_update_consent_issues()
+    deleted = {c.args[2] for c in delete.call_args_list if c.args[1] == "finance_dashboard"}
+    assert {"consent_expired_x", "consent_expiring_y"} <= deleted
+    assert "credentials_missing" not in deleted
+    assert "consent_expired_z" not in {c.args[2] for c in delete.call_args_list}
+    # the live bank's issue is only touched by the normal state logic
+    if demo:
+        assert "consent_expired_a" not in deleted
+
+
+class _CatalogClient(FakeClient):
+    """FakeClient with the quota-free /aspsps catalog."""
+
+    def __init__(self, behaviour=None, catalog=None):
+        super().__init__(behaviour)
+        self.catalog = catalog
+        self.catalog_calls = 0
+
+    async def async_get_institutions(self, country="DE"):
+        self.catalog_calls += 1
+        if isinstance(self.catalog, Exception):
+            raise self.catalog
+        return [{"name": "Bank"}]
+
+
+def _http(status):
+    return aiohttp.ClientResponseError(MagicMock(), (), status=status)
+
+
+async def _refresh_with_issues(mgr):
+    mgr._entry.async_start_reauth = MagicMock()
+    with patch("homeassistant.helpers.issue_registry.async_create_issue") as create, patch(
+        "homeassistant.helpers.issue_registry.async_delete_issue"
+    ):
+        await mgr.async_refresh_transactions()
+    return {c.args[2] for c in create.call_args_list}
+
+
+@pytest.mark.asyncio
+async def test_rejected_application_key_starts_reauth_instead_of_bank_repairs():
+    subs = [_sub("a", ["u1"]), _sub("b", ["u2"])]
+    client = _CatalogClient({"u1": _http(401), "u2": _http(403)}, catalog=_http(401))
+    mgr = _manager(subs, [_account("u1", "DE1"), _account("u2", "DE2")], client)
+    created = await _refresh_with_issues(mgr)
+    assert client.catalog_calls == 1
+    mgr._entry.async_start_reauth.assert_called_once_with(mgr._hass)
+    assert not {i for i in created if i.startswith("consent_expired_")}
+    assert mgr._consent_errors == {}
+
+
+@pytest.mark.asyncio
+async def test_all_banks_rejected_but_catalog_accepts_means_expired_consents():
+    subs = [_sub("a", ["u1"]), _sub("b", ["u2"])]
+    client = _CatalogClient({"u1": _http(401), "u2": _http(401)})
+    mgr = _manager(subs, [_account("u1", "DE1"), _account("u2", "DE2")], client)
+    created = await _refresh_with_issues(mgr)
+    assert client.catalog_calls == 1
+    mgr._entry.async_start_reauth.assert_not_called()
+    assert {"consent_expired_a", "consent_expired_b"} <= created
+
+
+@pytest.mark.asyncio
+async def test_one_bank_answering_skips_the_probe():
+    """A bank that answered proves the key works: the 401 is that bank's consent."""
+    subs = [_sub("a", ["u1"]), _sub("b", ["u2"])]
+    client = _CatalogClient({"u1": _http(401)}, catalog=_http(401))
+    mgr = _manager(subs, [_account("u1", "DE1"), _account("u2", "DE2")], client)
+    created = await _refresh_with_issues(mgr)
+    assert client.catalog_calls == 0
+    mgr._entry.async_start_reauth.assert_not_called()
+    assert "consent_expired_a" in created and "consent_expired_b" not in created

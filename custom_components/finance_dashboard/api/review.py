@@ -1,6 +1,8 @@
 """Reconciliation-review endpoints (admin only, cache only, never a bank call).
 
-* ``GET  /api/finance_dashboard/review[?since=last]``  steps with groups + final check
+* ``GET  /api/finance_dashboard/review``              steps with groups + final check
+  (after a finished review ``start_step`` is the first step with new groups;
+  an old ``?since=last`` is accepted and ignored)
 * ``GET  /api/finance_dashboard/review/report``        hh_year, hh_cycle, p_year, p_cycle, settle, diff
 * ``POST /api/finance_dashboard/review/start``         store the before-snapshot (idempotent)
 * ``POST /api/finance_dashboard/review/confirm``       confirm a group -> rule (95 %)
@@ -64,7 +66,7 @@ class FinanceDashboardReviewView(_ReviewView):
             from ..demo import generate_demo_review
 
             return self.json(generate_demo_review())
-        return self.json(await manager.async_get_review(since_last=request.query.get("since") == "last"))
+        return self.json(await manager.async_get_review())
 
 
 class FinanceDashboardReviewReportView(_ReviewView):

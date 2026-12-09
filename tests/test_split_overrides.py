@@ -220,3 +220,73 @@ async def test_split_endpoint_reports_pooled_as_not_applying(monkeypatch) -> Non
     view.json = _Json().json
     resp = await view.get(_request(True))
     assert resp._data["applies"] is False
+
+
+def _plan_named(*names: str) -> BudgetPlan:
+    plan = BudgetPlan()
+    for name in names:
+        plan.set_income(IncomeEntry(person=name, deposit=2000.0))
+    plan.upsert_position(
+        CostPosition(id="rent", name="Rent", owner=OWNER_SHARED, amount=1000.0,
+                     category="housing_cold")
+    )
+    return plan
+
+
+def _split_view(monkeypatch, mgr):
+    from custom_components.finance_dashboard.api import setup
+
+    monkeypatch.setattr(setup, "_get_manager", lambda hass: mgr)
+    view = setup.FinanceDashboardSplitView()
+    view.json = _Json().json
+    return view
+
+
+def _put(view, entry, overrides):
+    def _update(_entry, **kw):
+        entry.options = kw["options"]
+
+    req = _request(True, body={"category_overrides": overrides})
+    req.app["hass"].config_entries = SimpleNamespace(async_update_entry=_update)
+    return view.put(req)
+
+
+async def test_split_offers_and_accepts_only_the_persons_the_engine_pays(monkeypatch) -> None:
+    """Configured names differ from the sheet's: only the plan's persons are paid."""
+    entry = SimpleNamespace(data={}, options={"split_model": SPLIT_MODEL_EQUAL})
+    mgr = SimpleNamespace(persons=[{"name": "Alex K"}, {"name": "Partner"}],
+                          budget_plan=_plan_named("Alex", "Partner"), _entry=entry,
+                          _accounts=[{"id": "a1", "person": "Alex K"}])
+    view = _split_view(monkeypatch, mgr)
+
+    resp = await view.get(_request(True))
+    assert resp._data["persons"] == ["Alex", "Partner"]
+
+    resp = await _put(view, entry, {"housing_cold": {"Alex K": 50, "Partner": 50}})
+    assert resp._status == 400 and OPT_CATEGORY_OVERRIDES not in entry.options
+    resp = await _put(view, entry, {"housing_cold": {"Alex": 50, "Partner": 50}})
+    assert resp._status == 200
+
+
+async def test_split_without_plan_takes_configured_and_account_persons(monkeypatch) -> None:
+    entry = SimpleNamespace(data={}, options={"split_model": SPLIT_MODEL_EQUAL})
+    mgr = SimpleNamespace(persons=[{"name": "Alex"}], budget_plan=BudgetPlan(),
+                          _entry=entry, _accounts=[{"id": "b1", "person": "Partner"}])
+    view = _split_view(monkeypatch, mgr)
+    assert (await view.get(_request(True)))._data["persons"] == ["Alex", "Partner"]
+    resp = await _put(view, entry, {"housing_cold": {"Alex": 70, "Partner": 30}})
+    assert resp._status == 200
+
+
+def test_stored_override_naming_a_non_member_does_not_drop_cost() -> None:
+    """A row stored before a rename: its members' shares miss the whole, so the
+    model splits that category instead of losing half of it."""
+    model, shared = model_from_plan(
+        _plan_named("Alex", "Partner"), MONTH, YEAR, split_mode=SPLIT_MODEL_EQUAL,
+        category_overrides=override_fractions(
+            {"housing_cold": {"Alex K": 50, "Partner": 50}}
+        ),
+    )
+    shares = {r.person: r.shared_costs_share for r in model.calculate_split(shared)}
+    assert shares == {"Alex": 500.0, "Partner": 500.0}
+    assert sum(shares.values()) == pytest.approx(shared)

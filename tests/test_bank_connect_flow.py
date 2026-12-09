@@ -309,6 +309,59 @@ def test_main_flow_exposes_bank_subentry_and_reconfigure():
     assert hasattr(flow_cls, "async_step_reconfigure")
 
 
+def _reauth_flow(monkeypatch, validate_result):
+    flow = config_flow.FinanceDashboardConfigFlow()
+    flow.hass = _hass()
+    entry = SimpleNamespace(entry_id="E1")
+    flow._get_reauth_entry = lambda: entry
+    flow.async_show_form = lambda **kw: {"type": "form", **kw}
+    flow.async_update_reload_and_abort = lambda e, **kw: {"type": "abort", "entry": e, **kw}
+    seen: dict[str, Any] = {}
+
+    async def validate(hass, application_id, pem):
+        seen["validated"] = (application_id, pem)
+        return validate_result
+
+    async def store(application_id, pem):
+        seen["stored"] = (application_id, pem)
+
+    monkeypatch.setattr(config_flow, "_async_validate_credentials", validate)
+    monkeypatch.setattr(config_flow, "get_redirect_url", lambda hass: "https://r")
+    flow._async_store_credentials = store
+    return flow, entry, seen
+
+
+async def test_reauth_asks_for_the_key_then_stores_and_reloads(monkeypatch):
+    flow, entry, seen = _reauth_flow(monkeypatch, None)
+    r = await flow.async_step_reauth({"configured": True})
+    assert (r["type"], r["step_id"]) == ("form", "reauth_confirm")
+    assert r["description_placeholders"]["redirect_url"] == "https://r"
+    pem = "-----BEGIN PRIVATE KEY-----\nAA\n-----END PRIVATE KEY-----"
+    r = await flow.async_step_reauth_confirm({"application_id": " app ", "private_key_pem": pem})
+    assert r == {"type": "abort", "entry": entry, "reason": "reauth_successful"}
+    assert seen["stored"][0] == "app"
+
+
+async def test_reauth_keeps_the_old_key_when_the_new_one_is_rejected(monkeypatch):
+    flow, _entry, seen = _reauth_flow(monkeypatch, "invalid_credentials")
+    r = await flow.async_step_reauth_confirm({"application_id": "app", "private_key_pem": "x"})
+    assert r["step_id"] == "reauth_confirm" and r["errors"] == {"base": "invalid_credentials"}
+    assert "stored" not in seen
+
+
+def test_reauth_texts_exist_in_every_language():
+    import json
+    from pathlib import Path
+
+    pkg = Path(config_flow.__file__).parent
+    for rel in ("strings.json", "translations/en.json", "translations/de.json"):
+        cfg = json.loads((pkg / rel).read_text(encoding="utf-8"))["config"]
+        step = cfg["step"]["reauth_confirm"]
+        assert step["title"] and "{redirect_url}" in step["description"], rel
+        assert set(step["data"]) == {"application_id", "private_key_pem"}, rel
+        assert cfg["abort"]["reauth_successful"], rel
+
+
 # --------------------------------------------------------------------------
 # Repairs
 # --------------------------------------------------------------------------

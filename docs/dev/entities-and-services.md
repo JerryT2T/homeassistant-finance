@@ -11,7 +11,9 @@ Read this before adding or changing entities, services, events or HTTP endpoints
   request behind it, so it is a *background* fetch: it spends one of each bank's 4 daily slots and
   skips a bank that is blocked or spent. The panel's "Neu importieren" is the attended path.
 - Aggregates: `total_balance` (optional), `monthly_summary`. There are no per-person sensors.
-- Number per category: budget limit. Selects: `split_model` and `remainder_mode` (`select.py`).
+- Number per category: budget limit, translation key `budget_limit_<category>` (name and icon in
+  `icons.json`). Selects: `split_model` and `remainder_mode` (`select.py`). All three are
+  `EntityCategory.CONFIG`; the numbers stay enabled because `budget_limits.py` reads their state.
 - Unique ids go through `account_identity.py` (IBAN-based), never the raw uid.
 - Balance history is imported as long-term statistics (`balance_statistics.py`).
 
@@ -28,11 +30,24 @@ Cost positions and income are edited over HTTP only (`POST`/`DELETE /budget_plan
 `refresh_accounts` only re-reads account metadata (IBAN, name). Both are background calls (no
 request context) and count against the bank's daily budget.
 
+Registration: once, in `async_setup`, each with a voluptuous schema mirroring `services.yaml`
+(`SERVICE_SCHEMAS` in `__init__.py`: `days` 1..365, `month` 1..12, `year` 2020..2100, a known
+budget category and a limit 0..10000, ISO dates for `export_csv`, no unknown keys). Every
+handler resolves the loaded config entry at call time; with none (unloaded, disabled, still
+setting up) it raises `ServiceValidationError` `not_loaded` and never reaches the manager. A
+shut-down manager also refuses to build a bank client. `toggle_demo`, `POST /demo/toggle` and
+the `demo_mode` option share `async_apply_demo_mode` (real-data backup, option persisted,
+applied live without a reload); `enable_total_balance_sensor` reloads the entry.
+
 Admin-only (like `POST /refresh`): `refresh_accounts`, `refresh_transactions`,
 `categorize_transactions`, `set_budget_limit`, `export_csv`, `toggle_demo`, `import_spreadsheet`,
-`reprocess_data`, `get_transfer_plan` (like `GET /transfer_plan`) and the refresh button. A non-admin user gets `admin_required`; a call without a
+`reprocess_data`, `get_transfer_plan` (like `GET /transfer_plan`) and the refresh button. A non-admin user gets `Unauthorized`; a call without a
 user (an automation or script, which only admins write) is allowed, as in Home Assistant's own
 admin services. One non-admin press would otherwise spend the budget the 06:30 run needs.
+
+Errors are translated (`strings.json` `exceptions`): input errors raise `ServiceValidationError`
+(`path_required`, `path_not_allowed`, `file_not_found`, `unknown_category`, `not_loaded`), failures
+`HomeAssistantError` (`demo_active`, `refresh_failed`, `import_failed`).
 
 Responses: `get_balance` and `get_monthly_summary` (`OPTIONAL`) return the cached data;
 `get_balance` carries `iban_masked` only, never the IBAN. `get_monthly_summary` for a non-admin
@@ -60,9 +75,20 @@ reads the cache the import just wrote and never calls the bank; every event is d
 kinds: `large_debit`, `double_charge`, `missing_salary`, `consent_expiring` / `consent_expired`
 and `pot_shortfall` (the reserve pots on an account exceed its cached balance; `amount` is the
 top-up, `person` the account owner or `shared`; once per account, cycle and top-up in 10 EUR
-steps). `recurring_detected` fires once per newly confirmed detected series (no candidates, no
+steps), `price_increase` (a confirmed contract's price rose after a steady price, at most 35 days
+ago, not yet answered on the contracts page; `amount` the new price plus `previous`, `change_pct`,
+`special_termination`; once per series and new price) and `projected_shortfall` (the scope's spend
+pots end the cycle over budget: spent + daily allowance x days left + known debits still to come in
+those pots, from the cached home `projection`; gap at least 5 % of the budget and 20 EUR, from
+day 4 of the cycle; household = shared pots with `person` `shared`, plus each person; once per
+scope and cycle; `amount` the gap, `date` the cycle end). Each kind has its own toggle.
+`recurring_detected` fires once per newly confirmed detected series (no candidates, no
 ended series) from the same contract pass as `notice_due`; the first pass only records the
 existing series, so an update does not announce every known contract.
+
+`notice_due` and `recurring_detected` are automation triggers like `budget_exceeded`: the contract
+pass runs before the `notifications.enabled` gate, so they fire (and seed their markers in the
+contract store) with in-app notifications off. That switch gates the exceptions and the digest only.
 
 `budget_exceeded` (`budget_limits.py`) is checked once after the daily refresh, never from a
 summary, a GET or the coordinator, and also when in-app notifications are off. Spending is
@@ -219,8 +245,13 @@ purpose texts) for the search; non-admins get the reduced aggregate view without
 AI from the regular search field ("Mit KI fragen", consent dialog on first use); the answer card offers
 "Rückgängig" to the filter it replaced; revoking lives in Settings (#156).
 Counted figures: `/summary`, `/plan_vs_actual` and the `get_monthly_summary` service report one
-income cycle (`period: {start, end, rule, anchor}`; `month`/`year` name the plan month it goes by;
-a requested month means the cycle the year view gives that month, `windows_of_year`). `/transactions`
+income cycle (`period: {start, end, rule, anchor}`; `month`/`year` name the plan month it goes by,
+always the month the year view files that cycle under, `month_of_cycle`; a requested month means the
+cycle the year view gives that month, `windows_of_year`; a month without a cycle of its own answers
+with the cycle holding its 15th, else the latest, under the month that owns it). `/plan_vs_actual`
+also takes `cycle=current|previous` (the cycle detail's selection; `period.selected` says which one
+was answered, `previous` falls back to `current` before the second known salary) and scales every
+planned amount to the span's length past 35 days (`plan_scaled: true`). `/transactions`
 returns the effective date for every row, `counted` and `movement` (reason) per row and
 `totals: {income, expenses}` over the filtered rows by the same rule (`counted_transactions`, then
 `net_counted` with the refund matcher's allocations: undated rows are out, a settlement credit lowers
@@ -252,7 +283,7 @@ bank call; errors are 400 `{error, detail}`):
 
 Year view and benchmark (cache only, `year_view.py`, `benchmark.py`):
 - `GET /home?horizon=year` (both views) -> `year`: `cycles[12]` `{month, year, start, end, current, future,
-  before_history, spent, income, budget (that month's plan, null without a plan; scaled to the span's length for a span over 35 days), status, spent_shared}`
+  merged (a month already over without a cycle of its own: its money is in the neighbouring cycle), before_history, spent, income, budget (that month's plan, null without a plan; scaled to the span's length for a span over 35 days), status, spent_shared}`
   (the household's consecutive cycles, each going by exactly one month: `windows_of_year`); `balance` `{income, expenses, saved, savings_rate, fixed,
   variable, through, cycles_counted}` year to date; `categories` top 8 `{category, amount, share,
   delta_prev?}` (`delta_prev` only with a complete prior year; `categories_scope` `own` | `shared`);
@@ -340,11 +371,11 @@ duplicate check, AI prompt/answer parsing), `api/history_import.py` (endpoints),
   or `{needs_ai: true, calls, ai}` when the layout is unreadable and `use_ai` is not set. Rows wait in memory
   (30 min, max 3 previews), nothing is stored. Errors: `pdf_encrypted`, `pdf_no_text`, `too_large`, `unreadable`,
   `consent_required`, `no_provider`, `budget_exhausted`, `unparsable`, `unknown_account`, `import_unavailable` (demo).
-- Row status: `duplicate` = same date + amount + counterparty already in the ledger (one-to-one);
+- Row status: `duplicate` = the ledger already holds the same booking by the rule `reconcile_imports` uses (`import_match`: equal amount, dates within +-2 days, one normalised counterparty contained in the other, the counterparty read by sign (creditor of a debit, debtor of a credit); a missing counterparty only matches on the same day; one-to-one, nearest day first);
   `overlap` = inside the bank fetch window (last 90 days, `fetch_window_start`), so the bank's data wins; `new` = older. Only `new` is stored, re-classified against the ledger at commit.
-- `POST /history_import/commit` `{preview_id}` -> `{batch_id, added}`. Rows become ledger entries tagged
+- `POST /history_import/commit` `{preview_id}` -> `{batch_id, added}` (`added` = rows the batch keeps after the commit's own `reconcile_imports`). Rows become ledger entries tagged
   `_source = "import:<batch_id>"`, `_ledger_id = imp:<batch>:<n>`; the ledger meta keeps `import_batches`.
-  Imported rows survive `ingest` and the raw-archive rebuild (`merge_uncovered`) unless the bank wins afterwards: `Ledger.reconcile_imports` drops an imported row that a bank row covers (date +-2 days, equal amount, same normalised counterparty; batch `count` falls, `removed_by_bank` rises). They do not move
+  Imported rows survive `ingest` and the raw-archive rebuild (`merge_uncovered`) unless the bank wins afterwards: `Ledger.reconcile_imports` drops an imported row that a bank row covers (the preview's `import_match` rule; batch `count` falls, `removed_by_bank` rises). A bank row the commit's preview matched to a `duplicate` file row is kept in the batch's `covers` (ledger ids, never returned by the API) and covers no imported row, or it would swallow the `new` twin a day or two off. They do not move
   `last_booked_date` / `first_booked_date` (fetch window, backfill, plan wizard). Parsing runs in the executor; the one-time consent is spent before the AI call.
 - `POST /history_import/undo` `{batch_id}` removes the whole batch.
 - Frontend: `fd-history-import.js`, embedded as settings section `history`.

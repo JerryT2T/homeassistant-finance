@@ -20,6 +20,8 @@ from typing import Any
 from ..const import (
     CONSENT_EXPIRY_WARN_DAYS,
     DOMAIN,
+    ISSUE_CONSENT_EXPIRED_PREFIX,
+    ISSUE_CONSENT_EXPIRING_PREFIX,
     LEGACY_BANK_ID,
     SUBENTRY_TYPE_BANK,
 )
@@ -186,10 +188,13 @@ class BankMixin:
 
         Called with the daily refresh, after every refresh and on setup.
         Issues are fixable (the subentry reconfigure flow renews the session)
-        and disappear on their own once the session is renewed.
+        and disappear on their own once the session is renewed. Issues of a
+        bank that no longer exists are removed first, also in demo mode:
+        their fix flow could only end in ``bank_not_found``.
         """
         from homeassistant.helpers import issue_registry as ir
 
+        self._delete_orphan_consent_issues()
         if self._demo_mode:
             return
         targets = await self._async_bank_targets()
@@ -203,8 +208,8 @@ class BankMixin:
                 state = "expired"  # the bank itself rejected the session
 
             placeholders = {"bank": bank["title"] or "Bank"}
-            expiring_id = f"consent_expiring_{bank_id}"
-            expired_id = f"consent_expired_{bank_id}"
+            expiring_id = f"{ISSUE_CONSENT_EXPIRING_PREFIX}{bank_id}"
+            expired_id = f"{ISSUE_CONSENT_EXPIRED_PREFIX}{bank_id}"
             if state == "expired":
                 ir.async_delete_issue(self._hass, DOMAIN, expiring_id)
                 ir.async_create_issue(
@@ -235,8 +240,50 @@ class BankMixin:
                 ir.async_delete_issue(self._hass, DOMAIN, expiring_id)
                 ir.async_delete_issue(self._hass, DOMAIN, expired_id)
 
+    def _delete_consent_issues(self, bank_id: str) -> None:
+        """Delete both consent issues of one bank (persistent, so never on their own)."""
+        from homeassistant.helpers import issue_registry as ir
+
+        for prefix in (ISSUE_CONSENT_EXPIRING_PREFIX, ISSUE_CONSENT_EXPIRED_PREFIX):
+            ir.async_delete_issue(self._hass, DOMAIN, f"{prefix}{bank_id}")
+
+    def _delete_orphan_consent_issues(self) -> list[str]:
+        """Delete consent issues whose bank subentry no longer exists.
+
+        Covers installs that already carry such issues and banks missing from
+        the ``known_banks`` meta, which :meth:`async_prune_orphan_sessions`
+        cannot see. Registry trouble never breaks the caller. Returns the
+        deleted issue ids.
+        """
+        from homeassistant.helpers import issue_registry as ir
+
+        live = {s.subentry_id for s in self._bank_subentries()}
+        deleted: list[str] = []
+        try:
+            issues = list(ir.async_get(self._hass).issues.values())
+        except Exception:  # no registry (tests, early setup)
+            _LOGGER.debug("Issue registry unavailable — orphan consent issues kept")
+            return deleted
+        for issue in issues:
+            if getattr(issue, "domain", None) != DOMAIN:
+                continue
+            issue_id = str(getattr(issue, "issue_id", "") or "")
+            prefix = next(
+                (
+                    p
+                    for p in (ISSUE_CONSENT_EXPIRING_PREFIX, ISSUE_CONSENT_EXPIRED_PREFIX)
+                    if issue_id.startswith(p)
+                ),
+                None,
+            )
+            if prefix is None or issue_id[len(prefix) :] in live:
+                continue
+            ir.async_delete_issue(self._hass, DOMAIN, issue_id)
+            deleted.append(issue_id)
+        return deleted
+
     async def async_prune_orphan_sessions(self) -> list[str]:
-        """Remove sessions of bank subentries that no longer exist.
+        """Remove sessions and consent issues of bank subentries that no longer exist.
 
         HA has no per-subentry removal hook, so the set of known bank ids is
         kept in the ledger meta and diffed against ``entry.subentries`` on
@@ -249,6 +296,7 @@ class BankMixin:
         for bank_id in removed:
             await self._credential_manager.async_remove_bank_session(bank_id)
             self._consent_errors.pop(bank_id, None)
+            self._delete_consent_issues(bank_id)
         if removed or known != current:
             meta["known_banks"] = sorted(current)
             await self._persist_transactions()

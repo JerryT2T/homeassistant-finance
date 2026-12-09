@@ -16,7 +16,7 @@ import logging
 from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
@@ -57,13 +57,15 @@ class RefreshButton(FinanceMainEntity, ButtonEntity):
         await self._async_require_admin()
         manager = self.coordinator.manager
         if manager.demo_mode:
-            raise HomeAssistantError("Refresh is disabled while demo mode is active")
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="demo_active")
         # No psu_ip on purpose: no request context means background.
         try:
             await manager.async_refresh_transactions()
         except Exception as err:
             _LOGGER.exception("Button refresh failed")
-            raise HomeAssistantError("Refresh failed — see the log") from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="refresh_failed"
+            ) from err
         await self.coordinator.async_refresh()
         from .notify import async_after_refresh
 
@@ -79,4 +81,4 @@ class RefreshButton(FinanceMainEntity, ButtonEntity):
             return
         user = await self.hass.auth.async_get_user(user_id)
         if user is None or not user.is_admin:
-            raise HomeAssistantError("admin_required")
+            raise Unauthorized(context=self._context, user_id=user_id)

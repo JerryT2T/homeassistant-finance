@@ -6,7 +6,7 @@ DOMAIN = "finance_dashboard"
 PLATFORMS = ["sensor", "number", "select"]
 
 # Version — must match manifest.json and companion config.yaml
-VERSION = "0.45.0"
+VERSION = "0.46.0"
 
 # Panel
 PANEL_URL_PATH = "finance-dashboard"
@@ -64,6 +64,8 @@ SCHEDULED_BACKGROUND_SHARE = 1
 ATTENDED_DEBOUNCE_SECONDS = 60
 INCREMENTAL_OVERLAP_DAYS = 7
 DEFAULT_FETCH_DAYS = 90
+# Upper bound of an explicit ``days`` window (refresh_transactions service).
+MAX_FETCH_DAYS = 365
 # First attended fetch of an account per bank session asks for as much history
 # as the bank gives, stepping down when it rejects the period.
 HISTORY_BACKFILL_DAYS = (3650, 730, 365, DEFAULT_FETCH_DAYS)

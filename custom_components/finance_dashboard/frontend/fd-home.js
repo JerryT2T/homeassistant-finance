@@ -191,7 +191,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .ycyc.hh .yc.run .col i { background: repeating-linear-gradient(135deg, var(--fd-household) 0 4px, var(--fd-household-bg) 4px 8px); }
 .yc.future .col { background: transparent; border: 1px dashed var(--fd-t3); }
 .yc.nohist .col { background: repeating-linear-gradient(135deg, var(--fd-sunk) 0 5px, transparent 5px 10px); opacity: .7; }
-.yc.future small, .yc.nohist small { color: var(--fd-t2); }
+.yc.merged .col { opacity: .4; }
+.yc.future small, .yc.nohist small, .yc.merged small { color: var(--fd-t2); }
 .yc small { font-size: var(--fd-fs-cap); max-width: 100%; overflow: hidden; text-overflow: clip; white-space: nowrap; }
 .yc.le[data-tip]::after { left: 0; transform: none; }
 .yc.re[data-tip]::after { left: auto; right: 0; transform: none; }
@@ -1152,8 +1153,10 @@ class FdHome extends HTMLElement {
         <div class="tile"><span>${this._t("home.cycle.per_day")}</span><b>${this._m(Math.max(0, sr.remaining) / this._daysLeft(d), false)}</b></div></div></section>`;
   }
 
-  /** "Haushaltsplan erstellen" while the plan gate is open (or unknown); else the expected date. */
+  /** "Haushaltsplan erstellen" while the plan gate is open (or unknown); else the expected date.
+   *  Nothing for non-admins: the plan wizard and its gate are admin-only (403 there is no "unknown"). */
   _planCta(cls) {
+    if (!this._isAdmin) return "";
     const g = this._gate;
     if (g && !g.ready) {
       const when = g.ready_from ? window._fd.fmtDate(g.ready_from) : "";
@@ -1208,7 +1211,10 @@ class FdHome extends HTMLElement {
           ? this._t("home.goals.rate_none", { target: g.target_percent })
           : this._t("home.goals.rate", { rate: g.rate_percent, target: g.target_percent });
       } else if (g.kind === "target_by_date") {
-        detail = this._t("home.goals.target", { monthly: m(g.monthly), date: g.target_date ? window._fd.fmtDate(g.target_date) : "–", n: g.months_left ?? "–" });
+        const due = g.target_date ? window._fd.fmtDate(g.target_date) : "–";
+        detail = g.overdue
+          ? this._t("home.goals.target_overdue", { date: due })
+          : this._t("home.goals.target", { monthly: m(g.monthly), date: due, n: g.months_left ?? "–" });
         value = m(g.target_amount);
       } else if (g.kind === "reserve_topup") {
         detail = g.pot_balance === null || g.pot_balance === undefined
@@ -1441,11 +1447,11 @@ class FdHome extends HTMLElement {
     const sel = this._yc != null && cs[this._yc] ? this._yc : null;
     const cols = cs.map((c, i) => {
       const lab = new Date(c.year, c.month - 1, 15).toLocaleDateString(this._lang(), { month: "short" });
-      const state = c.future ? "future" : c.before_history ? "nohist" : c.current ? "run" : "done";
+      const state = c.merged ? "merged" : c.future ? "future" : c.before_history ? "nohist" : c.current ? "run" : "done";
       const known = c.status === "good" || c.status === "knapp" || c.status === "over";
-      const stTxt = state === "future" ? this._t("home.year.cyc_future") : state === "nohist" ? this._t("home.year.cyc_nohist")
+      const stTxt = state === "merged" ? this._t("home.year.cyc_merged") : state === "future" ? this._t("home.year.cyc_future") : state === "nohist" ? this._t("home.year.cyc_nohist")
         : c.current ? this._t("home.year.running") : known ? this._t("home.status." + c.status) : "";
-      const tip = state === "future" || state === "nohist" ? `${lab} · ${stTxt}`
+      const tip = state === "merged" || state === "future" || state === "nohist" ? `${lab} · ${stTxt}`
         : this._t(c.budget > 0 ? "home.year.cyc_with" : "home.year.cyc_without", { month: lab, spent: this._m(c.spent, false), budget: this._m(c.budget, false), status: stTxt });
       const h = state === "done" || state === "run" ? Math.max(c.spent > 0 ? 2 : 0, ((c.spent || 0) / mx) * 100) : 0;
       const tick = (state === "done" || state === "run") && c.budget > 0 ? `<b class="tick" style="bottom:${Math.min(100, (c.budget / mx) * 100).toFixed(1)}%"></b>` : "";
@@ -1455,7 +1461,7 @@ class FdHome extends HTMLElement {
         <em aria-hidden="true">${glyph}</em><span class="col"><i style="height:${h.toFixed(1)}%"></i>${tick}</span><small>${this._e(lab)}</small></button>`;
     }).join("");
     const c = sel != null ? cs[sel] : null;
-    const detail = c && !c.future && !c.before_history
+    const detail = c && !c.merged && !c.future && !c.before_history
       ? this._t(c.budget > 0 ? "home.year.cyc_with" : "home.year.cyc_without", { month: new Date(c.year, c.month - 1, 15).toLocaleDateString(this._lang(), { month: "long" }), spent: this._m(c.spent, false), budget: this._m(c.budget, false), status: c.current ? this._t("home.year.running") : (c.status === "good" || c.status === "knapp" || c.status === "over") ? this._t("home.status." + c.status) : "" })
       : this._t("home.year.cyc_pick");
     return `<section class="card yfull"><div class="h"><span>${this._t("home.year.cycles_title")}</span><span class="sub">${this._t("home.year.cycles_sub")}</span></div>

@@ -302,11 +302,12 @@ def test_owner_correction_for_any_category_per_booking_and_merchant() -> None:
     m = _Mgr()
     out = asyncio.run(m.async_correct_owner(ledger_id="L2", owner="shared", reach="booking"))
     assert out["owner"] == "shared" and m.derived == 1
-    assert m._memory.booking_rule({"_ledger_id": "L2"}) == {"category": "groceries", "owner": "shared"}
+    # an owner correction stores no category: the booking keeps following the chain (#44)
+    assert m._memory.booking_rule({"_ledger_id": "L2"}) == {"category": None, "owner": "shared"}
     asyncio.run(m.async_correct_owner(ledger_id="L2", owner="Anna", reach="merchant"))
     assert m._memory.known_merchants()["rewe"]["owner"] == "Anna"
     asyncio.run(m.async_correct_owner(ledger_id="L2", owner=None, reach="booking"))
-    assert "owner" not in m._memory.booking_rule({"_ledger_id": "L2"})
+    assert m._memory.booking_rule({"_ledger_id": "L2"}) is None  # nothing left: rule dropped
     for bad in (
         {"ledger_id": "nope", "owner": "shared", "reach": "booking"},
         {"ledger_id": "L1", "owner": "Mallory", "reach": "booking"},

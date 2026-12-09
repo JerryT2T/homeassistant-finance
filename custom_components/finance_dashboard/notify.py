@@ -18,10 +18,22 @@ Exceptions
 * ``pot_shortfall``   the reserve pots on an account add up to more than its
                       real balance (``pots.pot_coverage``); ``amount`` is the
                       top-up. Once per account, cycle and top-up (10 EUR steps)
+* ``price_increase``  a confirmed contract whose price rose after a steady
+                      price (``recurring`` price step, the same rule as the
+                      price question), at most 35 days ago; once per new price.
+                      Says when a special termination is possible
+* ``projected_shortfall`` the cycle's spend pots will end over budget:
+                      spent + daily allowance x days left + known debits still
+                      to come in those pots (home ``projection``), by at least
+                      5 % of the budget and 20 EUR, from day 4 of the cycle.
+                      Household (shared pots) and each person; once per scope
+                      and cycle
 
 Contract events: ``finance_dashboard_notice_due`` (deadline within 30 days)
 and ``finance_dashboard_recurring_detected`` (a newly confirmed series, once
 per series) fire from the same contract pass (``contracts.async_fire_contract_events``).
+Like the budget limits they are automation triggers: they fire with in-app
+notifications off, and the contract store keeps their markers.
 
 Delivery
 --------
@@ -88,6 +100,10 @@ SALARY_MIN_EVENTS = 3  # salary events before a rhythm is trusted
 SALARY_STALE_DAYS = 31  # a missed salary is reported within one cycle only
 MIN_MERCHANT_HISTORY = 3
 NOTIFIED_RETENTION_DAYS = 60
+PRICE_NOTICE_DAYS = 35  # below NOTIFIED_RETENTION_DAYS: a pruned id cannot come back
+SHORTFALL_MIN_ELAPSED_DAYS = 3  # the first days of a cycle say nothing yet
+SHORTFALL_MIN_SHARE = 0.05  # of the scope's cycle budget ...
+SHORTFALL_MIN_GAP = 20.0  # ... and at least this many EUR
 
 
 def merchant_of(tx: dict[str, Any]) -> str:
@@ -325,6 +341,85 @@ def detect_pot_shortfall(
     return out
 
 
+def detect_price_increases(
+    contracts: list[dict[str, Any]], today: date
+) -> list[dict[str, Any]]:
+    """Confirmed outgoing contracts whose price just went up.
+
+    ``contracts`` are :func:`contracts.build_contracts` items. A price step
+    counts only when the contracts page would ask about it too
+    (``questions._price_open``: the last payment differs after a steady price,
+    nobody answered it yet, the amount is not fixed by the user), so amounts
+    that always vary never raise it. The id holds the series and the new
+    price: a second increase is news again.
+    """
+    from .questions import _price_open
+
+    out = []
+    for c in contracts:
+        pc = c.get("price_change") or {}
+        if (
+            c.get("candidate")
+            or c.get("status") == "ended"
+            or c.get("direction", "out") != "out"
+            or not pc.get("increase")
+            or not pc.get("date")
+        ):
+            continue
+        try:
+            day = date.fromisoformat(str(pc["date"]))
+        except ValueError:
+            continue
+        if not 0 <= (today - day).days <= PRICE_NOTICE_DAYS or not _price_open(c, today):
+            continue
+        last = round(abs(float(pc.get("last") or 0)), 2)
+        exc = _exc(
+            "price_increase", f"{c['id']}:{last:.2f}", str(c.get("owner") or "shared"),
+            str(c.get("display_name") or c.get("creditor") or ""), last, day,
+        )
+        exc["previous"] = round(abs(float(pc.get("previous") or 0)), 2)
+        exc["change_pct"] = pc.get("change_pct")
+        exc["special_termination"] = bool(c.get("special_termination_available"))
+        out.append(exc)
+    return out
+
+
+def detect_projected_shortfall(
+    home: dict[str, Any] | None, today: date, person: str, scope: str
+) -> list[dict[str, Any]]:
+    """The scope's spend pots will end the cycle over budget.
+
+    ``home`` is a cycle home payload (``home.build_home``); its ``projection``
+    holds the spend pots' budget, spent, daily allowance and the known debits
+    still to come in those pots. Projected = spent + allowance x days left +
+    upcoming. Reported from the fourth day of the cycle when the gap is at
+    least ``SHORTFALL_MIN_SHARE`` of the budget and ``SHORTFALL_MIN_GAP`` EUR;
+    the id holds the scope and the cycle start, so once per scope and cycle.
+    ``amount`` is the gap (whole euros), ``date`` the cycle end.
+    """
+    proj = (home or {}).get("projection") or {}
+    cyc = (home or {}).get("cycle") or {}
+    try:
+        start = date.fromisoformat(str(cyc["start"]))
+        end = date.fromisoformat(str(cyc["end"]))
+        budget = float(proj["budget"])
+        spent = float(proj["spent"])
+        per_day = float(proj["per_day"])
+        upcoming = float(proj.get("upcoming") or 0)
+    except (KeyError, TypeError, ValueError):
+        return []
+    if budget <= 0 or (today - start).days < SHORTFALL_MIN_ELAPSED_DAYS or today > end:
+        return []
+    projected = spent + per_day * (end - today).days + upcoming
+    gap = projected - budget
+    if gap < max(SHORTFALL_MIN_SHARE * budget, SHORTFALL_MIN_GAP):
+        return []
+    return [
+        _exc("projected_shortfall", f"{scope}:{start.isoformat()}", person, "",
+             round(gap), end)
+    ]
+
+
 def consent_exceptions(banks: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
     out = []
     for b in banks:
@@ -361,6 +456,8 @@ _KIND_DE = {
     "consent_expiring": "Bankzugang läuft bald ab",
     "consent_expired": "Bankzugang abgelaufen",
     "pot_shortfall": "Rücklagen sind auf dem Konto nicht gedeckt",
+    "price_increase": "Preiserhöhung bei einem Vertrag",
+    "projected_shortfall": "das Budget reicht voraussichtlich nicht bis zum Zyklusende",
 }
 
 
@@ -422,6 +519,8 @@ def deliver_exception(hass: HomeAssistant, exc: dict[str, Any]) -> None:
     hass.bus.async_fire(EVENT_EXCEPTION, payload)
     who = exc["person"] if exc["person"] != "shared" else "den Haushalt"
     detail = f" ({exc['merchant']})" if exc["person"] == "shared" and exc["merchant"] else ""
+    if exc.get("special_termination"):
+        detail += ", Sonderkündigung möglich"
     _persistent(
         hass,
         exc["id"],
@@ -447,12 +546,77 @@ def _pot_shortfalls(
     return detect_pot_shortfall(coverage, accounts, window[0] if window else today, today)
 
 
+def _projected_shortfalls(manager: Any, today: date) -> list[dict[str, Any]]:
+    """Household (shared pots) and every person, from cached cycle home payloads."""
+    home = manager.get_home(person=None, view="household", horizon="cycle")
+    out = detect_projected_shortfall(home, today, "shared", "household")
+    for p in manager.persons or []:
+        name = str(p.get("name") or "")
+        if not name:
+            continue
+        home = manager.get_home(person=name, view="person", horizon="cycle")
+        if home.get("view") == "person":
+            out += detect_projected_shortfall(home, today, name, f"person:{name}")
+    return out
+
+
+async def _contract_pass(
+    hass: HomeAssistant, manager: Any, today: date
+) -> list[dict[str, Any]]:
+    """Fire the contract automation events; returns the built contracts.
+
+    Notice deadlines ≤30 days away (once per deadline) and newly confirmed
+    recurring series (once per series). The contract store saves its own
+    markers, so nothing here needs the notify state.
+    """
+    from .contracts import async_fire_contract_events, own_account_names
+
+    accounts = getattr(manager, "_accounts", None) or []
+    try:
+        result = await async_fire_contract_events(
+            hass,
+            counted_transactions(manager._transactions, accounts),  # noqa: SLF001
+            today=today,
+            own_names=own_account_names(accounts),
+        )
+    except Exception:  # noqa: BLE001 - a contract-store problem must not stop the rest
+        _LOGGER.exception("Contract events failed")
+        return []
+    return list(result.get("contracts") or [])
+
+
 async def async_after_refresh(hass: HomeAssistant, manager: Any, now: datetime | None = None) -> None:
     """Run exception checks + the weekly digest. Cache only; never raises."""
     try:
         await _run(hass, manager, now)
     except Exception:  # noqa: BLE001 - notifications must never break a refresh
         _LOGGER.exception("Exception notification run failed")
+
+
+def _exceptions(
+    manager: Any,
+    transactions: list[dict[str, Any]],
+    contracts: list[dict[str, Any]],
+    today: date,
+    settings: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Every enabled exception kind; one failing check does not stop the others."""
+    found = detect_all(transactions, manager.persons, today, settings)
+    if settings.get("consent_expiring"):
+        found += consent_exceptions(manager.get_bank_status(), today)
+    if settings.get("pot_shortfall"):
+        try:
+            found += _pot_shortfalls(manager, transactions, today)
+        except Exception:  # noqa: BLE001 - a coverage gap must not stop the other checks
+            _LOGGER.exception("Pot coverage check failed")
+    if settings.get("price_increase"):
+        found += detect_price_increases(contracts, today)
+    if settings.get("projected_shortfall"):
+        try:
+            found += _projected_shortfalls(manager, today)
+        except Exception:  # noqa: BLE001 - a projection gap must not stop the other checks
+            _LOGGER.exception("Projected shortfall check failed")
+    return found
 
 
 async def _run(hass: HomeAssistant, manager: Any, now: datetime | None) -> None:
@@ -465,12 +629,14 @@ async def _run(hass: HomeAssistant, manager: Any, now: datetime | None) -> None:
     notified = {k: v for k, v in state["notified"].items() if str(v) >= cutoff}
     state["notified"] = notified
 
-    # Automation trigger, not an in-app notification: runs with notifications off.
+    # Automation triggers, not in-app notifications: they run with
+    # notifications off (budget limits, contract notice / recurring events).
     budget_fired = False
     try:
         budget_fired = await async_check_budget_limits(hass, manager, notified, today)
     except Exception:  # noqa: BLE001 - a broken limit must not stop the exceptions
         _LOGGER.exception("Budget limit check failed")
+    contracts = await _contract_pass(hass, manager, today)
 
     settings = state["notifications"]
     if not settings.get("enabled"):
@@ -482,34 +648,12 @@ async def _run(hass: HomeAssistant, manager: Any, now: datetime | None) -> None:
         getattr(manager, "_accounts", None) or [],
         include_pending=True,
     )
-    found = detect_all(transactions, manager.persons, today, settings)
-    if settings.get("consent_expiring"):
-        found += consent_exceptions(manager.get_bank_status(), today)
-    if settings.get("pot_shortfall"):
-        try:
-            found += _pot_shortfalls(manager, transactions, today)
-        except Exception:  # noqa: BLE001 - a coverage gap must not stop the other checks
-            _LOGGER.exception("Pot coverage check failed")
-
+    found = _exceptions(manager, transactions, contracts, today, settings)
     for exc in found:
         if exc["id"] in notified:
             continue
         deliver_exception(hass, exc)
         notified[exc["id"]] = today.isoformat()
-
-    # Contract notice deadlines ≤30 days away (once per deadline) and newly
-    # confirmed recurring series (once per series), from one contract pass.
-    from .contracts import async_fire_contract_events, own_account_names
-
-    accounts = getattr(manager, "_accounts", []) or []
-    try:
-        await async_fire_contract_events(
-            hass,
-            counted_transactions(manager._transactions, accounts),  # noqa: SLF001
-            own_names=own_account_names(accounts),
-        )
-    except Exception:  # noqa: BLE001 - a contract-store problem must not stop the digest
-        _LOGGER.exception("Contract events failed")
 
     week = iso_week(today)
     if settings.get("digest_enabled") and state["last_digest_week"] != week:

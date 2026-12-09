@@ -54,7 +54,7 @@ from .cycle import (
     salary_starts,
 )
 from .merchants import display_name, merchant_key
-from .plan_match import best_position, resolve_owner
+from .plan_match import ActivePositions, best_position, resolve_owner
 from .pots import (
     POT_KIND_RESERVE,
     POT_KIND_SPEND,
@@ -63,6 +63,7 @@ from .pots import (
     cycle_days,
     pot_accepts_account,
     pot_cycle_history,
+    pot_projection,
     pot_status,
     status_for,
     week_bounds,
@@ -158,8 +159,12 @@ def _booking(
     today: date,
     plan: BudgetPlan | None = None,
     plan_people: list[str] | None = None,
+    active: ActivePositions | None = None,
 ) -> dict[str, Any] | None:
-    """Transaction -> internal booking (plan sign) or None when not usable."""
+    """Transaction -> internal booking (plan sign) or None when not usable.
+
+    ``active`` caches the plan's active positions per month for one request.
+    """
     try:
         amount = float((tx.get("transactionAmount") or {}).get("amount", 0) or 0)
     except (TypeError, ValueError):
@@ -178,7 +183,12 @@ def _booking(
     else:  # the one chain: account default -> plan position -> user correction
         position = None
         if plan is not None:
-            position = best_position(tx, plan.active_positions(day.month, day.year), plan_people)
+            positions = (
+                active.at(day.month, day.year)
+                if active is not None
+                else plan.active_positions(day.month, day.year)
+            )
+            position = best_position(tx, positions, plan_people)
         owner = resolve_owner(tx, position)
         owner = POT_OWNER_SHARED if owner in (OWNER_OPEN, OWNER_SHARED) else owner
     return {
@@ -246,6 +256,9 @@ def _expense(b: dict[str, Any]) -> bool:
     return not b.get("is_income", b["bank_amount"] > 0) and b["bank_amount"] != 0
 
 
+_PENDING_TWIN_DAYS = 5
+
+
 def _upcoming_recurring(
     patterns: list[dict[str, Any]],
     owner_by_creditor: dict[str, str],
@@ -281,6 +294,26 @@ def _upcoming_recurring(
                     }
                 )
     return out
+
+
+def _without_pending_twin(
+    expected: list[dict[str, Any]], pending: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Drop an expected recurring cost its pending booking already stands for.
+
+    Same creditor, a close amount and a pending date within
+    :data:`_PENDING_TWIN_DAYS` of the due day: one payment, counted once.
+    """
+    def twin(e: dict[str, Any]) -> bool:
+        name = str(e.get("label") or "").strip().lower()
+        return bool(name) and any(
+            str(b.get("label") or "").strip().lower() == name
+            and abs(b["date"] - e["date"]).days <= _PENDING_TWIN_DAYS
+            and abs(b["amount"] - e["amount"]) <= max(1.0, 0.1 * abs(e["amount"]))
+            for b in pending
+        )
+
+    return [e for e in expected if not twin(e)]
 
 
 def _pot_bookings(pot: Pot, bookings: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -459,24 +492,23 @@ def _goal_rows(  # noqa: PLR0913
     plan: BudgetPlan | None,
     recurring: list[dict[str, Any]] | None,
     plan_people: list[str],
-    persons: list[dict[str, Any]] | None,
+    window: tuple[date, date],
     today: date,
     person: str | None,
     reserves: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Savings-goal progress of the current cycle (one counting rule).
+    """Savings-goal progress of the home's own cycle (one counting rule).
 
-    The window is ``household_summary.cycle_windows``' current one and the
-    figures are ``household_summary.figures`` over it; ``transactions`` are
-    already counted and netted, pending ones stay out.
+    ``window`` is the cycle the rest of the screen shows: the household's in
+    the household view, the person's own in the person view, so a category cap
+    and a pot on that category count the same period. The figures are
+    ``household_summary.figures`` over it; ``transactions`` are already
+    counted and netted, pending ones stay out.
     """
-    from .household_summary import Classifier, cycle_windows, figures
+    from .household_summary import Classifier, figures
     from .savings_goals import goal_progress
 
     booked = [t for t in transactions if t.get("_status", "booked") == "booked"]
-    window = cycle_windows(booked, today, persons)[0][0]
-    if window is None:
-        return []
     fig = figures(booked, window, Classifier(plan, recurring, None, plan_people))
     return goal_progress(goals, fig, window, today, person=person, reserves=reserves)
 
@@ -756,7 +788,10 @@ def build_home(  # noqa: PLR0912, PLR0915
     if view != "person" or not person:
         view, person = "household", None
 
-    all_bookings = [b for tx in transactions if (b := _booking(tx, today, plan, plan_people))]
+    active = ActivePositions(plan)
+    all_bookings = [
+        b for tx in transactions if (b := _booking(tx, today, plan, plan_people, active))
+    ]
     scope_owner = person  # None = whole household
     scope = [b for b in all_bookings if scope_owner is None or b["owner"] == scope_owner]
 
@@ -937,7 +972,7 @@ def build_home(  # noqa: PLR0912, PLR0915
     for tx in transactions:  # newest first: first hit is the latest
         name = str(tx.get("creditorName") or "").strip().lower()
         if name and name not in owner_by_creditor:
-            b = _booking(tx, today, plan, plan_people)
+            b = _booking(tx, today, plan, plan_people, active)
             if b:
                 owner_by_creditor[name] = b["owner"]
     future = [
@@ -945,11 +980,14 @@ def build_home(  # noqa: PLR0912, PLR0915
         for b in all_bookings
         if b["pending"] and _expense(b) and b["bank_amount"] < 0 and (scope_owner is None or b["owner"] == scope_owner)
     ]
-    future += [
-        r
-        for r in _upcoming_recurring(recurring or [], owner_by_creditor, today, end)
-        if scope_owner is None or r["owner"] == scope_owner
-    ]
+    future += _without_pending_twin(
+        [
+            r
+            for r in _upcoming_recurring(recurring or [], owner_by_creditor, today, end)
+            if scope_owner is None or r["owner"] == scope_owner
+        ],
+        future,
+    )
     if view == "household":
         # Other persons' items stay private: only shared ones carry a label.
         future = [b for b in future if b["owner"] == POT_OWNER_SHARED]
@@ -1010,10 +1048,18 @@ def build_home(  # noqa: PLR0912, PLR0915
             covered = income >= fixed
         out["fixed_costs_covered"] = covered
 
+    if horizon == "cycle":
+        # Cache-only inputs for notify.detect_projected_shortfall: the visible
+        # spend pots (household: shared, person: own) and their debits to come.
+        spend_visible = [p for p in visible if p.kind == POT_KIND_SPEND]
+        out["projection"] = pot_projection(
+            spend_visible, [status_by_id[p.id] for p in spend_visible], future, end
+        )
+
     if horizon == "cycle" and goals:
         out["goals"] = _goal_rows(
             goals, transactions, plan=plan, recurring=recurring, plan_people=plan_people,
-            persons=persons_cfg, today=today, person=person, reserves=reserves,
+            window=cycle, today=today, person=person, reserves=reserves,
         )
 
     if view == "household" and horizon == "cycle" and insight_inputs is not None:

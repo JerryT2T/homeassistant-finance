@@ -382,6 +382,31 @@ def _in_pot(pot: Pot, b: dict[str, Any]) -> bool:
     )
 
 
+def pot_projection(
+    pots: list[Pot],
+    statuses: list[dict[str, Any]],
+    upcoming: list[dict[str, Any]],
+    end: date,
+) -> dict[str, Any]:
+    """Inputs for the cycle-end projection of ``pots`` (spend pots of one scope).
+
+    ``statuses`` are their :func:`pot_status` rows; ``upcoming`` the pending
+    and expected bookings still to come. Only an upcoming debit a pot covers
+    counts (rent is no grocery spending), so the projection compares like
+    with like: the pots' budget against what lands in them.
+    """
+    ahead = [
+        b for b in upcoming
+        if b["date"] <= end and any(_in_pot(p, b) for p in pots)
+    ]
+    return {
+        "budget": round(sum(s["cycle_budget"] for s in statuses), 2),
+        "spent": round(sum(s["spent"] for s in statuses), 2),
+        "per_day": round(sum(s["per_day_typical"] for s in statuses), 2),
+        "upcoming": round(sum(b["amount"] for b in ahead), 2),
+    }
+
+
 def _upcoming_items(
     bookings: list[dict[str, Any]], pots: list[Pot], start: date, end: date
 ) -> list[dict[str, Any]]:

@@ -34,6 +34,10 @@ custom_components/finance_dashboard/
    redirect through `my.home-assistant.io`, code exchange, test call, account assignment
    (personal vs. shared).
 3. Reconfigure flow (credentials) and options flow (daily refresh, `show_household`, retention, ...).
+4. Reauth flow (`reauth_confirm`, same credentials form): setup raises `ConfigEntryAuthFailed`
+   when no key is stored; a refresh in which every bank that was called answered 401/403 probes
+   the quota-free `/aspsps` catalog once and, if that is rejected too, starts reauth instead of
+   marking each bank's consent expired. Removing a bank deletes its consent repairs.
 
 ## Refresh and rate limit (per bank)
 

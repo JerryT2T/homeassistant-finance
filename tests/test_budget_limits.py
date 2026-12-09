@@ -113,8 +113,10 @@ async def test_set_budget_limit_rejects_unknown_or_unregistered(registry, catego
     hass = _hass({})
     hass.services.async_call = AsyncMock()
     mgr = SimpleNamespace(_hass=hass)
-    with pytest.raises(ServiceValidationError):
+    with pytest.raises(ServiceValidationError) as err:
         await FinanceDashboardManager.async_set_budget_limit(mgr, category, 100.0)
+    assert err.value.translation_key == "unknown_category"
+    assert err.value.translation_placeholders == {"category": category}
     hass.services.async_call.assert_not_awaited()
 
 

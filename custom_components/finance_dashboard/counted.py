@@ -28,8 +28,10 @@ I/O, no clock.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from datetime import date
+from functools import partial
 from typing import Any
 
 from .life_areas import (
@@ -91,6 +93,46 @@ def is_funding_line(tx: dict[str, Any]) -> bool:
     return category != INCOME_REFUND and not is_spending_area(category) and not is_refund(text)
 
 
+class _Lines:
+    """PayPal lines of one cent amount, sorted by day; each pairs at most once (#63).
+
+    :meth:`take` answers what ``min`` over the old full list did: among the
+    unconsumed lines within ``PAYPAL_MIRROR_DAYS`` that ``accept`` takes, the one
+    with the smallest gap, on a tie the one that came first in the ledger.
+    """
+
+    __slots__ = ("_days", "_entries", "_used")
+
+    def __init__(self) -> None:
+        self._entries: list[tuple[int, int, dict[str, Any]]] = []
+        self._days: list[int] = []
+        self._used: set[int] = set()
+
+    def add(self, day: date, position: int, tx: dict[str, Any]) -> None:
+        self._entries.append((day.toordinal(), position, tx))
+
+    def seal(self) -> None:
+        self._entries.sort(key=lambda entry: (entry[0], entry[1]))
+        self._days = [entry[0] for entry in self._entries]
+
+    def take(self, day: date, accept: Any = None) -> dict[str, Any] | None:
+        center = day.toordinal()
+        lo = bisect_left(self._days, center - PAYPAL_MIRROR_DAYS)
+        hi = bisect_right(self._days, center + PAYPAL_MIRROR_DAYS)
+        best: tuple[int, int] | None = None
+        best_tx: dict[str, Any] | None = None
+        for ordinal, position, tx in self._entries[lo:hi]:
+            key = (abs(ordinal - center), position)
+            if position in self._used or (best is not None and key >= best):
+                continue
+            if accept is not None and not accept(tx):
+                continue
+            best, best_tx = key, tx
+        if best is not None:
+            self._used.add(best[1])
+        return best_tx
+
+
 def _paypal_movement(booked: list[dict[str, Any]], pp_ids: set[str]) -> dict[int, str]:
     """``id(tx)`` -> reason for the lines that only move money to PayPal.
 
@@ -100,51 +142,42 @@ def _paypal_movement(booked: list[dict[str, Any]], pp_ids: set[str]) -> dict[int
     """
     if not pp_ids:
         return {}
-    purchases: dict[int, list[dict[str, Any]]] = defaultdict(list)
-    credits_: dict[int, list[dict[str, Any]]] = defaultdict(list)
-    for tx in booked:
-        if effective_day(tx) is None or str(tx.get("_account_id") or "") not in pp_ids:
+    purchases: dict[int, _Lines] = defaultdict(_Lines)
+    credits_: dict[int, _Lines] = defaultdict(_Lines)
+    debits: list[tuple[date, dict[str, Any]]] = []
+    for position, tx in enumerate(booked):
+        day = effective_day(tx)
+        if day is None:
             continue
-        cents = round(amount_of(tx) * 100)
-        if cents < 0:
-            purchases[cents].append(tx)
-        elif cents > 0 and is_funding_line(tx):
-            credits_[-cents].append(tx)
-    debits = sorted(
-        (
-            tx
-            for tx in booked
-            if amount_of(tx) < 0
-            and effective_day(tx) is not None
-            and str(tx.get("_account_id") or "") not in pp_ids
-            and is_paypal(f"{tx.get('creditorName', '')} {tx.get('debtorName', '')}")
-        ),
-        key=effective_day,
-    )
-
-    def gap(day: date, line: dict[str, Any]) -> int | None:
-        days = abs((effective_day(line) - day).days)
-        return days if days <= PAYPAL_MIRROR_DAYS else None
+        if str(tx.get("_account_id") or "") in pp_ids:
+            cents = round(amount_of(tx) * 100)
+            if cents < 0:
+                purchases[cents].add(day, position, tx)
+            elif cents > 0 and is_funding_line(tx):
+                credits_[-cents].add(day, position, tx)
+        elif amount_of(tx) < 0 and is_paypal(
+            f"{tx.get('creditorName', '')} {tx.get('debtorName', '')}"
+        ):
+            debits.append((day, tx))
+    for lines in (*purchases.values(), *credits_.values()):
+        lines.seal()
+    debits.sort(key=lambda entry: entry[0])  # stable: equal days keep the ledger order
 
     out: dict[int, str] = {}
-    for tx in debits:
-        day, cents = effective_day(tx), round(amount_of(tx) * 100)
-        funding = [c for c in credits_.get(cents, []) if gap(day, c) is not None]
+    for day, tx in debits:
+        cents = round(amount_of(tx) * 100)
         remittance = str(tx.get("remittanceInformationUnstructured") or "")
         merchant = canonical_name(processor_merchant_text(remittance))
-        bought = [
-            p
-            for p in purchases.get(cents, [])
-            if gap(day, p) is not None and _same_merchant(merchant, p)
-        ]
-        if funding:
-            credit = min(funding, key=lambda c: gap(day, c))
-            credits_[cents].remove(credit)
+        credit = credits_[cents].take(day) if cents in credits_ else None
+        bought = (
+            purchases[cents].take(day, partial(_same_merchant, merchant))
+            if cents in purchases
+            else None
+        )
+        if credit is not None:
             out[id(credit)] = MOVEMENT_TOPUP
-        if bought:
-            purchases[cents].remove(min(bought, key=lambda p: gap(day, p)))
-        if funding or bought:
-            out[id(tx)] = MOVEMENT_PAYPAL if bought else MOVEMENT_TOPUP
+        if credit is not None or bought is not None:
+            out[id(tx)] = MOVEMENT_PAYPAL if bought is not None else MOVEMENT_TOPUP
         elif _PAY_LATER.search(remittance):
             # repays purchases already counted on the PayPal account
             out[id(tx)] = MOVEMENT_PAY_LATER

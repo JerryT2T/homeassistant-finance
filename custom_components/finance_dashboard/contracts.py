@@ -1107,37 +1107,19 @@ def build_reserves(contracts: list[dict[str, Any]]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-async def async_fire_notice_due(
-    hass: HomeAssistant,
-    transactions: list[dict[str, Any]],
-    *,
-    today: date | None = None,
-    own_names: set[str] | frozenset[str] = frozenset(),
-) -> int:
-    """Fire ``finance_dashboard_notice_due`` for deadlines within 30 days.
-
-    Once per contract per deadline. Cache-only: never talks to the bank.
-    Returns the number of events fired. The refresh paths call
-    :func:`async_fire_contract_events`, which adds the recurring event.
-    """
-    store = await async_get_store(hass)
-    contracts = build_contracts(transactions, store, today=today, own_names=own_names)
-    before = set(store.notified)
-    fired = _fire_notice_due(hass, store, contracts)
-    await _save_notified(store, before, today)
-    return fired
-
-
 async def async_fire_contract_events(
     hass: HomeAssistant,
     transactions: list[dict[str, Any]],
     *,
     today: date | None = None,
     own_names: set[str] | frozenset[str] = frozenset(),
-) -> dict[str, int]:
+) -> dict[str, Any]:
     """Notice-due and recurring-detected events from one contract pass.
 
-    Call after the ledger is updated (daily refresh, user import). Cache-only.
+    Call after the ledger is updated (daily refresh, user import). Cache-only,
+    once per deadline / series. Returns the counts (``notice_due``,
+    ``recurring_detected``) and the built ``contracts``, so the caller can
+    read them (price increases) without a second pass.
     """
     store = await async_get_store(hass)
     contracts = build_contracts(transactions, store, today=today, own_names=own_names)
@@ -1145,7 +1127,7 @@ async def async_fire_contract_events(
     notice = _fire_notice_due(hass, store, contracts)
     recurring = _fire_recurring_detected(hass, store, contracts)
     await _save_notified(store, before, today)
-    return {"notice_due": notice, "recurring_detected": recurring}
+    return {"notice_due": notice, "recurring_detected": recurring, "contracts": contracts}
 
 
 def _fire_notice_due(hass: HomeAssistant, store: Any, contracts: list[dict[str, Any]]) -> int:

@@ -258,7 +258,7 @@ class FinanceDashboardHistoryImportCommitView(HomeAssistantView):
         if preview["key"] not in {a["key"] for a in manager.history_accounts()}:
             return self.json({"error": "unknown_account"}, status_code=400)
         # the ledger may have changed since the preview (a fetch ran): classify again
-        rows = hi.rows_to_commit(
+        rows, covers = hi.commit_plan(
             preview["rows"],
             manager.history_ledger_transactions(preview["key"]),
             window_start=hi.fetch_window_start(dt_util.now().date()),
@@ -270,6 +270,8 @@ class FinanceDashboardHistoryImportCommitView(HomeAssistantView):
             "at": dt_util.utcnow().isoformat(),
             "method": preview["method"],
             **hi.batch_summary(rows),
+            # bank rows the file's duplicates use up: they cover no imported row later
+            "covers": covers,
         }
         added = await manager.async_commit_history_import(
             preview["key"], batch_id, hi.to_ledger_transactions(rows, batch_id), info

@@ -289,7 +289,11 @@ class HouseholdModel:
         """Calculate per-category split with overrides.
 
         Amounts keep their sign (plan sign): a shared credit lowers the share
-        like it lowers ``cost_shared``, so the shares still add up to it.
+        like it lowers ``cost_shared``, so the shares still add up to it. An
+        override whose members' shares do not add up to the whole (a stored
+        row naming a person the household no longer has, after a plan import
+        or a rename) is not applied: the model's ratios decide that category
+        rather than part of its cost going to no one.
         """
         shares: dict[str, float] = {m.name: 0 for m in self.members}
 
@@ -299,6 +303,9 @@ class HouseholdModel:
 
             # Use category override if available, else default ratios
             ratios = self.category_overrides.get(category, default_ratios)
+            covered = sum(ratios.get(m.name, 0) for m in self.members)
+            if abs(covered - 1) > OVERRIDE_TOLERANCE / 100:
+                ratios = default_ratios
 
             for member in self.members:
                 ratio = ratios.get(member.name, 0)
