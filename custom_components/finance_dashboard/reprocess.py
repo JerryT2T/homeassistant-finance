@@ -312,16 +312,28 @@ def merge_uncovered(  # noqa: PLR0912, PLR0915
         for (bdate, cents, currency), lids in unclaimed.items():
             if cents is not None:
                 pool.setdefault((cents, currency), []).extend((bdate, lid) for lid in lids)
+        # an in-span row's exact-date successor is its own, whoever claims it
+        exact_owner: dict[str, Any] = {}
+        if renames is not None:
+            probe = {k: list(v) for k, v in pool.items()}
+            for tx in in_span:
+                found = _claim_nearby(probe, _same_booking_key(tx), max_days=0)
+                if found and tx.get("_ledger_id"):
+                    exact_owner[found] = tx.get("_ledger_id")
         for tx in candidates:
             if not tx.get("_source"):
                 partner = _claim_nearby(pool, _same_booking_key(tx))
                 if partner is not None:
-                    _record(renames, key, tx.get("_ledger_id"), partner)
+                    owner = exact_owner.pop(partner, None) if partner else None
+                    _record(renames, key, owner or tx.get("_ledger_id"), partner)
                     continue
             new["transactions"].append(tx)
             carried += 1
         if renames is not None:
-            _rename_dropped(pool, in_span, renames.setdefault(key, {}))
+            done = renames.setdefault(key, {})
+            _rename_dropped(
+                pool, [t for t in in_span if str(t.get("_ledger_id")) not in done], done
+            )
             if not renames[key]:
                 del renames[key]
         new["transactions"].sort(key=effective_date_str, reverse=True)

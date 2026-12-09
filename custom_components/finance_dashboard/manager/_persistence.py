@@ -26,6 +26,22 @@ LEDGER_BACKUPS_KEEP = 3
 RAW_ARCHIVE_ISSUE = "raw_archive"
 
 
+def _merge_pending_renames(
+    pending: dict[str, dict[str, str]], fresh: dict[str, dict[str, str]]
+) -> None:
+    """Add ``fresh`` to the still-pending renames, collapsing chains.
+
+    a->b pending and b->c fresh must end as a->c plus b->c: a store that has
+    not followed a->b yet cannot land on b, the rebuilt ledger no longer has it.
+    """
+    for akey, ids in fresh.items():
+        queued = pending.setdefault(akey, {})
+        for old_id, mid in list(queued.items()):
+            if mid in ids:
+                queued[old_id] = ids[mid]
+        queued.update(ids)
+
+
 def _rename_keys(mapping: dict[str, Any], renames: dict[str, str]) -> bool:
     """Move the entries of ``mapping`` to their new keys; True when one moved."""
     moved = [k for k in mapping if k in renames]
@@ -214,8 +230,7 @@ class PersistenceMixin:
         # it.  Saved with the ledger first, so a crash before the stores have
         # followed is retried at the next start (_async_migrate_ledger_ids).
         pending: dict[str, dict[str, str]] = meta.get(LID_RENAMES_META) or {}
-        for akey, ids in renames.items():
-            pending.setdefault(akey, {}).update(ids)
+        _merge_pending_renames(pending, renames)
         if pending:
             meta[LID_RENAMES_META] = pending
         await self._ledger.async_save()

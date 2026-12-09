@@ -172,15 +172,15 @@ def test_a_true_reversal_is_not_renamed():
 
 
 def test_a_carried_row_keeps_its_partner_from_an_in_span_rename():
-    # one rebuilt booking, two old candidates: the carry decision claims it
-    # first, the row the archive dropped finds nothing left and is not renamed
+    # one rebuilt booking, two old candidates: the outside row claims it by
+    # distance, but the in-span row's exact-date successor stays its own
     new = {"K": {"transactions": [booked("n1", "2026-03-04")], "balances": []}}
     coverage = {"K": [{"from": "2026-03-03", "to": "2026-03-31", "truncated": False}]}
     old = {"K": {"transactions": [booked("in", "2026-03-04"), booked("out", "2026-03-02")],
                  "balances": []}}
     renames: dict = {}
     assert merge_uncovered(old, new, coverage, renames) == 0
-    assert renames == {"K": {"id:out": "id:n1"}}
+    assert renames == {"K": {"id:in": "id:n1"}}
 
 
 def test_imported_rows_are_never_renamed():
@@ -600,3 +600,13 @@ async def test_ledger_shaped_payload_round_trips_and_old_blobs_still_load():
     # A ledger written by the old inline path (encrypt_json) is still readable.
     store._store._data = {"enc": cred.encrypt_json(payload)}
     assert await store.async_load() == json.loads(json.dumps(payload))
+
+
+def test_a_pending_rename_chain_is_collapsed():
+    from custom_components.finance_dashboard.manager._persistence import (
+        _merge_pending_renames,
+    )
+
+    pending = {"K": {"a": "b"}}
+    _merge_pending_renames(pending, {"K": {"b": "c"}, "L": {"x": "y"}})
+    assert pending == {"K": {"a": "c", "b": "c"}, "L": {"x": "y"}}
