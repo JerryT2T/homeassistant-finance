@@ -220,6 +220,11 @@ ${SHARED_CSS}
         sh.querySelector("fd-home")?.reload?.();
       });
     }
+    // A plan position was edited in fd-budget-plan: which position a booking matches
+    // (and so whose it is) may have moved, so the actuals are read again (cache read).
+    sh.addEventListener("fd-plan-changed", () => {
+      if (this._sub === "plan" && this._subEl) this._feedPlanActuals(this._subEl);
+    });
     sh.addEventListener("fd-demo-toggle", () => this._toggleDemo());
     sh.getElementById("viewSub").addEventListener("keydown", (e) => {
       if (e.key === "Escape" && !e.defaultPrevented) this._back();

@@ -134,6 +134,7 @@ Settings -> Konten (`fd-settings.js`) offers per account one person OR Haushalt 
 | `fd-reprocess-requested` | fd-freshness | shell | Aktualisieren (`POST /reprocess`) |
 | `fd-toast {message, type}` | any | shell | toast host |
 | `fd-assignments-saved`, `fd-settings-saved`, `fd-pots-changed` | fd-settings, … | shell | reload Start |
+| `fd-plan-changed` | fd-budget-plan (after an admin saved or deleted a position or an income entry) | shell | re-read the plan subpage's actuals (`GET /household_summary`, cache read); the card re-reads the plan itself |
 | `fd-demo-toggle` | fd-home (not configured), settings | shell | `POST /demo/toggle`, Start reads `?demo=1` |
 | `fd-categorize-requested` | (legacy) | shell | opens Fragen |
 | `fd-questions-all` | fd-questions | shell | categorise dialog (desktop) |
