@@ -108,7 +108,7 @@ class ReviewMixin:
         }
 
     def _review_build(
-        self, series_list: list[dict[str, Any]], *, since_last: bool = False
+        self, series_list: list[dict[str, Any]]
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """``(review payload, netted counted bookings)``."""
         today = dt_util.now().date()
@@ -128,7 +128,6 @@ class ReviewMixin:
             state=self._review_state(),
             today=today,
             ai_merchants=self._ai_merchant_suggestions(),
-            since_last=since_last,
         )
         return payload, txs
 
@@ -191,8 +190,8 @@ class ReviewMixin:
         return out
 
     # -- review ------------------------------------------------------------
-    async def async_get_review(self, *, since_last: bool = False) -> dict[str, Any]:
-        payload, _txs = self._review_build(await self._contracts_list(), since_last=since_last)
+    async def async_get_review(self) -> dict[str, Any]:
+        payload, _txs = self._review_build(await self._contracts_list())
         return payload
 
     async def async_review_start(self) -> dict[str, Any]:
@@ -271,7 +270,7 @@ class ReviewMixin:
             elif owner:
                 for ref in group["ledger_refs"]:
                     lid = ref.split("|", 1)[1]
-                    mem.set_booking_owner(lid, owner, group["category"])
+                    mem.set_booking_owner(lid, owner)
             if category and kind != rv.KIND_CATEGORY:
                 known = mem.known_merchants().get(key if kind == rv.KIND_MERCHANT else "", {})
                 if kind == rv.KIND_MERCHANT:

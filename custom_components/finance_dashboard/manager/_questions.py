@@ -64,8 +64,18 @@ class QuestionsMixin:
     def _question_kwargs(self) -> dict[str, Any]:
         return {"week_answered": self._week_answered(), "suggest": self._suggest_categories}
 
-    def get_questions(self) -> dict[str, Any]:
-        """Open questions of the household cycle (cache read, admin only)."""
+    def _answerer(self, user_id: str | None) -> str | None:
+        """Points key of an answering HA user: their person, else ``user:<id>``."""
+        if not user_id:
+            return None
+        return person_of_user(self.persons, user_id) or f"user:{user_id}"
+
+    def get_questions(self, user_id: str | None = None) -> dict[str, Any]:
+        """Open questions of the household cycle (cache read, admin only).
+
+        ``answered_total`` is the viewer's own count (a point is earned per
+        answerer); ``answered_household`` counts every answer.
+        """
         data = self.get_home(
             person=None, view="household", horizon="cycle", include_questions=True
         )
@@ -78,7 +88,8 @@ class QuestionsMixin:
             "questions": [*refunds, *transfers, *data.get("questions", [])],
             "questions_open": data.get("questions_open", 0) + len(refunds) + len(transfers),
             "questions_total": data.get("questions_total", 0) + len(refunds) + len(transfers),
-            "answered_total": mem.answered if mem else 0,
+            "answered_total": mem.answered_of(self._answerer(user_id)) if mem else 0,
+            "answered_household": mem.answered if mem else 0,
             "week_answered": mem.week_answered(today) if mem else 0,
             "points": mem.points if mem else 0,
             "points_every": POINT_EVERY,
@@ -368,7 +379,8 @@ class QuestionsMixin:
 
     async def _finish_answer(self, mem: Any, user_id: str | None, *, derive: bool) -> dict[str, Any]:
         today = dt_util.now().date()
-        point = mem.record_answer(today)
+        who = self._answerer(user_id)
+        point = mem.record_answer(today, who)
         await mem.async_save()
         if derive:
             self._derive_from_ledger(self._transfer_overrides)
@@ -384,10 +396,11 @@ class QuestionsMixin:
                 target=state.get("points_target", ""),
                 user_id=user_id,
                 person=person_of_user(self.persons, user_id),
-                answered=mem.answered,
+                answered=mem.answered_of(who),
             )
         return {
-            "answered_total": mem.answered,
+            "answered_total": mem.answered_of(who),
+            "answered_household": mem.answered,
             "week_answered": mem.week_answered(today),
             "point_awarded": point,
         }

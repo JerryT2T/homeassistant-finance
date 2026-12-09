@@ -342,7 +342,6 @@ def build_review(  # noqa: PLR0913, PLR0914
     today: date,
     ai_merchants: dict[str, str] | None = None,
     ai: dict[str, Any] | None = None,
-    since_last: bool = False,
 ) -> dict[str, Any]:
     """The ``GET /review`` payload: six steps with groups, plus the check."""
     state = state or {}
@@ -391,7 +390,8 @@ def build_review(  # noqa: PLR0913, PLR0914
         _strip(step["groups"])
     return {
         "steps": ordered,
-        "start_step": start if since_last or state.get("reviewed_at") else ordered[0]["id"],
+        # first visit: from the start; after a finished review: the first step with news
+        "start_step": start if state.get("reviewed_at") else ordered[0]["id"],
         "window": {"start": window[0].isoformat(), "end": window[1].isoformat()},
         "reviewed_at": state.get("reviewed_at"),
         "started": bool(state.get("started")),

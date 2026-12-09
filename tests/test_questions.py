@@ -113,7 +113,8 @@ async def test_chain_order_booking_then_merchant_then_keywords() -> None:
     mem.learn_merchant("rossmann", "health", "Anna")
     assert cat.resolve(tx) == ("health", "Anna")  # merchant memory beats keywords
     mem.learn_booking("L1", "food")
-    assert cat.resolve(tx) == ("food", None)  # one-off beats merchant
+    # one-off category beats the merchant's; the merchant's owner still applies
+    assert cat.resolve(tx) == ("food", "Anna")
 
 
 @pytest.mark.asyncio
@@ -136,6 +137,96 @@ def test_points_every_seven_answers() -> None:
     awarded = [mem.record_answer(date(2026, 10, 28)) for _ in range(14)]
     assert [i for i, a in enumerate(awarded, 1) if a] == [7, 14]
     assert mem.points == 2
+
+
+def test_points_are_counted_per_answerer() -> None:
+    """7 answers of the household are no point; 7 of one person are (#74)."""
+    mem = MerchantMemory(store=FakeStore())
+    day = date(2026, 10, 28)
+    alternating = [mem.record_answer(day, "Anna" if i % 2 else "Ben") for i in range(7)]
+    assert not any(alternating) and mem.points == 0 and mem.answered == 7
+    assert (mem.answered_of("Ben"), mem.answered_of("Anna")) == (4, 3)
+    more = [mem.record_answer(day, "Ben") for _ in range(3)]
+    assert more == [False, False, True] and mem.points == 1
+    assert mem.answered_of("Anna") == 3 and mem.answered_of(None) == 0
+
+
+@pytest.mark.asyncio
+async def test_point_goes_to_the_person_with_their_own_seventh_answer() -> None:
+    m = _mgr()
+    m.persons = [{"name": "Anna", "ha_users": ["u1"]}, {"name": "Ben", "ha_users": ["u2"]}]
+    m._memory._data["answered_by"] = {"Anna": 6, "Ben": 5}
+    m._memory._data["answered"] = 11
+    with patch("custom_components.finance_dashboard.manager._questions.dt_util") as du:
+        du.now.return_value = NOW
+        out = await m.async_answer_question(
+            question_id="unknown kiosk", category="leisure", reach="booking", user_id="u2")
+        assert out["point_awarded"] is False and out["answered_total"] == 6
+        assert out["answered_household"] == 12
+        m._hass.bus.async_fire.assert_not_called()
+        out = await m.async_count_contract_answer(user_id="u1")
+    assert out["point_awarded"] is True and out["answered_total"] == 7
+    m._hass.bus.async_fire.assert_called_once_with(
+        "finance_dashboard_points_awarded",
+        {"user_id": "u1", "person": "Anna", "points": 1, "answered_total": 7})
+    assert m._memory.points == 1
+    with patch("custom_components.finance_dashboard.manager._questions.dt_util") as du:
+        du.now.return_value = NOW
+        viewer = m.get_questions("u2")
+    assert viewer["answered_total"] == 6 and viewer["answered_household"] == 13
+
+
+@pytest.mark.asyncio
+async def test_stored_counter_without_answered_by_loads_empty() -> None:
+    store = FakeStore()
+    store._data = {"answered": 20, "points": 2, "bookings": {}, "merchants": {}}
+    mem = MerchantMemory(store=store)
+    await mem.async_load()
+    assert mem.answered == 20 and mem.points == 2 and mem.answered_of("Anna") == 0
+
+
+def test_booking_owner_pins_no_category() -> None:
+    """An owner set on an "other" booking must not freeze its category (#44)."""
+    mem = MerchantMemory(store=FakeStore())
+    cat = TransactionCategorizer(memory=mem)
+    tx = _tx("Unknown Kiosk", lid="L9")
+    assert cat.resolve(tx) == ("other", None)
+    mem.set_booking_owner("L9", "Anna")
+    assert mem.booking_rule(tx) == {"category": None, "owner": "Anna"}
+    assert cat.resolve(tx) == ("other", "Anna")
+    mem.learn_merchant("unknown kiosk", "groceries")
+    assert cat.resolve(tx) == ("groceries", "Anna")
+    mem.set_booking_owner("L9", None)
+    assert mem.booking_rule(tx) is None
+    assert cat.resolve(tx) == ("groceries", None)
+
+
+def test_booking_answer_without_owner_keeps_the_earlier_owner() -> None:
+    mem = MerchantMemory(store=FakeStore())
+    mem.set_booking_owner("L1", "Anna")
+    mem.learn_booking("L1", "food")
+    assert mem.booking_rule({"_ledger_id": "L1"}) == {"category": "food", "owner": "Anna"}
+    mem.learn_booking("L1", "health", "shared")
+    assert mem.booking_rule({"_ledger_id": "L1"}) == {"category": "health", "owner": "shared"}
+    # clearing the owner keeps a real one-off category answer
+    mem.set_booking_owner("L1", None)
+    assert mem.booking_rule({"_ledger_id": "L1"}) == {"category": "health"}
+
+
+@pytest.mark.asyncio
+async def test_load_releases_categories_pinned_by_an_owner_correction() -> None:
+    store = FakeStore()
+    store._data = {"bookings": {
+        "L1": {"category": "other", "owner": "Anna"},  # old set_booking_owner on an "other" booking
+        "L2": {"category": "other"},                    # nothing left: dropped
+        "L3": {"category": "food", "owner": "Ben"},     # a real answer: kept
+    }}
+    mem = MerchantMemory(store=store)
+    await mem.async_load()
+    assert mem._data["bookings"] == {
+        "L1": {"category": None, "owner": "Anna"},
+        "L3": {"category": "food", "owner": "Ben"},
+    }
 
 
 def test_history_is_newest_first_and_a_user_answer_moves_the_merchant_up() -> None:
@@ -274,7 +365,9 @@ async def test_answer_merchant_recategorises_all_and_counts_once() -> None:
         du.now.return_value = NOW
         out = await m.async_answer_question(
             question_id="the studio", category="leisure", reach="merchant", owner="Anna")
-    assert out == {"answered_total": 1, "week_answered": 1, "point_awarded": False}
+    assert out == {
+        "answered_total": 1, "answered_household": 1, "week_answered": 1, "point_awarded": False,
+    }
     assert {t["category"] for t in m._transactions[:2]} == {"leisure"}
     assert m._transactions[0]["_owner_override"] == "Anna"
     assert m.get_questions()["questions_open"] == 1  # only the kiosk is left
@@ -285,6 +378,7 @@ async def test_answer_merchant_recategorises_all_and_counts_once() -> None:
 async def test_answer_booking_reach_is_one_off_and_7th_fires_point() -> None:
     m = _mgr()
     m._memory._data["answered"] = 6
+    m._memory._data["answered_by"] = {"user:u1": 6}
     with patch("custom_components.finance_dashboard.manager._questions.dt_util") as du:
         du.now.return_value = NOW
         out = await m.async_answer_question(

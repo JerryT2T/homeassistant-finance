@@ -75,7 +75,7 @@ ChatGPT).
 ## Points
 
 Finance does not keep points. It fires an HA event / increments a counter helper; the household's
-existing points system books it. Rule: 7 answered review-inbox questions = 1 point for the person who answered, regardless of whose booking it was. Fully
+existing points system books it. Rule: 7 answered review-inbox questions = 1 point for the person who answered, regardless of whose booking it was. Counted per answerer (the HA user's person, else the HA user): the household's 7th answer earns nothing unless it is that person's own 7th; the progress ring shows the viewer's own count. Fully
 automatic, deletable only by the recipient, never grantable via a button; a merchant-wide rule
 counts once. The household's points budget stays separate; Finance only recognises its bookings as
 a booking class by remittance text.

@@ -176,13 +176,17 @@ class TransactionCategorizer:
         Order: user corrections / merchant memory -> own account -> keyword
         rules -> income fallback (positive amount) -> ``other``.
         """
+        owner: str | None = None
         if self._memory is not None:
             rule = self._memory.resolve(transaction)
-            if rule and rule.get("category"):
-                return str(rule["category"]), rule.get("owner") or None
+            if rule:
+                owner = rule.get("owner") or None
+                if rule.get("category"):
+                    return str(rule["category"]), owner
+            # an owner-only rule pins no category: the chain goes on (#44)
         if self._own is not None and self._own.matches(transaction):
-            return TRANSFERS, None
-        return self._by_keywords(transaction), None
+            return TRANSFERS, owner
+        return self._by_keywords(transaction), owner
 
     def _by_keywords(self, transaction: dict[str, Any]) -> str:
         # Extract searchable text from transaction

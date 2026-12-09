@@ -8,7 +8,7 @@
  * tap, bookings on expand (with <fd-owner-chip>), "KI fragen" for the still-unclear groups.
  *
  *   POST finance_dashboard/review/start               on entry (before-snapshot, idempotent)
- *   GET  finance_dashboard/review[?since=last]        {steps[], start_step, reviewed_at, ...}
+ *   GET  finance_dashboard/review                     {steps[], start_step, reviewed_at, ...}
  *   POST finance_dashboard/review/confirm             {group_id, kind, owner?, category?, confirmed?, suspended?}
  *   POST finance_dashboard/review/ai                  {group_ids} -> {asked, categorized, tendencies, skipped_budget, reason, groups}
  *   GET  finance_dashboard/review/report              hh_year, hh_cycle, p_year, p_cycle, settle, diff
@@ -463,8 +463,7 @@ class FdReview extends HTMLElement {
         this._persons = (a.persons || []).map((p) => ({ name: p.name, display_name: p.display_name }));
       } catch (_) { this._persons = []; }
       await this._hass.callApi("POST", this._q("review/start"), {});
-      let res = await this._hass.callApi("GET", this._q("review"));
-      if (res && res.reviewed_at) res = await this._hass.callApi("GET", this._q("review", "since=last"));
+      const res = await this._hass.callApi("GET", this._q("review"));
       if (seq !== this._seq) return;
       this._data = res;
       const s = res.start_step;
@@ -520,8 +519,11 @@ class FdReview extends HTMLElement {
   _ownerColor(o) {
     if (o === SHARED || o === "shared") return "var(--fd-household)";
     if (!o || o === "open") return "var(--fd-t3)";
+    // same rule as <fd-owner-chip>: palette by person index, unknown owner neutral
     const i = this._persons.findIndex((p) => p.name === o);
-    return i === 1 ? "var(--fd-person-b)" : "var(--fd-person-a)";
+    const pal = (window._fd && window._fd.MEMBER_COLORS && window._fd.MEMBER_COLORS.length)
+      ? window._fd.MEMBER_COLORS : ["var(--fd-person-a)", "var(--fd-person-b)"];
+    return i < 0 ? "var(--fd-t3)" : pal[i % pal.length];
   }
   _fmtDate(iso) { try { return window._fd.fmtDate(iso, true); } catch (_) { return iso || ""; } }
   _openGroups(step) { return (step.groups || []).filter((g) => !g.auto && !g.confirmed); }

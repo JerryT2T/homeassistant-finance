@@ -19,7 +19,7 @@ from typing import Any
 
 from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN
+from .const import CATEGORY_OTHER, DOMAIN
 from .text_norm import (
     counterparty_name,
     is_processor_only,
@@ -119,6 +119,9 @@ class MerchantMemory:
     def _empty() -> dict[str, Any]:
         return {"merchants": {}, "bookings": {}, "answered": 0, "points": 0,
                 "week": "", "week_answered": 0,
+                # answered questions per answerer (person name, "user:<id>" or "");
+                # a point is earned by one answerer's own 7th answer
+                "answered_by": {},
                 # owner decided once for a recurring series: id -> {owner, ledger_ids}
                 "series": {},
                 # AI tendency per merchant key: "shared" | "personal"
@@ -138,6 +141,29 @@ class MerchantMemory:
             hc = data.get("household_categories")
             if isinstance(hc, list):
                 self._data["household_categories"] = [str(c) for c in hc]
+        self._migrate_owner_only_bookings()
+
+    def _migrate_owner_only_bookings(self) -> None:
+        """Booking rules that only set an owner used to pin the category.
+
+        ``set_booking_owner`` stored the booking's category at that moment
+        next to the owner, and a stored category beats merchant memory and
+        keywords -- so a booking left at "other" stayed there for good.  A
+        user answer can never be "other" (the questions reject it), so every
+        "other" rule came from an owner correction: its category is cleared,
+        and a rule left with nothing is dropped.  Other categories cannot be
+        told apart from real one-off answers and stay.
+        """
+        bookings = self._data["bookings"]
+        for lid in list(bookings):
+            rule = bookings[lid]
+            if not isinstance(rule, dict):
+                bookings.pop(lid)
+                continue
+            if rule.get("category") == CATEGORY_OTHER:
+                rule["category"] = None
+                if not rule.get("owner"):
+                    bookings.pop(lid)
 
     async def async_save(self) -> None:
         await self._store.async_save(self._data)
@@ -152,8 +178,17 @@ class MerchantMemory:
         return self._data["merchants"].get(key) if key else None
 
     def resolve(self, tx: dict[str, Any]) -> dict[str, Any] | None:
-        """Correction for ``tx``: one-off booking answer beats merchant memory."""
-        return self.booking_rule(tx) or self.merchant_rule(tx)
+        """Correction for ``tx``: a one-off booking answer beats merchant memory.
+
+        Category and owner are resolved separately: an owner-only booking rule
+        keeps the merchant's category, and a booking answer without an owner
+        keeps the merchant's owner.
+        """
+        b = self.booking_rule(tx) or {}
+        m = self.merchant_rule(tx) or {}
+        category = b.get("category") or m.get("category")
+        owner = b.get("owner") or m.get("owner")
+        return {"category": category, "owner": owner} if (category or owner) else None
 
     # --- learning ---------------------------------------------------------
     def learn_merchant(
@@ -204,25 +239,38 @@ class MerchantMemory:
             if not rule.get("category"):
                 rules.pop(key, None)
 
-    def set_booking_owner(self, ledger_id: str, owner: str | None, category: str) -> None:
-        """One-off owner of a booking; the booking keeps its current ``category``."""
+    def set_booking_owner(self, ledger_id: str, owner: str | None) -> None:
+        """One-off owner of a booking; its category is left to the chain.
+
+        No category is stored: the booking keeps following merchant memory,
+        keywords and AI.  ``None`` removes the owner; a rule left with nothing
+        is dropped.
+        """
         bookings = self._data["bookings"]
+        rule = bookings.get(ledger_id)
         if owner:
-            rule = bookings.get(ledger_id)
             if rule is None:
-                self.learn_booking(ledger_id, category, owner)
+                self._store_booking(ledger_id, {"category": None, "owner": owner})
             else:
                 rule["owner"] = owner
-        elif ledger_id in bookings:
-            bookings[ledger_id].pop("owner", None)
+        elif rule is not None:
+            rule.pop("owner", None)
+            if not rule.get("category"):
+                bookings.pop(ledger_id, None)
 
     def learn_booking(self, ledger_id: str, category: str, owner: str | None = None) -> None:
+        """One-off category answer; an earlier owner stays unless ``owner`` is given."""
+        prev = self._data["bookings"].get(ledger_id) or {}
+        rule: dict[str, Any] = {"category": category}
+        kept = owner or prev.get("owner")
+        if kept:
+            rule["owner"] = kept
+        self._store_booking(ledger_id, rule)
+
+    def _store_booking(self, ledger_id: str, rule: dict[str, Any]) -> None:
         bookings = self._data["bookings"]
         if len(bookings) >= MAX_BOOKING_RULES and ledger_id not in bookings:
             bookings.pop(next(iter(bookings)))
-        rule: dict[str, Any] = {"category": category}
-        if owner:
-            rule["owner"] = owner
         bookings[ledger_id] = rule
 
     def rename_bookings(self, renames: dict[str, str]) -> bool:
@@ -306,17 +354,32 @@ class MerchantMemory:
     def forget_merchant(self, key: str) -> bool:
         return self._data["merchants"].pop(key, None) is not None
 
-    def record_answer(self, today: date) -> bool:
-        """Count one answered question; True when it earns a point."""
+    def record_answer(self, today: date, who: str | None = None) -> bool:
+        """Count one answered question of ``who``; True when it earns a point.
+
+        A point belongs to the person who answered (product-concept § Points):
+        it is earned by that answerer's own 7th answer, not by whoever answers
+        the household's 7th.  ``who`` is a person name, ``"user:<id>"`` for an
+        HA user without a person, or ``None`` for an answer without a user.
+        The household counters (``answered``, the weekly quota, ``points``)
+        keep counting every answer.
+        """
         wid = week_id(today)
         if self._data["week"] != wid:
             self._data["week"], self._data["week_answered"] = wid, 0
         self._data["answered"] += 1
         self._data["week_answered"] += 1
-        if self._data["answered"] % POINT_EVERY == 0:
+        by = self._data["answered_by"]
+        key = who or ""
+        by[key] = int(by.get(key) or 0) + 1
+        if by[key] % POINT_EVERY == 0:
             self._data["points"] += 1
             return True
         return False
+
+    def answered_of(self, who: str | None) -> int:
+        """Answers counted for ``who`` (see :meth:`record_answer`)."""
+        return int(self._data["answered_by"].get(who or "") or 0)
 
     def week_answered(self, today: date) -> int:
         return self._data["week_answered"] if self._data["week"] == week_id(today) else 0

@@ -5,8 +5,8 @@
  *     {questions:[{id,merchant,count,total,dates:[iso],booking_ids,suggested:[cat],
  *        bookings:[{date,amount,account,counterparty,iban_last4,text}],
  *        history:{count,first,last,months}|null}],
- *      questions_open, questions_total, answered_total, week_answered,
- *      points, points_every}
+ *      questions_open, questions_total, answered_total (the viewer's own),
+ *      answered_household, week_answered, points, points_every}
  *     Contract cards (#117) come first and carry `type`:
  *       "contract" {series_id, merchant, interval, count, monthly, dates, reasons, suggested_kind}
  *       "price"    {series_id, merchant, interval, previous, last, change_pct, date}
@@ -14,7 +14,7 @@
  *     {id, category, reach:"merchant"|"booking", owner?}
  *     {id, type:"contract", answer:"contract"|"subscription"|"regular"|"coincidence"}
  *     {id, type:"price", answer:"new_price"|"one_off"}
- *     -> {answered_total, week_answered, point_awarded}
+ *     -> {answered_total (the answerer's own), answered_household, week_answered, point_awarded}
  *   GET  finance_dashboard/assignments  -> persons[].name (optional owner chips)
  *   GET  finance_dashboard/questions/history
  *     {items:[{merchant,category,owner,source:"user"|"ai"}] newest first,
@@ -22,8 +22,8 @@
  *
  * One card per merchant, three suggested categories as big buttons, "other
  * category" opens the full picker. Reach defaults to the whole merchant.
- * Progress: the API awards one point per `points_every` answers (7), so the
- * counter shows the distance to the next point from those counters.
+ * Progress: the API awards one point per `points_every` (7) answers of the same
+ * person, so the ring shows the viewer's own distance to their next point.
  * No undo: the API cannot take an answer back, so none is offered.
  *
  * Properties: hass.
