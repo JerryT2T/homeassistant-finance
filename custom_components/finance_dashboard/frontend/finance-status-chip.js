@@ -195,6 +195,7 @@ class FinanceStatusChip extends HTMLElement {
   --chip-wn: var(--warning-color, #ffa000);
   /* As 12px text the raw hues are 1.9:1 (warning, light theme) and 3.8:1 (error,
      dark theme); mixed towards the text colour they reach >= 5:1 in both. */
+  --chip-ac-tx: color-mix(in srgb, var(--chip-ac) 50%, var(--chip-tx));
   --chip-wn-tx: color-mix(in srgb, var(--chip-wn) 50%, var(--chip-tx));
   --chip-dg-tx: color-mix(in srgb, var(--chip-dg) 70%, var(--chip-tx));
 }
@@ -303,7 +304,7 @@ class FinanceStatusChip extends HTMLElement {
 .check svg {
   width: 14px;
   height: 14px;
-  color: var(--chip-ac);
+  color: var(--chip-ac-tx);
 }
 
 /* Error icon */
@@ -321,8 +322,8 @@ class FinanceStatusChip extends HTMLElement {
 }
 
 .chip.idle .label { color: var(--chip-tx2); }
-.chip.loading .label { color: var(--chip-ac); }
-.chip.success .label { color: var(--chip-ac); }
+.chip.loading .label { color: var(--chip-ac-tx); }
+.chip.success .label { color: var(--chip-ac-tx); }
 .chip.error .label { color: var(--chip-dg-tx); }
 
 /* Tooltip on error */

@@ -127,6 +127,12 @@ def test_shared_focus_helpers_are_exported() -> None:
     assert "isContentEditable" in src
 
 
+def test_shift_tab_from_the_parked_container_wraps_to_the_last_control() -> None:
+    src = _src("fd-shared-styles.js")
+    assert "_beforeFirst(act, first, f)" in src
+    assert "DOCUMENT_POSITION_PRECEDING" in src
+
+
 def test_esc_in_a_field_does_not_leave_the_subpage() -> None:
     """Esc in the search, the nickname or the API key field must not close the page."""
     shell = _src("finance-dashboard-panel.js")

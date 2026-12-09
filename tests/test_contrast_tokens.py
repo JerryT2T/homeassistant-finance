@@ -192,6 +192,13 @@ def test_on_accent_text_sits_on_the_accent_fill() -> None:
                 assert "var(--fd-a-fill" in line, f"{path.name}:{n}"
 
 
+def test_lovelace_primary_buttons_do_not_put_white_on_the_raw_primary_colour() -> None:
+    """The Lovelace cards sit on HA's theme: white on --primary-color (#03a9f4) is 2.6:1."""
+    pattern = re.compile(r"background:\s*var\(--primary-color\)[^;]*;\s*color:\s*var\(--text-primary-color")
+    for path in sorted(FRONTEND.glob("*.js")):
+        assert not pattern.search(path.read_text(encoding="utf-8")), path.name
+
+
 def test_accent_text_uses_the_text_token() -> None:
     """--fd-a700 and the lighter accent steps are lines and fills; as text --fd-a700 was 3.8:1
     on the card in HA's default light theme, so accent text reads --fd-a-tx."""
@@ -216,4 +223,7 @@ def test_status_chip_works_outside_the_panel() -> None:
     assert "var(--fd-over" not in chip
     assert "--chip-wn: var(--warning-color" in chip
     assert "--chip-dg: var(--error-color" in chip
+    # loading / success text and the check mark read the mixed token, not HA's raw accent
+    assert re.search(r"\.chip\.loading \.label \{ color: var\(--chip-ac-tx\)", chip)
+    assert re.search(r"\.chip\.success \.label \{ color: var\(--chip-ac-tx\)", chip)
     assert re.search(r'\.chip\[role="button"\]::before \{[^}]*height: 44px', chip)

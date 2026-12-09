@@ -706,6 +706,12 @@ function focusables(container) {
   return out;
 }
 
+/** Focus rests on the container or an untabbable element ahead of the first tabbable one. */
+function _beforeFirst(act, first, tabbables) {
+  if (!act || tabbables.includes(act) || !act.getRootNode || act.getRootNode() !== first.getRootNode()) return false;
+  return !!(first.compareDocumentPosition(act) & Node.DOCUMENT_POSITION_PRECEDING);
+}
+
 /**
  * Keep Tab inside an aria-modal container: wrap last -> first and
  * (Shift) first -> last, and pull focus back in when it sits outside.
@@ -719,7 +725,7 @@ function trapTab(ev, container) {
   const first = f[0], last = f[f.length - 1];
   let to = null;
   if (!deepContains(container, act)) to = ev.shiftKey ? last : first;
-  else if (ev.shiftKey && act === first) to = last;
+  else if (ev.shiftKey && (act === first || _beforeFirst(act, first, f))) to = last;
   else if (!ev.shiftKey && act === last) to = first;
   if (!to) return false;
   ev.preventDefault();

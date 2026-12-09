@@ -116,7 +116,7 @@ const CSS = `
 .fdc-learned h4 { margin: 0 0 6px; font-size: 12px; }
 .fdc-rule { font-size: 12px; color: var(--secondary-text-color); padding: 2px 0; }
 .fdc-none { color: var(--secondary-text-color); font-size: 12px; text-align: center; padding: 20px; }
-.fdc-btn { min-height: 40px; margin-top: 8px; padding: 0 16px; border: 0; border-radius: 999px; background: var(--primary-color); color: var(--text-primary-color, #fff); font: inherit; cursor: pointer; }
+.fdc-btn { min-height: 40px; margin-top: 8px; padding: 0 16px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--primary-color) 62%, #000); color: var(--text-primary-color, #fff); font: inherit; cursor: pointer; }
 `;
 
 class FdCategorize extends HTMLElement {

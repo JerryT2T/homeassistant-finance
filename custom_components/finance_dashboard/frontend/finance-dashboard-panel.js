@@ -681,6 +681,8 @@ ${SHARED_CSS}
     if (sub && (DEMO_AWARE.has(this._sub) || this._sub === "settings")) {
       sub.demo = on;
       if (changed && DEMO_AWARE.has(this._sub)) sub.reload?.();
+    } else if (changed) {
+      sub?.reload?.(); // any other open subpage re-reads under the new mode
     }
   }
 
