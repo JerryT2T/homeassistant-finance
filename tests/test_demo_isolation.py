@@ -9,6 +9,8 @@ import's stats included.
 from __future__ import annotations
 
 import asyncio
+import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -177,3 +179,62 @@ async def test_demo_contract_store_is_separate_and_never_saved() -> None:
     assert await contracts.async_get_store(hass) is real
     assert contracts._DEMO_STORE_KEY not in hass.data[DOMAIN]  # next demo starts clean
 
+
+# -- frontend (static guards; there is no JS test runner) ---------------------------
+
+FRONTEND = (
+    Path(__file__).resolve().parent.parent / "custom_components" / "finance_dashboard" / "frontend"
+)
+
+
+def _src(name: str) -> str:
+    return (FRONTEND / name).read_text(encoding="utf-8")
+
+
+def _method(src: str, head: str) -> str:
+    """The body of a class method: from its head to the first closing brace at its indent."""
+    start = src.index("\n  " + head)
+    return src[start : src.index("\n  }\n", start)]
+
+
+def test_panel_reads_the_persisted_demo_state_from_the_cache() -> None:
+    src = _src("finance-dashboard-panel.js")
+    loader = _method(src, "async _loadDemoState() {")
+    assert 'callApi("GET", `${DOMAIN}/refresh_status`)' in loader
+    assert "POST" not in loader  # never the bank, never a toggle
+    assert 'id="demoBar"' in src and 'id="demoStop"' in src
+
+
+def test_a_demo_import_answer_is_not_an_import_failure() -> None:
+    src = _src("finance-dashboard-panel.js")
+    body = _method(src, "_toastImport(d) {")
+    assert body.index('reason === "demo"') < body.index("shell.toast.import_error")
+    assert 'r.reason === "demo_mode"' in src  # the reprocess answer too
+
+
+def test_settings_uses_the_shells_demo_toggle() -> None:
+    src = _src("fd-settings.js")
+    assert "demo/toggle" not in src
+    assert '"fd-demo-toggle"' in src
+
+
+def test_first_run_cards_offer_the_demo() -> None:
+    src = _src("fd-home.js")
+    assert "this._demoBtn()" in _method(src, "_setupCard(d) {")
+    assert _method(src, "_wizardCard(d) {").count("this._demoBtn()") == 2
+
+
+def test_demo_strings_exist_in_both_locales() -> None:
+    keys = (
+        "shell.demo.badge",
+        "shell.demo.body",
+        "shell.demo.stop",
+        "shell.toast.reprocess_demo",
+        "toast.demo_started_local",
+        "settings.adv.demo_on",
+        "settings.adv.demo_off",
+    )
+    for lang in ("de", "en"):
+        data = json.loads((FRONTEND / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
+        for key in keys:
+            assert data.get(key), (lang, key)

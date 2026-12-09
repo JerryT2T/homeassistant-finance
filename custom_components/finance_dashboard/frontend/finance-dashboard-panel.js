@@ -58,6 +58,9 @@ const SUBPAGES = {
   plan: { tag: "fd-budget-plan", title: "sub.plan", header: false },
 };
 
+/** Subpages that read sample data themselves (?demo=1) while the demo is on. */
+const DEMO_AWARE = new Set(["freshness", "benchmark", "review"]);
+
 class FinanceDashboardPanel extends HTMLElement {
   constructor() {
     super();
@@ -69,6 +72,7 @@ class FinanceDashboardPanel extends HTMLElement {
     this._importing = false;
     this._reprocessing = false;
     this._demo = false;
+    this._demoServer = false; // true: the system-wide demo (entry option), else a view-only demo
     this._toastTimer = null;
     this._onPop = () => this._syncFromLocation();
     // The top-level kit import delays customElements.define, so HA can create
@@ -101,6 +105,7 @@ class FinanceDashboardPanel extends HTMLElement {
           this._dismissSetupNotification(this._hass);
           this.hass = this._hass;
           this._syncFromLocation();
+          this._loadDemoState();
         });
       }
       return;
@@ -178,8 +183,15 @@ ${SHARED_CSS}
 .toast.success { border-left-color: var(--fd-ok); }
 .toast.warn { border-left-color: var(--fd-attn); }
 .toast.error { border-left-color: var(--fd-danger); }
+/* Demo marker: stays visible on every view while sample data is shown. */
+.demo { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 12px; padding: 8px 12px;
+  border: 1px solid var(--fd-a100); border-left: 4px solid var(--fd-attn); border-radius: 12px;
+  background: var(--fd-a50); color: var(--fd-t1); font-size: var(--fd-fs-cap); }
+.demo b { font-weight: 600; }
+.demo span { flex: 1 1 200px; min-width: 0; color: var(--fd-t2); }
 </style>
 <div class="fd">
+  <div class="demo" id="demoBar" role="status" hidden><b>${tSync("shell.demo.badge")}</b><span>${tSync("shell.demo.body")}</span><button type="button" class="btn ghost sm" id="demoStop">${tSync("shell.demo.stop")}</button></div>
   <div id="viewHome"><fd-home><ha-menu-button id="menu" slot="menu" hidden></ha-menu-button></fd-home></div>
   <div id="viewSub" role="region" hidden></div>
   <div class="foot">Finance ${VERSION ? `v${VERSION} · ` : ""}<a id="storeLink" href="${HACS_REPO_PATH}" data-tip="${tSync("panel.footer.store_title")}">${tSync("panel.footer.store")}</a></div>
@@ -189,6 +201,7 @@ ${SHARED_CSS}
     const sh = this.shadowRoot;
     this._syncMenu();
     sh.getElementById("storeLink").addEventListener("click", (e) => window._fd.navigate(HACS_REPO_PATH, e));
+    sh.getElementById("demoStop").addEventListener("click", () => this._toggleDemo());
 
     sh.addEventListener("fd-navigate", (e) => {
       const d = e.detail || {};
@@ -256,7 +269,7 @@ ${SHARED_CSS}
         if (detail && detail.section) el.setAttribute("section", detail.section);
       }
       el.classList.add("subbody");
-      if (target === "freshness" || target === "benchmark" || target === "review") el.demo = this._demo;
+      if (DEMO_AWARE.has(target) || target === "settings") el.demo = this._demo;
       el.hass = this._hass;
       host.append(el);
       this._subEl = el;
@@ -467,6 +480,7 @@ ${SHARED_CSS}
     const sh = this.shadowRoot;
     sh.querySelector("fd-home")?.reload?.();
     sh.querySelector("fd-freshness")?.reload?.();
+    this._loadDemoState();
   }
 
   /**
@@ -522,6 +536,9 @@ ${SHARED_CSS}
       this._toast(tSync("shell.toast.import_rate_limited"), "warn");
     } else if (reason === "admin_required") {
       this._toast(tSync("shell.toast.admin"), "warn");
+    } else if (reason === "demo" || reason === "demo_mode") {
+      // the backend ran its demo branch: no bank call, no failure
+      this._toast(tSync("shell.toast.demo"), "info"); // _afterDataChange re-reads the state
     } else {
       const errs = (s.errors || []).slice(0, 2).join(" · ");
       this._toast(`${tSync("shell.toast.import_error")}${errs ? ` ${errs}` : ""}`, "error");
@@ -532,6 +549,7 @@ ${SHARED_CSS}
   async _reprocess() {
     if (this._importing || this._reprocessing || !this._hass) return;
     const { tSync } = window._fd;
+    if (this._demo) { this._toast(tSync("shell.toast.reprocess_demo"), "info"); return; }
     this._reprocessing = true;
     this._syncBusy();
     try {
@@ -541,6 +559,8 @@ ${SHARED_CSS}
         this._toast(tSync("shell.toast.reprocess_ok", { tx: st.transactions ?? 0, snapshots: st.snapshots ?? 0, version: st.version ?? "" }), "success");
       } else if (r && r.ok) {
         this._toast(tSync("shell.toast.reprocess_empty"), "info");
+      } else if (r && r.reason === "demo_mode") {
+        this._toast(tSync("shell.toast.reprocess_demo"), "info"); // _afterDataChange re-reads the state
       } else if (st.outcome === "unavailable") {
         this._toast(tSync("shell.toast.reprocess_unavailable"), "warn");
       } else {
@@ -556,19 +576,66 @@ ${SHARED_CSS}
     this._afterDataChange();
   }
 
-  /** Demo mode on/off (Start's not-configured screen; settings › Erweitert). */
+  /**
+   * The persisted demo state: one cache-only GET (refresh_status carries
+   * demo_mode, never a bank call). A view-only demo (no manager, or a member)
+   * is not on the server and stays as it is.
+   */
+  async _loadDemoState() {
+    if (!this._hass) return;
+    let r = null;
+    try { r = await this._hass.callApi("GET", `${DOMAIN}/refresh_status`); } catch (_) { return; }
+    if (!r || typeof r.demo_mode !== "boolean") return;
+    if (r.demo_mode) this._setDemo(true, true);
+    else if (this._demoServer) this._setDemo(false, false);
+  }
+
+  /** One place that hands the demo state to the marker, Start and the open subpage. */
+  _setDemo(on, server) {
+    const changed = on !== this._demo;
+    this._demo = on;
+    this._demoServer = on && server;
+    const sh = this.shadowRoot;
+    const bar = sh.getElementById("demoBar");
+    if (bar) {
+      bar.hidden = !on;
+      // ending a system-wide demo needs an admin; a view-only demo anyone can end
+      const stop = sh.getElementById("demoStop");
+      if (stop) stop.hidden = this._demoServer && !(this._hass && this._hass.user && this._hass.user.is_admin);
+    }
+    const home = sh.querySelector("fd-home");
+    if (home) home.demo = on;
+    const sub = this._subEl;
+    if (sub && (DEMO_AWARE.has(this._sub) || this._sub === "settings")) {
+      sub.demo = on;
+      if (changed && DEMO_AWARE.has(this._sub)) sub.reload?.();
+    }
+  }
+
+  /** Demo mode on/off: the marker, Start's first-run cards and settings › Erweitert. */
   async _toggleDemo() {
     if (!this._hass || this._demoBusy) return;
     const { tSync } = window._fd;
+    if (this._demo && !this._demoServer) {
+      this._setDemo(false, false);
+      this._toast(tSync("toast.demo_stopped"), "info");
+      return;
+    }
     this._demoBusy = true;
     try {
       const r = await this._hass.callApi("POST", `${DOMAIN}/demo/toggle`);
-      this._demo = !!(r && r.demo_mode);
-      const home = this.shadowRoot.querySelector("fd-home");
-      if (home) home.demo = this._demo;
+      this._setDemo(!!(r && r.demo_mode), true);
       this._toast(tSync(this._demo ? "toast.demo_started" : "toast.demo_stopped"), "info");
     } catch (e) {
-      this._toast(tSync("shell.toast.demo_failed"), "error");
+      const code = e && e.status_code;
+      if (!this._demo && (code === 503 || code === 403)) {
+        // No manager yet, or a member: the system-wide switch is not available,
+        // but Start can still show the demo (GET /home?demo=1) in this view.
+        this._setDemo(true, false);
+        this._toast(tSync("toast.demo_started_local"), "info");
+      } else {
+        this._toast(tSync("shell.toast.demo_failed"), "error");
+      }
     } finally {
       this._demoBusy = false;
     }

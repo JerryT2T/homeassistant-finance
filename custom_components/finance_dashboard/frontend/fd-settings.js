@@ -21,10 +21,11 @@
  *   GET/PUT finance_dashboard/setup/points     {entity_id}
  *   GET/POST finance_dashboard/setup/goals, DELETE setup/goals/{id}
  *   GET/PUT finance_dashboard/setup/split     {split_model, applies, persons, categories, category_overrides:{area:{person:pct}}}
- *   POST finance_dashboard/demo/toggle
  *
- * Properties: hass (required), data (optional pre-loaded /assignments payload).
+ * Properties: hass (required), data (optional pre-loaded /assignments payload),
+ *   demo (boolean, set by the shell: the current demo state shown under Erweitert).
  * Events (bubbling, composed):
+ *   fd-demo-toggle        "Demo starten / beenden": the shell's one toggle path
  *   fd-toast              {message, type}
  *   fd-assignments-saved  {payload}
  *   fd-settings-saved     {section}
@@ -233,9 +234,8 @@ const FB = {
     "settings.goals.sum.reserve_topup": "$amount pro Monat · $reserve",
     "settings.banks.body": "Bankverbindungen verwaltest du auf der Integrationsseite von Home Assistant: neue Bank hinzufügen, Zugang erneuern oder entfernen.",
     "settings.banks.open": "Integrationsseite öffnen",
-    "settings.adv.demo": "Demo-Modus umschalten",
+    "settings.adv.demo": "Demo-Modus",
     "settings.adv.demo_hint": "Zeigt Beispieldaten statt deiner Bankdaten. Deine echten Daten bleiben unberührt.",
-    "settings.adv.demo_done": "Demo-Modus umgeschaltet",
     "settings.adv.setup": "Einrichtung erneut starten",
     "settings.adv.setup_hint": "Geht die Einrichtungsschritte noch einmal durch. Bereits Gespeichertes bleibt erhalten.",
   },
@@ -417,9 +417,8 @@ const FB = {
     "settings.goals.sum.reserve_topup": "$amount per month · $reserve",
     "settings.banks.body": "Manage bank connections on Home Assistant's integration page: add a bank, renew access or remove one.",
     "settings.banks.open": "Open integration page",
-    "settings.adv.demo": "Toggle demo mode",
+    "settings.adv.demo": "Demo mode",
     "settings.adv.demo_hint": "Shows sample data instead of your bank data. Your real data stays untouched.",
-    "settings.adv.demo_done": "Demo mode toggled",
     "settings.adv.setup": "Restart setup",
     "settings.adv.setup_hint": "Walks through the setup steps again. Anything already saved is kept.",
   },
@@ -558,6 +557,15 @@ class FdSettings extends HTMLElement {
     this._msg = {};    // per section error text
     this._loaded = new Set();
     this._base = {};   // save action -> draft snapshot as last loaded/saved (dirty state)
+    this._demo = false; // the shell's demo state (Erweitert shows it)
+  }
+
+  get demo() { return this._demo; }
+  set demo(v) {
+    v = !!v;
+    if (v === this._demo) return;
+    this._demo = v;
+    if (this._secBox("advanced")) this._renderSec("advanced");
   }
 
   get hass() { return this._hass; }
@@ -1263,8 +1271,9 @@ class FdSettings extends HTMLElement {
 
   _s_advanced() {
     const { escHtml } = window._fd;
-    return `<div class="row" style="border:0"><div class="who"><b>${escHtml(tr("settings.adv.demo"))}</b><span>${escHtml(tr("settings.adv.demo_hint"))}</span></div>
-        <button type="button" class="btn ghost" data-adv="demo">${escHtml(tr("settings.adv.demo"))}</button></div>
+    const on = this._demo;
+    return `<div class="row" style="border:0"><div class="who"><b>${escHtml(tr("settings.adv.demo"))} · ${escHtml(tr(on ? "settings.adv.demo_on" : "settings.adv.demo_off"))}</b><span>${escHtml(tr("settings.adv.demo_hint"))}</span></div>
+        <button type="button" class="btn ghost" data-adv="demo">${escHtml(tr(on ? "shell.demo.stop" : "home.demo"))}</button></div>
       <div class="row"><div class="who"><b>${escHtml(tr("settings.adv.setup"))}</b><span>${escHtml(tr("settings.adv.setup_hint"))}</span></div>
         <button type="button" class="btn ghost" data-adv="setup">${escHtml(tr("settings.adv.setup"))}</button></div>`;
   }
@@ -1558,12 +1567,9 @@ class FdSettings extends HTMLElement {
     } catch (e) { this._fail(this._errText(e), "goals"); }
   }
 
-  async _toggleDemo() {
-    try {
-      await this._hass.callApi("POST", `${DOMAIN}/demo/toggle`);
-      this._toast(tr("settings.adv.demo_done"), "success");
-      this.dispatchEvent(new CustomEvent("fd-settings-saved", { bubbles: true, composed: true, detail: { section: "advanced" } }));
-    } catch (e) { this._fail(this._errText(e), "advanced"); }
+  /** The shell owns the toggle (one path: state, marker, toasts); it sets `demo` back. */
+  _toggleDemo() {
+    this.dispatchEvent(new CustomEvent("fd-demo-toggle", { bubbles: true, composed: true }));
   }
 
   async _save() {

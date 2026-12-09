@@ -24,7 +24,7 @@
  * Events out (bubbling, composed):
  *   fd-navigate {target, section?}  freshness | settings | questions | contracts |
  *                                   benchmark | plan | setup
- *   fd-demo-toggle                  "Demo starten" on the not-configured screen
+ *   fd-demo-toggle                  "Demo starten" on the first-run cards (no bank yet)
  *
  * Properties in: hass, demo (boolean, demo data via ?demo=1). Light DOM: an
  * element with slot="menu" (the shell's ha-menu-button) lands in the top bar.
@@ -783,7 +783,7 @@ class FdHome extends HTMLElement {
 
   _notConfigured() {
     return `<section class="card setup"><h3>${this._t("home.nc.title")}</h3><p class="muted">${this._t("home.nc.body")}</p>
-  <div class="acts">${this._isAdmin ? `<button class="btn" data-act="connect">${this._t("home.nc.connect")}</button>` : ""}<button class="btn ghost" data-act="demo">${this._t("home.demo")}</button></div></section>`;
+  <div class="acts">${this._isAdmin ? `<button class="btn" data-act="connect">${this._t("home.nc.connect")}</button>` : ""}${this._demoBtn()}</div></section>`;
   }
 
   // ---- top bar ----------------------------------------------------------
@@ -906,7 +906,7 @@ class FdHome extends HTMLElement {
     const st = d.setup || {};
     if (!this._demo && st.accounts_total === 0) {
       return `<section class="card setup"><h3>${this._t("home.setup.bank_title")}</h3><p class="muted">${this._t("home.setup.bank_body")}</p>
-  ${this._isAdmin ? `<div class="acts"><button class="btn" data-act="connect">${this._t("home.nc.connect")}</button></div>` : ""}</section>`;
+  <div class="acts">${this._isAdmin ? `<button class="btn" data-act="connect">${this._t("home.nc.connect")}</button>` : ""}${this._demoBtn()}</div></section>`;
     }
     if (st.persons === 0 || (st.accounts_total || 0) > (st.accounts_assigned || 0)) {
       return `<section class="card setup"><h3>${this._t("home.setup.assign_title")}</h3><p class="muted">${this._t("home.setup.assign_body")}</p>
@@ -924,13 +924,20 @@ class FdHome extends HTMLElement {
     if (!admin) {
       const st = (d && d.setup) || {};
       if (!(st.persons === 0 || (st.accounts_total || 0) > (st.accounts_assigned || 0))) return "";
-      return `<section class="card setup"><h3>${this._t("home.setup.member_title")}</h3><p class="muted">${this._t("home.setup.member_body")}</p></section>`;
+      const demo = !this._demo && st.accounts_total === 0 ? `<div class="acts">${this._demoBtn()}</div>` : "";
+      return `<section class="card setup"><h3>${this._t("home.setup.member_title")}</h3><p class="muted">${this._t("home.setup.member_body")}</p>${demo}</section>`;
     }
     const order = ["persons", "accounts", "payday", "region", "notifications", "ai", "points", "done"];
     const n = Math.max(0, order.indexOf(w.current_step)) + 1;
     const started = Object.values(w.steps || {}).some((s) => s && s !== "pending");
+    // No bank yet: the demo shows what Start will look like (#35).
+    const demo = !this._demo && d && d.setup && d.setup.accounts_total === 0 ? this._demoBtn() : "";
     return `<section class="card setup"><h3>${this._t(started ? "home.setup.resume_title" : "home.setup.start_title", { n, total: order.length })}</h3>
-  <p class="muted">${this._t("home.setup.resume_body")}</p><div class="acts"><button class="btn" data-act="wizard">${this._t(started ? "home.setup.resume_cta" : "home.setup.start_cta")}</button></div></section>`;
+  <p class="muted">${this._t("home.setup.resume_body")}</p><div class="acts"><button class="btn" data-act="wizard">${this._t(started ? "home.setup.resume_cta" : "home.setup.start_cta")}</button>${demo}</div></section>`;
+  }
+
+  _demoBtn() {
+    return `<button class="btn ghost" data-act="demo">${this._t("home.demo")}</button>`;
   }
 
   async _loadWizard() {
