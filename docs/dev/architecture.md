@@ -84,11 +84,13 @@ modules reference the live-fetch methods.
 ## Storage
 
 `data_store.py`: every store is HA `Store` with a Fernet-encrypted payload (key from the credential
-manager), versioned with a migrate hook.
+manager), versioned with a migrate hook. JSON serialisation (orjson) runs on the event loop;
+Fernet encryption, decryption and parsing run in the executor. The on-disk envelope is unchanged.
 - **Raw layer**: every bank response unaltered, immutable snapshots, one store per month. Kept
   forever by default (option `raw_retention_days`, 0 = lifelong). Each snapshot carries replay
   metadata (`account_key`, `fetch_id`, `date_from`); a `transactions_window` snapshot closes a fetch
-  with its `truncated` flag.
+  with its `truncated` flag. A flush keeps unwritten snapshots queued and never overwrites a month
+  it cannot decrypt: new snapshots go to `<month>_recovered` and a `storage_corrupt` repair is raised.
 - **Ledger layer**: processed, deduplicated per-account transactions and balance time series,
   lifelong (no pruning, no cap). Categories, summaries and splits are derived, never stored here.
   A fetch is evidence only for the span the bank reported: a bank that answers a long request
@@ -96,8 +98,12 @@ manager), versioned with a migrate hook.
 - **Reprocessing** (`reprocess.py`): `PROCESSING_VERSION` (const) versions the raw → ledger
   processing. Bump it with every change to normalisation, ingest or transaction identity. On
   start, a ledger written by another version is rebuilt by replaying the raw archive through the
-  live code path (no bank call); the old ledger is saved to `…_ledger_backup_v<old>` first, history
-  the archive does not cover is carried over, and an unreadable archive aborts the rebuild.
+  live code path (no bank call); the old ledger is saved to `…_ledger_backup_v<old>_<UTC stamp>`
+  first (the last three are kept, listed in ledger meta `ledger_backups`), and an unreadable
+  archive aborts the rebuild. An old booked row the rebuild lacks is dropped only when an
+  untruncated archived window spanning its date left it out, or when the rebuild holds a booking
+  with the same date, amount and currency no old row claims (changed identity); every other row,
+  e.g. one whose snapshot was lost, is carried over. Stats report `carried` and `dropped`.
   Service `reprocess_data` forces it.
 - **History backfill**: the first attended fetch of an account per bank session requests
   `HISTORY_BACKFILL_DAYS` (3650 → 730 → 365 → 90, stepping down on HTTP 400/422). Background fetches

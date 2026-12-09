@@ -405,7 +405,7 @@ class FinanceDashboardManager(
             except ValueError:
                 self._last_refresh = None
         # Cached balances survive restart so the UI shows something at once.
-        self._balances = meta.get("balances") or {}
+        self._balances = dict(meta.get("balances") or {})
         # Rebuild the balance-change baseline, otherwise the first refresh
         # after every restart fires fd_balance_changed for every account.
         for acc_id, data in self._balances.items():
@@ -418,12 +418,52 @@ class FinanceDashboardManager(
                 )
             except (TypeError, ValueError, IndexError, AttributeError):
                 continue
+        self._prune_cached_balances()
         stats = meta.get("last_refresh_stats")
         if isinstance(stats, dict):
             self._last_refresh_stats = stats
         # Budget counters and per-bank blocks must survive a restart —
         # otherwise bouncing HA would reset the day's background budget.
         self._budget.load(meta.get("bank_budget"))
+
+    def _prune_cached_balances(self) -> None:
+        """Keep cached balances only for uids of currently linked accounts.
+
+        Enable Banking issues a fresh uid per session, so after a re-link the
+        old uid's entry would be summed next to the new one, and a removed
+        bank's entries would stay in the totals forever.  A stale entry whose
+        IBAN belongs to a linked account that has no entry of its own moves to
+        that account's uid (newest stale entry wins); any other is dropped.
+        Demo balances are left alone.
+        """
+        if self._demo_mode:
+            return
+        linked = [a for a in self._accounts if isinstance(a, dict) and a.get("id")]
+        ids = {a["id"] for a in linked}
+        by_iban = {
+            iban: a["id"] for a in linked if (iban := normalize_iban(a.get("iban")))
+        }
+        kept = {uid: v for uid, v in self._balances.items() if uid in ids}
+        previous = {
+            uid: v for uid, v in self._previous_balances.items() if uid in ids
+        }
+        # Later insertions are newer: walk newest first so they win.
+        for uid, entry in reversed(list(self._balances.items())):
+            if uid in ids or not isinstance(entry, dict):
+                continue
+            target = by_iban.get(normalize_iban(entry.get("iban")))
+            if target and target not in kept:
+                kept[target] = entry
+                if uid in self._previous_balances and target not in previous:
+                    previous[target] = self._previous_balances[uid]
+        if len(kept) != len(self._balances) or set(kept) != set(self._balances):
+            _LOGGER.debug(
+                "Cached balances pruned to linked accounts (%d -> %d)",
+                len(self._balances),
+                len(kept),
+            )
+        self._balances = kept
+        self._previous_balances = previous
 
     async def async_shutdown(self) -> None:
         """Clean shutdown — persist cache, clear sensitive data from memory."""

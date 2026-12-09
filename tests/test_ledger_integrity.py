@@ -1,0 +1,293 @@
+"""Ledger integrity: rebuild vs. raw archive, cached balances, new bookings, executor I/O."""
+
+from __future__ import annotations
+
+import json
+from unittest.mock import patch
+
+import pytest
+
+from custom_components.finance_dashboard.const import STORAGE_KEY_LEDGER_BACKUP
+from custom_components.finance_dashboard.data_store import (
+    EncryptedStore,
+    RawArchive,
+    StorageDecryptError,
+)
+from custom_components.finance_dashboard.reprocess import merge_uncovered, replay
+from tests.fakes import FakeCred, FakeHass, FakeStore
+from tests.test_lifelong_history import _archive, _client, _manager, _snap, eb_tx, tx
+
+KEY = "iban:DE00"
+
+
+def booked(tid, date, amount="-10.00"):
+    return {**tx(tid, date, amount), "_status": "booked", "_ledger_id": f"id:{tid}"}
+
+
+def _window(fetch_id, date_from, at, refs, truncated=False):
+    meta = {"account_key": "K", "fetch_id": fetch_id, "date_from": date_from}
+    return [
+        _snap("transactions", {"transactions": [eb_tx(r, d) for r, d in refs]}, at, meta),
+        _snap("transactions_window", {"date_from": date_from, "truncated": truncated}, at, meta),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Rebuild: a booking whose snapshot is missing survives
+# ---------------------------------------------------------------------------
+
+
+def test_rebuild_keeps_a_ledger_row_whose_window_snapshot_was_lost():
+    # Archived: an old window (Jan) and a recent one (Mar). The window that
+    # delivered "gap" (Feb) was never written to the archive.
+    snaps = _window("w1", "2026-01-01", "2026-01-10T06:00:00", [("a", "2026-01-05")])
+    snaps += _window("w3", "2026-03-01", "2026-03-10T06:00:00", [("c", "2026-03-05")])
+    accounts, coverage, _ = replay(snaps, {})
+    old = {
+        "K": {
+            "transactions": [booked("a", "2026-01-05"), booked("gap", "2026-02-14"),
+                             booked("c", "2026-03-05")],
+            "balances": [],
+        }
+    }
+    carried = merge_uncovered(old, accounts, coverage)
+    ids = [t["transactionId"] for t in accounts["K"]["transactions"]]
+    assert "gap" in ids and carried == 1
+    assert len(ids) == 3
+
+
+def test_rebuild_still_drops_a_reversal_an_untruncated_window_proves():
+    snaps = _window("w1", "2026-03-01", "2026-03-10T06:00:00", [("c", "2026-03-05")])
+    accounts, coverage, _ = replay(snaps, {})
+    old = {"K": {"transactions": [booked("c", "2026-03-05"), booked("gone", "2026-03-04")],
+                 "balances": []}}
+    assert merge_uncovered(old, accounts, coverage) == 0
+    assert [t["transactionId"] for t in accounts["K"]["transactions"]] == ["c"]
+
+
+def test_a_truncated_window_is_no_proof_of_absence():
+    snaps = _window("w1", "2026-03-01", "2026-03-10T06:00:00", [("c", "2026-03-05")],
+                    truncated=True)
+    accounts, coverage, _ = replay(snaps, {})
+    old = {"K": {"transactions": [booked("c", "2026-03-05"), booked("kept", "2026-03-04")],
+                 "balances": []}}
+    assert merge_uncovered(old, accounts, coverage) == 1
+
+
+def test_a_re_identified_booking_outside_coverage_is_not_doubled():
+    # The rebuild holds the same booking under a new id (processing changed);
+    # the window was truncated, so only the date/amount match can tell.
+    new = {"K": {"transactions": [booked("new-id", "2026-03-04")], "balances": []}}
+    coverage = {"K": [{"from": "2026-03-01", "to": "2026-03-10", "truncated": True}]}
+    old = {"K": {"transactions": [booked("old-id", "2026-03-04")], "balances": []}}
+    assert merge_uncovered(old, new, coverage) == 0
+    assert [t["_ledger_id"] for t in new["K"]["transactions"]] == ["id:new-id"]
+
+
+@pytest.mark.asyncio
+async def test_forced_rebuilds_keep_the_gap_and_rotate_timestamped_backups():
+    page = {"transactions": [eb_tx("r1", "2026-02-01")]}
+    client = _client(
+        [
+            (lambda p: "/transactions" in p, page),
+            (lambda p: "/balances" in p, {"balances": []}),
+        ]
+    )
+    raw = _archive()
+    mgr = _manager(client, raw)
+    await mgr.async_refresh_transactions(psu_ip="10.0.0.9")
+    await raw.async_flush()
+    # A booking only the ledger knows, dated after the archived window started.
+    mgr._ledger.data["accounts"][KEY]["transactions"].append(booked("gap", "2099-01-01"))
+
+    backups = []
+    for _ in range(4):
+        result = await mgr.async_reprocess(force=True)
+        assert result["outcome"] == "rebuilt" and result["dropped"] == 0
+        ids = {t["_ledger_id"] for t in mgr._ledger.transactions(KEY)}
+        assert {"id:r1", "id:gap"} <= ids
+        backups.append(mgr._ledger.meta["ledger_backups"][-1])
+
+    assert len(set(backups)) == 4
+    assert all(k.startswith(STORAGE_KEY_LEDGER_BACKUP) for k in backups)
+    kept = mgr._ledger.meta["ledger_backups"]
+    assert kept == backups[1:]
+    assert mgr._credential_manager.backups[backups[0]].removed is True
+    assert mgr._credential_manager.backups[backups[1]].removed is False
+
+
+# ---------------------------------------------------------------------------
+# Raw archive flush never loses or overwrites snapshots
+# ---------------------------------------------------------------------------
+
+
+def _snapshot(at):
+    return RawArchive.make_snapshot(
+        bank="b", account="u", kind="balances", attended=False, http_status=200,
+        response={"balances": []}, fetched_at=at,
+    )
+
+
+@pytest.mark.asyncio
+async def test_flush_never_overwrites_an_unreadable_month():
+    raw = _archive()
+    month = raw._month_store("2026_03")
+    month._store._data = {"enc": "not-a-token"}  # damaged / foreign key
+    raw.record(_snapshot("2026-03-02T06:00:00+00:00"))
+    with pytest.raises(StorageDecryptError):
+        await raw.async_flush()
+    assert month._store._data == {"enc": "not-a-token"}
+    recovered = await raw.async_read_month("2026_03_recovered")
+    assert len(recovered) == 1
+    assert "2026_03_recovered" in (await raw._index_store.async_load())["months"]
+    assert raw._pending == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_month_write_keeps_its_snapshots_queued():
+    raw = _archive()
+    raw.record(_snapshot("2026-02-02T06:00:00+00:00"))
+    raw.record(_snapshot("2026-03-02T06:00:00+00:00"))
+    march = raw._month_store("2026_03")
+
+    async def boom(_data):
+        raise OSError("disk full")
+
+    march._store.async_save = boom
+    with pytest.raises(OSError):
+        await raw.async_flush()
+    # February made it and is indexed; March waits for the next flush.
+    assert len(await raw.async_read_month("2026_02")) == 1
+    assert (await raw._index_store.async_load())["months"] == ["2026_02"]
+    assert [s["fetched_at"][:7] for s in raw._pending] == ["2026-03"]
+
+    del march._store.async_save  # the disk is back
+    assert await raw.async_flush() == 1
+    assert raw._pending == []
+    assert len(await raw.async_read_month("2026_03")) == 1
+
+
+# ---------------------------------------------------------------------------
+# Cached balances follow the linked accounts
+# ---------------------------------------------------------------------------
+
+
+def _bal_entry(iban, amount):
+    return {
+        "iban": iban,
+        "account_name": "Giro",
+        "balances": [{"balanceType": "CLBD", "balanceAmount": {"amount": amount}}],
+    }
+
+
+@pytest.mark.asyncio
+async def test_refresh_drops_balances_of_old_session_uids_and_removed_banks():
+    client = _client(
+        [
+            (lambda p: "/transactions" in p, {"transactions": []}),
+            (lambda p: "/balances" in p, {"balances": []}),
+        ]
+    )
+    mgr = _manager(client)
+    mgr._balances = {"old-uid": _bal_entry("DE00", "1"), "gone": _bal_entry("DE99", "2")}
+    await mgr.async_refresh_transactions(psu_ip="10.0.0.9")
+    assert set(mgr.get_cached_balances()) == {"u1"}
+
+
+def test_loading_a_polluted_cache_keeps_one_entry_per_linked_account():
+    mgr = _manager(_client([]))
+    mgr._ledger.meta["balances"] = {
+        "older-uid": _bal_entry("DE00", "1"),
+        "old-uid": _bal_entry("de 00", "7"),  # newest re-link of the same IBAN
+        "gone": _bal_entry("DE99", "2"),
+    }
+    mgr._load_state_from_ledger()
+    cached = mgr.get_cached_balances()
+    assert list(cached) == ["u1"]
+    assert cached["u1"]["balances"][0]["balanceAmount"]["amount"] == "7"
+    assert mgr._previous_balances == {"u1": 7.0}
+
+
+# ---------------------------------------------------------------------------
+# New-booking detection does not depend on a concurrent derive
+# ---------------------------------------------------------------------------
+
+
+def _refresh_client():
+    return _client(
+        [
+            (lambda p: "/transactions" in p, {"transactions": [eb_tx("r1", "2026-02-01")]}),
+            (lambda p: "/balances" in p, {"balances": []}),
+        ]
+    )
+
+
+@pytest.mark.asyncio
+async def test_new_booking_is_reported_although_a_derive_ran_in_between():
+    mgr = _manager(_refresh_client())
+    load = mgr._async_load_transfer_overrides
+
+    async def load_with_concurrent_derive():
+        overrides = await load()
+        mgr._derive_from_ledger(overrides)  # AI pass / answer / owner change
+        return overrides
+
+    mgr._async_load_transfer_overrides = load_with_concurrent_derive
+    with patch("custom_components.finance_dashboard.events.fire_transaction_new") as fired:
+        await mgr.async_refresh_transactions(psu_ip="10.0.0.9")
+    assert fired.call_count == 1
+    assert mgr.last_refresh_stats["new"] == 1
+
+
+@pytest.mark.asyncio
+async def test_same_booking_id_on_another_account_does_not_hide_a_new_one():
+    mgr = _manager(_refresh_client())
+    mgr._transactions = [{"_ledger_id": "id:r1", "_account_key": "iban:OTHER",
+                          "_status": "booked"}]
+    with patch("custom_components.finance_dashboard.events.fire_transaction_new") as fired:
+        await mgr.async_refresh_transactions(psu_ip="10.0.0.9")
+    assert fired.call_count == 1
+    assert mgr.last_refresh_stats["new"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Encryption and parsing run in the executor; on-disk format unchanged
+# ---------------------------------------------------------------------------
+
+
+def _store(cred, hass):
+    store = EncryptedStore(hass, cred, "k", 1, 1)
+    store._store = FakeStore()
+    return store
+
+
+@pytest.mark.asyncio
+async def test_save_and_load_send_the_crypto_through_the_executor():
+    cred, hass = FakeCred(), FakeHass()
+    store = _store(cred, hass)
+    await store.async_save({"a": 1})
+    assert hass.executor_calls[-1][0] == cred.encrypt_bytes
+    assert isinstance(hass.executor_calls[-1][1][0], bytes)
+    assert await store.async_load() == {"a": 1}
+    assert hass.executor_calls[-1][0] == store._decrypt
+
+
+@pytest.mark.asyncio
+async def test_ledger_shaped_payload_round_trips_and_old_blobs_still_load():
+    cred = FakeCred()
+    store = _store(cred, FakeHass())
+    payload = {
+        "accounts": {
+            "iban:x": {
+                "transactions": [{"_ledger_id": "id:1", "amount": -12.5, "tags": ["a", "b"]}],
+                "balances": [{"at": "2026-03-01T06:00:00+00:00", "amount": 1234.56}],
+            }
+        },
+        "meta": {"by_year": {2025: 1.1, 2026: [1, 2.25, None]}, "big": 2**70},
+    }
+    await store.async_save(payload)
+    assert await store.async_load() == json.loads(json.dumps(payload))
+
+    # A ledger written by the old inline path (encrypt_json) is still readable.
+    store._store._data = {"enc": cred.encrypt_json(payload)}
+    assert await store.async_load() == json.loads(json.dumps(payload))

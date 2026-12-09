@@ -35,6 +35,12 @@ class FakeCred:
     def __init__(self):
         self._fernet = MultiFernet([Fernet(Fernet.generate_key())])
 
+    def encrypt_bytes(self, data):
+        return self._fernet.encrypt(data)
+
+    def decrypt_bytes(self, token):
+        return self._fernet.decrypt(token)
+
     def encrypt_json(self, payload):
         import json
 
@@ -44,3 +50,14 @@ class FakeCred:
         import json
 
         return json.loads(self._fernet.decrypt(token.encode()))
+
+
+class FakeHass:
+    """The one hass method the encrypted store needs, run inline and recorded."""
+
+    def __init__(self):
+        self.executor_calls: list[tuple] = []
+
+    async def async_add_executor_job(self, fn, *args):
+        self.executor_calls.append((fn, args))
+        return fn(*args)

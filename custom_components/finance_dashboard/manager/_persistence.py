@@ -21,6 +21,8 @@ _LOGGER = logging.getLogger(__name__)
 
 
 LID_RENAMES_META = "lid_renames"
+LEDGER_BACKUPS_META = "ledger_backups"
+LEDGER_BACKUPS_KEEP = 3
 
 
 def _rename_keys(mapping: dict[str, Any], renames: dict[str, str]) -> bool:
@@ -29,6 +31,24 @@ def _rename_keys(mapping: dict[str, Any], renames: dict[str, str]) -> bool:
     for key in moved:
         mapping[renames[key]] = mapping.pop(key)
     return bool(moved)
+
+
+def _dropped_bank_rows(old_accounts: dict[str, Any], new_accounts: dict[str, Any]) -> int:
+    """Booked bank rows of the old ledger whose id the rebuilt one lacks.
+
+    Reversals the archive proves and bookings re-identified by the new
+    processing; reported in the rebuild stats so a loss is visible.
+    """
+    dropped = 0
+    for key, old in old_accounts.items():
+        rebuilt = (new_accounts.get(key) or {}).get("transactions") or []
+        kept = {t.get("_ledger_id") for t in rebuilt}
+        dropped += sum(
+            1
+            for t in old.get("transactions") or []
+            if t.get("_status") == "booked" and t.get("_ledger_id") not in kept
+        )
+    return dropped
 
 
 class PersistenceMixin:
@@ -81,9 +101,11 @@ class PersistenceMixin:
 
         Runs when the ledger's ``processing_version`` differs from
         ``PROCESSING_VERSION`` (or on ``force``).  No bank call.  The previous
-        ledger is saved to ``…_ledger_backup_v<old>`` first, history the
-        archive does not cover is carried over, and an unreadable archive
-        month aborts the rebuild (the old ledger stays as it is).
+        ledger is saved to ``…_ledger_backup_v<old>_<UTC stamp>`` first (the
+        last three are kept, so a second "Aktualisieren" cannot overwrite the
+        only copy), history the archive does not cover is carried over, and
+        an unreadable archive month aborts the rebuild (the old ledger stays
+        as it is).
         """
         from datetime import UTC, datetime
 
@@ -116,17 +138,21 @@ class PersistenceMixin:
             await self._ledger.async_save()
             return {"outcome": "empty", "version": PROCESSING_VERSION}
 
+        stamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S%f")
+        backup_key = f"{STORAGE_KEY_LEDGER_BACKUP}{old_version}_{stamp}"
         backup = self._credential_manager.encrypted_store(
-            f"{STORAGE_KEY_LEDGER_BACKUP}{old_version}",
+            backup_key,
             LEDGER_STORAGE_VERSION,
             LEDGER_STORAGE_MINOR_VERSION,
         )
         await backup.async_save(self._ledger.data)
+        await self._async_rotate_ledger_backups(backup_key)
 
         uid_to_key = {a["id"]: account_key(a) for a in self._accounts if a.get("id")}
         accounts, coverage, stats = replay(snapshots, uid_to_key)
         old_accounts = self._ledger.data.get("accounts", {})
         stats["carried"] = merge_uncovered(old_accounts, accounts, coverage)
+        stats["dropped"] = _dropped_bank_rows(old_accounts, accounts)
 
         self._ledger.data["accounts"] = accounts
         # imported history the rebuilt bank rows now cover: the bank wins (#121)
@@ -155,6 +181,22 @@ class PersistenceMixin:
         )
         total = sum(len(a.get("transactions") or []) for a in accounts.values())
         return {"outcome": "rebuilt", "version": PROCESSING_VERSION, "transactions": total, **stats}
+
+    async def _async_rotate_ledger_backups(self, backup_key: str) -> None:
+        """Record a new rebuild backup and delete all but the newest few."""
+        from ..const import LEDGER_STORAGE_MINOR_VERSION, LEDGER_STORAGE_VERSION
+
+        meta = self._ledger.meta
+        keys = [k for k in meta.get(LEDGER_BACKUPS_META) or [] if k != backup_key]
+        keys.append(backup_key)
+        stale, meta[LEDGER_BACKUPS_META] = keys[:-LEDGER_BACKUPS_KEEP], keys[-LEDGER_BACKUPS_KEEP:]
+        for key in stale:
+            try:
+                await self._credential_manager.encrypted_store(
+                    key, LEDGER_STORAGE_VERSION, LEDGER_STORAGE_MINOR_VERSION
+                ).async_remove()
+            except Exception:
+                _LOGGER.debug("Old ledger backup not removed", exc_info=True)
 
     @staticmethod
     def _utc_iso() -> str:
