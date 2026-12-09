@@ -263,5 +263,6 @@ def test_quality_scale_claims_reauth_and_exception_translations() -> None:
     rules = yaml.safe_load((PKG / "quality_scale.yaml").read_text(encoding="utf-8"))["rules"]
     assert rules["reauthentication-flow"]["status"] == "done"
     assert rules["exception-translations"]["status"] == "done"
-    assert rules["entity-disabled-by-default"]["status"] == "exempt"
+    # The diagnostic detail sensors are disabled; the budget numbers must stay on.
+    assert rules["entity-disabled-by-default"]["status"] == "done"
     assert "budget_limits" in rules["entity-disabled-by-default"]["comment"]
