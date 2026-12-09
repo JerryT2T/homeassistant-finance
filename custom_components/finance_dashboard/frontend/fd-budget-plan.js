@@ -243,8 +243,8 @@ class FdBudgetPlan extends HTMLElement {
 :host { display: block; margin-bottom: 14px; min-width: 0; }
 .root, .cols > * { min-width: 0; }
 .root { overflow-wrap: anywhere; }
-.root { container: bp / inline-size; color: var(--fd-t1); font-size: 13px; line-height: 1.4; }
-.h { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; margin: 0 0 8px; font-size: 14px; font-weight: 500; }
+.root { container: bp / inline-size; color: var(--fd-t1); font-size: var(--fd-fs-body); line-height: 1.4; }
+.h { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; margin: 0 0 8px; font-size: var(--fd-fs-sub); font-weight: 500; }
 .h .sub { font-size: var(--fd-fs-cap); font-weight: 400; color: var(--fd-t2); }
 .muted { color: var(--fd-t2); }
 .st-ok { --c: var(--fd-ok); --cbg: var(--fd-ok-bg); --cfg: color-mix(in srgb, var(--fd-ok) 72%, var(--fd-t1)); }
@@ -256,8 +256,8 @@ class FdBudgetPlan extends HTMLElement {
 .dtag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-desktop-bg); color: var(--fd-desktop); white-space: nowrap; }
 .dtag::before { content: "\\25C6"; font-size: var(--fd-fs-cap); }
 .hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
-.big { font-size: 34px; font-weight: 500; line-height: 1.05; color: var(--cfg, var(--fd-t1)); }
-.cap { margin-top: 4px; font-size: 12.5px; color: var(--fd-t2); }
+.big { font-size: var(--fd-fs-hero); font-weight: 500; line-height: 1.05; color: var(--cfg, var(--fd-t1)); }
+.cap { margin-top: 4px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .meter { position: relative; height: 12px; margin: 14px 0 4px; border-radius: 6px; background: var(--fd-sunk); }
 .meter > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 6px; background: var(--c); }
 .meter > b { position: absolute; top: -5px; width: 3px; height: 22px; margin-left: -1.5px; border-radius: 2px; background: var(--fd-t1); box-shadow: 0 0 0 2px var(--fd-card); }
@@ -265,7 +265,7 @@ class FdBudgetPlan extends HTMLElement {
 .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
 .tile { padding: 8px 10px; border-radius: 10px; background: var(--fd-sunk); }
 .tile span.l { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
-.tile b { display: block; margin-top: 2px; font-size: 17px; font-weight: 500; }
+.tile b { display: block; margin-top: 2px; font-size: var(--fd-fs-title); font-weight: 500; }
 .tile small { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .orow { display: grid; grid-template-columns: 6px 1fr auto; align-items: center; column-gap: 10px; padding: 9px 0; }
 .orow + .orow { border-top: 1px solid var(--fd-line); }
@@ -273,12 +273,12 @@ class FdBudgetPlan extends HTMLElement {
 .orow > span { display: flex; flex-direction: column; min-width: 0; }
 .orow > span b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orow > div { display: flex; align-items: center; gap: 8px; }
-.orow em { font-style: normal; font-size: 16px; font-weight: 500; white-space: nowrap; }
+.orow em { font-style: normal; font-size: var(--fd-fs-title); font-weight: 500; white-space: nowrap; }
 .cat { padding: 8px 0; }
 .cat + .cat { border-top: 1px solid var(--fd-line); }
 .cat .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .cat .top b { font-weight: 500; }
-.cat .nums { white-space: nowrap; font-size: 12px; color: var(--fd-t2); }
+.cat .nums { white-space: nowrap; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .cat .nums strong { color: var(--cfg, var(--fd-t1)); font-weight: 500; }
 .cmp { position: relative; height: 8px; margin-top: 6px; border-radius: 4px; background: var(--fd-sunk); }
 .cmp > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--c, var(--fd-a500)); }
@@ -292,11 +292,11 @@ class FdBudgetPlan extends HTMLElement {
 .pos + .prow { border-top: 1px solid var(--fd-line); }
 .prow span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .prow span:last-child { white-space: nowrap; }
-.dnote { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px dashed var(--fd-desktop); border-radius: var(--fd-r-card); background: var(--fd-desktop-bg); color: var(--fd-desktop); font-size: 12.5px; margin-bottom: 12px; }
+.dnote { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px dashed var(--fd-desktop); border-radius: var(--fd-r-card); background: var(--fd-desktop-bg); color: var(--fd-desktop); font-size: var(--fd-fs-cap); margin-bottom: 12px; }
 .dsk { display: none; }
 .dcard { border: 1px dashed var(--fd-desktop); background: var(--fd-card); }
 .dcard > .h { color: var(--fd-t1); }
-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+table { width: 100%; border-collapse: collapse; font-size: var(--fd-fs-body); }
 th, td { padding: 7px 10px; text-align: right; white-space: nowrap; }
 th:first-child, td:first-child { text-align: left; white-space: normal; }
 thead th { font-size: var(--fd-fs-cap); text-transform: uppercase; letter-spacing: .04em; color: var(--fd-t2); font-weight: 500; border-bottom: 1px solid var(--fd-line); }
@@ -308,12 +308,12 @@ tbody tr + tr td { border-top: 1px solid var(--fd-line); }
 .badge.warn { background: var(--fd-near-bg); color: var(--fd-near); }
 .pockets { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
 .pocket { padding: 10px 12px; border-radius: 10px; background: var(--fd-sunk); }
-.pocket .who { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fd-t2); }
+.pocket .who { display: flex; align-items: center; gap: 6px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .pocket .dot { width: 8px; height: 8px; border-radius: 50%; }
 .pocket .amt { margin-top: 2px; font-size: 20px; font-weight: 500; }
 .pocket .brk { margin-top: 4px; font-size: var(--fd-fs-cap); color: var(--fd-t2); line-height: 1.5; }
 .empty { padding: 4px 0; color: var(--fd-t2); line-height: 1.6; }
-.empty code { display: block; margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--fd-sunk); font-size: 12px; white-space: pre-wrap; word-break: break-word; color: var(--fd-t1); }
+.empty code { display: block; margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--fd-sunk); font-size: var(--fd-fs-cap); white-space: pre-wrap; word-break: break-word; color: var(--fd-t1); }
 @container bp (min-width: 640px) {
   .tiles { grid-template-columns: repeat(2, 1fr); }
   .cat.extra { display: block; }

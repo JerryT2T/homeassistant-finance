@@ -52,15 +52,15 @@ const CSS = `
 :host { display: inline-block; max-width: 100%; vertical-align: middle; }
 button { font: inherit; color: inherit; cursor: pointer; }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
-.chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 28px; padding: 0 10px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: var(--fd-sunk); color: var(--fd-t1); font-size: 12px; font-weight: 500; }
+.chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 28px; padding: 0 10px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: var(--fd-sunk); color: var(--fd-t1); font-size: var(--fd-fs-cap); font-weight: 500; }
 button.chip:hover { border-color: var(--fd-a500); }
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--fd-t3)); }
 .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .src { color: var(--fd-t2); font-weight: 400; white-space: nowrap; }
 .chip.open { border-style: dashed; color: var(--fd-t2); }
 @media (pointer: coarse) { .chip { min-height: var(--fd-touch, 44px); } }
-.pop { position: fixed; z-index: 60; box-sizing: border-box; width: min(320px, calc(100vw - 16px)); padding: 12px; border-radius: var(--fd-r-card); background: var(--fd-card); color: var(--fd-t1); border: 1px solid var(--fd-line); box-shadow: var(--fd-sh2); font-size: 13px; }
-.pop h5 { margin: 0 0 8px; font-size: 13px; font-weight: 600; padding-right: 40px; }
+.pop { position: fixed; z-index: 60; box-sizing: border-box; width: min(320px, calc(100vw - 16px)); padding: 12px; border-radius: var(--fd-r-card); background: var(--fd-card); color: var(--fd-t1); border: 1px solid var(--fd-line); box-shadow: var(--fd-sh2); font-size: var(--fd-fs-body); }
+.pop h5 { margin: 0 0 8px; font-size: var(--fd-fs-body); font-weight: 600; padding-right: 40px; }
 .opts { display: flex; flex-wrap: wrap; gap: 6px; }
 .opts .chip-btn { padding: 0 12px; }
 .opts .chip-btn[aria-checked="true"] kbd { color: inherit; border-color: currentColor; }
@@ -72,8 +72,8 @@ button.chip:hover { border-color: var(--fd-a500); }
 .rem .sw[aria-checked="true"] { background: var(--fd-a700); border-color: var(--fd-a700); }
 .rem .sw[aria-checked="true"]::after { transform: translateX(20px); background: var(--fd-on-accent); }
 .rem .sw:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
-.msg { margin-top: 8px; color: var(--fd-danger, #b3261e); font-size: 12px; }
-.x { position: absolute; top: 4px; right: 4px; min-width: var(--fd-touch); min-height: var(--fd-touch); border: 0; background: transparent; color: var(--fd-t2); font-size: 18px; }
+.msg { margin-top: 8px; color: var(--fd-danger, #b3261e); font-size: var(--fd-fs-cap); }
+.x { position: absolute; top: 4px; right: 4px; min-width: var(--fd-touch); min-height: var(--fd-touch); border: 0; background: transparent; color: var(--fd-t2); font-size: 18px; } /* icon */
 .scrim { position: fixed; inset: 0; z-index: 59; background: transparent; }
 @media (max-width: 519px) {
   .pop { left: 0 !important; right: 0; bottom: 0; top: auto !important; width: auto; border-radius: var(--fd-r-card) var(--fd-r-card) 0 0; padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }

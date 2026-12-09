@@ -414,12 +414,12 @@ const PERSON_COLORS = (window._fd && window._fd.MEMBER_COLORS) || ["var(--fd-per
 
 const CSS = `
 :host { display: block; min-width: 0; }
-.root { color: var(--fd-t1); font-size: 13px; line-height: 1.4; min-width: 0; container: settings / inline-size; }
+.root { color: var(--fd-t1); font-size: var(--fd-fs-body); line-height: 1.4; min-width: 0; container: settings / inline-size; }
 button { font: inherit; color: inherit; cursor: pointer; }
 .card { box-sizing: border-box; margin: 0; padding: 14px; }
 .card + .card { margin-top: 12px; }
-h3 { margin: 0 0 2px; font-size: 16px; font-weight: 500; }
-h4 { margin: 18px 0 2px; font-size: 14px; font-weight: 500; }
+h3 { margin: 0 0 2px; font-size: var(--fd-fs-title); font-weight: 500; }
+h4 { margin: 18px 0 2px; font-size: var(--fd-fs-sub); font-weight: 500; }
 .muted { color: var(--fd-t2); font-size: var(--fd-fs-cap); margin: 0 0 8px; overflow-wrap: anywhere; }
 .row { display: flex; align-items: center; gap: 10px; min-height: var(--fd-touch); padding: 6px 0; flex-wrap: wrap; min-width: 0; }
 .row + .row { border-top: 1px solid var(--fd-line); }
@@ -446,10 +446,10 @@ summary { min-height: var(--fd-touch); display: flex; align-items: center; color
 .acc .nm { overflow-wrap: anywhere; min-width: 0; }
 .hhrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; padding-left: 4px; min-width: 0; }
 .hhrow .who { min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
-.hhrow .who span { color: var(--fd-t2); font-size: 12px; }
+.hhrow .who span { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .cards { margin-top: 10px; padding-left: 4px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; min-width: 0; }
 .cards .who { display: flex; flex-direction: column; overflow-wrap: anywhere; }
-.cards .who span { color: var(--fd-t2); font-size: 12px; }
+.cards .who span { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .cardrow { display: flex; gap: 8px; align-items: center; width: 100%; min-width: 0; }
 .cardrow input { flex: 0 0 96px; width: 96px; min-width: 0; }
 .cardrow select { flex: 1 1 0; min-width: 0; min-height: var(--fd-touch); padding: 0 8px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
@@ -458,7 +458,7 @@ summary { min-height: var(--fd-touch); display: flex; align-items: center; color
 .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .pill .dflt { font-size: var(--fd-fs-cap); font-weight: 400; color: var(--fd-t2); }
 .pill[aria-pressed="true"] .dflt { color: inherit; opacity: .85; }
-.reask { margin: 8px 0; padding: 8px 12px; border-radius: 10px; border-left: 3px solid var(--fd-warn, var(--fd-a500)); background: var(--fd-sunk); font-size: 12.5px; display: flex; flex-direction: column; gap: 4px; }
+.reask { margin: 8px 0; padding: 8px 12px; border-radius: 10px; border-left: 3px solid var(--fd-warn, var(--fd-a500)); background: var(--fd-sunk); font-size: var(--fd-fs-cap); display: flex; flex-direction: column; gap: 4px; }
 .acc .nm b { font-weight: 500; }
 .acc .nm span { display: block; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .seg { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; min-width: 0; }
@@ -471,15 +471,15 @@ summary { min-height: var(--fd-touch); display: flex; align-items: center; color
 .states { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 8px 0; }
 @container (min-width: 520px) { .states { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .states button { min-height: var(--fd-touch); padding: 4px 10px; border: 1px solid var(--fd-line); border-radius: 12px; background: transparent; text-align: left; overflow-wrap: anywhere; }
-.states button[aria-checked="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); font-weight: 500; }
+.states button[aria-checked="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); box-shadow: inset 0 0 0 1px var(--fd-a500); }
 .cons { padding: 6px 0 10px; border-top: 1px solid var(--fd-line); }
-.cons ul.pc { margin: 2px 0 8px; padding-left: 18px; font-size: 12.5px; color: var(--fd-t2); }
+.cons ul.pc { margin: 2px 0 8px; padding-left: 18px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .cons ul.pc li { margin: 2px 0; }
 .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 16px; }
 .bar .unsaved { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
-.err { margin-right: auto; color: var(--fd-danger); font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
-.ok { color: var(--fd-ok); font-size: 12px; }
-.note { padding: 12px; border-radius: 10px; background: var(--fd-sunk); color: var(--fd-t2); font-size: 12.5px; margin: 8px 0; overflow-wrap: anywhere; }
+.err { margin-right: auto; color: var(--fd-danger); font-size: var(--fd-fs-cap); min-width: 0; overflow-wrap: anywhere; }
+.ok { color: var(--fd-ok); font-size: var(--fd-fs-cap); }
+.note { padding: 12px; border-radius: 10px; background: var(--fd-sunk); color: var(--fd-t2); font-size: var(--fd-fs-cap); margin: 8px 0; overflow-wrap: anywhere; }
 code { font-size: var(--fd-fs-cap); background: var(--fd-sunk); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
 input[type=range] { width: 100%; min-height: var(--fd-touch); accent-color: var(--fd-a700); margin: 0; }
 .rng { display: flex; align-items: center; gap: 12px; }
@@ -1095,7 +1095,7 @@ class FdSettings extends HTMLElement {
       ? `<div class="pick" role="group" aria-label="${escHtml(tr("settings.points.entity"))}">${matches.map((id) =>
           `<button type="button" data-pt="${escHtml(id)}" aria-pressed="${p.entity_id === id}"><b>${escHtml((states[id].attributes || {}).friendly_name || id)}</b><span>${escHtml(id)}</span></button>`).join("")}</div>`
       : `<p class="muted">${escHtml(tr("settings.points.none"))}</p>`;
-    return `<p class="muted" style="font-size:12.5px">${intro}</p>
+    return `<p class="muted" style="font-size:var(--fd-fs-cap)">${intro}</p>
       <div class="f"><label for="pt-q">${escHtml(tr("settings.points.entity"))}</label>
       <p class="muted" style="margin:0">${escHtml(tr("settings.points.entity_hint"))}</p>${sel}
       <input type="text" id="pt-q" data-b="points.q" value="${escHtml(p.q || "")}" placeholder="${escHtml(tr("settings.points.search"))}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="${escHtml(tr("settings.points.search"))}">
@@ -1155,14 +1155,14 @@ class FdSettings extends HTMLElement {
     const { escHtml, fmtDate } = window._fd;
     const at = this._d.review && this._d.review.reviewed_at;
     const stand = at ? tr("settings.review.checked", { date: fmtDate(at, true) }) : tr("settings.review.never");
-    return `<p class="muted" style="font-size:12.5px">${escHtml(tr("settings.review.hint"))}</p>
+    return `<p class="muted" style="font-size:var(--fd-fs-cap)">${escHtml(tr("settings.review.hint"))}</p>
       <div class="row" style="border:0"><div class="who"><b>${escHtml(stand)}</b></div>
         <button type="button" class="btn" data-adv="review">${escHtml(tr(at ? "settings.review.again" : "settings.review.start"))}</button></div>`;
   }
 
   _s_banks() {
     const { escHtml } = window._fd;
-    return `<p class="muted" style="font-size:12.5px">${escHtml(tr("settings.banks.body"))}</p>
+    return `<p class="muted" style="font-size:var(--fd-fs-cap)">${escHtml(tr("settings.banks.body"))}</p>
       <a class="btn ghost" href="/config/integrations/integration/${DOMAIN}">${escHtml(tr("settings.banks.open"))}</a>`;
   }
 

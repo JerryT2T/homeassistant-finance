@@ -176,7 +176,7 @@ export const MONTH_NAMES = [
  * Type floor (parity P11): no text below 12px; captions use --fd-t2.
  */
 export const SHARED_CSS = `
-.lc { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 8px; border: 1px solid transparent; border-radius: var(--fd-r-pill); font-size: 12px; font-weight: 500; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lc { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 8px; border: 1px solid transparent; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lc-own { background: var(--fd-a50); color: var(--fd-a900); }
 .lc-inherited { background: var(--fd-sunk); color: var(--fd-t2); }
 .lc-inherited .lc-pre { opacity: .75; font-weight: 400; }
@@ -301,7 +301,7 @@ export const SHARED_CSS = `
 .card-h {
   padding: 14px 18px;
   border-bottom: 1px solid var(--fd-line);
-  font-size: 14px;
+  font-size: var(--fd-fs-sub);
   font-weight: 600;
   display: flex;
   justify-content: space-between;
@@ -398,7 +398,7 @@ a:focus:not(:focus-visible),
   content: attr(data-tip) attr(data-tip-info);
   position: absolute; left: 50%; top: calc(100% + 6px); transform: translateX(calc(-50% + var(--fd-tip-dx, 0px)));
   z-index: 30; width: max-content; max-width: 240px; padding: 5px 9px;
-  border-radius: 8px; font-size: 12px; font-weight: 400; line-height: 1.3;
+  border-radius: 8px; font-size: var(--fd-fs-cap); font-weight: 400; line-height: 1.3;
   white-space: normal; text-align: left; pointer-events: none;
   background: var(--fd-card); color: var(--fd-t1);
   border: 1px solid var(--fd-line); border-left: 3px solid var(--fd-a500);

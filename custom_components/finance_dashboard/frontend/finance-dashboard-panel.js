@@ -171,7 +171,7 @@ ${SHARED_CSS}
 .toast { position: fixed; left: 50%; bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--fd-nav-h) + 16px); z-index: 70;
   box-sizing: border-box; max-width: min(480px, calc(100vw - 24px)); padding: 10px 16px;
   border: 1px solid var(--fd-line); border-left: 4px solid var(--fd-a500); border-radius: 12px;
-  background: var(--fd-card); color: var(--fd-t1); box-shadow: var(--fd-sh2); font-size: 13px;
+  background: var(--fd-card); color: var(--fd-t1); box-shadow: var(--fd-sh2); font-size: var(--fd-fs-body);
   overflow-wrap: anywhere; opacity: 0; visibility: hidden; transform: translate(-50%, 8px);
   transition: opacity var(--fd-dur) var(--fd-ease), transform var(--fd-dur) var(--fd-ease), visibility var(--fd-dur); }
 .toast.show { opacity: 1; visibility: visible; transform: translate(-50%, 0); }

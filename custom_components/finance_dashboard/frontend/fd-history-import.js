@@ -180,11 +180,11 @@ const EUR = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" 
 
 const CSS = `
 :host { display: block; min-width: 0; }
-.root { color: var(--fd-t1); font-size: 13px; line-height: 1.4; min-width: 0; }
+.root { color: var(--fd-t1); font-size: var(--fd-fs-body); line-height: 1.4; min-width: 0; }
 button, select { font: inherit; color: inherit; cursor: pointer; }
 .muted { color: var(--fd-t2); font-size: var(--fd-fs-cap); margin: 0 0 8px; overflow-wrap: anywhere; }
-.note { padding: 12px; border-radius: 10px; background: var(--fd-sunk); color: var(--fd-t2); font-size: 12.5px; margin: 8px 0; overflow-wrap: anywhere; }
-.note h4 { margin: 0 0 4px; color: var(--fd-t1); font-size: 13px; }
+.note { padding: 12px; border-radius: 10px; background: var(--fd-sunk); color: var(--fd-t2); font-size: var(--fd-fs-cap); margin: 8px 0; overflow-wrap: anywhere; }
+.note h4 { margin: 0 0 4px; color: var(--fd-t1); font-size: var(--fd-fs-body); }
 .note ul { margin: 4px 0 0; padding-left: 18px; }
 .f { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; min-width: 0; }
 .f > label { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
@@ -192,18 +192,18 @@ select { box-sizing: border-box; min-height: var(--fd-touch); padding: 0 10px; b
 .btn:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a700); outline-offset: 2px; }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
-.err { color: var(--fd-danger); font-size: 12px; overflow-wrap: anywhere; }
+.err { color: var(--fd-danger); font-size: var(--fd-fs-cap); overflow-wrap: anywhere; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .chip { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-a50); color: var(--fd-a900); }
 .chip.warn { background: var(--fd-sunk); color: var(--fd-over); }
 .scroll { max-height: 340px; overflow: auto; border: 1px solid var(--fd-line); border-radius: 10px; }
-table { border-collapse: collapse; width: 100%; font-size: 12px; }
+table { border-collapse: collapse; width: 100%; font-size: var(--fd-fs-cap); }
 th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--fd-line); vertical-align: top; }
 th { position: sticky; top: 0; background: var(--fd-card); color: var(--fd-t2); font-weight: 500; }
 td.amt, th.amt { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 td.party { overflow-wrap: anywhere; min-width: 90px; }
-tr.duplicate td, tr.overlap td { color: var(--fd-t3); }
-.inv { margin: 6px 0; padding-left: 18px; font-size: 12px; overflow-wrap: anywhere; }
+tr.duplicate td, tr.overlap td { color: var(--fd-t2); }
+.inv { margin: 6px 0; padding-left: 18px; font-size: var(--fd-fs-cap); overflow-wrap: anywhere; }
 .row { display: flex; align-items: center; gap: 10px; min-height: var(--fd-touch); padding: 6px 0; flex-wrap: wrap; }
 .row + .row { border-top: 1px solid var(--fd-line); }
 .row .who { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; }

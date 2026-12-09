@@ -91,7 +91,9 @@ Desktop side column (`@container ≥ 760 px`, purple ◆ marker):
 | `back`, `settings-closed` | closes the subpage |
 
 Opening a subpage pushes a history entry `#sub=<target>`; browser back and the header's back button close it, and
-a reload with the hash reopens it. Esc closes it too. Legacy close events `fd-questions-close` and
+a reload with the hash reopens it. Esc closes it too. A subpage opened by the user fades up (`#viewSub.enter`), its
+body reserves 60vh so the loading state does not shift the page, focus lands on its title, and closing it scrolls
+Start back to where it was. Legacy close events `fd-questions-close` and
 `fd-freshness-back` are honoured.
 
 The Haushaltsplan subpage gets its actuals from `GET /household_summary` (mapped onto the `data` shape
@@ -173,6 +175,21 @@ the same `?v=<VERSION>` query for cache-busting.
   subpages (`:host([sub])`).
 - Colours follow the role table in fd-shared-styles (#180); status hues come from HA's `--success-color` /
   `--warning-color` / `--error-color` where HA has one, mixed towards the text colour for contrast.
+  Persons always come from `MEMBER_COLORS` (no component keeps its own list). Text on a status fill uses
+  `--fd-on-status` (the card colour, the readable opposite of the theme-mixed hue in light and dark themes), text
+  on a person or household fill `--fd-on-person`; sheet and dialog backdrops use `--fd-scrim`.
+- Buttons: `.btn` (`.ghost`, `.text`, `.danger`, `.sm`) for actions and `.chip-btn` for choices (pick-one with
+  `role="radio"`/`aria-checked`, pick-many with `aria-pressed` or a `<label>` around a checkbox). A chip is 44 px,
+  keeps one font weight and shows its selection as a fill plus a check, never as a faint tint alone (#153).
+- Type scale (#181): `--fd-fs-cap` 12 / `-body` 13 / `-sub` 14 / `-title` 16 / `-hero` 30 px. A component that
+  includes SHARED_CSS uses the tokens for every text size below 20 px; larger display numbers, emoji and
+  illustrations may stay literal, and a text-sized glyph keeps its literal with `/* icon */` on the line.
+  `scripts/check_type_scale.py` (run by `tests/test_design_system.py`) enforces it. Captions use `--fd-t2`;
+  `--fd-t3` is for decoration (chevrons, empty dots), never for text. Caption contrast of `--fd-t2` on `--fd-card`,
+  computed from Home Assistant's default theme values: light `#727272` on `#ffffff` = 4.8:1, dark `#9b9b9b` on
+  `#1c1c1c` = 6.1:1 (the stand-alone fallback `#5b6470` on white = 6.0:1); all pass WCAG AA 4.5:1.
+- Motion (#152): durations and easing come from `--fd-dur-fast/--fd-dur/--fd-dur-slow` and `--fd-ease`; progress
+  bars grow by `transform`, not `width`; the global `prefers-reduced-motion` rule in SHARED_CSS stops the rest.
 
 ## Security
 
