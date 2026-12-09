@@ -44,7 +44,13 @@ from homeassistant.util import dt as dt_util
 
 from .const import CATEGORY_TRANSFERS, DOMAIN
 from .counted import counted_transactions
-from .cycle import SALARY_TOLERANCE_DAYS, salary_level, salary_starts, typical_length
+from .cycle import (
+    SALARY_AMOUNT_RATIO,
+    SALARY_TOLERANCE_DAYS,
+    salary_level,
+    salary_starts,
+    typical_length,
+)
 from .household_summary import person_incomes
 from .life_areas import is_income
 from .setup_wizard import (
@@ -170,18 +176,37 @@ def _next_payday(day: int, earliest: date) -> date:
     return due
 
 
-def _expected_salary(starts: list[date], payday: int | None) -> date:
+def _due_after(last: date, rhythm: timedelta, payday: int | None) -> date:
+    """The salary due one cycle after ``last``.
+
+    A payday confirmed in the setup wizard pins the day: the first such
+    payday a cycle (less the ±5-day tolerance) after ``last``, so a salary
+    paid early before a weekend does not skip a month.
+    """
+    if payday:
+        return _next_payday(payday, last + rhythm - timedelta(days=SALARY_TOLERANCE_DAYS))
+    return last + rhythm
+
+
+def _expected_salary(
+    rows: list[tuple], starts: list[date], payday: int | None, today: date
+) -> date:
     """When the next salary is due, from the person's income cycle.
 
     The rhythm is the typical length between salary events (monthly,
-    4-weekly, ...). A payday confirmed in the setup wizard pins the day: the
-    first such payday a cycle (less the ±5-day tolerance) after the last one,
-    so a salary paid early before a weekend does not skip a month.
+    4-weekly, ...). A salary paid more than a few days early (before
+    Christmas, say) lands too soon after the last one to be a salary event of
+    its own, so ``salary_starts`` drops it. A salary-sized credit in the
+    second half of the running cycle therefore counts as that cycle's salary,
+    and the next one is due a cycle later.
     """
     rhythm = timedelta(days=typical_length(starts))
-    if payday:
-        return _next_payday(payday, starts[-1] + rhythm - timedelta(days=SALARY_TOLERANCE_DAYS))
-    return starts[-1] + rhythm
+    due = _due_after(starts[-1], rhythm, payday)
+    floor = salary_level(rows) * SALARY_AMOUNT_RATIO
+    since = max(starts[-1] + timedelta(days=SALARY_TOLERANCE_DAYS), due - rhythm // 2)
+    if any(since < row[0] <= today and float(row[1]) >= floor for row in rows):
+        return _due_after(due, rhythm, payday)
+    return due
 
 
 def _salary_payer(transactions: list[dict[str, Any]], name: str, start: date) -> str:
@@ -214,7 +239,7 @@ def detect_missing_salary(
         starts = salary_starts(rows)
         if len(starts) < SALARY_MIN_EVENTS:
             continue  # no rhythm yet: nothing can be overdue
-        due = _expected_salary(starts, person_payday(p))
+        due = _expected_salary(rows, starts, person_payday(p), today)
         late = (today - due).days
         # Past the tolerance, and only for one cycle: an older miss is no news
         # and must not come back once its dedupe entry is pruned.

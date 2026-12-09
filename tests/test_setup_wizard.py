@@ -260,6 +260,24 @@ def test_salary_paid_early_before_a_weekend_raises_nothing() -> None:
     assert [e["date"] for e in found] == ["2026-04-01"]
 
 
+def test_salary_paid_a_week_early_before_christmas_raises_nothing() -> None:
+    """Paid on 20 Dec against a usual 28th: too soon after November for a salary
+    event of its own, but it is December's salary, not a missing one."""
+    txs = _salary_on(
+        date(2025, 9, 28), date(2025, 10, 28), date(2025, 11, 28), date(2025, 12, 20)
+    )
+    confirmed = [{"name": "Anna", "payday": {"day": 28, "confirmed": True}}]
+    for persons in (confirmed, [{"name": "Anna"}]):
+        for today in (date(2026, 1, 3), date(2026, 1, 20)):
+            assert notify.detect_missing_salary(txs, persons, today) == []
+    # the January salary really is missing
+    found = notify.detect_missing_salary(txs, confirmed, date(2026, 2, 3))
+    assert [e["date"] for e in found] == ["2026-01-28"]
+    # without the early December credit, December is the missed one
+    found = notify.detect_missing_salary(txs[:-1], confirmed, date(2026, 1, 3))
+    assert [e["date"] for e in found] == ["2025-12-28"]
+
+
 def test_four_weekly_salary_is_due_by_its_rhythm_not_a_calendar_day() -> None:
     txs = _salary_on(
         date(2026, 1, 2), date(2026, 1, 30), date(2026, 2, 27), date(2026, 3, 27),
