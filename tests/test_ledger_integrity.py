@@ -7,12 +7,16 @@ from unittest.mock import patch
 
 import pytest
 
-from custom_components.finance_dashboard.const import STORAGE_KEY_LEDGER_BACKUP
+from custom_components.finance_dashboard.const import (
+    PROCESSING_VERSION,
+    STORAGE_KEY_LEDGER_BACKUP,
+)
 from custom_components.finance_dashboard.data_store import (
     EncryptedStore,
     RawArchive,
     StorageDecryptError,
 )
+from custom_components.finance_dashboard.manager._persistence import _rotate_backup_keys
 from custom_components.finance_dashboard.reprocess import merge_uncovered, replay
 from tests.fakes import FakeCred, FakeHass, FakeStore
 from tests.test_lifelong_history import _archive, _client, _manager, _snap, eb_tx, tx
@@ -84,6 +88,60 @@ def test_a_re_identified_booking_outside_coverage_is_not_doubled():
     assert [t["_ledger_id"] for t in new["K"]["transactions"]] == ["id:new-id"]
 
 
+def test_legacy_archive_does_not_double_a_booking_whose_date_moved():
+    # Legacy snapshots (no fetch_id) are replayed as truncated windows.  The
+    # new processing dates the booking 2026-03-04; the old ledger held it
+    # dateless under another fingerprint.
+    snaps = [_snap("transactions", {"transactions": [eb_tx("r", "2026-03-04")]},
+                   "2026-03-10T06:00:00")]
+    accounts, coverage, _ = replay(snaps, {"u1": "K"})
+    assert all(s["truncated"] for s in coverage["K"])
+    old = {"K": {"transactions": [{**booked("old", ""), "_ledger_id": "fp:A"}],
+                 "balances": []}}
+    assert merge_uncovered(old, accounts, coverage) == 0
+    assert len(accounts["K"]["transactions"]) == 1
+
+
+def test_a_re_identified_booking_with_a_shifted_date_is_not_doubled():
+    new = {"K": {"transactions": [booked("new-id", "2026-03-06")], "balances": []}}
+    coverage = {"K": [{"from": "2026-03-01", "to": "2026-03-10", "truncated": True}]}
+    old = {"K": {"transactions": [booked("old-id", "2026-03-04")], "balances": []}}
+    assert merge_uncovered(old, new, coverage) == 0
+    assert [t["_ledger_id"] for t in new["K"]["transactions"]] == ["id:new-id"]
+
+
+def test_shifted_date_match_prefers_exact_then_closest_and_keeps_far_rows():
+    new = {"K": {"transactions": [booked("n1", "2026-03-04"), booked("n2", "2026-03-20")],
+                 "balances": []}}
+    coverage = {"K": [{"from": "2026-03-01", "to": "2026-03-31", "truncated": True}]}
+    # o1 moved to n1 (2 days), o2 is n2 exactly; o3 has no partner within a week
+    old = {"K": {"transactions": [booked("o1", "2026-03-02"), booked("o2", "2026-03-20"),
+                                  booked("o3", "2026-03-28", "-11.00")], "balances": []}}
+    assert merge_uncovered(old, new, coverage) == 1
+    ids = sorted(t["_ledger_id"] for t in new["K"]["transactions"])
+    assert ids == ["id:n1", "id:n2", "id:o3"]
+
+
+def test_a_lost_row_a_month_from_a_same_amount_booking_is_carried():
+    new = {"K": {"transactions": [booked("n1", "2026-03-04")], "balances": []}}
+    coverage = {"K": [{"from": "2026-02-01", "to": "2026-03-10", "truncated": True}]}
+    old = {"K": {"transactions": [booked("lost", "2026-02-02")], "balances": []}}
+    assert merge_uncovered(old, new, coverage) == 1
+
+
+def test_backup_rotation_never_drops_the_newest_pre_upgrade_backup():
+    p = STORAGE_KEY_LEDGER_BACKUP
+    keys = [f"{p}3_t0", f"{p}4_t1", f"{p}4_t2"]
+    kept, stale = _rotate_backup_keys(keys, f"{p}4_t3", 4)
+    assert kept == [f"{p}3_t0", f"{p}4_t1", f"{p}4_t2", f"{p}4_t3"] and stale == []
+    kept, stale = _rotate_backup_keys(kept, f"{p}4_t4", 4)
+    assert kept == [f"{p}3_t0", f"{p}4_t2", f"{p}4_t3", f"{p}4_t4"] and stale == [f"{p}4_t1"]
+    # the next upgrade replaces the pinned one: v4 → v5 backup is now the newest
+    kept, stale = _rotate_backup_keys(kept, f"{p}4_t5", 5)
+    assert kept == [f"{p}4_t3", f"{p}4_t4", f"{p}4_t5"]
+    assert stale == [f"{p}3_t0", f"{p}4_t2"]
+
+
 @pytest.mark.asyncio
 async def test_forced_rebuilds_keep_the_gap_and_rotate_timestamped_backups():
     page = {"transactions": [eb_tx("r1", "2026-02-01")]}
@@ -99,21 +157,28 @@ async def test_forced_rebuilds_keep_the_gap_and_rotate_timestamped_backups():
     await raw.async_flush()
     # A booking only the ledger knows, dated after the archived window started.
     mgr._ledger.data["accounts"][KEY]["transactions"].append(booked("gap", "2099-01-01"))
+    # the first rebuild crosses a version change: its backup is the pre-upgrade copy
+    mgr._ledger.meta["processing_version"] = PROCESSING_VERSION - 1
 
     backups = []
-    for _ in range(4):
+    for _ in range(5):
         result = await mgr.async_reprocess(force=True)
         assert result["outcome"] == "rebuilt" and result["dropped"] == 0
         ids = {t["_ledger_id"] for t in mgr._ledger.transactions(KEY)}
         assert {"id:r1", "id:gap"} <= ids
         backups.append(mgr._ledger.meta["ledger_backups"][-1])
 
-    assert len(set(backups)) == 4
+    assert len(set(backups)) == 5
     assert all(k.startswith(STORAGE_KEY_LEDGER_BACKUP) for k in backups)
+    assert backups[0].startswith(f"{STORAGE_KEY_LEDGER_BACKUP}{PROCESSING_VERSION - 1}_")
     kept = mgr._ledger.meta["ledger_backups"]
-    assert kept == backups[1:]
-    assert mgr._credential_manager.backups[backups[0]].removed is True
-    assert mgr._credential_manager.backups[backups[1]].removed is False
+    # four "Aktualisieren" clicks rotate the same-version backups, never the
+    # pre-upgrade one
+    assert kept == [backups[0], *backups[2:]]
+    stored = mgr._credential_manager.backups
+    assert stored[backups[0]].removed is False
+    assert stored[backups[1]].removed is True
+    assert stored[backups[2]].removed is False
 
 
 # ---------------------------------------------------------------------------

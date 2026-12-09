@@ -51,6 +51,34 @@ def _dropped_bank_rows(old_accounts: dict[str, Any], new_accounts: dict[str, Any
     return dropped
 
 
+def _backup_version(key: str) -> str:
+    """The ``<old>`` processing version a rebuild backup key was taken at."""
+    from ..const import STORAGE_KEY_LEDGER_BACKUP
+
+    if not key.startswith(STORAGE_KEY_LEDGER_BACKUP):
+        return ""
+    return key[len(STORAGE_KEY_LEDGER_BACKUP) :].split("_", 1)[0]
+
+
+def _rotate_backup_keys(
+    keys: list[str], new_key: str, current_version: int
+) -> tuple[list[str], list[str]]:
+    """Split the recorded backups into ``(kept, stale)`` after adding ``new_key``.
+
+    The newest ``LEDGER_BACKUPS_KEEP`` are kept, plus the newest backup taken
+    across a version change (``<old>`` differs from ``current_version``): that
+    is the only copy of the ledger from before the processing changed, and
+    repeated forced rebuilds ("Aktualisieren") at the current version must
+    not push it out.
+    """
+    keys = [k for k in keys if k != new_key] + [new_key]
+    kept = keys[-LEDGER_BACKUPS_KEEP:]
+    upgrade = next((k for k in reversed(keys) if _backup_version(k) != str(current_version)), None)
+    if upgrade is not None and upgrade not in kept:
+        kept = [upgrade, *kept]
+    return kept, [k for k in keys if k not in kept]
+
+
 class PersistenceMixin:
     """Mixin that adds persistence methods to FinanceDashboardManager."""
 
@@ -102,8 +130,9 @@ class PersistenceMixin:
         Runs when the ledger's ``processing_version`` differs from
         ``PROCESSING_VERSION`` (or on ``force``).  No bank call.  The previous
         ledger is saved to ``…_ledger_backup_v<old>_<UTC stamp>`` first (the
-        last three are kept, so a second "Aktualisieren" cannot overwrite the
-        only copy), history the archive does not cover is carried over, and
+        last three are kept, plus the newest one taken across a version
+        change, so repeated "Aktualisieren" never removes the pre-upgrade
+        copy), history the archive does not cover is carried over, and
         an unreadable archive month aborts the rebuild (the old ledger stays
         as it is).
         """
@@ -183,13 +212,22 @@ class PersistenceMixin:
         return {"outcome": "rebuilt", "version": PROCESSING_VERSION, "transactions": total, **stats}
 
     async def _async_rotate_ledger_backups(self, backup_key: str) -> None:
-        """Record a new rebuild backup and delete all but the newest few."""
-        from ..const import LEDGER_STORAGE_MINOR_VERSION, LEDGER_STORAGE_VERSION
+        """Record a new rebuild backup and delete the stale ones.
+
+        Keeps the newest few plus the newest pre-upgrade backup
+        (:func:`_rotate_backup_keys`).
+        """
+        from ..const import (
+            LEDGER_STORAGE_MINOR_VERSION,
+            LEDGER_STORAGE_VERSION,
+            PROCESSING_VERSION,
+        )
 
         meta = self._ledger.meta
-        keys = [k for k in meta.get(LEDGER_BACKUPS_META) or [] if k != backup_key]
-        keys.append(backup_key)
-        stale, meta[LEDGER_BACKUPS_META] = keys[:-LEDGER_BACKUPS_KEEP], keys[-LEDGER_BACKUPS_KEEP:]
+        kept, stale = _rotate_backup_keys(
+            list(meta.get(LEDGER_BACKUPS_META) or []), backup_key, PROCESSING_VERSION
+        )
+        meta[LEDGER_BACKUPS_META] = kept
         for key in stale:
             try:
                 await self._credential_manager.encrypted_store(

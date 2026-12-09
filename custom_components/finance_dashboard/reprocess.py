@@ -15,6 +15,7 @@ the previous ledger, so a rebuild never shortens the history.
 from __future__ import annotations
 
 from collections import Counter
+from datetime import date
 from typing import Any
 
 from .data_store import Ledger, reported_from
@@ -148,10 +149,47 @@ def _authoritative_spans(value: Any) -> list[tuple[str, str]]:
     ]
 
 
+# How far a processing change may move a booking's effective date (booking
+# vs. value date, a weekend in between) and still be the same booking.
+REIDENTIFY_DAYS = 7
+
+
 def _same_booking_key(tx: dict[str, Any]) -> tuple[str, int | None, str]:
     """Date, amount and currency: what a re-identified booking still shares."""
     currency = str((tx.get("transactionAmount") or {}).get("currency") or "").upper()
     return effective_date_str(tx), amount_cents(tx), currency
+
+
+def _days_apart(a: str, b: str) -> int | None:
+    """Days between two ISO dates; 0 when either is unknown, None if unparseable."""
+    if not a or not b:
+        return 0
+    try:
+        return abs((date.fromisoformat(a[:10]) - date.fromisoformat(b[:10])).days)
+    except ValueError:
+        return None
+
+
+def _claim_nearby(pool: dict[tuple[int, str], list[str]], key: tuple[str, int | None, str]) -> bool:
+    """Claim the closest unclaimed rebuilt booking of the same amount and currency.
+
+    A processing change can move a booking's effective date as well as its
+    identity; without this, the old row and its re-identified successor would
+    both be counted.
+    """
+    bdate, cents, currency = key
+    dates = pool.get((cents, currency)) if cents is not None else None
+    if not dates:
+        return False
+    best: tuple[int, int] | None = None
+    for i, d in enumerate(dates):
+        apart = _days_apart(bdate, d)
+        if apart is not None and apart <= REIDENTIFY_DAYS and (best is None or apart < best[0]):
+            best = (apart, i)
+    if best is None:
+        return False
+    dates.pop(best[1])
+    return True
 
 
 def merge_uncovered(
@@ -167,8 +205,10 @@ def merge_uncovered(
     it out (a reversal, or the same booking under a new identity).  Every
     other one is carried — the archive merely lacks its snapshot (a
     lost write, history from before the archive) — unless the rebuild holds
-    a booking with the same date, amount and currency that no old row
-    claims, which is that row under a changed identity.  Imported history
+    a booking with the same amount and currency that no old row claims,
+    dated the same or within ``REIDENTIFY_DAYS`` (an unknown date on either
+    side matches), which is that row under a changed identity and date;
+    exact-date matches are claimed first, then the closest date.  Imported history
     is always carried; an account the archive does not know at all is kept
     whole; balance points older than the first archived one are kept.
     Returns the number of transactions carried over.
@@ -190,6 +230,7 @@ def merge_uncovered(
             for t in new["transactions"]
             if t.get("_status") == "booked" and t.get("_ledger_id") not in old_ids
         )
+        candidates: list[dict[str, Any]] = []
         for tx in old_txs:
             if tx.get("_status") != "booked" or tx.get("_ledger_id") in ids:
                 continue
@@ -202,6 +243,16 @@ def merge_uncovered(
                 if unclaimed[same] > 0:
                     unclaimed[same] -= 1
                     continue
+            candidates.append(tx)
+        # exact matches first, then a moved date: the same amount and currency
+        # within REIDENTIFY_DAYS (an unknown date on either side matches)
+        pool: dict[tuple[int, str], list[str]] = {}
+        for bdate, cents, currency in unclaimed.elements():
+            if cents is not None:
+                pool.setdefault((cents, currency), []).append(bdate)
+        for tx in candidates:
+            if not tx.get("_source") and _claim_nearby(pool, _same_booking_key(tx)):
+                continue
             new["transactions"].append(tx)
             carried += 1
         new["transactions"].sort(key=effective_date_str, reverse=True)

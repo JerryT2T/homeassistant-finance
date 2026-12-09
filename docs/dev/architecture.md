@@ -99,10 +99,12 @@ Fernet encryption, decryption and parsing run in the executor. The on-disk envel
   processing. Bump it with every change to normalisation, ingest or transaction identity. On
   start, a ledger written by another version is rebuilt by replaying the raw archive through the
   live code path (no bank call); the old ledger is saved to `…_ledger_backup_v<old>_<UTC stamp>`
-  first (the last three are kept, listed in ledger meta `ledger_backups`), and an unreadable
-  archive aborts the rebuild. An old booked row the rebuild lacks is dropped only when an
-  untruncated archived window spanning its date left it out, or when the rebuild holds a booking
-  with the same date, amount and currency no old row claims (changed identity); every other row,
+  first (the last three are kept, plus the newest one taken across a version change, so repeated
+  "Aktualisieren" never removes the pre-upgrade copy; listed in ledger meta `ledger_backups`), and
+  an unreadable archive aborts the rebuild. An old booked row the rebuild lacks is dropped only
+  when an untruncated archived window spanning its date left it out, or when the rebuild holds a
+  booking with the same amount and currency no old row claims, dated the same or within
+  `REIDENTIFY_DAYS` (7; changed identity and date, exact dates claimed first); every other row,
   e.g. one whose snapshot was lost, is carried over. Stats report `carried` and `dropped`.
   Service `reprocess_data` forces it.
 - **History backfill**: the first attended fetch of an account per bank session requests
