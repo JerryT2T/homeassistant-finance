@@ -1947,6 +1947,17 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
       <span class="hit"><button type="button" class="btn ghost" data-st="unassign" data-key="${e(a.key)}" aria-label="${e(`${tr("ct.st.unassign")}: ${a.name}, ${this._date(a.date, true)}`)}"${busy}>✕</button></span></div>`).join("")
       : `<p class="muted" style="margin:4px 0">${e(tr("ct.st.none"))}</p>`;
     h += `<label for="f-bq">${e(tr("ct.st.search"))}</label><input id="f-bq" type="search" autocomplete="off" value="${e(s.q || "")}" placeholder="${e(tr("ct.st.search_ph"))}">`;
+    h += `<div id="bq-hits">${this._bqHitsHtml(s)}</div>`;
+    return `${h}<div class="err" role="alert">${e(s.structError || "")}</div></div>`;
+  }
+
+  /** The hits of the booking search; repainted on their own while typing (#150). */
+  _bqHitsHtml(s) {
+    const e = window._fd.escHtml;
+    const c = s.c;
+    const busy = s.structBusy ? " disabled" : "";
+    const money = (v) => this._m(Math.abs(v), 2);
+    let h = "";
     const own = new Set(c.ledger_ids || []);
     const hits = (s.hits || []).filter((x) => x.ledger_id && !own.has(x.ledger_id));
     if (s.hits) {
@@ -1956,7 +1967,14 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
         <span class="hit"><button type="button" class="btn ghost" data-st="assign" data-key="${e(x.ledger_id)}" aria-label="${e(`${tr("ct.st.assign")}: ${who}, ${this._date(x.date, true)}`)}"${busy}>${e(tr("ct.st.assign"))}</button></span></div>`;
       }).join("") : `<p class="muted" style="margin:4px 0">${e(tr("ct.st.no_hits"))}</p>`;
     }
-    return `${h}<div class="err" role="alert">${e(s.structError || "")}</div></div>`;
+    return h;
+  }
+
+  /** The booking search has new hits: the field itself keeps its caret and any composition. */
+  _paintBqHits(s) {
+    const box = this.shadowRoot.getElementById("bq-hits");
+    if (box) box.innerHTML = this._bqHitsHtml(s);
+    this._keepFocusInSheet();
   }
 
   _search(q) {
@@ -1964,17 +1982,17 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
     if (!s) return;
     s.q = q;
     clearTimeout(this._qTimer);
-    if (q.trim().length < 2) { s.hits = null; return this._paintKeep("#f-bq"); }
+    if (q.trim().length < 2) { s.hits = null; return this._paintBqHits(s); }
     this._qTimer = setTimeout(async () => {
       try {
         const r = await this._hass.callApi("GET", `${DOMAIN}/transactions?q=${encodeURIComponent(q.trim())}&limit=8`);
         if (this._sheet !== s || s.q !== q) return;
         s.hits = (r && r.transactions) || (r && r.items) || [];
       } catch (_) {
-        if (this._sheet !== s) return;
+        if (this._sheet !== s || s.q !== q) return;
         s.hits = [];
       }
-      this._paintKeep("#f-bq");
+      this._paintBqHits(s);
     }, 300);
   }
 
@@ -2269,7 +2287,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
       if (ev.target.dataset && ev.target.dataset.fa && this._fs) { this._fs[ev.target.dataset.fa] = ev.target.value; return; }
       const af = ev.target.dataset && ev.target.dataset.af;
       if (af && this._add && this._add.d) { this._add.d[af] = ev.target.value; return; }
-      if (ev.target.id === "f-bq" && this._sheet) return this._search(ev.target.value);
+      if (ev.target.id === "f-bq" && this._sheet) return ev.isComposing ? undefined : this._search(ev.target.value);
       if (ev.target.id === "f-merge" && this._sheet) { this._sheet.mergeWith = ev.target.value; return; }
       const f = ev.target.dataset && ev.target.dataset.f;
       if (f && this._sheet) {
@@ -2281,6 +2299,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
     });
     sh.addEventListener("compositionend", (ev) => {
       if (ev.target.id === "f-q") this._searchTyped(ev.target.value);
+      else if (ev.target.id === "f-bq" && this._sheet) this._search(ev.target.value);
     });
     sh.addEventListener("change", (ev) => {
       if (ev.target.id === "f-sort") this._setSpec({ sort: ev.target.value });

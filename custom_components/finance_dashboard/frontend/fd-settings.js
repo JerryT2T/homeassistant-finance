@@ -1156,6 +1156,27 @@ class FdSettings extends HTMLElement {
     this._renderSec("ai");
   }
 
+  /** The counters and number helpers the search finds; repainted on its own while typing. */
+  _pointsListHtml() {
+    const { escHtml } = window._fd;
+    const p = this._dr.points;
+    const states = (this._hass && this._hass.states) || {};
+    const q = (p.q || "").trim().toLowerCase();
+    const matches = Object.keys(states).filter((id) => /^(counter|input_number)\./.test(id))
+      .filter((id) => !q || id.toLowerCase().includes(q) || String((states[id].attributes || {}).friendly_name || "").toLowerCase().includes(q))
+      .sort().slice(0, 8);
+    return matches.length
+      ? `<div class="pick" role="group" aria-label="${escHtml(tr("settings.points.entity"))}">${matches.map((id) =>
+          `<button type="button" data-pt="${escHtml(id)}" aria-pressed="${p.entity_id === id}"><b>${escHtml((states[id].attributes || {}).friendly_name || id)}</b><span>${escHtml(id)}</span></button>`).join("")}</div>`
+      : `<p class="muted">${escHtml(tr("settings.points.none"))}</p>`;
+  }
+
+  /** The search changed: only the hits are replaced, so the field keeps its caret and any composition. */
+  _paintPointsList() {
+    const box = this.shadowRoot.getElementById("pt-list");
+    if (box) box.innerHTML = this._pointsListHtml();
+  }
+
   _s_points() {
     const { escHtml } = window._fd;
     const v = this._d.points;
@@ -1165,22 +1186,14 @@ class FdSettings extends HTMLElement {
     const every = v.every || 7;
     const intro = tr("settings.points.intro", { event: "\u0001", every }).replace("\u0001", `<code>${escHtml(ev)}</code>`);
     const states = (this._hass && this._hass.states) || {};
-    const q = (p.q || "").trim().toLowerCase();
-    const matches = Object.keys(states).filter((id) => /^(counter|input_number)\./.test(id))
-      .filter((id) => !q || id.toLowerCase().includes(q) || String((states[id].attributes || {}).friendly_name || "").toLowerCase().includes(q))
-      .sort().slice(0, 8);
     const sel = p.entity_id
       ? `<div class="row"><div class="who"><b>${escHtml(((states[p.entity_id] || {}).attributes || {}).friendly_name || p.entity_id)}</b><span>${escHtml(p.entity_id)}</span></div>
           <button type="button" class="btn ghost sm" data-pt-clear>${escHtml(tr("settings.points.clear"))}</button></div>` : "";
-    const list = matches.length
-      ? `<div class="pick" role="group" aria-label="${escHtml(tr("settings.points.entity"))}">${matches.map((id) =>
-          `<button type="button" data-pt="${escHtml(id)}" aria-pressed="${p.entity_id === id}"><b>${escHtml((states[id].attributes || {}).friendly_name || id)}</b><span>${escHtml(id)}</span></button>`).join("")}</div>`
-      : `<p class="muted">${escHtml(tr("settings.points.none"))}</p>`;
     return `<p class="muted" style="font-size:var(--fd-fs-cap)">${intro}</p>
       <div class="f"><label for="pt-q">${escHtml(tr("settings.points.entity"))}</label>
       <p class="muted" style="margin:0">${escHtml(tr("settings.points.entity_hint"))}</p>${sel}
       <input type="text" id="pt-q" data-b="points.q" value="${escHtml(p.q || "")}" placeholder="${escHtml(tr("settings.points.search"))}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="${escHtml(tr("settings.points.search"))}">
-      ${list}</div>
+      <div id="pt-list">${this._pointsListHtml()}</div></div>
       ${v.answered_total != null ? `<p class="muted">${escHtml(tr("settings.points.answered", { n: v.answered_total }))}</p>` : ""}
       ${this._bar("points")}`;
   }
@@ -1431,9 +1444,8 @@ class FdSettings extends HTMLElement {
           const out = sh.querySelector(`[data-out="${d.b}"]`);
           if (out) out.textContent = String(v);
         } else if (d.b === "points.q") {
-          this._renderSec("points");
-          const q = sh.getElementById("pt-q");
-          if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+          // IME / dead keys: compositionend repaints the hits
+          if (!ev.isComposing) this._paintPointsList();
         }
         return;
       }
@@ -1459,6 +1471,11 @@ class FdSettings extends HTMLElement {
       for (const k of Object.keys(this._draft.owners)) if (this._draft.owners[k] === old) this._draft.owners[k] = el.value;
       for (const rows of Object.values(this._draft.cards)) for (const c of rows) if (c.person === old) c.person = el.value;
       this._renderSec("accounts");
+    });
+    sh.addEventListener("compositionend", (ev) => {
+      if (ev.target.id !== "pt-q") return;
+      this._bindSet("points.q", ev.target.value);
+      this._paintPointsList();
     });
     // Registered last, so the draft is already updated: re-check which Save
     // buttons have something to save after every click or keystroke.

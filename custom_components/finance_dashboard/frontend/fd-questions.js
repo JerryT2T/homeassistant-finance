@@ -35,6 +35,7 @@
 const DOMAIN = "finance_dashboard";
 const WEEK_CAP = 10;
 const RF_SHOWN = 7; // refund pick list: rows shown at once, the rest via search
+const RF_DEBOUNCE_MS = 150;
 // Person colours come from the one list (#154/#180), so a person has the same colour on every page.
 const PERSON_COLORS = (window._fd && window._fd.MEMBER_COLORS) || ["var(--fd-person-a)", "var(--fd-person-b)"];
 
@@ -374,6 +375,7 @@ class FdQuestions extends HTMLElement {
     this.removeEventListener("keydown", this._onKey);
     this.removeEventListener("fd-navigate", this._onNav);
     clearTimeout(this._skipTimer);
+    clearTimeout(this._rfTimer);
   }
 
   get _isAdmin() { return !!(this._hass && this._hass.user && this._hass.user.is_admin); }
@@ -417,22 +419,21 @@ class FdQuestions extends HTMLElement {
     if (same) this._keepRender(); else this._render();
   }
 
-  _resetCard() { this._reach = "merchant"; this._owner = ""; this._ownerTouched = false; this._more = false; this._msg = ""; this._rfOther = false; this._rfPick = new Set(); this._rfQuery = ""; }
+  /** Fresh card; a saved owner rule of the merchant is the active choice, but only a click is ever sent. */
+  _resetCard() { this._reach = "merchant"; this._owner = (this._card && this._card.owner) || ""; this._ownerTouched = false; this._more = false; this._msg = ""; this._rfOther = false; this._rfPick = new Set(); this._rfQuery = ""; }
 
   /** Refund card (#119): "does this refund belong to <expense>?" with confirm / other / no. */
   _refundCardHtml() {
     const { eur, escHtml } = window._fd;
     const c = this._card;
     const day = (d) => escHtml(this._fmtDay(d));
-    const line = (b) => `<div class="l1"><span class="flow">${day(b.date)} · ${escHtml(b.party || b.description || "")}</span><b>${escHtml(eur(Math.abs(b.amount)))}</b></div>`;
+    const line = (b) => this._rfLine(b);
     const dis = this._busy ? "disabled" : "";
     let body;
     if (this._rfOther) {
-      const { rows, more } = this._rfRows(c);
       body = `<div class="prompt">${tr("questions.rf_pick")}</div>
   <input class="rfq" id="rfq" type="search" autocomplete="off" value="${escHtml(this._rfQuery || "")}" placeholder="${escHtml(tr("questions.rf_search"))}" aria-label="${escHtml(tr("questions.rf_search"))}">
-  ${rows.length ? `<ul class="bk" role="group" aria-label="${tr("questions.rf_pick")}">${rows.map((b) => `<li><button class="cat" data-rfpick="${escHtml(b.id)}" aria-pressed="${this._rfPick.has(b.id)}" ${dis}>${line(b)}</button></li>`).join("")}</ul>` : `<p class="muted">${tr("questions.rf_none")}</p>`}
-  ${more ? `<p class="rfmore">${escHtml(tr("questions.rf_more", { n: more }))}</p>` : ""}
+  <div id="rfres">${this._rfResHtml(c)}</div>
   <div class="cats"><button class="cat" data-rf="send" ${dis || !this._rfPick.size ? "disabled" : ""}>${tr("questions.rf_send")}</button>
   <button class="cat" data-rf="back" ${dis}>${tr("questions.rf_back")}</button></div>`;
     } else {
@@ -454,6 +455,30 @@ class FdQuestions extends HTMLElement {
   }
 
   /** Pick list of the "other expense" step: picked rows stay on top, then the search hits, RF_SHOWN at most. */
+  _rfLine(b) {
+    const { eur, escHtml } = window._fd;
+    return `<div class="l1"><span class="flow">${escHtml(this._fmtDay(b.date))} · ${escHtml(b.party || b.description || "")}</span><b>${escHtml(eur(Math.abs(b.amount)))}</b></div>`;
+  }
+
+  /** The hits of the "other expense" search; repainted on their own while typing. */
+  _rfResHtml(c) {
+    const { escHtml } = window._fd;
+    const { rows, more } = this._rfRows(c);
+    const dis = this._busy ? "disabled" : "";
+    const line = (b) => this._rfLine(b);
+    return `${rows.length ? `<ul class="bk" role="group" aria-label="${tr("questions.rf_pick")}">${rows.map((b) => `<li><button class="cat" data-rfpick="${escHtml(b.id)}" aria-pressed="${this._rfPick.has(b.id)}" ${dis}>${line(b)}</button></li>`).join("")}</ul>` : `<p class="muted">${tr("questions.rf_none")}</p>`}${more ? `<p class="rfmore">${escHtml(tr("questions.rf_more", { n: more }))}</p>` : ""}`;
+  }
+
+  /** The search changed: only the hits are replaced, so the field keeps its caret and any composition. */
+  _rfTyped(q) {
+    this._rfQuery = q;
+    clearTimeout(this._rfTimer);
+    this._rfTimer = setTimeout(() => {
+      const box = this.shadowRoot.getElementById("rfres");
+      if (box && this._card && this._rfOther) box.innerHTML = this._rfResHtml(this._card);
+    }, RF_DEBOUNCE_MS);
+  }
+
   _rfRows(c) {
     const { eur } = window._fd;
     const all = [...c.proposed, ...c.others];
@@ -735,13 +760,9 @@ class FdQuestions extends HTMLElement {
     if (!card) return;
     const q = this.shadowRoot.getElementById("rfq");
     if (q) {
-      q.oninput = () => {
-        const at = q.selectionStart;
-        this._rfQuery = q.value;
-        this._keepRender();
-        const n = this.shadowRoot.getElementById("rfq");
-        if (n) { n.focus(); n.setSelectionRange(at, at); }
-      };
+      // IME / dead keys: compositionend runs the same filter
+      q.oninput = (ev) => { if (!ev.isComposing) this._rfTyped(q.value); };
+      q.addEventListener("compositionend", () => this._rfTyped(q.value));
     }
     let x0 = null, dx = 0;
     card.onpointerdown = (e) => { if (e.target.closest("button, input")) return; x0 = e.clientX; dx = 0; };
