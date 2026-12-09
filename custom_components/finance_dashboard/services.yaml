@@ -2,13 +2,15 @@ refresh_accounts:
   name: Refresh Accounts
   description: >-
     Refresh the list of linked bank accounts from Enable Banking. Counts against
-    Enable Banking's limit of 4 calls per day per bank. Admin only.
+    the bank's limit of 4 background fetches per day (PSD2); the scheduled daily
+    refresh already uses one. Admin only.
 
 refresh_transactions:
   name: Refresh Transactions
   description: >-
-    Fetch latest transactions for all linked accounts. Counts against Enable
-    Banking's limit of 4 calls per day per bank. Admin only.
+    Fetch latest transactions for all linked accounts. Counts against the bank's
+    limit of 4 background fetches per day (PSD2); the scheduled daily refresh
+    already uses one. Admin only.
   fields:
     days:
       name: Days
@@ -39,7 +41,7 @@ get_transfer_plan:
   name: Get Transfer Plan
   description: >-
     Return the monthly transfer choreography — which amount to move between
-    which accounts, and each person's remaining pocket money.
+    which accounts, and each person's remaining pocket money. Admin only.
   fields:
     month:
       name: Month
@@ -66,11 +68,13 @@ get_balance:
 
 get_monthly_summary:
   name: Get Monthly Summary
-  description: Get spending summary grouped by category for a given month.
+  description: >-
+    Spending summary of one income cycle (salary to salary), grouped by
+    category. Month and year pick the cycle the year view assigns to that month.
   fields:
     month:
       name: Month
-      description: Month number (1-12). Defaults to current month.
+      description: Month number (1-12). Defaults to the current cycle.
       required: false
       selector:
         number:
@@ -79,7 +83,7 @@ get_monthly_summary:
           mode: box
     year:
       name: Year
-      description: Year. Defaults to current year.
+      description: Year. Defaults to the current cycle's year.
       required: false
       selector:
         number:
