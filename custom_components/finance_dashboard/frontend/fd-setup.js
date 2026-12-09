@@ -24,6 +24,8 @@
 const DOMAIN = "finance_dashboard";
 const STEPS = ["persons", "accounts", "payday", "region", "notifications", "ai", "points", "done"];
 const SKIPPABLE = new Set(["payday", "region", "notifications", "ai", "points"]);
+// What identifies a control across a re-render (see window._fd.focusKey).
+const FOCUS_ATTRS = ["data-a", "data-sw", "data-state", "data-use", "data-day-of", "data-num", "data-postcode"];
 // region and points have no backend step status: the wizard only walks through them.
 const CLIENT_ONLY = new Set(["region", "points"]);
 
@@ -345,6 +347,11 @@ class FdSetup extends HTMLElement {
   _render() {
     const sh = this.shadowRoot;
     const { escHtml } = window._fd;
+    // A toggle re-renders the whole step: hand keyboard focus back to the same
+    // control. A new step is left alone, _enter() focuses its heading.
+    const view = `${this._isAdmin}:${this._loadFailed}:${!!this._st}:${this._idx}`;
+    const keep = this._view === view ? window._fd.focusKey(sh, FOCUS_ATTRS) : "";
+    this._view = view;
     const head = `<style>${window._fd.SHARED_CSS}${CSS}</style>`;
     this.setAttribute("role", "dialog");
     this.setAttribute("aria-modal", "true");
@@ -356,6 +363,7 @@ class FdSetup extends HTMLElement {
         : "…";
       sh.innerHTML = `${head}<div class="root"><div class="top"><span class="lbl">${escHtml(tr("setup.title"))}</span>${closeBtn}</div><div class="msg">${body}</div></div>`;
       this._wire();
+      if (keep) window._fd.restoreFocus(sh, keep, "button");
       return;
     }
     const step = this._step;
@@ -372,6 +380,7 @@ class FdSetup extends HTMLElement {
   <div class="foot"><div>${foot}</div></div></div>`;
     this._mountEmbedded(step);
     this._wire();
+    if (keep) window._fd.restoreFocus(sh, keep, "h2");
   }
 
   _head(key) {
@@ -528,6 +537,7 @@ class FdSetup extends HTMLElement {
       // Stop it here: the subpage underneath listens for Esc on the document
       // and would close as well.
       if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); this._close(false); }
+      else if (ev.key === "Tab") window._fd.trapTab(ev, this.shadowRoot.querySelector(".root")); // aria-modal: Tab stays inside
     };
   }
 

@@ -110,3 +110,130 @@ def test_setup_summary_escapes_person_names_once() -> None:
     assert 'escHtml(persons.map((p) => this._dn(p)).join(", "))' in src
     region = re.search(r"\n  _regionLabel\(\) \{(.*?)\n  \}\n", src, re.S)
     assert region is not None and "escHtml" not in region.group(1)
+
+
+# ---- keyboard and focus (one helper set on window._fd) ----------------------
+
+
+def test_shared_focus_helpers_are_exported() -> None:
+    src = _src("fd-shared-styles.js")
+    for name in ("isTextTarget", "deepActive", "focusables", "trapTab", "focusKey", "restoreFocus"):
+        assert re.search(rf"^function {name}\(", src, re.M), name
+        assert re.search(rf"^  {name},$", src, re.M), name
+    assert "isContentEditable" in src
+
+
+def test_esc_in_a_field_does_not_leave_the_subpage() -> None:
+    """Esc in the search, the nickname or the API key field must not close the page."""
+    shell = _src("finance-dashboard-panel.js")
+    m = re.search(
+        r'getElementById\("viewSub"\)\.addEventListener\("keydown", \(e\) => \{(.*?)\n    \}\);',
+        shell,
+        re.S,
+    )
+    assert m is not None
+    body = m.group(1)
+    assert "window._fd.isTextTarget(e)" in body
+    assert body.index("isTextTarget") < body.index("this._back()")
+    assert "e.preventDefault()" in body
+    header = _src("fd-subpage-header.js")
+    assert "window._fd.isTextTarget(e)" in header
+
+
+def test_leaving_settings_with_an_unsaved_draft_asks_first() -> None:
+    shell = _src("finance-dashboard-panel.js")
+    back = re.search(r"\n  _back\(\) \{(.*?)\n  \}\n", shell, re.S)
+    assert back is not None
+    assert 'this._sub === "settings"' in back.group(1)
+    assert "hasUnsaved" in back.group(1) and "settings.leave_unsaved" in back.group(1)
+    settings = _src("fd-settings.js")
+    assert re.search(r"^  hasUnsaved\(\) \{", settings, re.M)
+    de, en = _locale("de"), _locale("en")
+    assert de["settings.leave_unsaved"] and en["settings.leave_unsaved"]
+
+
+def test_questions_celebration_closes_on_esc_and_traps_tab() -> None:
+    src = _src("fd-questions.js")
+    key = re.search(r"\n  _key\(e\) \{(.*?)\n  \}\n", src, re.S)
+    assert key is not None
+    body = key.group(1)
+    assert body.lstrip().startswith("if (this._celebrate)")
+    assert 'e.key === "Escape"' in body and "e.stopPropagation()" in body
+    assert "trapTab(e, box)" in body
+
+
+def test_aria_modal_sheets_trap_tab() -> None:
+    modals = (
+        "fd-home.js",
+        "fd-budget-plan.js",
+        "fd-contracts.js",
+        "fd-transactions.js",
+        "fd-questions.js",
+        "fd-plan-wizard.js",
+        "fd-setup.js",
+        "finance-dashboard-panel.js",
+    )
+    for name in modals:
+        assert "window._fd.trapTab(" in _src(name), name
+    # one implementation: the old hand-rolled loop in the transactions dialog is gone
+    assert "f[f.length - 1].focus()" not in _src("fd-transactions.js")
+
+
+def test_wizards_keep_focus_across_rerenders() -> None:
+    for name in ("fd-plan-wizard.js", "fd-setup.js"):
+        src = _src(name)
+        render = re.search(r"\n  _render\(\) \{(.*?)\n  \}\n", src, re.S)
+        assert render is not None, name
+        body = render.group(1)
+        assert "window._fd.focusKey(sh, FOCUS_ATTRS)" in body, name
+        assert "window._fd.restoreFocus(sh, keep" in body, name
+        # the key is taken before the markup is replaced
+        assert body.index("focusKey") < body.index("sh.innerHTML"), name
+        # a new step is not restored: _enter() focuses its heading
+        assert "this._view === view" in body, name
+    assert '"data-pot-acc+data-key"' in _src("fd-plan-wizard.js")
+
+
+def test_panel_returns_focus_to_the_opener_of_a_layer() -> None:
+    shell = _src("finance-dashboard-panel.js")
+    for method in ("_openSetup", "_openPlanWizard", "_openCategorize"):
+        m = re.search(rf"\n  {method}\(\) \{{(.*?)\n  \}}\n", shell, re.S)
+        assert m is not None, method
+        body = m.group(1)
+        assert "const opener = window._fd.deepActive()" in body, method
+        assert "this._returnFocus(opener)" in body, method
+    assert re.search(r"^  _returnFocus\(opener\) \{", shell, re.M)
+
+
+def test_categorize_select_does_not_save_while_arrowing() -> None:
+    """ArrowDown on a closed select fires change per keypress: that must not save a rule."""
+    src = _src("fd-categorize.js")
+    change = re.search(r'addEventListener\("change", \(ev\) => \{(.*?)\n    \}\);', src, re.S)
+    assert change is not None
+    body = change.group(1)
+    # only a pointer pick saves from change; otherwise the row's button is armed
+    assert "this._ptrPick === sel" in body
+    assert "btn.disabled = !sel.value" in body
+    assert 'data-act="assign"' in src and "_commit(" in src
+    de, en = _locale("de"), _locale("en")
+    for key in ("cz.assign", "cz.assign_for"):
+        assert de.get(key) and en.get(key), key
+    cfg = _src("fd-budget-config.js")
+    assert 'addEventListener("blur", commit)' in cfg
+    assert 'addEventListener("change", () => { if (ptr)' in cfg
+
+
+def test_settings_toasts_name_what_was_saved() -> None:
+    de, en = _locale("de"), _locale("en")
+    assert de["settings.saved"] == "Gespeichert" and en["settings.saved"] == "Saved"
+    for sec in ("assign", "payday", "region", "notifications", "ai", "points", "split"):
+        assert de.get(f"settings.saved_{sec}") and en.get(f"settings.saved_{sec}"), sec
+    for key in ("settings.consent_granted", "settings.consent_revoked"):
+        assert de.get(key) and en.get(key), key
+    src = _src("fd-settings.js")
+    done = re.search(r"\n  _done\(sec, payload\) \{(.*?)\n  \}\n", src, re.S)
+    assert done is not None and "settings.saved_${sec}" in done.group(1)
+    consent = re.search(r"\n  async _toggleConsent\(purpose, again\) \{(.*?)\n  \}\n", src, re.S)
+    assert consent is not None
+    assert 'tr("settings.saved")' not in consent.group(1)
+    assert "settings.consent_granted" in consent.group(1)

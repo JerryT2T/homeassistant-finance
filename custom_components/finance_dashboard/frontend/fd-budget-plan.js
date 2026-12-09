@@ -152,7 +152,7 @@ class FdBudgetPlan extends HTMLElement {
           ev.preventDefault();
           ev.stopPropagation();
           this._closeEdit();
-        }
+        } else if (this._edit) window._fd.trapTab(ev, this.shadowRoot.querySelector("#sheet .sheet"));
       });
       this.shadowRoot.addEventListener("input", (ev) => {
         // live total of a buffer position (units x unit price)

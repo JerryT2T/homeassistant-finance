@@ -676,7 +676,7 @@ class FdHome extends HTMLElement {
 
   _onKey(e) {
     if (e.key === "Escape" && this._sheet) { this._closeSheet(); return; }
-    if (this._sheet) return;
+    if (this._sheet) { window._fd.trapTab(e, this.shadowRoot.querySelector("#sheet .sheet")); return; }
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
     if (e.target.closest && e.target.closest("#seg")) {
       this._step(e.key === "ArrowRight" ? 1 : -1);

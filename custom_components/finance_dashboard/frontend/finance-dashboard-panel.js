@@ -240,7 +240,13 @@ ${SHARED_CSS}
     });
     sh.addEventListener("fd-demo-toggle", () => this._toggleDemo());
     sh.getElementById("viewSub").addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !e.defaultPrevented) this._back();
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      // Esc in a field clears or leaves the field (search, nickname, API key):
+      // it must not close the page and drop what was typed.
+      if (window._fd.isTextTarget(e)) return;
+      e.preventDefault();
+      this._back();
     });
   }
 
@@ -299,16 +305,32 @@ ${SHARED_CSS}
     }
     // Land on the page title, not the back button: focusing the button on
     // load showed its ring and the "Zurück (Esc)" tooltip (#183).
-    requestAnimationFrame(() => {
-      const hd = host.querySelector("fd-subpage-header")
+    requestAnimationFrame(() => this._focusTitle());
+  }
+
+  /** Focus the visible page's title: the open subpage's, else the start page's. */
+  _focusTitle() {
+    const sub = this._sub ? this.shadowRoot.getElementById("viewSub") : null;
+    if (sub) {
+      const hd = sub.querySelector("fd-subpage-header")
         || this._subEl?.shadowRoot?.querySelector("fd-subpage-header");
       if (hd?.focusTitle) { hd.focusTitle(); return; }
-      const h = this._subEl?.shadowRoot?.querySelector("h1, h2");
-      if (h) {
-        if (!h.hasAttribute("tabindex")) h.setAttribute("tabindex", "-1");
-        h.focus?.({ preventScroll: true });
-      }
-    });
+    }
+    const owner = sub ? this._subEl : this.shadowRoot.querySelector("fd-home");
+    const h = owner?.shadowRoot?.querySelector("h1, h2");
+    if (h) {
+      if (!h.hasAttribute("tabindex")) h.setAttribute("tabindex", "-1");
+      h.focus?.({ preventScroll: true });
+    }
+  }
+
+  /** Give focus back to the control that opened a layer; the page title when it is gone. */
+  _returnFocus(opener) {
+    if (opener && opener.isConnected && typeof opener.focus === "function" && !opener.disabled) {
+      opener.focus({ preventScroll: true });
+      if (window._fd.deepActive() === opener) return;
+    }
+    this._focusTitle();
   }
 
   /** Re-read the open subpage (after a wizard, a dialog or the same target again). */
@@ -376,6 +398,9 @@ ${SHARED_CSS}
     if (this._backPending) return;
     this._backPending = true;
     setTimeout(() => { this._backPending = false; }, 300);
+    // Settings keeps edits in a draft until Save: ask before throwing it away.
+    if (this._sub === "settings" && this._subEl?.hasUnsaved?.()
+      && !window.confirm(window._fd.tSync("settings.leave_unsaved"))) return;
     if (history.state && history.state.fdSub) history.back();
     else {
       this._closeSub();
@@ -401,12 +426,14 @@ ${SHARED_CSS}
     if (sh.querySelector("fd-setup") || !this._hass) return;
     const wiz = document.createElement("fd-setup");
     wiz.hass = this._hass;
+    const opener = window._fd.deepActive();
     wiz.addEventListener("fd-setup-close", () => {
       wiz.remove();
       window._fd.invalidatePersons?.(); // the wizard can add or rename persons
       const home = sh.querySelector("fd-home");
       if (home) { home._wizard = undefined; home.reload?.(); }
       this._reloadSub();
+      this._returnFocus(opener);
     });
     sh.append(wiz);
     wiz.shadowRoot?.querySelector("h2, button")?.focus();
@@ -418,11 +445,13 @@ ${SHARED_CSS}
     if (sh.querySelector("fd-plan-wizard") || !this._hass) return;
     const wiz = document.createElement("fd-plan-wizard");
     wiz.hass = this._hass;
+    const opener = window._fd.deepActive();
     wiz.addEventListener("fd-plan-wizard-close", () => {
       wiz.remove();
       const home = sh.querySelector("fd-home");
       if (home) home.reload?.();
       this._reloadSub();
+      this._returnFocus(opener);
     });
     sh.append(wiz);
     wiz.shadowRoot?.querySelector("h2, button")?.focus();
@@ -447,10 +476,14 @@ ${SHARED_CSS}
     const card = document.createElement("fd-categorize");
     card.setConfig?.({});
     card.hass = this._hass;
-    const done = () => { wrap.remove(); this._reloadSub(); };
+    const opener = window._fd.deepActive();
+    const done = () => { wrap.remove(); this._reloadSub(); this._returnFocus(opener); };
     close.addEventListener("click", done);
     wrap.addEventListener("click", (e) => { if (e.target === wrap) done(); });
-    wrap.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); done(); } });
+    wrap.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.preventDefault(); done(); return; }
+      window._fd.trapTab(e, wrap); // the card's own controls count: the walk enters its shadow root
+    });
     box.append(close, card);
     wrap.append(box);
     sh.append(wrap);

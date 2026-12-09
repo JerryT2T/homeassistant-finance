@@ -2256,7 +2256,9 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
       else if (ev.target.dataset && ev.target.dataset.fa && this._fs) { this._fs[ev.target.dataset.fa] = ev.target.value; this._focusAfter = `#${ev.target.id}`; this._setRange(); }
     });
     sh.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape" && (this._sheet || this._add || this._fs || this._consent || this._view || this._dis)) { ev.stopPropagation(); this._closeSheet(); }
+      const open = this._sheet || this._add || this._fs || this._consent || this._view || this._dis;
+      if (ev.key === "Escape" && open) { ev.stopPropagation(); this._closeSheet(); }
+      else if (open) window._fd.trapTab(ev, sh.querySelector("#sheet .sheet"));
       if (ev.key === "Enter" && ev.target.id === "f-bq") ev.preventDefault();
     });
   }

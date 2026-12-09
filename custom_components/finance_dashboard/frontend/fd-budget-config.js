@@ -79,6 +79,9 @@ class FdBudgetConfig extends HTMLElement {
         <select class="bcc-select" id="s${i}" data-entity="${escHtml(ids[i])}">${opts}</select></div>`;
     }).join("");
 
+    // A state change re-renders the card: give the focused select its focus back.
+    const act = window._fd.deepActive ? window._fd.deepActive() : null;
+    const focusId = act && this.contains(act) && act.id ? act.id : "";
     this.innerHTML = `
 <ha-card header="${escHtml(tSync("bc.title"))}">
 <style>
@@ -90,20 +93,36 @@ class FdBudgetConfig extends HTMLElement {
   .bcc-select { min-width: 0; max-width: 60%; background: var(--card-background-color);
     color: var(--primary-text-color); border: 1px solid var(--divider-color);
     border-radius: 8px; padding: 6px 10px; font-size: 13px; }
+  @media (pointer: coarse) { .bcc-select { min-height: 44px; } }
   .bcc-missing { color: var(--warning-color); font-size: 12px; overflow-wrap: anywhere; }
 </style>
 <div class="bcc">${rows}</div>
 </ha-card>`;
 
     this.querySelectorAll("select[data-entity]").forEach((sel) => {
-      sel.addEventListener("change", () => {
+      // ArrowDown on a closed select fires "change" per keypress (Chromium on
+      // Windows, Firefox): with the keyboard the value is applied on Enter or
+      // when focus leaves, not on every arrow. A pointer pick applies at once.
+      let ptr = false;
+      let sent = sel.value;
+      const commit = () => {
+        if (!sel.value || sel.value === sent) return;
+        sent = sel.value;
         // HA shows its own error toast; put the dropdown back on the value in effect.
         Promise.resolve(this._hass.callService("select", "select_option", {
           entity_id: sel.dataset.entity,
           option: sel.value,
         })).catch(() => { this._sig = null; this._render(); });
+      };
+      sel.addEventListener("pointerdown", () => { ptr = true; });
+      sel.addEventListener("keydown", (ev) => {
+        ptr = false;
+        if (ev.key === "Enter") { ev.preventDefault(); setTimeout(commit, 0); }
       });
+      sel.addEventListener("change", () => { if (ptr) { ptr = false; commit(); } });
+      sel.addEventListener("blur", commit);
     });
+    if (focusId) this.querySelector(`#${focusId}`)?.focus();
   }
 
   static getConfigElement() { return document.createElement("div"); }

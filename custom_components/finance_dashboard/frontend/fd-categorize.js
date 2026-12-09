@@ -40,6 +40,8 @@ const FB = {
     "cz.unknown": "Unbekannt",
     "cz.pick": "Kategorie wählen",
     "cz.pick_for": "Kategorie für $merchant",
+    "cz.assign": "Zuordnen",
+    "cz.assign_for": "$merchant zuordnen",
     "cz.drop": "Hierher ziehen",
     "cz.no_key": "Für diese Buchung lässt sich keine Händlerregel anlegen. Ordne sie unter „Fragen“ zu.",
     "cz.saving": "Speichere $merchant…",
@@ -63,6 +65,8 @@ const FB = {
     "cz.unknown": "Unknown",
     "cz.pick": "Choose category",
     "cz.pick_for": "Category for $merchant",
+    "cz.assign": "Assign",
+    "cz.assign_for": "Assign $merchant",
     "cz.drop": "Drop here",
     "cz.no_key": "No merchant rule can be made for this booking. Sort it under “Questions”.",
     "cz.saving": "Saving $merchant…",
@@ -97,7 +101,10 @@ const CSS = `
 .fdc-txn .name { font-weight: 500; overflow-wrap: anywhere; }
 .fdc-txn .amt { font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .fdc-txn .meta { font-size: 12px; color: var(--secondary-text-color); margin: 2px 0 6px; overflow-wrap: anywhere; }
-.fdc-txn select { width: 100%; min-height: 40px; padding: 0 8px; border: 1px solid var(--divider-color); border-radius: 8px; background: var(--card-background-color); color: var(--primary-text-color); font: inherit; }
+.fdc-txn .pick { display: flex; gap: 8px; align-items: center; }
+.fdc-txn .pick .fdc-btn { margin-top: 0; flex: none; }
+.fdc-btn:disabled { opacity: .5; cursor: default; }
+.fdc-txn select { flex: 1 1 auto; width: 100%; min-width: 0; min-height: 40px; padding: 0 8px; border: 1px solid var(--divider-color); border-radius: 8px; background: var(--card-background-color); color: var(--primary-text-color); font: inherit; }
 .fdc-cat { padding: 10px 12px; border: 2px dashed var(--divider-color); border-radius: 10px; min-height: 44px; box-sizing: border-box; transition: border-color .2s, background .2s; }
 .fdc-cat.over { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 8%, transparent); }
 .fdc-cat .cat-label { font-weight: 600; font-size: 12px; display: flex; align-items: center; gap: 6px; }
@@ -206,7 +213,8 @@ class FdCategorize extends HTMLElement {
       return `<div class="fdc-txn${g.busy ? " busy" : ""}" data-i="${i}" draggable="${ok && !g.busy}">
   <div class="top"><span class="name">${this._e(name)}</span><span class="amt">${this._e(eur(g.total))}</span></div>
   <div class="meta">${this._e(count)}${g.last ? ` · ${this._e(g.last)}` : ""}</div>
-  ${ok ? `<select data-pick="${i}" aria-label="${this._e(tr("cz.pick_for", { merchant: name }))}"${g.busy ? " disabled" : ""}>${opts}</select>`
+  ${ok ? `<div class="pick"><select data-pick="${i}" aria-label="${this._e(tr("cz.pick_for", { merchant: name }))}"${g.busy ? " disabled" : ""}>${opts}</select>
+  <button type="button" class="fdc-btn" data-act="assign" data-i="${i}" aria-label="${this._e(tr("cz.assign_for", { merchant: name }))}" disabled>${this._e(tr("cz.assign"))}</button></div>`
     : `<div class="meta">${this._e(tr("cz.no_key"))}</div>`}
 </div>`;
     }).join("");
@@ -222,11 +230,34 @@ class FdCategorize extends HTMLElement {
 
   _wire() {
     this.addEventListener("click", (ev) => {
-      if (ev.target.closest('[data-act="retry"]')) { this._render(); this._load(); }
+      if (ev.target.closest('[data-act="retry"]')) { this._render(); this._load(); return; }
+      const btn = ev.target.closest('[data-act="assign"]');
+      if (btn) this._commit(Number(btn.dataset.i));
+    });
+    // A choice saves a rule for every future booking of that merchant, so the
+    // select alone only stages it when the keyboard drives it: ArrowDown on a
+    // closed select fires "change" per keypress (Chromium on Windows, Firefox).
+    // Enter or the "Zuordnen" button confirms. A pick made with the pointer in
+    // the opened list is deliberate and saves at once, as before.
+    this.addEventListener("pointerdown", (ev) => {
+      this._ptrPick = ev.target.closest ? ev.target.closest("select[data-pick]") : null;
+    });
+    this.addEventListener("keydown", (ev) => {
+      const sel = ev.target.closest && ev.target.closest("select[data-pick]");
+      if (!sel) return;
+      this._ptrPick = null;
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        const i = Number(sel.dataset.pick);
+        setTimeout(() => this._commit(i), 0); // an open list applies its choice first
+      }
     });
     this.addEventListener("change", (ev) => {
       const sel = ev.target.closest("select[data-pick]");
-      if (sel && sel.value) this._assign(Number(sel.dataset.pick), sel.value);
+      if (!sel) return;
+      if (sel.value && this._ptrPick === sel) { this._ptrPick = null; this._assign(Number(sel.dataset.pick), sel.value); return; }
+      const btn = this.querySelector(`[data-act="assign"][data-i="${sel.dataset.pick}"]`);
+      if (btn) btn.disabled = !sel.value;
     });
     this.addEventListener("dragstart", (ev) => {
       const card = ev.target.closest && ev.target.closest(".fdc-txn[data-i]");
@@ -264,6 +295,12 @@ class FdCategorize extends HTMLElement {
     const key = map[code] || "questions.err";
     const text = tr(key);
     return text !== key ? text : String(code || (err && err.message) || "");
+  }
+
+  /** Save the category staged in row i's select (button or Enter). */
+  _commit(i) {
+    const sel = this.querySelector(`select[data-pick="${i}"]`);
+    if (sel && sel.value) this._assign(i, sel.value);
   }
 
   /** Store the answer as a merchant rule (same endpoint as the questions flow). */

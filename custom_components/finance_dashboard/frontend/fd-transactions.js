@@ -654,12 +654,7 @@ class FdTransactions extends HTMLElement {
     if (!this._dlg) return;
     if (ev.key === "Escape") { ev.stopPropagation(); this._closeDialog(); return; }
     if (ev.key === "Enter" && ev.target.id === "newlb") { ev.preventDefault(); this._createLabel(); return; }
-    if (ev.key !== "Tab") return;
-    const f = [...this.shadowRoot.querySelectorAll("#dlg input, #dlg select, #dlg button:not([disabled])")];
-    if (!f.length) return;
-    const idx = f.indexOf(this.shadowRoot.activeElement);
-    if (ev.shiftKey && idx <= 0) { ev.preventDefault(); f[f.length - 1].focus(); }
-    else if (!ev.shiftKey && idx === f.length - 1) { ev.preventDefault(); f[0].focus(); }
+    window._fd.trapTab(ev, this.shadowRoot.getElementById("dlg"));
   }
 
   _onDlgClick(ev) {

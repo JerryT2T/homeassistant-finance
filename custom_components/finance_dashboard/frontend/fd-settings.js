@@ -122,6 +122,16 @@ const FB = {
     "settings.saving": "Speichere…",
     "settings.unsaved": "Nicht gespeichert",
     "settings.saved": "Gespeichert",
+    "settings.saved_assign": "Zuordnung gespeichert",
+    "settings.saved_payday": "Zahltag gespeichert",
+    "settings.saved_region": "Region gespeichert",
+    "settings.saved_notifications": "Benachrichtigungen gespeichert",
+    "settings.saved_ai": "KI-Einstellungen gespeichert",
+    "settings.saved_points": "Punkte-Entität gespeichert",
+    "settings.saved_split": "Aufteilung gespeichert",
+    "settings.consent_granted": "KI-Einwilligung erteilt",
+    "settings.consent_revoked": "KI-Einwilligung widerrufen",
+    "settings.leave_unsaved": "Ungespeicherte Änderungen in den Einstellungen verwerfen?",
     "settings.error": "Speichern fehlgeschlagen",
     "settings.err_name": "Jede Person braucht einen Namen.",
     "settings.err_dup": "Jeder Name darf nur einmal vorkommen.",
@@ -305,6 +315,16 @@ const FB = {
     "settings.saving": "Saving…",
     "settings.unsaved": "Not saved",
     "settings.saved": "Saved",
+    "settings.saved_assign": "Assignment saved",
+    "settings.saved_payday": "Payday saved",
+    "settings.saved_region": "Region saved",
+    "settings.saved_notifications": "Notifications saved",
+    "settings.saved_ai": "AI settings saved",
+    "settings.saved_points": "Points entity saved",
+    "settings.saved_split": "Split saved",
+    "settings.consent_granted": "AI consent given",
+    "settings.consent_revoked": "AI consent withdrawn",
+    "settings.leave_unsaved": "Discard unsaved changes in Settings?",
     "settings.error": "Saving failed",
     "settings.err_name": "Every person needs a name.",
     "settings.err_dup": "Each name may appear only once.",
@@ -694,6 +714,11 @@ class FdSettings extends HTMLElement {
     }
     const actions = { setup: ["payday", "region", "notif"], ai: ["ai"], hhcat: ["hhcat"], points: ["points"], split: ["split"] }[key] || [];
     for (const a of actions) this._base[a] = this._snap(a);
+  }
+
+  /** True while a section differs from what was loaded or saved: leaving would drop that draft. */
+  hasUnsaved() {
+    return Object.keys(this._base || {}).some((a) => !(a === "assign" && this._saving) && this._snap(a) !== this._base[a]);
   }
 
   /** The draft one Save button sends, as a comparable string. */
@@ -1093,12 +1118,13 @@ class FdSettings extends HTMLElement {
 
   async _toggleConsent(purpose, again) {
     const cur = ((this._d.consents || {}).consents || {})[purpose] || {};
+    const granted = again ? true : !cur.granted;
     try {
-      const res = await this._put("setup/ai/consents", { purpose, granted: again ? true : !cur.granted });
+      const res = await this._put("setup/ai/consents", { purpose, granted });
       this._d.consents = res && res.consents ? res : await this._hass.callApi("GET", `${DOMAIN}/setup/ai/consents`);
       this._msg.ai = "";
       this._renderSec("ai");
-      this._toast(tr("settings.saved"), "success");
+      this._toast(tr(granted ? "settings.consent_granted" : "settings.consent_revoked"), "success");
     } catch (e) { this._fail(`${tr("settings.ai.consent_err")}${this._errText(e).replace(tr("settings.error"), "")}`, "ai"); }
   }
 
@@ -1446,7 +1472,10 @@ class FdSettings extends HTMLElement {
 
   _done(sec, payload) {
     this._msg[sec] = "";
-    this._toast(tr("settings.saved"), "success");
+    // The toast names what was saved ("Zahltag gespeichert"); a section without its own text says "Gespeichert".
+    const key = `settings.saved_${sec}`;
+    const named = tr(key);
+    this._toast(named === key ? tr("settings.saved") : named, "success");
     this.dispatchEvent(new CustomEvent("fd-settings-saved", { bubbles: true, composed: true, detail: { section: sec, payload } }));
   }
 
@@ -1607,7 +1636,7 @@ class FdSettings extends HTMLElement {
       this._saving = false;
       const changed = (this._data.accounts || []).some((a) => (a.owner || "") !== (this._draft.owners[a.key] || "") || !!a.household !== !!this._draft.households[a.key] || JSON.stringify(a.card_owners || {}) !== JSON.stringify(cardMap(a)));
       this.data = resp;
-      this._toast(tr("settings.saved"), "success");
+      this._toast(tr("settings.saved_assign"), "success");
       if (changed) this._toast(tr("settings.recalculated"), "success");
       this.dispatchEvent(new CustomEvent("fd-assignments-saved", { bubbles: true, composed: true, detail: { payload: resp } }));
       // Names changed: owner pickers elsewhere on the page show the nickname.

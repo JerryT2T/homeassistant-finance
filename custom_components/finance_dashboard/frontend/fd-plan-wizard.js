@@ -26,6 +26,9 @@
 const DOMAIN = "finance_dashboard";
 const STEPS = ["income", "fixed", "pots", "goals", "result"];
 const SKIPPABLE = new Set(["fixed", "pots", "goals"]);
+// What identifies a control across a re-render ("a+b": both; an index alone repeats).
+const FOCUS_ATTRS = ["data-pf-owner+data-v", "data-idea-owner+data-v", "data-pot-acc+data-key", "data-a", "data-go",
+  "data-pf", "data-idea", "data-pot", "data-pot-acc-all", "data-inc", "data-pf-amt", "data-idea-amt", "data-pot-amt", "data-sheet-url"];
 const SHARED_PLAN_OWNER = "__shared__";
 
 // Fallback texts until locales/*.json carry the pw.* keys.
@@ -414,6 +417,11 @@ class FdPlanWizard extends HTMLElement {
   _render() {
     const sh = this.shadowRoot;
     const { escHtml } = window._fd;
+    // A toggle re-renders the whole step: hand keyboard focus back to the same
+    // control. A new step is left alone, _enter() focuses its heading.
+    const view = `${this._isAdmin}:${this._loadFailed}:${this._mode}:${this._idx}`;
+    const keep = this._view === view ? window._fd.focusKey(sh, FOCUS_ATTRS) : "";
+    this._view = view;
     const head = `<style>${window._fd.SHARED_CSS}${CSS}</style>`;
     this.setAttribute("role", "dialog");
     this.setAttribute("aria-modal", "true");
@@ -450,6 +458,7 @@ class FdPlanWizard extends HTMLElement {
       if (step === "goals") this._mountGoals();
     }
     this._wire();
+    if (keep) window._fd.restoreFocus(sh, keep, "h2");
   }
 
   _head(key) {
@@ -656,6 +665,7 @@ class FdPlanWizard extends HTMLElement {
       // and would close as well.
       if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); this._close(false); }
       else if (ev.key === "Enter" && ev.composedPath()[0]?.dataset?.sheetUrl !== undefined) this._ideasFromUrl();
+      else if (ev.key === "Tab") window._fd.trapTab(ev, this.shadowRoot.querySelector(".root")); // aria-modal: Tab stays inside
     };
   }
 

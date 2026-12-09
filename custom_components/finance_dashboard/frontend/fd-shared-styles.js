@@ -611,6 +611,97 @@ if (!window.__fdTipClamp && typeof document !== "undefined") {
   }
 }
 
+// ---- keyboard and focus helpers (one implementation for every dialog) ----
+
+/** True when a key event comes from a text entry: Esc there belongs to the field. */
+function isTextTarget(ev) {
+  const el = ev && (ev.composedPath ? ev.composedPath()[0] : ev.target);
+  if (!el || el.nodeType !== 1) return false;
+  return /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || !!el.isContentEditable;
+}
+
+/** The focused element, followed through open shadow roots. */
+function deepActive(root) {
+  let a = (root || document).activeElement;
+  while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+  return a || null;
+}
+
+/** True when node sits inside container, also across shadow boundaries. */
+function deepContains(container, node) {
+  for (let n = node; n; n = n.parentNode || n.host) {
+    if (n === container) return true;
+  }
+  return false;
+}
+
+const _FOCUSABLE = 'button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])';
+
+/** Visible, enabled tab stops of container in DOM order, including open shadow roots. */
+function focusables(container) {
+  const out = [];
+  const visit = (node) => {
+    for (const el of node.children || []) {
+      if (el.hidden || el.inert || el.getAttribute("aria-hidden") === "true") continue;
+      if (el.matches(_FOCUSABLE) && !el.disabled && el.getAttribute("tabindex") !== "-1"
+        && !(el.tagName === "INPUT" && el.type === "hidden") && el.getClientRects().length) out.push(el);
+      if (el.shadowRoot) visit(el.shadowRoot);
+      visit(el);
+    }
+  };
+  if (container) visit(container);
+  return out;
+}
+
+/**
+ * Keep Tab inside an aria-modal container: wrap last -> first and
+ * (Shift) first -> last, and pull focus back in when it sits outside.
+ * Returns true when it moved focus itself.
+ */
+function trapTab(ev, container) {
+  if (!ev || ev.key !== "Tab" || !container || ev.ctrlKey || ev.metaKey || ev.altKey) return false;
+  const f = focusables(container);
+  if (!f.length) { ev.preventDefault(); return true; }
+  const act = deepActive(container.getRootNode ? container.getRootNode() : document);
+  const first = f[0], last = f[f.length - 1];
+  let to = null;
+  if (!deepContains(container, act)) to = ev.shiftKey ? last : first;
+  else if (ev.shiftKey && act === first) to = last;
+  else if (!ev.shiftKey && act === last) to = first;
+  if (!to) return false;
+  ev.preventDefault();
+  to.focus();
+  return true;
+}
+
+/**
+ * Selector of the control that has focus in root, so a full re-render can
+ * hand it back. attrs lists the identifying attributes; "a+b" means both
+ * together (an index alone is not unique, e.g. data-pot-acc+data-key).
+ */
+function focusKey(root, attrs) {
+  const el = root && root.activeElement;
+  if (!el) return "";
+  const q = (v) => (window.CSS && CSS.escape ? CSS.escape(v) : String(v).replace(/["\\]/g, "\\$&"));
+  if (el.id) return `#${q(el.id)}`;
+  for (const spec of attrs || []) {
+    const names = spec.split("+");
+    if (names.every((n) => el.hasAttribute(n))) return names.map((n) => `[${n}="${q(el.getAttribute(n))}"]`).join("");
+  }
+  return "";
+}
+
+/** Focus the control behind key again; a gone or disabled one falls back to fallbackSel. */
+function restoreFocus(root, key, fallbackSel) {
+  if (!root || !key) return false;
+  let el = null;
+  try { el = root.querySelector(key); } catch (_) { el = null; }
+  if (!el || el.disabled) el = fallbackSel ? root.querySelector(fallbackSel) : null;
+  if (!el) return false;
+  el.focus({ preventScroll: true });
+  return true;
+}
+
 /**
  * Attach shared constants to window._fd so classic-script components
  * (loaded via add_extra_js_url without type="module") can access them.
@@ -642,6 +733,12 @@ window._fd = {
   getLabels,
   setLabels,
   INTEGRATION_PATH,
+  isTextTarget,
+  deepActive,
+  focusables,
+  trapTab,
+  focusKey,
+  restoreFocus,
   _hass: null,  // Set by panel shell: window._fd._hass = hass
 };
 

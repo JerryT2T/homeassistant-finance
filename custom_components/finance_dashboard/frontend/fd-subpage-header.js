@@ -100,8 +100,7 @@ class FdSubpageHeader extends HTMLElement {
   _key(e) {
     if (e.key !== "Escape" || e.defaultPrevented || !this.isConnected) return;
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
-    const el = e.composedPath()[0];
-    if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
+    if (window._fd.isTextTarget(e)) return; // Esc there clears or leaves the field, not the page
     e.preventDefault();
     this._back();
   }

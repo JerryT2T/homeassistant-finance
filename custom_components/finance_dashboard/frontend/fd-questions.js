@@ -758,6 +758,21 @@ class FdQuestions extends HTMLElement {
   }
 
   _key(e) {
+    if (this._celebrate) {
+      const box = this.shadowRoot.querySelector(".celebrate");
+      if (e.key === "Escape") {
+        // Esc closes the overlay the way its button does; it must not reach the
+        // panel and leave the questions page.
+        e.preventDefault();
+        e.stopPropagation();
+        const btn = this.shadowRoot.getElementById("celebrateBtn");
+        if (btn && btn.dataset.act === "continue") { this._celebrate = null; this._render(); }
+        else this._close();
+        return;
+      }
+      window._fd.trapTab(e, box);
+      return;
+    }
     if (this._state !== "ready" || this._tab !== "open" || !this._card || this._celebrate || this._busy) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const n = parseInt(e.key, 10);
