@@ -572,14 +572,12 @@ class FinanceDashboardAiView(HomeAssistantView):
             changes = ai.validate_update(body)
             if "ai_opt_in" in body and not isinstance(body["ai_opt_in"], bool):
                 raise ai.AiError("invalid_ai_opt_in", "ai_opt_in must be a boolean")
-            cfg = ai.apply_update(
-                await ai.async_load_config(hass),
-                changes,
-                getattr(manager, "_credential_manager", None),
-            )
+            creds = getattr(manager, "_credential_manager", None)
+            # under the AI config lock: a call that finishes meanwhile must
+            # not write the old key or cap back over this change
+            await ai.async_update_config(hass, lambda cfg: ai.apply_update(cfg, changes, creds))
         except ai.AiError as err:
             return self.json({"error": err.code, "detail": err.detail}, status_code=400)
-        await ai.async_save_config(hass, cfg)
         if "ai_opt_in" in body:
             state = await wiz.async_load_state(hass)
             await _set_ai_opt_in(hass, state, body["ai_opt_in"])
