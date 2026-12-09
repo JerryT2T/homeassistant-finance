@@ -575,7 +575,8 @@ class FdSettings extends HTMLElement {
     this._d = {};      // server payloads: setup, ai, points, goals
     this._dr = { payday: {}, region: {}, notif: {}, ai: {}, points: { q: "" }, goal: null };
     this._msg = {};    // per section error text
-    this._loaded = new Set();
+    this._pending = {};  // key -> GET in flight, shared by every section that needs it
+    this._stale = new Set(); // keys to read again although their payload is still shown
     this._base = {};   // save action -> draft snapshot as last loaded/saved (dirty state)
     this._demo = false; // the shell's demo state (Erweitert shows it)
   }
@@ -654,7 +655,8 @@ class FdSettings extends HTMLElement {
    * a stale persons/accounts list back over what the wizard just changed.
    */
   async reload() {
-    this._loaded = new Set();
+    this._pending = {};
+    this._stale = new Set();
     this._d = {};
     this._msg = {};
     this._dr = { payday: {}, region: {}, notif: {}, ai: {}, points: { q: "" }, goal: null, split: {} };
@@ -673,19 +675,31 @@ class FdSettings extends HTMLElement {
       split: [["split", "setup/split"]],
     }[sec] || [];
     for (const [key, path] of need) {
-      if (this._loaded.has(key)) continue;
-      this._loaded.add(key);
+      if (!this._pending[key]) {
+        if (this._d[key] !== undefined && !this._stale.has(key)) continue;
+        this._pending[key] = this._fetch(key, path);
+      }
       try {
-        const res = await this._hass.callApi("GET", `${DOMAIN}/${path}`);
-        this._d[key] = key === "goals" ? (res.goals || []) : res;
-        this._initDraft(key);
+        await this._pending[key];
       } catch (e) {
         console.warn(`fd-settings: ${path} failed:`, e);
-        this._loaded.delete(key);
         this._msg[sec] = tr("settings.load_error");
       }
     }
     this._renderSec(sec);
+  }
+
+  /** One GET per payload; an answer that arrives after reload() dropped the payloads is ignored. */
+  _fetch(key, path) {
+    const d = this._d, pending = this._pending;
+    return this._hass.callApi("GET", `${DOMAIN}/${path}`)
+      .then((res) => {
+        if (this._d !== d) return;
+        this._stale.delete(key);
+        d[key] = key === "goals" ? (res.goals || []) : res;
+        this._initDraft(key);
+      })
+      .finally(() => { delete pending[key]; });
   }
 
   _initDraft(key) {
@@ -1643,7 +1657,7 @@ class FdSettings extends HTMLElement {
       if (changed) this._toast(tr("settings.recalculated"), "success");
       this.dispatchEvent(new CustomEvent("fd-assignments-saved", { bubbles: true, composed: true, detail: { payload: resp } }));
       // Names changed: owner pickers elsewhere on the page show the nickname.
-      this._loaded.delete("setup");
+      this._stale.add("setup");
       if (this._isPage) { this._ensure("payday"); this._ensure("goals"); }
       return true;
     } catch (e) {
