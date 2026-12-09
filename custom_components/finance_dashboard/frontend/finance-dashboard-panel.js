@@ -210,7 +210,11 @@ ${SHARED_CSS}
       this._toast(d.message || "", d.type || "info");
     });
     for (const ev of ["fd-assignments-saved", "fd-settings-saved", "fd-pots-changed"]) {
-      sh.addEventListener(ev, () => sh.querySelector("fd-home")?.reload?.());
+      sh.addEventListener(ev, () => {
+        // Persons may have been added or renamed: owner chips read them again.
+        if (ev !== "fd-pots-changed") window._fd.invalidatePersons?.();
+        sh.querySelector("fd-home")?.reload?.();
+      });
     }
     sh.addEventListener("fd-demo-toggle", () => this._toggleDemo());
     sh.getElementById("viewSub").addEventListener("keydown", (e) => {
@@ -353,6 +357,7 @@ ${SHARED_CSS}
     wiz.hass = this._hass;
     wiz.addEventListener("fd-setup-close", () => {
       wiz.remove();
+      window._fd.invalidatePersons?.(); // the wizard can add or rename persons
       const home = sh.querySelector("fd-home");
       if (home) { home._wizard = undefined; home.reload?.(); }
       this._reloadSub();

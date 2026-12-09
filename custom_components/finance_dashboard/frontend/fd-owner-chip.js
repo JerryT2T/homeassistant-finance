@@ -9,8 +9,10 @@
  *   confidence number   0-100, optional; < 85 with source category is shown as "Vermutung"
  *   merchant   string   merchant name for the "für alle von <Händler> merken" box;
  *                       without it the box is hidden and reach is always "booking"
- *   persons    Array    person names, or {name, display_name}; default: read once from
- *                       GET finance_dashboard/assignments
+ *   persons    Array    person names, or {name, display_name}; default: read from
+ *                       GET finance_dashboard/assignments (admin) as soon as hass is set,
+ *                       shared by every chip; window._fd.invalidatePersons() drops it
+ *                       after persons were added or renamed
  *   hass       object   Home Assistant object (callApi, user.is_admin)
  *   editable   bool     default: hass.user.is_admin. Non-admins get a read-only label.
  *   compact    bool     only the owner label, no source hint (attr: compact)
@@ -22,7 +24,7 @@
  *
  * Backend: POST finance_dashboard/ownership/correct {ledger_id, owner, reach} (admin).
  * Keyboard: Enter/Space opens, 1..n pick (Haushalt, persons, Automatisch), Esc closes.
- * Touch: the popover is a bottom sheet below 600 px.
+ * Touch: the popover is a bottom sheet below 520 px (the shared phone breakpoint).
  */
 const DOMAIN = "finance_dashboard";
 const KEY = {
@@ -79,7 +81,11 @@ button.chip:hover { border-color: var(--fd-a500); }
 }
 `;
 
+// One GET assignments for every chip on the page (a cache read, never a bank
+// call). The generation lets chips notice that the list was dropped.
 let _personsCache = null;
+let _personsGen = 0;
+window._fd.invalidatePersons = () => { _personsCache = null; _personsGen += 1; };
 
 class FdOwnerChip extends HTMLElement {
   static get observedAttributes() { return ["ledger-id", "owner", "source", "merchant", "confidence", "compact"]; }
@@ -89,6 +95,7 @@ class FdOwnerChip extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._open = false; this._busy = false; this._msg = ""; this._remember = false;
     this._persons = null; this._hass = null; this._editable = null;
+    this._ownPersons = false; this._personsGen = -1; this._personsLoading = null;
     this._o = { ledgerId: "", owner: "", source: "", merchant: "", confidence: null, compact: false };
   }
 
@@ -98,8 +105,19 @@ class FdOwnerChip extends HTMLElement {
   get merchant() { return this._o.merchant; } set merchant(v) { this._set("merchant", v || ""); }
   get confidence() { return this._o.confidence; } set confidence(v) { this._set("confidence", v == null || v === "" ? null : Number(v)); }
   get compact() { return this._o.compact; } set compact(v) { this._set("compact", !!v); }
-  get persons() { return this._persons; } set persons(v) { this._persons = Array.isArray(v) ? v : null; this._render(); }
-  get hass() { return this._hass; } set hass(v) { this._hass = v; this._render(); }
+  get persons() { return this._persons; }
+  set persons(v) { this._persons = Array.isArray(v) ? v : null; this._ownPersons = false; this._render(); }
+  get hass() { return this._hass; }
+  set hass(v) {
+    this._hass = v;
+    this._render();
+    // Colour and display name need the persons before the popover ever opens.
+    if (this._needsPersons() && v && v.user && v.user.is_admin && !this._personsLoading) {
+      this._loadPersons().then(() => this._render());
+    }
+  }
+  /** No list yet, or a list this chip read itself before it was invalidated. */
+  _needsPersons() { return !this._persons || (this._ownPersons && this._personsGen !== _personsGen); }
   get editable() { return this._editable !== null ? this._editable : !!(this._hass && this._hass.user && this._hass.user.is_admin); }
   set editable(v) { this._editable = v === null || v === undefined ? null : !!v; this._render(); }
 
@@ -175,7 +193,7 @@ ${this._msg ? `<div class="msg" role="alert">${e(this._msg)}</div>` : ""}</div>`
     const sh = this.shadowRoot;
     const pop = sh.getElementById("pop");
     const btn = sh.querySelector("button.chip");
-    if (btn && pop && window.matchMedia && !window.matchMedia("(max-width: 599px)").matches) {
+    if (btn && pop && window.matchMedia && !window.matchMedia("(max-width: 519px)").matches) {
       const r = btn.getBoundingClientRect();
       const w = Math.min(320, window.innerWidth - 16);
       pop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`;
@@ -184,6 +202,9 @@ ${this._msg ? `<div class="msg" role="alert">${e(this._msg)}</div>` : ""}</div>`
       else pop.style.top = `${r.bottom + 6}px`;
     }
     sh.getElementById("scrim").addEventListener("click", (ev) => { ev.stopPropagation(); this._close(true); });
+    // Clicks inside the popover (options, close, switch) must not reach a host
+    // that makes its rows clickable; the inner handlers have run by now.
+    pop.addEventListener("click", (ev) => ev.stopPropagation());
     sh.getElementById("x").addEventListener("click", () => this._close(true));
     const rem = sh.getElementById("rem");
     if (rem) rem.addEventListener("click", () => { this._remember = !this._remember; rem.setAttribute("aria-checked", String(this._remember)); });
@@ -206,17 +227,27 @@ ${this._msg ? `<div class="msg" role="alert">${e(this._msg)}</div>` : ""}</div>`
   async _toggle() {
     if (this._open) return this._close(true);
     this._open = true; this._msg = "";
-    if (!this._persons) await this._loadPersons();
+    if (this._needsPersons()) await this._loadPersons();
     this._render();
     const cur = this.shadowRoot.querySelector('.opts button[aria-checked="true"]') || this.shadowRoot.querySelector(".opts button");
     if (cur) cur.focus();
   }
 
-  async _loadPersons() {
-    try {
-      if (!_personsCache) _personsCache = this._hass.callApi("GET", `${DOMAIN}/assignments`).then((r) => (r.persons || []).map((p) => ({ name: p.name, display_name: p.display_name })));
-      this._persons = await _personsCache;
-    } catch (_) { _personsCache = null; this._persons = []; }
+  _loadPersons() {
+    if (this._personsLoading) return this._personsLoading;
+    this._personsLoading = (async () => {
+      const gen = _personsGen;
+      try {
+        if (!_personsCache) _personsCache = this._hass.callApi("GET", `${DOMAIN}/assignments`).then((r) => (r.persons || []).map((p) => ({ name: p.name, display_name: p.display_name })));
+        this._persons = await _personsCache;
+      } catch (_) {
+        if (gen === _personsGen) _personsCache = null;
+        this._persons = [];
+      }
+      this._ownPersons = true;
+      this._personsGen = gen;
+    })().finally(() => { this._personsLoading = null; });
+    return this._personsLoading;
   }
 
   _close(refocus) {
