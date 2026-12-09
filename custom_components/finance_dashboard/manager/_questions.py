@@ -6,6 +6,9 @@ changes the memory and re-derives, it never mutates the ledger.
 
 from __future__ import annotations
 
+import copy
+import hashlib
+import json
 import logging
 import re
 from collections import Counter
@@ -287,10 +290,48 @@ class QuestionsMixin:
             labels.bookings if labels else None,
         )
 
+    def _transfer_questions_key(self) -> tuple[Any, ...]:
+        """Everything the transfer pair search reads (#60).
+
+        The data version covers a re-derive; the bookings' categories are part
+        of it because a contract category can change them afterwards
+        (``remember_contract_categories``) and the search scores ``transfers``;
+        the overrides because an answer is stored before the re-derive.
+        """
+        txs = self._transactions
+        categories = "".join(str(tx.get("category") or "") for tx in txs)
+        state = json.dumps(
+            {
+                "overrides": getattr(self, "_transfer_overrides", None) or {},
+                "accounts": getattr(self, "_accounts", None) or [],
+            },
+            sort_keys=True,
+            default=str,
+        )
+        return (
+            getattr(self, "_derive_version", 0),
+            id(txs),
+            len(txs),
+            hashlib.sha256(categories.encode()).hexdigest(),
+            hashlib.sha256(state.encode()).hexdigest(),
+        )
+
     def get_transfer_questions(self) -> list[dict[str, Any]]:
-        """Question cards for pairs that match on amount and date only (#174); cache only."""
+        """Question cards for pairs that match on amount and date only (#174); cache only.
+
+        The pair search runs once per data version, not on every GET (#60).
+        """
         if getattr(self, "_demo_mode", False):
             return []
+        key = self._transfer_questions_key()
+        cached = getattr(self, "_transfer_questions_cache", None)
+        if cached is not None and cached[0] == key:
+            return copy.deepcopy(cached[1])
+        cards = self._build_transfer_questions()
+        self._transfer_questions_cache = (key, copy.deepcopy(cards))
+        return cards
+
+    def _build_transfer_questions(self) -> list[dict[str, Any]]:
         from ..tx_dates import effective_date_str
 
         def row(tx: dict[str, Any]) -> dict[str, Any]:
