@@ -418,6 +418,60 @@ def test_xlsx_roundtrip():
     assert not invalid and valid[0]["date"] == "2025-03-01" and valid[0]["amount"] == -30.0
 
 
+def _xlsx(fill) -> bytes:
+    openpyxl = pytest.importorskip("openpyxl")
+    import io
+
+    wb = openpyxl.Workbook()
+    fill(wb.active)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_xlsx_zip_bomb_is_too_large():
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("xl/worksheets/sheet1.xml", b"0" * (4 * 1024 * 1024))
+    with pytest.raises(hi.ImportFileError) as err:
+        hi.read_table(buf.getvalue())
+    assert err.value.code == "too_large"
+
+
+def test_xlsx_value_past_the_column_cap_is_refused():
+    def fill(ws):
+        ws.append(["Buchungstag", "Name", "Betrag"])
+        ws.cell(row=2, column=hi.MAX_COLUMNS + 1, value="x")
+
+    with pytest.raises(hi.ImportFileError) as err:
+        hi.read_table(_xlsx(fill))
+    assert err.value.code == "too_many_columns"
+
+
+def test_xlsx_empty_rows_count_against_the_raw_cap(monkeypatch):
+    monkeypatch.setattr(hi, "MAX_RAW_ROWS", 50)
+
+    def fill(ws):
+        ws.append(["Buchungstag", "Name", "Betrag"])
+        ws.cell(row=60, column=1, value="x")
+
+    with pytest.raises(hi.ImportFileError) as err:
+        hi.read_table(_xlsx(fill))
+    assert err.value.code == "too_many_rows"
+
+
+def test_xlsx_rows_keep_their_declared_width():
+    def fill(ws):
+        ws.append(["Buchungstag", "Name", "Verwendungszweck", "Betrag"])
+        ws.append([date(2025, 3, 1), "Verein", "Beitrag", -30.0])
+
+    table = hi.read_table(_xlsx(fill))
+    assert [len(r) for r in table.rows] == [4, 4]
+
+
 @pytest.mark.parametrize(
     "iban", ["DE89370400440532013000", "DE89 3704 0044 0532 0130 00", "de89370400440532013000",
      "GB29 NWBK 6016 1331 9268 19"]

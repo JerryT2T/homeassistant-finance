@@ -12,10 +12,13 @@ from typing import Any
 
 import pytest
 
+from custom_components.finance_dashboard import sheet_source
 from custom_components.finance_dashboard.sheet_source import (
     MAX_WORKBOOK_BYTES,
     SheetSourceError,
+    WorkbookTooLargeError,
     check_workbook_bytes,
+    check_xlsx_archive,
     decode_upload,
     fetch_google_sheet,
     google_export_url,
@@ -223,3 +226,66 @@ def test_parse_workbook_rejects_corrupt_bytes() -> None:
 
     with pytest.raises(ValueError):
         parse_workbook(b"PK\x03\x04 truncated")
+
+
+# ---------------------------------------------------------------------------
+# Unpacked size (zip bomb guard)
+# ---------------------------------------------------------------------------
+
+
+def _zip(entries: dict[str, bytes]) -> bytes:
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, body in entries.items():
+            zf.writestr(name, body)
+    return buf.getvalue()
+
+
+def test_a_real_workbook_passes_the_archive_check() -> None:
+    check_xlsx_archive(_workbook_bytes())
+
+
+def test_an_extreme_compression_ratio_is_refused() -> None:
+    bomb = _zip({"xl/worksheets/sheet1.xml": b"0" * (4 * 1024 * 1024)})
+    assert len(bomb) < 100_000
+    with pytest.raises(WorkbookTooLargeError):
+        check_xlsx_archive(bomb)
+
+
+def test_the_unpacked_total_is_capped(monkeypatch) -> None:
+    monkeypatch.setattr(sheet_source, "MAX_WORKBOOK_UNCOMPRESSED_BYTES", 1000)
+    with pytest.raises(WorkbookTooLargeError):
+        check_xlsx_archive(_zip({"a.xml": b"<x/>" * 200, "b.xml": b"<y/>" * 200}))
+
+
+def test_the_member_count_is_capped(monkeypatch) -> None:
+    monkeypatch.setattr(sheet_source, "MAX_WORKBOOK_ENTRIES", 3)
+    with pytest.raises(WorkbookTooLargeError):
+        check_xlsx_archive(_zip({f"p{i}.xml": b"<x/>" for i in range(4)}))
+
+
+def test_a_broken_archive_is_unreadable_not_too_large() -> None:
+    with pytest.raises(SheetSourceError) as err:
+        check_xlsx_archive(b"PK\x03\x04 truncated")
+    assert not isinstance(err.value, WorkbookTooLargeError)
+
+
+def test_parse_workbook_refuses_a_bomb_before_loading_it() -> None:
+    pytest.importorskip("openpyxl")
+    from custom_components.finance_dashboard.spreadsheet_import import parse_workbook
+
+    bomb = _zip({"xl/worksheets/sheet1.xml": b"0" * (4 * 1024 * 1024)})
+    with pytest.raises(ValueError, match="unpacked"):
+        parse_workbook(bomb)
+
+
+def test_parse_workbook_refuses_an_oversized_file_on_disk(tmp_path) -> None:
+    pytest.importorskip("openpyxl")
+    from custom_components.finance_dashboard.spreadsheet_import import parse_workbook
+
+    path = tmp_path / "big.xlsx"
+    path.write_bytes(b"PK\x03\x04" + b"0" * MAX_WORKBOOK_BYTES)
+    with pytest.raises(ValueError, match="5 MB"):
+        parse_workbook(str(path))

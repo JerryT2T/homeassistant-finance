@@ -16,11 +16,20 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import io
 import re
+import zipfile
 from typing import Any
 from urllib.parse import urlsplit
 
 MAX_WORKBOOK_BYTES = 5 * 1024 * 1024
+# Bounds of the unpacked archive (zip bomb guard, ``check_xlsx_archive``).
+MAX_WORKBOOK_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
+MAX_WORKBOOK_ENTRIES = 1000
+MAX_WORKBOOK_RATIO = 100
+# Small parts (styles, empty sheets) may compress better than the ratio cap
+# without being a risk; the ratio only counts for parts above this size.
+_RATIO_FLOOR_BYTES = 1024 * 1024
 GOOGLE_FETCH_TIMEOUT_SECONDS = 20
 
 _GOOGLE_HOST = "docs.google.com"
@@ -61,6 +70,37 @@ def check_workbook_bytes(data: bytes) -> bytes:
     if not data.startswith(_ZIP_MAGIC):
         raise SheetSourceError("The file is not an .xlsx workbook")
     return data
+
+
+class WorkbookTooLargeError(SheetSourceError):
+    """The workbook unpacks to more than the integration is willing to load."""
+
+
+def check_xlsx_archive(source: bytes | str) -> None:
+    """Refuse a workbook whose archive would unpack to too much (zip bomb).
+
+    The compressed size is capped at upload, but sheet XML and shared strings
+    compress extremely well: 5 MB can expand to gigabytes once openpyxl builds
+    every cell. The sizes come from the archive's directory; ``zipfile`` never
+    inflates an entry past its declared size, so they bound what a load reads.
+    *source* is the raw bytes or a path. Shared by the budget-plan import
+    (``spreadsheet_import``) and the booking-history import (``history_import``).
+    """
+    try:
+        with zipfile.ZipFile(io.BytesIO(source) if isinstance(source, bytes) else source) as zf:
+            entries = zf.infolist()
+    except (zipfile.BadZipFile, OSError, ValueError) as err:
+        raise SheetSourceError("The file is not a readable .xlsx workbook") from err
+    if len(entries) > MAX_WORKBOOK_ENTRIES:
+        raise WorkbookTooLargeError("The workbook has too many parts")
+    if sum(e.file_size for e in entries) > MAX_WORKBOOK_UNCOMPRESSED_BYTES:
+        raise WorkbookTooLargeError("The workbook is too large once unpacked")
+    for entry in entries:
+        if (
+            entry.file_size > _RATIO_FLOOR_BYTES
+            and entry.file_size / max(entry.compress_size, 1) > MAX_WORKBOOK_RATIO
+        ):
+            raise WorkbookTooLargeError("The workbook is too large once unpacked")
 
 
 def decode_upload(content_base64: str) -> bytes:

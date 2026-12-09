@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import io
 import logging
+import os
 import re
 import zipfile
 from dataclasses import dataclass, field
@@ -59,6 +60,7 @@ from .const import (
 )
 from .life_areas import is_income
 from .number_parse import parse_plain_amount
+from .sheet_source import MAX_WORKBOOK_BYTES, check_xlsx_archive
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -518,8 +520,9 @@ def parse_workbook(source: str | bytes) -> tuple[BudgetPlan, ImportReport]:
     Raises:
         ImportError: openpyxl is not installed.
         FileNotFoundError: the path does not exist.
-        ValueError: the workbook has neither expected sheet, or the bytes are
-            not an ``.xlsx`` workbook.
+        ValueError: the workbook has neither expected sheet, the bytes are
+            not an ``.xlsx`` workbook, or it is too large (5 MB on disk,
+            ``sheet_source.check_xlsx_archive`` unpacked).
     """
     try:
         import openpyxl
@@ -530,6 +533,12 @@ def parse_workbook(source: str | bytes) -> tuple[BudgetPlan, ImportReport]:
         ) from err
 
     report = ImportReport()
+
+    # Bounds before openpyxl builds every cell, for every route (upload, link,
+    # sheet ideas, path): the compressed size on disk, then the unpacked size.
+    if not isinstance(source, bytes) and os.path.getsize(source) > MAX_WORKBOOK_BYTES:
+        raise ValueError("The file is larger than 5 MB")
+    check_xlsx_archive(source)
 
     # Formulas are needed to recover buffer factors, cached values for amounts.
     def _open(data_only: bool) -> Any:
