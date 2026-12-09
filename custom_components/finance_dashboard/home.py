@@ -46,7 +46,7 @@ from .counted import (
     is_salary_candidate,
     net_counted,
 )
-from .household_summary import month_of_cycle, plan_persons
+from .household_summary import month_of_cycle, month_of_window, plan_persons
 from .iban_mask import iban_last4
 from .cycle import (
     calendar_cycle,
@@ -897,8 +897,15 @@ def build_home(  # noqa: PLR0912, PLR0915
     cycle = (start, end)
     household_window = household_at(today)  # == cycle in the household view
     # The plan month that goes with the cycle: the month the year view files
-    # it under, as summary and plan-vs-actual name it (one period rule).
-    plan_month = month_of_cycle(transactions, cycle, today)
+    # it under, as summary and plan-vs-actual name it (one period rule). That
+    # sequence holds household cycles only; a person's own cycle that differs
+    # from the household's (another payday, no salary of their own) is no
+    # entry of it and goes by its own month, never by the household cycle its
+    # start happens to fall in.
+    if cycle == household_window:
+        plan_month = month_of_cycle(transactions, cycle, today)
+    else:
+        plan_month = month_of_window(cycle)
 
     # --- pots ----------------------------------------------------------
     if view == "person":

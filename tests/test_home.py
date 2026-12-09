@@ -601,3 +601,27 @@ def test_plan_month_of_a_cycle_that_runs_into_the_next_month() -> None:
     assert month_of_cycle(out["txs"], window, now.date()) == (11, 2026)
     assert out["anna"]["person_budget"]["budget"] == -2000.0  # 3000 - November's 5000
     assert out["household"]["fixed_costs_covered"] is False
+
+
+def test_plan_month_of_a_person_cycle_that_starts_in_the_previous_household_cycle() -> None:
+    """Max (main earner) is paid on the 10th, Anna on the 1st. On 20 Dec Anna's
+    own cycle 1 - 30 Dec starts inside the household cycle 10 Nov - 9 Dec, but
+    it is no household cycle and goes by its own month, December: her rent
+    valid from December is in her Spielraum (also on 5 Dec, before Max's payday)."""
+    from custom_components.finance_dashboard.budget_plan import CostPosition, IncomeEntry
+
+    plan = BudgetPlan(persons=["Anna", "Max"])
+    plan.set_income(IncomeEntry(person="Anna", deposit=2000.0))
+    plan.set_income(IncomeEntry(person="Max", deposit=4000.0))
+    plan.upsert_position(CostPosition(id="rent", name="Rent", owner="Anna", amount=500.0,
+                                      category="housing", valid_from="2026-12"))
+    txs = [_tx("a2", 4000, "income", 10, "Employer M", month=m) for m in (9, 10, 11, 12)]
+    txs += [_tx("a1", 2000, "income", 1, "Employer A", month=m) for m in (10, 11, 12)]
+    for day in (20, 5):
+        now = datetime(2026, 12, day, 12, 0).astimezone()
+        out = build_home(
+            accounts=ACCOUNTS, transactions=txs, plan=plan, pots=[], recurring=[], banks=[],
+            as_of=now, now=now, person="Anna", view="person", horizon="cycle",
+        )
+        assert out["cycle"]["start"] == "2026-12-01"
+        assert out["person_budget"]["budget"] == 1500.0  # 2000 - December's 500
