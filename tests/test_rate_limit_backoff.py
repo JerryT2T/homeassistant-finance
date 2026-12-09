@@ -12,6 +12,7 @@ lost day.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 from typing import ClassVar
 
@@ -80,10 +81,16 @@ async def test_attended_refresh_is_not_gated(refresh_view):
     view, install = refresh_view
     manager = install(_FakeManager(dt_util.now() + timedelta(hours=5)))
 
+    tasks: list = []
+
     class _Hass:
         data: ClassVar[dict] = {}
 
+        def async_create_background_task(self, coro, name):
+            tasks.append(asyncio.ensure_future(coro))
+
     await view.post(_FakeRequest(_Hass(), remote="192.168.1.50"))
+    await asyncio.gather(*tasks)
 
     assert manager.calls == ["192.168.1.50"]
 

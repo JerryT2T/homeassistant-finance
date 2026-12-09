@@ -58,6 +58,12 @@ const SUBPAGES = {
   plan: { tag: "fd-budget-plan", title: "sub.plan", header: false },
 };
 
+// Following a running import: cache-only status reads, never a bank call.
+const IMPORT_POLL_MS = 3000;
+const IMPORT_POLL_FIRST_MS = 1000;   // the first few: most imports take seconds
+const IMPORT_POLL_MAX_MS = 20 * 60000;
+const IMPORT_POLL_FAILS = 10;        // status unreachable this often in a row: give up
+
 /** Subpages that read sample data themselves (?demo=1) while the demo is on. */
 const DEMO_AWARE = new Set(["freshness", "benchmark", "review"]);
 
@@ -74,6 +80,7 @@ class FinanceDashboardPanel extends HTMLElement {
     this._sub = null;       // open subpage target or null
     this._subEl = null;     // its body element
     this._importing = false;
+    this._importRun = 0;    // bumped on disconnect: ends the status polling
     this._reprocessing = false;
     this._demo = false;
     this._demoServer = false; // true: the system-wide demo (entry option), else a view-only demo
@@ -92,8 +99,17 @@ class FinanceDashboardPanel extends HTMLElement {
     }
   }
 
-  connectedCallback() { window.addEventListener("popstate", this._onPop); }
-  disconnectedCallback() { window.removeEventListener("popstate", this._onPop); }
+  connectedCallback() {
+    window.addEventListener("popstate", this._onPop);
+    if (this._rendered) this._loadDemoState(); // re-attached: picks up a running import
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener("popstate", this._onPop);
+    this._importRun++;
+    this._importing = false;
+    if (this._rendered) this._syncBusy();
+  }
 
   set hass(hass) {
     this._hass = hass;
@@ -285,6 +301,7 @@ ${SHARED_CSS}
       el.hass = this._hass;
       host.append(el);
       this._subEl = el;
+      this._syncBusy(); // Datenstand opened during an import shows it running
       if (target === "plan") this._feedPlanActuals(el);
     } else if (target === "settings" && detail && detail.section) {
       this._subEl.setAttribute("section", detail.section);
@@ -558,8 +575,8 @@ ${SHARED_CSS}
   /**
    * "Neu importieren": the one attended live bank fetch. The explicit trigger
    * body is required by the backend; the request itself carries the PSU
-   * context, so the bank's unattended 4/day cap does not apply. A debounced or
-   * rate-limited answer is reported, not retried.
+   * context, so the bank's unattended 4/day cap does not apply. The POST only
+   * starts the import (or joins a running one); it is never retried.
    */
   async _import() {
     if (this._importing || this._reprocessing || !this._hass) return;
@@ -567,25 +584,55 @@ ${SHARED_CSS}
     if (this._demo) { this._toast(tSync("shell.toast.demo"), "info"); return; }
     this._importing = true;
     this._syncBusy();
-    let detail;
+    let failed = null;
     try {
       const resp = await this._hass.callApi("POST", `${DOMAIN}/refresh`, { trigger: "user_import" });
-      const status = resp && resp.status;
-      detail = {
-        status,
-        reason: resp && resp.ok === false
-          ? (resp.reason || "error")
-          : (status && status.stats && status.stats.outcome) || "ok",
-      };
+      if (!resp || resp.ok === false) failed = (resp && resp.reason) || "error";
     } catch (e) {
       const denied = e && (e.status_code === 403 || (e.body && e.body.error === "admin_required"));
-      detail = { reason: denied ? "admin_required" : "error" };
-    } finally {
+      failed = denied ? "admin_required" : "error";
+    }
+    if (failed) {
       this._importing = false;
       this._syncBusy();
+      this._toastImport({ reason: failed });
+      this._afterDataChange();
+      return;
     }
-    this._toastImport(detail);
-    this._afterDataChange();
+    if (this.isConnected) await this._followImport(true);
+  }
+
+  /** Keep the busy state until the running import is done, then report (`toast`) and reload. */
+  async _followImport(toast) {
+    const run = ++this._importRun;
+    this._importing = true;
+    this._syncBusy();
+    const detail = await this._awaitImport(run);
+    if (run !== this._importRun) return; // left the panel: _loadDemoState resumes on return
+    this._importing = false;
+    this._syncBusy();
+    if (toast) this._toastImport(detail);
+    if (detail.reason !== "running") this._afterDataChange();
+  }
+
+  /** Poll GET /refresh_status (cache only) until no import runs; resolves to a _toastImport detail. */
+  async _awaitImport(run) {
+    const end = Date.now() + IMPORT_POLL_MAX_MS;
+    let fails = 0;
+    for (let n = 0; run === this._importRun && Date.now() < end; n++) {
+      await new Promise((done) => setTimeout(done, n < 5 ? IMPORT_POLL_FIRST_MS : IMPORT_POLL_MS));
+      if (run !== this._importRun) break;
+      let r;
+      try { r = await this._hass.callApi("GET", `${DOMAIN}/refresh_status`); } catch (_) {
+        if (++fails >= IMPORT_POLL_FAILS) return { reason: "error" };
+        continue;
+      }
+      fails = 0;
+      const imp = (r && r.import) || {};
+      // no outcome: the import ended with a Home Assistant restart
+      if (r && !r.is_refreshing && !imp.running) return { status: r, reason: imp.outcome || "error" };
+    }
+    return { reason: "running" };
   }
 
   _toastImport(d) {
@@ -604,6 +651,8 @@ ${SHARED_CSS}
       this._toast(`${tSync("shell.toast.import_partial", { accounts: s.accounts || 0, tx: s.transactions || 0 })}${errs ? ` ${errs}` : ""}`, "warn");
     } else if (reason === "debounced") {
       this._toast(tSync("shell.toast.import_debounced"), "info");
+    } else if (reason === "running") {
+      this._toast(tSync("shell.toast.import_running"), "info");
     } else if (reason === "rate_limited") {
       this._toast(tSync("shell.toast.import_rate_limited"), "warn");
     } else if (reason === "admin_required") {
@@ -651,13 +700,18 @@ ${SHARED_CSS}
   /**
    * The persisted demo state: one cache-only GET (refresh_status carries
    * demo_mode, never a bank call). A view-only demo (no manager, or a member)
-   * is not on the server and stays as it is.
+   * is not on the server and stays as it is. The same answer shows an import
+   * that is already running (panel reopened, daily fetch): follow it.
    */
   async _loadDemoState() {
     if (!this._hass) return;
     let r = null;
     try { r = await this._hass.callApi("GET", `${DOMAIN}/refresh_status`); } catch (_) { return; }
     if (!r || typeof r.demo_mode !== "boolean") return;
+    const userImport = !!(r.import && r.import.running);
+    if ((userImport || r.is_refreshing) && !this._importing && this.isConnected) {
+      this._followImport(userImport && !!this._hass.user?.is_admin);
+    }
     if (r.demo_mode) this._setDemo(true, true);
     else if (this._demoServer) this._setDemo(false, false);
   }

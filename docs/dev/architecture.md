@@ -68,9 +68,11 @@ custom_components/finance_dashboard/
   extends a running block, never shortens it. State is persisted across restarts.
 
 Flow: "Neu importieren" -> `POST /api/finance_dashboard/refresh` (attended, PSU headers from the
-request) -> `manager.async_refresh_transactions()` (lock-guarded) -> balances + transactions per
-bank in one round -> stats written to cache -> coordinator pushes to entities -> notification pass
--> endpoint returns `{ok, status}`. The `refresh_transactions` service and the refresh button call
+request) starts a background task and returns `{ok, started, status}` at once ->
+`manager.async_refresh_transactions()` (lock-guarded) -> balances + transactions per
+bank in one round -> stats written to cache -> coordinator pushes to entities -> notification pass.
+The panel polls `GET /refresh_status` (cache only) until `import.running` is false and reports
+`import.outcome`; a panel opened meanwhile follows the same import, a second POST joins it. The `refresh_transactions` service and the refresh button call
 the manager directly, without a request and so as background fetches. Cache-read endpoints (`/balances`, `/transactions`, `/summary`, `/refresh_status`)
 never hit the bank.
 
@@ -143,8 +145,15 @@ Fernet encryption, decryption and parsing run in the executor. The on-disk envel
   saves. Demo mode
   bypasses it. A new input to one of these views must become part of that key.
 - **History backfill**: the first attended fetch of an account per bank session requests
-  `HISTORY_BACKFILL_DAYS` (3650 → 730 → 365 → 90, stepping down on HTTP 400/422). Background fetches
-  never backfill (each rejected window would spend the 4/day cap). Later fetches are incremental.
+  `HISTORY_BACKFILL_DAYS` (3650 → 730 → 365 → 90, stepping down on HTTP 400/422, a timeout or a
+  5xx). Background fetches never backfill (each rejected window would spend the 4/day cap). Later
+  fetches are incremental. A bank too slow for the long window is asked for it again after
+  `BACKFILL_RETRY_DAYS`; when no step succeeds the same round falls back to the incremental window.
+- **Broken-off fetches**: a failure on a later transaction page keeps the pages before it (ingested
+  merge-only); `ledger.meta["refetch_from"]` makes the next window cover the hole. An attended GET
+  is retried once on 502/503/504, timeout or connection loss; a background call never (it would
+  spend the cap). Bank errors are kept per account (`fetch_budget`), so one account's success never
+  clears a sibling's; a run is `rate_limited` only when no account was fetched, else `partial`.
 
 ## Entities and devices
 

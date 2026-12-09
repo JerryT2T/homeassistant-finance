@@ -171,8 +171,8 @@ to the last 4 digits everywhere. `tests/test_docs_routes.py` fails when a regist
 | GET | `/export.csv` | admin | cache | The list's filter as a CSV download built in memory (no file) |
 | GET | `/summary` | all (reduced) | cache | Counted figures of one income cycle; non-admin: aggregates only |
 | GET | `/household_summary` | all (reduced) | cache | Cycle summary (`?cycle=current|previous`); other persons as totals |
-| GET | `/refresh_status` | all (reduced) | cache | Refresh snapshot; non-admins get the stats without free text |
-| POST | `/refresh` | admin | **bank** | User import; needs `{"trigger": "user_import"}` (else 400), attended with PSU headers |
+| GET | `/refresh_status` | all (reduced) | cache | Refresh snapshot plus `import` (id, running, outcome) of the user import; non-admins get the stats without free text |
+| POST | `/refresh` | admin | **bank** | User import; needs `{"trigger": "user_import"}` (else 400), attended with PSU headers; starts the import and returns at once |
 | POST | `/reprocess` | admin | write | "Aktualisieren": rebuild from the stored raw data, no bank call |
 | GET | `/freshness` | all (reduced) | cache | Data freshness, import log, monthly validity; non-admin: `as_of` / `last_import` / `daily_refresh` |
 | GET | `/bank_status` | all | cache | Per-bank consent, fetch budget, block, last error (no IBANs, no bookings) |

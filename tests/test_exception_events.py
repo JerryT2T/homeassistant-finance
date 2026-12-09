@@ -5,6 +5,7 @@ All figures are invented.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -192,11 +193,17 @@ async def test_refresh_trigger_runs_the_notification_pass(monkeypatch) -> None:
         return {"trigger": "user_import"}
 
     request.json = _json
-    request.app = {"hass": SimpleNamespace(data={})}
+    tasks = []
+    hass = SimpleNamespace(
+        data={},
+        async_create_background_task=lambda c, name: tasks.append(asyncio.ensure_future(c)),
+    )
+    request.app = {"hass": hass}
     view = refresh.FinanceDashboardRefreshTriggerView()
     view.json = lambda data, status_code=200: SimpleNamespace(_data=data, _status=status_code)
     resp = await view.post(request)
     assert resp._status == 200 and resp._data["ok"] is True
+    await asyncio.gather(*tasks)
     assert calls == [mgr]
 
 
