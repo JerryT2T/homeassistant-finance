@@ -23,6 +23,7 @@ _LOGGER = logging.getLogger(__name__)
 LID_RENAMES_META = "lid_renames"
 LEDGER_BACKUPS_META = "ledger_backups"
 LEDGER_BACKUPS_KEEP = 3
+RAW_ARCHIVE_ISSUE = "raw_archive"
 
 
 def _rename_keys(mapping: dict[str, Any], renames: dict[str, str]) -> bool:
@@ -97,6 +98,7 @@ class PersistenceMixin:
         meta["last_refresh_stats"] = self._last_refresh_stats
         meta["account_count"] = len(self._accounts)
         meta["bank_budget"] = self._budget.to_dict()
+        meta["consent_errors"] = dict(self._consent_errors)
         try:
             await self._ledger.async_save()
         except Exception:
@@ -132,9 +134,10 @@ class PersistenceMixin:
         ledger is saved to ``…_ledger_backup_v<old>_<UTC stamp>`` first (the
         last three are kept, plus the newest one taken across a version
         change, so repeated "Aktualisieren" never removes the pre-upgrade
-        copy), history the archive does not cover is carried over, and
-        an unreadable archive month aborts the rebuild (the old ledger stays
-        as it is).
+        copy) and history the archive does not cover is carried over.  An
+        unreadable archive month is skipped and raises a repair; the rebuild
+        then takes no booking of the old ledger for gone.  Only an archive
+        without any readable snapshot aborts it.
         """
         from datetime import UTC, datetime
 
@@ -145,7 +148,6 @@ class PersistenceMixin:
             PROCESSING_VERSION,
             STORAGE_KEY_LEDGER_BACKUP,
         )
-        from ..data_store import StorageDecryptError
         from ..reprocess import merge_uncovered, replay
 
         meta = self._ledger.meta
@@ -155,12 +157,16 @@ class PersistenceMixin:
         if self._raw is None or not self._ledger_writable:
             return {"outcome": "unavailable"}
 
-        try:
-            snapshots = await self._raw.async_read_all()
-        except StorageDecryptError as exc:
-            _LOGGER.error("Raw archive unreadable (%s) — ledger not rebuilt", exc)
-            self._raise_storage_corrupt_issue("raw_archive", "StorageDecryptError")
-            return {"outcome": "error", "reason": "raw_unreadable"}
+        snapshots, unreadable, missing = await self._raw.async_read_all()
+        if unreadable:
+            _LOGGER.error("Raw archive unreadable: %s", ", ".join(unreadable))
+            self._raise_raw_archive_issue(unreadable)
+            if not snapshots:
+                return {"outcome": "error", "reason": "raw_unreadable"}
+        else:
+            self._clear_storage_corrupt_issue(RAW_ARCHIVE_ISSUE)
+        # index names are ``YYYY_MM`` or ``YYYY_MM_recovered``
+        lost_months = {m[:7].replace("_", "-") for m in (*unreadable, *missing)}
 
         if not snapshots:
             meta["processing_version"] = PROCESSING_VERSION
@@ -181,7 +187,10 @@ class PersistenceMixin:
         accounts, coverage, stats = replay(snapshots, uid_to_key)
         old_accounts = self._ledger.data.get("accounts", {})
         renames: dict[str, dict[str, str]] = {}
-        stats["carried"] = merge_uncovered(old_accounts, accounts, coverage, renames)
+        stats["unreadable_months"] = len(unreadable)
+        stats["carried"] = merge_uncovered(
+            old_accounts, accounts, coverage, renames, lost_months
+        )
         stats["dropped"] = _dropped_bank_rows(old_accounts, accounts)
         stats["renamed"] = sum(len(ids) for ids in renames.values())
 
@@ -562,18 +571,37 @@ class PersistenceMixin:
         except Exception:
             _LOGGER.debug("Could not clear storage_corrupt repair issue", exc_info=True)
 
+    def _raise_raw_archive_issue(self, months: list[str]) -> None:
+        """The repair naming the raw-archive files that cannot be read."""
+        from ..const import STORAGE_KEY_RAW_PREFIX
+
+        self._raise_storage_corrupt_issue(
+            RAW_ARCHIVE_ISSUE,
+            "StorageDecryptError",
+            translation_key="raw_archive_unreadable",
+            placeholders={"files": ", ".join(f"`{STORAGE_KEY_RAW_PREFIX}{m}`" for m in months)},
+        )
+
     def _raise_storage_corrupt_issue(
-        self, storage_key: str, error_class: str, *, translation_key: str = "storage_corrupt"
+        self,
+        storage_key: str,
+        error_class: str,
+        *,
+        translation_key: str = "storage_corrupt",
+        placeholders: dict[str, str] | None = None,
+        persistent: bool = True,
     ) -> None:
         """Raise a Repair issue for a corrupt .storage/ file (R8).
 
         ``translation_key="storage_read_only"`` is the wording for a store that
         keeps its unreadable file and refuses saves (budget plan, merchant memory).
+        ``placeholders`` replaces the default ones; ``persistent=False`` is for
+        a state that every start finds out anew.
 
         Only the storage key name and Python exception class are included
         in the repair issue — never raw exception text or stack traces.
 
-        Marked ``is_persistent=True`` — a corrupt cache file requires manual
+        ``is_persistent=True`` by default — a corrupt cache file requires manual
         intervention (the user must delete the corrupt file or re-configure)
         and must remain visible across HA restarts.
         """
@@ -587,13 +615,11 @@ class PersistenceMixin:
                 DOMAIN,
                 f"storage_corrupt_{storage_key}",
                 is_fixable=False,
-                is_persistent=True,
+                is_persistent=persistent,
                 severity=ir.IssueSeverity.WARNING,
                 translation_key=translation_key,
-                translation_placeholders={
-                    "storage_key": storage_key,
-                    "error_class": error_class,
-                },
+                translation_placeholders=placeholders
+                or {"storage_key": storage_key, "error_class": error_class},
             )
         except Exception:
             _LOGGER.debug("Could not create storage_corrupt repair issue", exc_info=True)

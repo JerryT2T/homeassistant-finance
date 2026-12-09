@@ -73,7 +73,6 @@ from .const import (
     SUBENTRY_TYPE_BANK,
 )
 from .credential_manager import CredentialManager
-from .repairs import clear_credentials_issues
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -135,9 +134,9 @@ async def _async_validate_credentials(  # noqa: PLR0911
     """
     if not application_id or not private_key_pem:
         return "missing_credentials"
-    try:
-        from .enablebanking_client import EnableBankingClient
+    from .enablebanking_client import ClockSkewError, EnableBankingClient
 
+    try:
         client = EnableBankingClient(
             application_id, private_key_pem, session=async_get_clientsession(hass)
         )
@@ -149,6 +148,10 @@ async def _async_validate_credentials(  # noqa: PLR0911
         return "invalid_key_format"
     try:
         institutions = await client.async_get_institutions("DE")
+    except ClockSkewError as exc:
+        # The key may be fine: never ask for another one because of the clock.
+        _LOGGER.error("Enable Banking rejected the request: clock off by %d s", exc.skew_seconds)
+        return "clock_skew"
     except aiohttp.ClientResponseError as exc:
         _LOGGER.error("Enable Banking API rejected request: HTTP %s", exc.status)
         return "invalid_credentials" if exc.status in (401, 403) else "connection_failed"
@@ -260,7 +263,6 @@ class FinanceDashboardConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = error
             else:
                 await self._async_store_credentials(application_id, pem)
-                clear_credentials_issues(self.hass)
                 return self.async_update_reload_and_abort(
                     self._get_reauth_entry(), reason="reauth_successful"
                 )

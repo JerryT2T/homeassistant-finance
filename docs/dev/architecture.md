@@ -47,9 +47,15 @@ custom_components/finance_dashboard/
    `raw_retention_days`, `show_household`). The daily refresh time (`daily_refresh_*`) is read but
    not offered in the UI yet; it stays at the 06:30 default.
 4. Reauth flow (`reauth_confirm`, same credentials form): setup raises `ConfigEntryAuthFailed`
-   when no key is stored; a refresh in which every bank that was called answered 401/403 probes
-   the quota-free `/aspsps` catalog once and, if that is rejected too, starts reauth instead of
-   marking each bank's consent expired. Removing a bank deletes its consent repairs.
+   when the stored key is missing or cannot be parsed; a refresh in which every bank that was
+   called answered 401/403 probes the quota-free `/aspsps` catalog once and, if that is rejected
+   too, starts reauth instead of marking each bank's consent expired. When the rejection's `Date`
+   header shows the local clock off by more than `CLOCK_SKEW_TOLERANCE_SECONDS` (30), the client
+   raises `ClockSkewError`: the refresh raises the `clock_skew` repair instead of a reauth, and the
+   flows report `clock_skew` instead of `invalid_credentials`. A bank's own rejection of a consent
+   is kept in ledger meta `consent_errors` (per bank, for the `valid_until` it applied to) until
+   the consent is renewed or a fetch succeeds; meanwhile its `consent_state` is `expired`, which
+   never gates a fetch. Removing a bank deletes its consent repairs.
 
 ## Refresh and rate limit (per bank)
 
@@ -105,7 +111,8 @@ Fernet encryption, decryption and parsing run in the executor. The on-disk envel
   forever by default (option `raw_retention_days`, 0 = lifelong). Each snapshot carries replay
   metadata (`account_key`, `fetch_id`, `date_from`); a `transactions_window` snapshot closes a fetch
   with its `truncated` flag. A flush keeps unwritten snapshots queued and never overwrites a month
-  it cannot decrypt: new snapshots go to `<month>_recovered` and a `storage_corrupt` repair is raised.
+  it cannot decrypt: new snapshots go to `<month>_recovered` and a `raw_archive_unreadable` repair
+  names the file. A full read without an unreadable month ("Aktualisieren") clears it.
 - **Ledger layer**: processed, deduplicated per-account transactions and balance time series,
   lifelong (no pruning, no cap). Categories, summaries and splits are derived, never stored here.
   A fetch is evidence only for the span the bank reported: a bank that answers a long request
@@ -116,8 +123,10 @@ Fernet encryption, decryption and parsing run in the executor. The on-disk envel
   live code path (no bank call); the old ledger is saved to `…_ledger_backup_v<old>_<UTC stamp>`
   first (the last three are kept, plus the newest one taken across a version change, so repeated
   "Aktualisieren" never removes the pre-upgrade copy; listed in ledger meta `ledger_backups`), and
-  an unreadable archive aborts the rebuild. An old booked row the rebuild lacks is dropped only
-  when an untruncated archived window spanning its date left it out, or when the rebuild holds a
+  an unreadable or missing archive month is skipped (with no readable snapshot at all the rebuild
+  aborts). A rebuild that lost a month takes no window as proof that a booking is gone, and keeps
+  the old ledger's pending rows and that month's balance points. Otherwise an old booked row
+  the rebuild lacks is dropped only when an untruncated archived window spanning its date left it out, or when the rebuild holds a
   booking with the same amount and currency no old row claims, dated the same or within
   `REIDENTIFY_DAYS` (7; changed identity and date, exact dates claimed first); every other row,
   e.g. one whose snapshot was lost, is carried over. Stats report `carried`, `dropped` and

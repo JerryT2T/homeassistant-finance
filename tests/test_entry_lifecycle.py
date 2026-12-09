@@ -217,35 +217,65 @@ def test_daily_refresh_disabled_registers_nothing() -> None:
 # -- reauth when no application key is stored ----------------------------------------
 
 
+def _pem() -> str:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    return (
+        rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        .private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        .decode()
+    )
+
+
 @pytest.mark.asyncio
-async def test_setup_without_stored_credentials_raises_auth_failed() -> None:
-    """No key: HA starts the reauth flow; the manager is never built."""
+@pytest.mark.parametrize(
+    ("stored", "key"),
+    [
+        (None, "credentials_missing"),
+        ({"application_id": "a", "private_key_pem": "not a key"}, "credentials_invalid_pem"),
+    ],
+)
+async def test_setup_without_a_usable_key_raises_auth_failed(stored, key) -> None:
+    """HA starts the reauth flow, old repairs go; the manager is never built."""
     from homeassistant.exceptions import ConfigEntryAuthFailed
 
     import custom_components.finance_dashboard as integration
 
     cred = MagicMock()
-    cred.async_get_api_credentials = AsyncMock(return_value=None)
+    cred.async_get_api_credentials = AsyncMock(return_value=stored)
     with patch(
         "custom_components.finance_dashboard.connect.async_credentials",
         AsyncMock(return_value=cred),
-    ), patch("custom_components.finance_dashboard.manager.FinanceDashboardManager") as mgr_cls:
+    ), patch(
+        "custom_components.finance_dashboard.manager.FinanceDashboardManager"
+    ) as mgr_cls, patch(
+        "homeassistant.helpers.issue_registry.async_delete_issue"
+    ) as delete:
         with pytest.raises(ConfigEntryAuthFailed) as err:
             await integration.async_setup_entry(MagicMock(), SimpleNamespace(entry_id="e"))
-    assert err.value.translation_key == "credentials_missing"
+    assert err.value.translation_key == key
     mgr_cls.assert_not_called()
+    assert {c.args[2] for c in delete.call_args_list} == {
+        "credentials_missing", "credentials_invalid_pem"
+    }
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("stored", "raises", "expected"),
     [
-        ({"application_id": "a", "private_key_pem": "k"}, None, True),
-        (None, None, False),
-        (None, OSError("disk"), True),  # storage trouble is not a rejected key
+        ({"application_id": "a", "private_key_pem": "k"}, None, "invalid_pem"),
+        ({"application_id": "a", "private_key_pem": _pem()}, None, None),
+        (None, None, "missing"),
+        (None, OSError("disk"), None),  # storage trouble is not a rejected key
     ],
 )
-async def test_credential_presence_check(stored, raises, expected) -> None:
+async def test_credentials_check(stored, raises, expected) -> None:
     import custom_components.finance_dashboard as integration
 
     cred = MagicMock()
@@ -254,7 +284,7 @@ async def test_credential_presence_check(stored, raises, expected) -> None:
         "custom_components.finance_dashboard.connect.async_credentials",
         AsyncMock(return_value=cred),
     ):
-        assert await integration._async_has_api_credentials(MagicMock()) is expected
+        assert await integration._async_credentials_problem(MagicMock()) == expected
 
 
 def test_quality_scale_claims_reauth_and_exception_translations() -> None:

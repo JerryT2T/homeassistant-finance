@@ -43,8 +43,8 @@ rules:
   test-before-configure:
     status: done
   test-before-setup:
-    status: todo
-    comment: Setup raises ConfigEntryAuthFailed when no Enable Banking credentials are stored, but never calls Enable Banking (cache only); a rejected key is caught by the next refresh, which starts reauth.
+    status: done
+    comment: Setup raises ConfigEntryAuthFailed when the stored Enable Banking key is missing or cannot be parsed. It makes no request by design (cache only); a key Enable Banking rejects starts reauth on the next refresh.
   unique-config-entry:
     status: done
     comment: manifest single_config_entry plus an abort (single_instance_allowed) in the user step.

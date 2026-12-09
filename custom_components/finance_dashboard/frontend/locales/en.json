@@ -735,6 +735,7 @@
   "fr.bank.consent_unknown": "Validity unknown",
   "fr.bank.consent_expiring": "Expires: $date",
   "fr.bank.consent_expired": "Expired since $date",
+  "fr.bank.consent_rejected": "Ended early by the bank",
   "fr.bank.badge_expiring": "Expiring soon",
   "fr.bank.badge_expired": "Expired",
   "fr.bank.badge_ok": "Active",

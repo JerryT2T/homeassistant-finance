@@ -123,37 +123,53 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     return True
 
 
-async def _async_has_api_credentials(hass: HomeAssistant) -> bool:
-    """Whether Enable Banking credentials are stored (local read, no bank call).
+async def _async_credentials_problem(hass: HomeAssistant) -> str | None:
+    """``missing`` / ``invalid_pem`` for the stored Enable Banking key, else None.
 
-    A storage error counts as present: it is not the user's key, so it must
-    not start a reauth; the refresh path reports it as before.
+    Local only (storage read, PEM parsing), never a request. A storage error
+    is not the user's key, so it must not start a reauth; the refresh path
+    reports it as before.
     """
     from .connect import async_credentials
+    from .enablebanking_client import EnableBankingClient
 
     try:
         cred = await async_credentials(hass)
-        return bool(await cred.async_get_api_credentials())
+        stored = await cred.async_get_api_credentials()
     except Exception:  # storage trouble: see docstring
         _LOGGER.exception("Could not read the stored Enable Banking credentials")
-        return True
+        return None
+    if not stored:
+        return "missing"
+    try:
+        # Only parses the key: without a request no session is ever opened.
+        EnableBankingClient(stored["application_id"], stored["private_key_pem"])
+    except (ValueError, TypeError) as exc:
+        _LOGGER.error("Stored Enable Banking private key is invalid (%s)", type(exc).__name__)
+        return "invalid_pem"
+    return None
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: FinanceDashboardConfigEntry) -> bool:
     """Set up Finance Dashboard from a config entry."""
     from homeassistant.exceptions import ConfigEntryAuthFailed
 
-    # Without an application key nothing can ever reach Enable Banking: ask
-    # for it through the reauth flow instead of a non-fixable repair later.
-    if not await _async_has_api_credentials(hass):
+    # The reauth flow replaced the credentials repairs of older versions.
+    from .repairs import clear_credentials_issues
+
+    clear_credentials_issues(hass)
+
+    # Without a usable application key nothing can ever reach Enable Banking:
+    # ask for it through the reauth flow.
+    problem = await _async_credentials_problem(hass)
+    if problem == "missing":
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key="credentials_missing"
         )
-
-    # The key is there: a stale "credentials missing" repair from an older version goes.
-    from .repairs import clear_credentials_issues
-
-    clear_credentials_issues(hass, ("missing",))
+    if problem == "invalid_pem":
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN, translation_key="credentials_invalid_pem"
+        )
 
     # Initialize the manager (core business logic)
     from .manager import FinanceDashboardManager

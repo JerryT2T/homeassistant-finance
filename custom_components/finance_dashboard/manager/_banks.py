@@ -140,7 +140,8 @@ class BankMixin:
         ``blocked_until`` (ISO or None), ``last_success``, ``last_error``
         (class-level text), ``last_attended_at`` (last uncapped fetch the
         user started), ``consent_valid_until``, ``consent_state``
-        (ok / expiring / expired).
+        (ok / expiring / expired; expired also when the bank rejected the
+        consent before its date).  For display: no fetch is gated on it.
         """
         info = dict(getattr(self, "_bank_info", {}) or {})
         for sub in self._bank_subentries():
@@ -155,7 +156,12 @@ class BankMixin:
         for bank_id, bank in info.items():
             status = self._budget.status(bank_id, consent_valid_until=bank.get("valid_until"))
             status["title"] = bank.get("title", "")
-            status["consent_state"] = self._consent_state(bank.get("valid_until"))
+            valid_until = bank.get("valid_until")
+            status["consent_state"] = (
+                "expired"
+                if self._consent_rejected(bank_id, valid_until)
+                else self._consent_state(valid_until)
+            )
             out.append(status)
         return out
 
@@ -184,6 +190,10 @@ class BankMixin:
         """
         self._consent_errors[bank_id] = str(valid_until or "")
 
+    def _consent_rejected(self, bank_id: str, valid_until: Any) -> bool:
+        """Whether the bank itself rejected the consent that is stored now."""
+        return self._consent_errors.get(bank_id) == str(valid_until or "")
+
     async def async_update_consent_issues(self) -> None:
         """Create/delete ``consent_expiring_<id>`` / ``consent_expired_<id>`` issues.
 
@@ -205,7 +215,7 @@ class BankMixin:
                 continue  # no subentry to fix yet
             valid_until = bank["valid_until"]
             state = self._consent_state(valid_until)
-            if self._consent_errors.get(bank_id) == str(valid_until or ""):
+            if self._consent_rejected(bank_id, valid_until):
                 state = "expired"  # the bank itself rejected the session
 
             placeholders = {"bank": bank["title"] or "Bank"}

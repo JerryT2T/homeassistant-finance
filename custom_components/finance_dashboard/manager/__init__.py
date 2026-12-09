@@ -124,6 +124,10 @@ TRANSACTION_CACHE_VERSION = 1
 _OAUTH_STATE_TTL = 600
 
 
+# Repair wording for a ledger that is kept unread and therefore not saved.
+ISSUE_STORAGE_UNWRITABLE = "storage_corrupt_unwritable"
+
+
 class AssignmentError(ValueError):
     """Invalid persons/accounts assignment; ``code`` is the API error code."""
 
@@ -351,7 +355,12 @@ class FinanceDashboardManager(
             # Unknown failure: keep the file untouched rather than overwrite it.
             _LOGGER.error("Ledger load failed (%s) — running without persistence", type(exc).__name__)
             self._ledger_writable = False
-            self._raise_storage_corrupt_issue(STORAGE_KEY_LEDGER, type(exc).__name__)
+            self._raise_storage_corrupt_issue(
+                STORAGE_KEY_LEDGER,
+                type(exc).__name__,
+                translation_key=ISSUE_STORAGE_UNWRITABLE,
+                persistent=False,
+            )
 
         # Legacy plaintext cache -> encrypted ledger, then delete the plaintext.
         legacy = None
@@ -450,6 +459,10 @@ class FinanceDashboardManager(
         # Budget counters and per-bank blocks must survive a restart —
         # otherwise bouncing HA would reset the day's background budget.
         self._budget.load(meta.get("bank_budget"))
+        # A consent the bank rejected stays rejected until it is renewed.
+        self._consent_errors = {
+            str(k): str(v) for k, v in (meta.get("consent_errors") or {}).items()
+        }
 
     def _prune_cached_balances(self) -> None:
         """Keep cached balances only for uids of currently linked accounts.

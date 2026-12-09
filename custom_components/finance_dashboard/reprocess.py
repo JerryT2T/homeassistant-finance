@@ -14,6 +14,7 @@ the previous ledger, so a rebuild never shortens the history.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import date
 from typing import Any
 
@@ -218,11 +219,27 @@ def _rename_dropped(pool: Pool, dropped: list[dict[str, Any]], out: dict[str, st
             out[str(tx["_ledger_id"])] = partner
 
 
-def merge_uncovered(  # noqa: PLR0912
+def _keep_lost_months(
+    new: dict[str, Any],
+    old_txs: list[dict[str, Any]],
+    old_bal: list[dict[str, Any]],
+    lost_months: Collection[str],
+) -> None:
+    """Take the pending rows and the lost months' balance points from the old ledger."""
+    new["transactions"] = [t for t in new["transactions"] if t.get("_status") == "booked"]
+    new["transactions"] += [t for t in old_txs if t.get("_status") != "booked"]
+    kept = [p for p in old_bal if str(p.get("at", ""))[:7] in lost_months]
+    months = {str(p["at"])[:7] for p in kept}
+    rest = [p for p in new["balances"] if str(p.get("at", ""))[:7] not in months]
+    new["balances"] = sorted(rest + kept, key=lambda p: p.get("at", ""))
+
+
+def merge_uncovered(  # noqa: PLR0912, PLR0915
     old_accounts: dict[str, Any],
     new_accounts: dict[str, Any],
     coverage: dict[str, Any],
     renames: dict[str, dict[str, str]] | None = None,
+    lost_months: Collection[str] = (),
 ) -> int:
     """Carry history the archive does not cover from the old ledger.
 
@@ -246,6 +263,12 @@ def merge_uncovered(  # noqa: PLR0912
     carried rows left unclaimed (a reversal finds no partner); this only
     records the rename and never changes what is carried.  Imported rows are
     never renamed.
+
+    ``lost_months`` (``YYYY-MM``) are archive months that could not be read.
+    A booking delivered only in one of them may be dated inside a window
+    archived before it, so then no window proves a booking gone, and the old
+    ledger's pending rows and its balance points of those months replace what
+    the partial archive holds.
     Returns the number of transactions carried over.
     """
     carried = 0
@@ -257,7 +280,9 @@ def merge_uncovered(  # noqa: PLR0912
             carried += len(old_txs)
             continue
         new = new_accounts[key]
-        spans = _authoritative_spans(coverage.get(key))
+        spans = [] if lost_months else _authoritative_spans(coverage.get(key))
+        if lost_months:
+            _keep_lost_months(new, old_txs, old_bal, lost_months)
         ids = {t.get("_ledger_id") for t in new["transactions"]}
         old_ids = {t.get("_ledger_id") for t in old_txs}
         unclaimed: dict[tuple[str, int | None, str], list[str]] = {}

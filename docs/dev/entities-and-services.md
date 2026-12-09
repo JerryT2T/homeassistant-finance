@@ -13,7 +13,8 @@ Read this before adding or changing entities, services, events or HTTP endpoints
 - Sensors per bank: consent valid-until, consent state, budget used, blocked-until, last error.
   Budget used and blocked-until are diagnostic and disabled by default (the panel shows both);
   consent state and last error stay enabled because the repairs build on them.
-- Button: one `refresh` button on the main device (`button.py`, admin only). A press has no HTTP
+- Button: one `refresh` button, named "Neu importieren" / "Import again", on the main device
+  (`button.py`, admin only). A press has no HTTP
   request behind it, so it is a *background* fetch: it spends one of each bank's 4 daily slots and
   skips a bank that is blocked or spent. The panel's "Neu importieren" is the attended path.
 - Aggregates: `total_balance` (optional), `monthly_summary`. There are no per-person sensors.

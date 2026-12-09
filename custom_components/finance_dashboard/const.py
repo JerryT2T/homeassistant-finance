@@ -33,6 +33,9 @@ STORAGE_KEY_AUDIT = f"{DOMAIN}_audit_log"
 # present) are exempt from the ASPSP 4/day rule entirely, so a 429 there
 # is a transient upstream condition and gets a short pause instead.
 RATE_LIMIT_BACKOFF_HOURS = 6
+# A 401/403 received while the local clock is off by more than this is blamed
+# on the clock: the request JWT carries local times and lives 60 s.
+CLOCK_SKEW_TOLERANCE_SECONDS = 30
 RATE_LIMIT_ATTENDED_BACKOFF_MINUTES = 15
 STORAGE_VERSION = 1
 

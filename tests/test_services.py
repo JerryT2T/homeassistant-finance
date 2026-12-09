@@ -267,6 +267,7 @@ EXCEPTION_KEYS = (
     "import_failed",
     "unknown_category",
     "credentials_missing",
+    "credentials_invalid_pem",
     "storage_read_only",  # storage_guard: a save to an unreadable store
     "update_failed",  # coordinator: a failed cache read, class name only
 )

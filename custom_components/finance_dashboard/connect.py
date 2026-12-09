@@ -137,16 +137,18 @@ async def async_build_client(hass: HomeAssistant):
     )
 
 
-def map_exception(exc: Exception) -> ConnectError:
+def map_exception(exc: Exception) -> ConnectError:  # noqa: PLR0911
     """Translate API exceptions into a user-facing reason key."""
     import aiohttp
 
-    from .enablebanking_client import RateLimitExceeded
+    from .enablebanking_client import ClockSkewError, RateLimitExceeded
 
     if isinstance(exc, ConnectError):
         return exc
     if isinstance(exc, RateLimitExceeded):
         return ConnectError("rate_limited")
+    if isinstance(exc, ClockSkewError):
+        return ConnectError("clock_skew")
     if isinstance(exc, aiohttp.ClientResponseError):
         if exc.status in (401, 403):
             return ConnectError("invalid_credentials")

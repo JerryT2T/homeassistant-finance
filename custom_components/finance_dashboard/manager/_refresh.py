@@ -5,7 +5,7 @@ transactions and balances.  All methods here may call the Enable Banking
 API.
 
 Also includes OAuth state management (register/validate state tokens),
-the setup-call proxy, and credential/issue helpers.
+the setup-call proxy, and the reauth / clock-skew helpers.
 """
 
 from __future__ import annotations
@@ -468,7 +468,10 @@ class RefreshMixin:
                 accounts=0,
                 transactions=len(self._transactions),
                 new=0,
-                errors=["Keine Enable-Banking-Credentials hinterlegt"],
+                errors=[
+                    "Enable-Banking-Zugangsdaten fehlen oder sind ungültig — "
+                    "bitte die Integration neu authentifizieren"
+                ],
             )
             return []
 
@@ -645,24 +648,36 @@ class RefreshMixin:
                 else:
                     if not truncated_text:
                         self._budget.record_success(bank_id, account_key=akey)
+                    self._consent_errors.pop(bank_id, None)
 
         accounts_hit = len(hit_uids)
         if auth_rejected:
-            if (
-                accounts_hit == 0
-                and set(auth_rejected) == banks_called
-                and await self._async_application_key_rejected(client)
-            ):
+            rejection = None
+            if accounts_hit == 0 and set(auth_rejected) == banks_called:
+                rejection = await self._async_application_key_rejection(client)
+            skew = getattr(rejection, "skew_seconds", None)
+            self._update_clock_skew_issue(skew)
+            if rejection is None:
+                for bank_id, valid_until in auth_rejected.items():
+                    self._mark_consent_error(bank_id, valid_until)
+            elif skew is not None:
+                # A wrong clock gets every request rejected: neither the key
+                # nor a consent is at fault. First, because the list is capped.
+                errors.insert(
+                    0,
+                    f"Die Systemuhr von Home Assistant geht um {abs(skew)} Sekunden falsch — "
+                    "bitte die Zeitsynchronisation prüfen",
+                )
+            else:
                 # Not N expired consents: one rejected application key. The
                 # bank repairs' fix (subentry reconfigure) would fail on it.
-                self._start_main_reauth()
+                self._start_main_reauth("Enable Banking rejected the application key")
                 errors.append(
                     "Enable Banking hat den Anwendungsschlüssel abgelehnt — "
                     "bitte die Integration neu authentifizieren"
                 )
-            else:
-                for bank_id, valid_until in auth_rejected.items():
-                    self._mark_consent_error(bank_id, valid_until)
+        elif accounts_hit > 0:
+            self._update_clock_skew_issue(None)
 
         if enriched:
             self.async_set_accounts(list(self._accounts))
@@ -800,9 +815,9 @@ class RefreshMixin:
 
         try:
             await self._raw.async_flush()
-        except StorageDecryptError:
+        except StorageDecryptError as exc:
             _LOGGER.error("Raw archive month unreadable — new snapshots kept apart")
-            self._raise_storage_corrupt_issue("raw_archive", "StorageDecryptError")
+            self._raise_raw_archive_issue(exc.months)
         except Exception:
             _LOGGER.exception("Raw archive write failed — snapshots stay queued")
 
@@ -944,8 +959,7 @@ class RefreshMixin:
 
         creds = await self._credential_manager.async_get_api_credentials()
         if not creds:
-            _LOGGER.error("No Enable Banking credentials available")
-            self._raise_credentials_issue("missing")
+            self._start_main_reauth("No Enable Banking credentials available")
             return None
 
         from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -968,80 +982,64 @@ class RefreshMixin:
                 "Enable Banking client init exception detail",
                 exc_info=True,
             )
-            self._raise_credentials_issue("invalid_pem")
+            self._start_main_reauth("The stored Enable Banking private key is invalid")
             return None
 
-        # Successful client creation — clear any stale repair issue
-        self._clear_credentials_issue()
         return self._banking_client
 
-    async def _async_application_key_rejected(self, client: Any) -> bool:
-        """Whether Enable Banking rejects the application key itself.
+    async def _async_application_key_rejection(self, client: Any) -> Exception | None:
+        """The 401/403 with which Enable Banking rejects the application itself.
 
         Probes the ``/aspsps`` catalog once. It is served by Enable Banking,
         not by a bank, so it neither spends nor is bound by any bank's quota.
-        Only a 401/403 there counts; any other outcome leaves the banks'
-        consent errors in charge.
+        Only a 401/403 there counts; any other outcome (None) leaves the
+        banks' consent errors in charge. A ``ClockSkewError`` means the local
+        clock explains the rejection, not the key.
         """
         import aiohttp
 
         probe = getattr(client, "async_get_institutions", None)
         if probe is None:
-            return False
+            return None
         try:
             await probe("DE")
         except aiohttp.ClientResponseError as exc:
-            return exc.status in (401, 403)
+            return exc if exc.status in (401, 403) else None
         except Exception:  # network trouble proves nothing
             _LOGGER.debug("Application key probe failed", exc_info=True)
-            return False
-        return False
+        return None
 
-    def _start_main_reauth(self) -> None:
+    def _update_clock_skew_issue(self, skew: int | None) -> None:
+        """Raise the ``clock_skew`` repair, or drop it when ``skew`` is None.
+
+        Not persistent: the clock is often right again after a restart, and
+        if not, the next refresh raises it anew.
+        """
+        from homeassistant.helpers import issue_registry as ir
+
+        from ..const import DOMAIN
+
+        try:
+            if skew is None:
+                ir.async_delete_issue(self._hass, DOMAIN, "clock_skew")
+                return
+            _LOGGER.error("Enable Banking rejects every request: local clock off by %d s", skew)
+            ir.async_create_issue(
+                self._hass,
+                DOMAIN,
+                "clock_skew",
+                is_fixable=False,
+                severity=ir.IssueSeverity.ERROR,
+                translation_key="clock_skew",
+                translation_placeholders={"seconds": str(abs(skew))},
+            )
+        except Exception:  # never break the refresh over a notice
+            _LOGGER.debug("Could not update the clock_skew repair", exc_info=True)
+
+    def _start_main_reauth(self, reason: str) -> None:
         """Start the main entry's reauth flow (no-op while one is running)."""
-        _LOGGER.error("Enable Banking rejected the application key — starting re-authentication")
+        _LOGGER.error("%s — starting re-authentication", reason)
         try:
             self._entry.async_start_reauth(self._hass)
         except Exception:  # never break the refresh over the flow
             _LOGGER.debug("Could not start the reauth flow", exc_info=True)
-
-    def _raise_credentials_issue(self, kind: str) -> None:
-        """Surface credential problems via the Repairs flow.
-
-        Auth/credential issues are marked ``is_persistent=True`` — they
-        survive HA restarts and remain visible until the user fixes their
-        credentials.  Transient issues (rate-limit) should NOT use this
-        method; they are surfaced inline in the refresh status instead.
-        """
-        try:
-            from homeassistant.helpers import issue_registry as ir
-
-            from ..const import DOMAIN
-
-            translation_key = (
-                "credentials_missing" if kind == "missing" else "credentials_invalid_pem"
-            )
-            ir.async_create_issue(
-                self._hass,
-                DOMAIN,
-                f"credentials_{kind}",
-                is_fixable=False,
-                is_persistent=True,
-                severity=ir.IssueSeverity.ERROR,
-                translation_key=translation_key,
-                learn_more_url=("https://enablebanking.com/docs/api/reference/"),
-            )
-        except Exception:
-            _LOGGER.debug("Could not create credentials repair issue", exc_info=True)
-
-    def _clear_credentials_issue(self) -> None:
-        """Remove credential-related repair issues after recovery."""
-        try:
-            from homeassistant.helpers import issue_registry as ir
-
-            from ..const import DOMAIN
-
-            for kind in ("missing", "invalid_pem"):
-                ir.async_delete_issue(self._hass, DOMAIN, f"credentials_{kind}")
-        except Exception:
-            pass

@@ -473,7 +473,7 @@ async def test_a_failed_index_save_is_retried_on_the_next_flush():
     raw._index_store.async_save = real_save  # the disk is back; no new April snapshot
     await raw.async_flush()
     assert (await raw._index_store.async_load())["months"] == ["2026_04"]
-    assert len(await raw.async_read_all()) == 1
+    assert len((await raw.async_read_all()).snapshots) == 1
 
 
 # ---------------------------------------------------------------------------

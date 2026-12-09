@@ -735,6 +735,7 @@
   "fr.bank.consent_unknown": "Gültigkeit unbekannt",
   "fr.bank.consent_expiring": "Läuft ab: $date",
   "fr.bank.consent_expired": "Abgelaufen seit $date",
+  "fr.bank.consent_rejected": "Von der Bank vorzeitig beendet",
   "fr.bank.badge_expiring": "Läuft bald ab",
   "fr.bank.badge_expired": "Abgelaufen",
   "fr.bank.badge_ok": "Aktiv",

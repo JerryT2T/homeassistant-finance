@@ -9,8 +9,8 @@ No body. Replays the raw archive into a fresh ledger (forced), re-derives catego
 
 - 403 `{ok:false, error:"admin_required"}` for non-admins; 404 `{error:"Not configured"}`.
 - 200 `{ok: bool, stats: {...}}`
-  - `stats.outcome`: `rebuilt` | `empty` (archive has no snapshots) | `unavailable` (no archive / ledger read-only) | `error` (`reason:"raw_unreadable"`; old ledger kept)
-  - `stats.version`: processing version, `stats.transactions`: transactions in the rebuilt ledger, `stats.transaction_count`: derived list size, plus `snapshots`, `windows`, `balances`, `skipped`, `carried` (counts).
+  - `stats.outcome`: `rebuilt` | `empty` (archive has no snapshots) | `unavailable` (no archive / ledger read-only) | `error` (`reason:"raw_unreadable"`: no readable snapshot; old ledger kept)
+  - `stats.version`: processing version, `stats.transactions`: transactions in the rebuilt ledger, `stats.transaction_count`: derived list size, plus `snapshots`, `windows`, `balances`, `skipped`, `carried`, `unreadable_months` (counts; unreadable months are skipped).
   - `ok` is true for `rebuilt` / `empty`.
 - 200 `{ok:false, reason:"error", message}` on an unexpected failure.
 

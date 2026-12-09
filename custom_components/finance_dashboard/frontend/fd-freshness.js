@@ -375,7 +375,9 @@ class FdFreshness extends HTMLElement {
     const state = b.consent_state || "ok";
     const until = fmtDate(b.consent_valid_until);
     let consent;
-    if (state === "expired") consent = tr("fr.bank.consent_expired", { date: until });
+    // The bank can end an access before its date: "expired since" a future date would be wrong.
+    const past = b.consent_valid_until && new Date(b.consent_valid_until) <= new Date();
+    if (state === "expired") consent = past ? tr("fr.bank.consent_expired", { date: until }) : tr("fr.bank.consent_rejected");
     else if (state === "expiring") consent = tr("fr.bank.consent_expiring", { date: until });
     else if (until) consent = tr("fr.bank.consent_ok", { date: until });
     else consent = tr("fr.bank.consent_unknown");

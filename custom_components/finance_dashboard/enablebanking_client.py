@@ -21,6 +21,8 @@ import secrets
 import time
 import uuid
 from collections.abc import Callable
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -30,6 +32,7 @@ from cryptography.hazmat.primitives import serialization
 
 from .const import (
     ATTENDED_RETRY_DELAY_SECONDS,
+    CLOCK_SKEW_TOLERANCE_SECONDS,
     ENABLEBANKING_BASE_URL,
     REQUEST_CONNECT_TIMEOUT_SECONDS,
     REQUEST_TIMEOUT_SECONDS,
@@ -91,6 +94,28 @@ class MalformedResponse(aiohttp.ClientError):
     aiohttp's own ``ContentTypeError`` is a ``ClientResponseError`` with
     status 200, which reads as "HTTP 200" wherever the status is shown.
     """
+
+
+class ClockSkewError(aiohttp.ClientResponseError):
+    """A 401/403 while the local clock differs from Enable Banking's.
+
+    The request JWT carries local times and lives 60 s, so a wrong clock alone
+    gets every request rejected: neither the key nor a consent is proven bad.
+    ``skew_seconds`` is positive when the local clock is ahead.
+    """
+
+    skew_seconds: int = 0
+
+
+def _clock_skew_seconds(date_header: Any) -> int | None:
+    """Local clock minus the server's ``Date`` header; None without a usable one."""
+    try:
+        server = parsedate_to_datetime(date_header)
+    except (TypeError, ValueError):
+        return None
+    if server.tzinfo is None:
+        server = server.replace(tzinfo=UTC)
+    return round((datetime.now(UTC) - server).total_seconds())
 
 
 # One retry of an attended GET may cure these; a 500 is the bank's own verdict.
@@ -842,11 +867,17 @@ class EnableBankingClient:
                     )
                 # Include a sanitized excerpt in the exception message
                 # so callers can surface a safe error to the user.
+                message = _sanitize_log(body[:500])
+                if resp.status in (401, 403):
+                    skew = _clock_skew_seconds(resp.headers.get("Date"))
+                    if skew is not None and abs(skew) > CLOCK_SKEW_TOLERANCE_SECONDS:
+                        clock_error = ClockSkewError(
+                            resp.request_info, resp.history, status=resp.status, message=message
+                        )
+                        clock_error.skew_seconds = skew
+                        raise clock_error
                 raise aiohttp.ClientResponseError(
-                    resp.request_info,
-                    resp.history,
-                    status=resp.status,
-                    message=_sanitize_log(body[:500]),
+                    resp.request_info, resp.history, status=resp.status, message=message
                 )
             try:
                 return await resp.json()
