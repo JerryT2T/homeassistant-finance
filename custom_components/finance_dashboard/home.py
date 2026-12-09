@@ -64,6 +64,7 @@ from .cycle import (
     salary_starts,
 )
 from .merchants import display_name, merchant_key
+from .ownership import SCOPE_BOOKING
 from .plan_match import ActivePositions, best_position, resolve_owner
 from .pots import (
     POT_KIND_RESERVE,
@@ -238,12 +239,24 @@ def _booking(
         "label": str(tx.get("creditorName") or tx.get("debtorName") or "")
         or str(tx.get("remittanceInformationUnstructured") or "")[:40],
         "owner": owner,
+        "owner_rule": _owner_rule(tx),
         "account": str(tx.get("_account_name") or ""),
         "account_key": str(tx.get("_account_key") or ""),
         "counterparty": _counterparty_name(tx, amount),
         "counter_iban": _counter_iban_last4(tx, amount),
         "text": " ".join(remittance_text(tx).split())[:140],
     }
+
+
+def _owner_rule(tx: dict[str, Any]) -> str:
+    """The merchant's saved owner rule ("shared" = household), "" without one.
+
+    A one-off owner of this very booking is not the merchant's rule.
+    """
+    rule = str(tx.get("_owner_override") or "")
+    if not rule or tx.get("_owner_scope") == SCOPE_BOOKING:
+        return ""
+    return "shared" if rule == OWNER_SHARED else rule
 
 
 def _counterparty_name(tx: dict[str, Any], amount: float) -> str:
@@ -970,7 +983,8 @@ def build_home(  # noqa: PLR0912, PLR0915
     # question (same middle-name tolerant rule contracts use since 0.20.2).
     own_names = own_account_names(accounts)
     candidates = [
-        {"merchant": b["merchant"], "display": b["display"], "amount": b["bank_amount"],
+        {"merchant": b["merchant"], "display": b["display"], "owner_rule": b["owner_rule"],
+         "amount": b["bank_amount"],
          "date": b["date"], "lid": b["lid"], "account": b["account"],
          "counterparty": b["counterparty"], "counter_iban": b["counter_iban"], "text": b["text"]}
         for b in scope

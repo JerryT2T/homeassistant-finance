@@ -408,6 +408,7 @@ class FdQuestions extends HTMLElement {
       this._session = 0;
       this._state = "ready";
       if (!same) this._resetCard();
+      else if (!this._ownerTouched) this._owner = same.owner || ""; // the rule may have changed meanwhile
       this._hass.callApi("GET", `${DOMAIN}/assignments`)
         .then((a) => { this._persons = (a.persons || []).map((p) => p.name); this._keepRender(); })
         .catch(() => {});
@@ -608,6 +609,7 @@ class FdQuestions extends HTMLElement {
     if (c.type === "contract" || c.type === "price") return this._contractCardHtml(c);
     const cats = this._cats(c);
     const people = this._persons;
+    const owners = [...people, "shared"]; // anything else shows as "like the account"
     const credit = Number(c.total) > 0;
     const rest = Object.keys(CAT_LABELS).filter((k) => (k !== "other" && k !== "transfers") && String(k).startsWith("income") === credit);
     return `<div class="card enter" id="card">
@@ -627,7 +629,7 @@ class FdQuestions extends HTMLElement {
   </div>
   ${people.length ? `<div class="sub">${tr("questions.owner")}</div>
   <div class="seg" role="group" aria-label="${tr("questions.owner")}">
-    <button data-owner="" aria-pressed="${this._owner === ""}">${tr("questions.owner_none")}</button>
+    <button data-owner="" aria-pressed="${!owners.includes(this._owner)}">${tr("questions.owner_none")}</button>
     ${people.map((p, n) => `<button data-owner="${escHtml(p)}" aria-pressed="${this._owner === p}"><span class="pd" style="background:${PERSON_COLORS[n % PERSON_COLORS.length]}"></span>${escHtml(p)}</button>`).join("")}
     <button data-owner="shared" aria-pressed="${this._owner === "shared"}"><span class="pd" style="background:var(--fd-household)"></span>${tr("questions.owner_shared")}</button>
   </div>` : ""}
