@@ -15,6 +15,7 @@ every debit Anna is named on. Pure functions; no I/O.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Any
 
 from .ownership import resolve_owner_detail
@@ -36,10 +37,21 @@ def _haystack(tx: dict[str, Any]) -> str:
 
 def position_tokens(name: str, persons: list[str] | None = None) -> list[str]:
     """Words of a position name that can identify a booking."""
-    people = {w for p in persons or [] for w in _TOKEN_RE.findall(str(p).lower())}
-    words = [w for w in _TOKEN_RE.findall(name.lower()) if w not in people]
+    return list(_tokens(name, _people(persons)))
+
+
+def _people(persons: list[str] | None) -> tuple[str, ...]:
+    """``persons`` as the hashable cache key of :func:`_tokens`."""
+    return tuple(str(p).lower() for p in persons or ())
+
+
+@lru_cache(maxsize=1024)
+def _tokens(name: str, people: tuple[str, ...]) -> tuple[str, ...]:
+    """:func:`position_tokens`, computed once per name and household (#55)."""
+    names = {w for p in people for w in _TOKEN_RE.findall(p)}
+    words = [w for w in _TOKEN_RE.findall(name.lower()) if w not in names]
     # A name of generic words only ("Abschlag") has nothing better to go by.
-    return [w for w in words if w not in _GENERIC] or words
+    return tuple([w for w in words if w not in _GENERIC] or words)
 
 
 def best_position(
@@ -47,13 +59,36 @@ def best_position(
 ) -> Any | None:
     """The single position ``tx`` belongs to, or None. Ties go to the first."""
     hay = _haystack(tx)
+    people = _people(persons)
     best, best_score = None, (0, 0)
     for pos in positions:
-        hits = [t for t in position_tokens(pos.name, persons) if t in hay]
+        hits = [t for t in _tokens(pos.name, people) if t in hay]
         score = (len(hits), sum(len(t) for t in hits))
         if score > best_score:
             best, best_score = pos, score
     return best
+
+
+class ActivePositions:
+    """``plan.active_positions(month, year)``, once per month for one request (#55).
+
+    The plan must not change while an instance is in use; build one per call.
+    """
+
+    __slots__ = ("_by_month", "plan")
+
+    def __init__(self, plan: Any | None) -> None:
+        self.plan = plan
+        self._by_month: dict[tuple[int, int], list[Any]] = {}
+
+    def at(self, month: int, year: int) -> list[Any]:
+        key = (month, year)
+        found = self._by_month.get(key)
+        if found is None:
+            found = self._by_month[key] = (
+                self.plan.active_positions(month, year) if self.plan is not None else []
+            )
+        return found
 
 
 def assign_positions(

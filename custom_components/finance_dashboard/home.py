@@ -54,7 +54,7 @@ from .cycle import (
     salary_starts,
 )
 from .merchants import display_name, merchant_key
-from .plan_match import best_position, resolve_owner
+from .plan_match import ActivePositions, best_position, resolve_owner
 from .pots import (
     POT_KIND_RESERVE,
     POT_KIND_SPEND,
@@ -159,8 +159,12 @@ def _booking(
     today: date,
     plan: BudgetPlan | None = None,
     plan_people: list[str] | None = None,
+    active: ActivePositions | None = None,
 ) -> dict[str, Any] | None:
-    """Transaction -> internal booking (plan sign) or None when not usable."""
+    """Transaction -> internal booking (plan sign) or None when not usable.
+
+    ``active`` caches the plan's active positions per month for one request.
+    """
     try:
         amount = float((tx.get("transactionAmount") or {}).get("amount", 0) or 0)
     except (TypeError, ValueError):
@@ -179,7 +183,12 @@ def _booking(
     else:  # the one chain: account default -> plan position -> user correction
         position = None
         if plan is not None:
-            position = best_position(tx, plan.active_positions(day.month, day.year), plan_people)
+            positions = (
+                active.at(day.month, day.year)
+                if active is not None
+                else plan.active_positions(day.month, day.year)
+            )
+            position = best_position(tx, positions, plan_people)
         owner = resolve_owner(tx, position)
         owner = POT_OWNER_SHARED if owner in (OWNER_OPEN, OWNER_SHARED) else owner
     return {
@@ -756,7 +765,10 @@ def build_home(  # noqa: PLR0912, PLR0915
     if view != "person" or not person:
         view, person = "household", None
 
-    all_bookings = [b for tx in transactions if (b := _booking(tx, today, plan, plan_people))]
+    active = ActivePositions(plan)
+    all_bookings = [
+        b for tx in transactions if (b := _booking(tx, today, plan, plan_people, active))
+    ]
     scope_owner = person  # None = whole household
     scope = [b for b in all_bookings if scope_owner is None or b["owner"] == scope_owner]
 
@@ -937,7 +949,7 @@ def build_home(  # noqa: PLR0912, PLR0915
     for tx in transactions:  # newest first: first hit is the latest
         name = str(tx.get("creditorName") or "").strip().lower()
         if name and name not in owner_by_creditor:
-            b = _booking(tx, today, plan, plan_people)
+            b = _booking(tx, today, plan, plan_people, active)
             if b:
                 owner_by_creditor[name] = b["owner"]
     future = [

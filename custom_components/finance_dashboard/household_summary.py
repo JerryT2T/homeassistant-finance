@@ -44,7 +44,7 @@ from .counted import (
 )
 from .cycle import calendar_cycle, household_cycle, household_starts, typical_length
 from .ownership import resolve_owner_detail
-from .plan_match import best_position
+from .plan_match import ActivePositions, best_position
 from .text_norm import counterparty_name
 from .tx_dates import effective_day
 
@@ -407,6 +407,8 @@ class Classifier:
         self.plan = plan
         self.corrections = corrections or {}
         self.persons = persons
+        # The plan is fixed for one request; its active positions per month too (#55).
+        self._active = ActivePositions(plan)
         self.recurring_names = {
             " ".join(str(p.get("creditor") or "").lower().split())
             for p in recurring or []
@@ -417,7 +419,9 @@ class Classifier:
         """``(owner, is_fixed, source, confidence)`` -- the one chain, see ``ownership``."""
         pos = None
         if self.plan is not None:
-            pos = best_position(tx, self.plan.active_positions(on.month, on.year), self.persons)
+            if self._active.plan is not self.plan:
+                self._active = ActivePositions(self.plan)
+            pos = best_position(tx, self._active.at(on.month, on.year), self.persons)
         fixed = _name(tx) in self.recurring_names or (
             pos is not None and pos.kind == POSITION_KIND_FIXED
         )
