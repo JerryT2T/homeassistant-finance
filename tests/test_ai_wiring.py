@@ -11,8 +11,10 @@ import pytest
 
 from custom_components.finance_dashboard import ai_provider as ai
 from custom_components.finance_dashboard.categorizer import TransactionCategorizer
+from custom_components.finance_dashboard.manager._ownership import OwnershipMixin
 from custom_components.finance_dashboard.manager._questions import QuestionsMixin
-from custom_components.finance_dashboard.merchants import MerchantMemory
+from custom_components.finance_dashboard.merchants import MerchantMemory, merchant_key
+from custom_components.finance_dashboard.own_accounts import household_name_tokens
 from tests.fakes import FakeStore
 
 PKG = Path(__file__).resolve().parent.parent / "custom_components" / "finance_dashboard"
@@ -232,6 +234,67 @@ def test_person_names_never_reach_the_prompt() -> None:
     prompt = env.prompts[0]
     assert "Lisa" not in prompt and "Beispiel" not in prompt
     assert "Zorblax Quux" in prompt and "[NAME]" in prompt
+
+
+def test_payload_masks_transliterated_names() -> None:
+    """SEPA text writes "MUELLER JOERG" for Jörg Müller; both spellings are masked."""
+    names = household_name_tokens([{"name": "Jörg Müller", "display_name": "Jörg"}], [])
+    upper = ai.build_payload("X", "Miete MUELLER JOERG", names=names)
+    assert upper["remittance"] == "Miete [NAME] [NAME]"
+    mixed = ai.build_payload("X", "Miete Joerg Mueller", names=names)["remittance"].lower()
+    assert "joerg" not in mixed and "mueller" not in mixed
+    # either direction: the configured spelling may be the transliterated one
+    assert ai.mask_names("WEISS Taschengeld", {"weiß"}) == "[NAME] Taschengeld"
+    assert ai.mask_names("Müller", {"mueller"}) == "[NAME]"
+    # still whole words only
+    assert ai.mask_names("Muellerstrasse", {"müller"}) == "Muellerstrasse"
+
+
+class _ReviewMgr(OwnershipMixin):
+    """Just enough manager for :meth:`OwnershipMixin.async_ai_review_pass`."""
+
+    def __init__(self, txs, persons):
+        self._memory = MerchantMemory(store=FakeStore())
+        self._demo_mode = False
+        self._transactions = txs
+        self._accounts = []
+        self.persons = persons
+        self._credential_manager = None
+        self._hass = MagicMock()
+        self._hass.data = {}
+        self._hass.services.has_service.side_effect = lambda d, s: (d, s) == (
+            "ai_task",
+            "generate_data",
+        )
+        self.applied = 0
+
+    async def async_apply_owner_change(self):
+        self.applied += 1
+
+
+def test_review_pass_never_sends_person_names() -> None:
+    """The review pass builds its own payload; it must mask names like the inbox does."""
+    tx = _tx("Zorblax Quux", -80, remit="Rechnung Lisa Beispiel Kd 4711")
+    mgr = _ReviewMgr([tx], [{"name": "Lisa Beispiel", "display_name": "Lisa"}])
+    env = _Env()
+    prompts: list[str] = []
+
+    async def ask_raw(_hass, _cfg, _key, prompt, _max_tokens=ai.DEFAULT_MAX_TOKENS):
+        prompts.append(prompt)
+        return "groceries shared", None
+
+    with (
+        patch.object(ai, "async_load_config", env.load_cfg),
+        patch.object(ai, "async_save_config", env.save_cfg),
+        patch.object(ai, "_ask_raw", ask_raw),
+        patch("custom_components.finance_dashboard.ai_consent.async_granted", env.granted),
+    ):
+        out = asyncio.run(mgr.async_ai_review_pass([merchant_key(tx)]))
+    assert out["reason"] is None and out["asked"] == 1
+    assert len(prompts) == 1
+    prompt = prompts[0]
+    assert "Zorblax Quux" in prompt and "[NAME]" in prompt
+    assert "Lisa" not in prompt and "Beispiel" not in prompt
 
 def test_schedule_is_background_and_single_flight() -> None:
     mgr = _Mgr([_tx("Zorblax Quux", -30)])

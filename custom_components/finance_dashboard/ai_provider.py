@@ -29,6 +29,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
+from .iban_mask import mask_ibans
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -53,7 +54,6 @@ PROVIDERS: dict[str, tuple[str, str]] = {
 }
 KEYED = ("xai", "anthropic", "openai")
 
-_IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{3,4}){3,8}(?:\s\d{1,2})?\b", re.I)
 _DATE = re.compile(r"\b\d{1,4}[./-]\d{1,2}[./-]\d{1,4}\b")
 _LONG_NUM = re.compile(r"\d[\d.,\s]{4,}\d")
 # A whole number, thousands groups included, so "1.234" is never cut to "4".
@@ -114,14 +114,52 @@ def sanitize(text: str, limit: int) -> str:
     Amounts go before IBANs: the spaced-IBAN pattern would otherwise swallow
     "EUR 1234" behind an IBAN and leave ",56" of the amount behind.
     """
-    for pattern in (_DATE, _AMOUNT, _DECIMAL, _IBAN, _MONTH_YEAR, _LONG_NUM):
+    for pattern in (_DATE, _AMOUNT, _DECIMAL):
+        text = pattern.sub(" ", text)
+    text = mask_ibans(text, " ")  # stops at the IBAN: "… 0130 00 Juni" keeps "Juni"
+    for pattern in (_MONTH_YEAR, _LONG_NUM):
         text = pattern.sub(" ", text)
     text = _MONTH_NAME_YEAR.sub(lambda m: f"{m.group(1)} ", text)  # the month alone is no date
     return " ".join(text.split())[:limit]
 
 
+# Both spellings of a German letter: SEPA text is mostly transliterated
+# ("MUELLER JOERG", "WEISS"), the configured name mostly not ("Müller").
+_TRANSLIT = {
+    "ä": "(?:ä|ae)", "ae": "(?:ä|ae)",
+    "ö": "(?:ö|oe)", "oe": "(?:ö|oe)",
+    "ü": "(?:ü|ue)", "ue": "(?:ü|ue)",
+    "ß": "(?:ß|ss)", "ss": "(?:ß|ss)",
+}
+
+
+def _name_regex(name: str) -> str:
+    """One lower-cased name as a regex that matches either spelling of ä/ö/ü/ß."""
+    out: list[str] = []
+    i = 0
+    while i < len(name):
+        pair = name[i : i + 2]
+        if pair in _TRANSLIT:
+            out.append(_TRANSLIT[pair])
+            i += 2
+        elif name[i] in _TRANSLIT:
+            out.append(_TRANSLIT[name[i]])
+            i += 1
+        elif name[i].isspace():
+            out.append(r"\s+")
+            i += 1
+        else:
+            out.append(re.escape(name[i]))
+            i += 1
+    return "".join(out)
+
+
 def _name_pattern(names: Any) -> re.Pattern[str] | None:
-    """One whole-word, case-insensitive pattern for every name, longest first."""
+    """One whole-word, case-insensitive pattern for every name, longest first.
+
+    "Müller" also matches "MUELLER" and "mueller" also matches "Müller", so a
+    transliterated remittance never carries a household name out.
+    """
     words = {
         " ".join(str(n).lower().split())
         for n in names or ()
@@ -130,7 +168,7 @@ def _name_pattern(names: Any) -> re.Pattern[str] | None:
     words = {w for w in words if len(w) >= 3 and w not in _NAME_STOPWORDS}
     if not words:
         return None
-    alts = [re.escape(w).replace(r"\ ", r"\s+") for w in sorted(words, key=len, reverse=True)]
+    alts = [_name_regex(w) for w in sorted(words, key=len, reverse=True)]
     return re.compile(rf"(?<!\w)(?:{'|'.join(alts)})(?!\w)", re.I)
 
 
