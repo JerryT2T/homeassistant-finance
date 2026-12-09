@@ -528,6 +528,11 @@ class TestCardSettlement:
         accounts = _card_accounts("Landesbank Berlin")[:1]
         assert _linked(txns, accounts) == (0, 1)
 
+    def test_a_merchant_refund_on_the_card_is_no_settlement_leg(self):
+        txns = _settlement("LBB", "Kreditkartenabrechnung 01/2025")
+        txns[1]["debtorName"] = "Amazon EU"
+        assert _linked(txns, _card_accounts("Landesbank Berlin")) == (0, 1)
+
     def test_a_rejected_settlement_link_counts_both_legs_again(self):
         txns = _settlement("LBB", "Kreditkartenabrechnung 01/2025")
         accounts = _card_accounts("Landesbank Berlin")

@@ -443,6 +443,7 @@ def _has_evidence(
     return (
         in_account in ibans
         and not ibans[in_account]
+        and (not debtor or in_known or own.matches(in_txn))
         and _CARD_SETTLEMENT.search(remittance_text(out_txn)) is not None
     )
 

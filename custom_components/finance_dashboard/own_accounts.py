@@ -49,15 +49,11 @@ def _spellings(word: str) -> tuple[str, str]:
 
     SEPA transliterates ("MUELLER JOERG"), some banks just drop the dots
     ("MULLER JORG"). One folded form cannot meet both, so a word is compared
-    twice: once with digraphs, once with bare vowels (a written "ue" folds to
-    "u" there too). Both sides are folded alike, so "Manuel" -> "manul" on
-    one side meets the same "manul" on the other.
+    twice: once with digraphs, once with bare vowels. Only the umlaut itself
+    is folded, never a written "ae"/"oe"/"ue": "Michael" must not meet "Michal".
     """
     word = unicodedata.normalize("NFC", word.lower())
-    base = word.translate(_TO_BASE)
-    for digraph, vowel in (("ae", "a"), ("oe", "o"), ("ue", "u")):
-        base = base.replace(digraph, vowel)
-    return word.translate(_TO_DIGRAPH), base
+    return word.translate(_TO_DIGRAPH), word.translate(_TO_BASE)
 
 
 def _folded(words: set[str] | frozenset[str]) -> tuple[set[str], set[str]]:

@@ -718,6 +718,15 @@ def test_umlaut_spellings_of_the_holder_are_an_own_account(holder, counterparty)
 @pytest.mark.parametrize(
     "counterparty", ["MUELLER JOERG GMBH", "JOERG MUELLER STEUERBUERO", "MUELLER GMBH"]
 )
+@pytest.mark.parametrize(
+    ("holder", "counterparty"),
+    [("Michael Schmidt", "MICHAL SCHMIDT"), ("Rafael Nowak", "RAFAL NOWAK")],
+)
+def test_written_ae_oe_ue_is_not_folded_into_a_bare_vowel(holder, counterparty):
+    assert not _own_umlaut(holder, counterparty)
+    assert _own_umlaut(holder, holder.upper())
+
+
 def test_a_business_under_a_transliterated_holder_name_is_no_own_account(counterparty):
     assert not _own_umlaut("Jörg Müller", counterparty)
 
