@@ -247,7 +247,8 @@ def test_pot_category_keys_are_bounded() -> None:
     pot = Pot.from_dict({"name": "x", "category_keys": ["a" * 5000, "food"]})
     assert pot.category_keys == ["a" * MAX_KEY_LEN, "food"]
     # unknown (custom) categories stay allowed: stored pots use them
-    assert Pot.from_dict({"name": "x", "category_keys": ["my_custom"]}).category_keys == ["my_custom"]
+    custom = Pot.from_dict({"name": "x", "category_keys": ["my_custom"]})
+    assert custom.category_keys == ["my_custom"]
 
 
 @pytest.mark.asyncio
