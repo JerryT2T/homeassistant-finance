@@ -23,13 +23,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_time_change
 
 from .const import (
-    DEFAULT_DAILY_REFRESH,
-    DEFAULT_DAILY_REFRESH_HOUR,
-    DEFAULT_DAILY_REFRESH_MINUTE,
     DOMAIN,
-    OPT_DAILY_REFRESH,
-    OPT_DAILY_REFRESH_HOUR,
-    OPT_DAILY_REFRESH_MINUTE,
     SERVICE_TOGGLE_DEMO,
 )
 from .runtime import FinanceDashboardData
@@ -215,14 +209,13 @@ def _register_daily_refresh(
     The schedule is skipped entirely in demo mode and while the entry is not
     fully configured, and a failure is logged without disturbing the entry.
     """
-    if not entry.options.get(OPT_DAILY_REFRESH, DEFAULT_DAILY_REFRESH):
+    from .home import daily_refresh_schedule
+
+    schedule = daily_refresh_schedule(entry.options)
+    if schedule is None:
         _LOGGER.debug("Daily refresh disabled by options")
         return
-
-    hour = int(entry.options.get(OPT_DAILY_REFRESH_HOUR, DEFAULT_DAILY_REFRESH_HOUR))
-    minute = int(entry.options.get(OPT_DAILY_REFRESH_MINUTE, DEFAULT_DAILY_REFRESH_MINUTE))
-    hour = min(max(hour, 0), 23)
-    minute = min(max(minute, 0), 59)
+    hour, minute = schedule
 
     async def _daily_refresh(now) -> None:
         if manager.demo_mode:

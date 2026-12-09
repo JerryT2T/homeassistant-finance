@@ -263,10 +263,17 @@ ${SHARED_CSS}
       catch (_) { /* sandboxed iframe: the in-page back button still works */ }
     }
     window.scrollTo?.({ top: 0 });
+    // Land on the page title, not the back button: focusing the button on
+    // load showed its ring and the "Zurück (Esc)" tooltip (#183).
     requestAnimationFrame(() => {
-      const hd = host.querySelector("fd-subpage-header");
-      const focusable = hd?.shadowRoot?.querySelector("button") || this._subEl?.shadowRoot?.querySelector("button, h2");
-      focusable?.focus?.();
+      const hd = host.querySelector("fd-subpage-header")
+        || this._subEl?.shadowRoot?.querySelector("fd-subpage-header");
+      if (hd?.focusTitle) { hd.focusTitle(); return; }
+      const h = this._subEl?.shadowRoot?.querySelector("h1, h2");
+      if (h) {
+        if (!h.hasAttribute("tabindex")) h.setAttribute("tabindex", "-1");
+        h.focus?.({ preventScroll: true });
+      }
     });
   }
 

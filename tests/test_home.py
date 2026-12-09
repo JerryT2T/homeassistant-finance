@@ -400,3 +400,52 @@ async def test_home_view_serves_recent_rows_to_admins_only(is_admin, expect) -> 
     assert resp._status == 200 and ("recent" in resp._data) is expect
 
 
+
+
+# ---------------------------------------------------------------------------
+# Freshness follows the daily refresh schedule (#183)
+# ---------------------------------------------------------------------------
+
+
+def _fresh(as_of: datetime | None, now: datetime, schedule=(6, 30), banks=None) -> str:
+    from custom_components.finance_dashboard.home import _freshness
+
+    return _freshness(as_of, now, banks or [], schedule)["status"]
+
+
+def test_scheduled_import_stays_fresh_all_day() -> None:
+    imported = datetime(2026, 4, 15, 6, 31).astimezone()
+    assert _fresh(imported, datetime(2026, 4, 15, 18, 0).astimezone()) == "fresh"
+    # Until the next slot (and its grace) has passed.
+    assert _fresh(imported, datetime(2026, 4, 16, 6, 45).astimezone()) == "fresh"
+
+
+def test_missed_slot_is_stale() -> None:
+    yesterday = datetime(2026, 4, 14, 6, 31).astimezone()
+    assert _fresh(yesterday, datetime(2026, 4, 15, 7, 30).astimezone()) == "stale"
+    assert _fresh(None, datetime(2026, 4, 15, 7, 30).astimezone()) == "stale"
+
+
+def test_import_shortly_before_slot_counts_for_that_slot() -> None:
+    manual = datetime(2026, 4, 15, 6, 10).astimezone()
+    assert _fresh(manual, datetime(2026, 4, 15, 20, 0).astimezone()) == "fresh"
+
+
+def test_without_schedule_data_is_fresh_for_a_day() -> None:
+    imported = datetime(2026, 4, 15, 9, 0).astimezone()
+    assert _fresh(imported, datetime(2026, 4, 16, 8, 0).astimezone(), None) == "fresh"
+    assert _fresh(imported, datetime(2026, 4, 16, 10, 0).astimezone(), None) == "stale"
+
+
+def test_bank_error_wins_over_fresh() -> None:
+    assert _fresh(NOW, NOW, banks=[{"last_error": "x"}]) == "error"
+
+
+def test_daily_refresh_schedule_reads_options() -> None:
+    from custom_components.finance_dashboard.home import daily_refresh_schedule as sched
+
+    assert sched({}) == (6, 30)
+    assert sched(None) == (6, 30)
+    assert sched({"daily_refresh_enabled": False}) is None
+    assert sched({"daily_refresh_hour": 30, "daily_refresh_minute": -5}) == (23, 0)
+    assert sched({"daily_refresh_hour": "7", "daily_refresh_minute": 15}) == (7, 15)

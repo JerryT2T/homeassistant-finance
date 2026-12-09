@@ -608,6 +608,7 @@
   "settings.error": "Saving failed",
   "settings.err_name": "Every person needs a name.",
   "settings.err_dup": "Each name may appear only once.",
+  "settings.unsaved": "Not saved",
   "settings.load_error": "Could not load the assignment.",
   "hh.plan.empty": "No household plan yet. It is built from your bookings: income, fixed costs, pots and savings goals.",
   "hh.plan.cta": "Create household plan",

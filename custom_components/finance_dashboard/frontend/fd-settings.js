@@ -118,6 +118,7 @@ const FB = {
     "settings.no_persons": "Lege zuerst oben mindestens eine Person fest.",
     "settings.save": "Speichern",
     "settings.saving": "Speichere…",
+    "settings.unsaved": "Nicht gespeichert",
     "settings.saved": "Gespeichert",
     "settings.error": "Speichern fehlgeschlagen",
     "settings.err_name": "Jede Person braucht einen Namen.",
@@ -289,6 +290,7 @@ const FB = {
     "settings.no_persons": "Add at least one person above first.",
     "settings.save": "Save",
     "settings.saving": "Saving…",
+    "settings.unsaved": "Not saved",
     "settings.saved": "Saved",
     "settings.error": "Saving failed",
     "settings.err_name": "Every person needs a name.",
@@ -475,6 +477,7 @@ summary { min-height: var(--fd-touch); display: flex; align-items: center; color
 .cons ul.pc { margin: 2px 0 8px; padding-left: 18px; font-size: 12.5px; color: var(--fd-t2); }
 .cons ul.pc li { margin: 2px 0; }
 .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+.bar .unsaved { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .err { margin-right: auto; color: var(--fd-danger); font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
 .ok { color: var(--fd-ok); font-size: 12px; }
 .note { padding: 12px; border-radius: 10px; background: var(--fd-sunk); color: var(--fd-t2); font-size: 12.5px; margin: 8px 0; overflow-wrap: anywhere; }
@@ -491,7 +494,8 @@ input[type=range] { width: 100%; min-height: var(--fd-touch); accent-color: var(
 .goal .who { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .goal .who b { font-weight: 500; overflow-wrap: anywhere; }
 .goal .who span { color: var(--fd-t2); font-size: var(--fd-fs-cap); overflow-wrap: anywhere; }
-.nav { display: flex; gap: 6px; overflow-x: auto; scroll-snap-type: x proximity; padding: 2px 0 10px; margin: 0; list-style: none; min-width: 0; }
+.nav { display: flex; gap: 6px; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding-inline: 0 16px; scrollbar-width: none; padding: 2px 16px 10px 0; margin: 0; list-style: none; min-width: 0; }
+.nav::-webkit-scrollbar { display: none; }
 .nav li { flex: none; scroll-snap-align: start; }
 .nav button { min-height: 40px; padding: 0 14px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: var(--fd-card); white-space: nowrap; }
 .nav button[aria-current="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); font-weight: 500; }
@@ -529,6 +533,7 @@ class FdSettings extends HTMLElement {
     this._dr = { payday: {}, region: {}, notif: {}, ai: {}, points: { q: "" }, goal: null };
     this._msg = {};    // per section error text
     this._loaded = new Set();
+    this._base = {};   // save action -> draft snapshot as last loaded/saved (dirty state)
   }
 
   get hass() { return this._hass; }
@@ -570,6 +575,7 @@ class FdSettings extends HTMLElement {
   set data(d) {
     this._data = d || null;
     this._draft = d ? this._makeDraft(d) : null;
+    if (this._draft) this._base.assign = this._snap("assign");
     this._render();
   }
 
@@ -600,6 +606,7 @@ class FdSettings extends HTMLElement {
     this._d = {};
     this._msg = {};
     this._dr = { payday: {}, region: {}, notif: {}, ai: {}, points: { q: "" }, goal: null };
+    this._base = {};
     return this.load();
   }
 
@@ -648,6 +655,34 @@ class FdSettings extends HTMLElement {
       this._dr.hhcat = new Set(v.categories || []);
     } else if (key === "points") {
       this._dr.points = { entity_id: v.entity_id || "", q: "" };
+    }
+    const actions = { setup: ["payday", "region", "notif"], ai: ["ai"], hhcat: ["hhcat"], points: ["points"] }[key] || [];
+    for (const a of actions) this._base[a] = this._snap(a);
+  }
+
+  /** The draft one Save button sends, as a comparable string. */
+  _snap(action) {
+    switch (action) {
+      case "assign": return JSON.stringify(this._draft);
+      case "hhcat": return JSON.stringify([...(this._dr.hhcat || [])].sort());
+      case "points": return JSON.stringify(this._dr.points.entity_id || "");
+      default: return JSON.stringify(this._dr[action] || {});
+    }
+  }
+
+  /**
+   * Save stays disabled until its section differs from what was loaded or
+   * last saved, and a small "Nicht gespeichert" hint shows while it does.
+   * Undoing a change disables it again.
+   */
+  _syncDirty() {
+    for (const b of this.shadowRoot.querySelectorAll("button[data-save]")) {
+      const action = b.dataset.save;
+      if (!(action in this._base) || (action === "assign" && this._saving)) continue;
+      const dirty = this._snap(action) !== this._base[action];
+      b.disabled = !dirty;
+      const hint = b.parentElement && b.parentElement.querySelector(".unsaved");
+      if (hint) hint.hidden = !dirty;
     }
   }
 
@@ -758,12 +793,13 @@ class FdSettings extends HTMLElement {
     const err = this._msg[sec] ? `<p class="err" role="alert">${escHtml(this._msg[sec])}</p>` : "";
     box.innerHTML = `${title}${inner}${err}`;
     if (sec === "history") this._mountHistory(box);
+    this._syncDirty();
   }
 
   _bar(action, label) {
     const { escHtml } = window._fd;
     if (this._embedded) return `<div class="bar" role="presentation"></div>`;
-    return `<div class="bar"><button type="button" class="btn" data-save="${action}">${escHtml(label || tr("settings.save"))}</button></div>`;
+    return `<div class="bar"><span class="unsaved" role="status" hidden>${escHtml(tr("settings.unsaved"))}</span><button type="button" class="btn" data-save="${action}">${escHtml(label || tr("settings.save"))}</button></div>`;
   }
 
   _sw(id, on, label) {
@@ -872,7 +908,7 @@ class FdSettings extends HTMLElement {
     const chips = (v.available || []).map((c) => { const id = typeof c === "string" ? c : c.id; return `<button type="button" class="pill" aria-pressed="${sel.has(id)}" data-hhc="${escHtml(id)}">${escHtml(catLabel(id))}${defaults.has(id) ? `<span class="dflt">${escHtml(tr("settings.hhcat.default"))}</span>` : ""}</button>`; }).join("");
     return `<h4 style="margin:18px 0 4px">${escHtml(tr("settings.hhcat.title"))}</h4><p class="muted">${escHtml(tr("settings.hhcat.hint"))}</p>
       <div class="pills" role="group" aria-label="${escHtml(tr("settings.hhcat.title"))}">${chips}</div>
-      <div class="bar" style="gap:8px"><button type="button" class="btn ghost" data-hhreset="1">${escHtml(tr("settings.hhcat.reset"))}</button><button type="button" class="btn" data-save="hhcat">${escHtml(tr("settings.save"))}</button></div>`;
+      <div class="bar" style="gap:8px"><span class="unsaved" role="status" hidden>${escHtml(tr("settings.unsaved"))}</span><button type="button" class="btn ghost" data-hhreset="1">${escHtml(tr("settings.hhcat.reset"))}</button><button type="button" class="btn" data-save="hhcat">${escHtml(tr("settings.save"))}</button></div>`;
   }
 
   async _saveHhcat(reset) {
@@ -1267,6 +1303,10 @@ class FdSettings extends HTMLElement {
       for (const rows of Object.values(this._draft.cards)) for (const c of rows) if (c.person === old) c.person = el.value;
       this._renderSec("accounts");
     });
+    // Registered last, so the draft is already updated: re-check which Save
+    // buttons have something to save after every click or keystroke.
+    sh.addEventListener("click", () => this._syncDirty());
+    sh.addEventListener("input", () => this._syncDirty());
   }
 
   _fail(msg, sec = "persons") {
@@ -1462,6 +1502,7 @@ class FdSettings extends HTMLElement {
     } catch (e) {
       this._saving = false;
       btns.forEach((b) => { b.disabled = false; b.textContent = tr("settings.save"); });
+      this._syncDirty();
       this._fail(this._errText(e));
       return false;
     }

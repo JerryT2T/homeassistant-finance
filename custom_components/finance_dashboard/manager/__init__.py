@@ -1156,7 +1156,7 @@ class FinanceDashboardManager(
         ``year_inputs`` (horizon year only, from ``async_year_inputs``):
         contracts, benchmark teaser and review state the pure year view needs.
         """
-        from ..home import build_home
+        from ..home import build_home, daily_refresh_schedule
 
         now = dt_util.now()
         if demo or self._demo_mode:
@@ -1180,6 +1180,9 @@ class FinanceDashboardManager(
             banks=banks,
             as_of=self._last_refresh,
             now=now,
+            refresh_schedule=daily_refresh_schedule(
+                getattr(getattr(self, "_entry", None), "options", None)
+            ),
             person=person,
             view=view,
             horizon=horizon,

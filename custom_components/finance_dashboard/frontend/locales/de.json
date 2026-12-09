@@ -608,6 +608,7 @@
   "settings.error": "Speichern fehlgeschlagen",
   "settings.err_name": "Jede Person braucht einen Namen.",
   "settings.err_dup": "Jeder Name darf nur einmal vorkommen.",
+  "settings.unsaved": "Nicht gespeichert",
   "settings.load_error": "Zuordnung konnte nicht geladen werden.",
   "hh.plan.empty": "Noch kein Haushaltsplan vorhanden. Er entsteht aus deinen Buchungen: Einkommen, Fixkosten, Töpfe und Sparziele.",
   "hh.plan.cta": "Haushaltsplan erstellen",

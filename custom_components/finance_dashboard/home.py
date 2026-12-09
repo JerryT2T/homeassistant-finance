@@ -27,7 +27,16 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from .budget_plan import BudgetPlan, actual_amount_to_plan_sign
-from .const import OWNER_SHARED, POSITION_KIND_FIXED
+from .const import (
+    DEFAULT_DAILY_REFRESH,
+    DEFAULT_DAILY_REFRESH_HOUR,
+    DEFAULT_DAILY_REFRESH_MINUTE,
+    OPT_DAILY_REFRESH,
+    OPT_DAILY_REFRESH_HOUR,
+    OPT_DAILY_REFRESH_MINUTE,
+    OWNER_SHARED,
+    POSITION_KIND_FIXED,
+)
 from .contracts import is_own_name, own_account_names
 from .counted import (
     counted_transactions,
@@ -64,7 +73,12 @@ from .tx_dates import effective_day
 
 HORIZONS = ("today", "week", "cycle", "year")
 VIEWS = ("person", "household")
-FRESH_SECONDS = 6 * 3600
+# Freshness follows the refresh schedule, not a fixed age: exactly one
+# scheduled import per day is allowed, so data from the last slot is as fresh
+# as it may be. GRACE covers an import that ran a little before the slot and
+# the minutes the scheduled run itself takes.
+FRESH_GRACE = timedelta(minutes=30)
+FRESH_UNSCHEDULED = timedelta(hours=24)
 NEXT_TOP_N = 3
 YEAR_CYCLES = 12
 DID_YOU_KNOW_MIN_SHARE = 0.30
@@ -322,10 +336,53 @@ def _expense_or_upcoming(b: dict[str, Any]) -> bool:
     return b.get("upcoming") or _expense(b)
 
 
-def _freshness(as_of: datetime | None, now: datetime, banks: list[dict[str, Any]]) -> dict:
+def daily_refresh_schedule(options: Any) -> tuple[int, int] | None:
+    """``(hour, minute)`` of the scheduled daily import, ``None`` when it is off.
+
+    The one reading of the ``daily_refresh_*`` options, shared by the
+    scheduler and the freshness rule so both agree on the slot.
+    """
+    options = options or {}
+    if not options.get(OPT_DAILY_REFRESH, DEFAULT_DAILY_REFRESH):
+        return None
+    try:
+        hour = int(options.get(OPT_DAILY_REFRESH_HOUR, DEFAULT_DAILY_REFRESH_HOUR))
+        minute = int(options.get(OPT_DAILY_REFRESH_MINUTE, DEFAULT_DAILY_REFRESH_MINUTE))
+    except (TypeError, ValueError):
+        hour, minute = DEFAULT_DAILY_REFRESH_HOUR, DEFAULT_DAILY_REFRESH_MINUTE
+    return min(max(hour, 0), 23), min(max(minute, 0), 59)
+
+
+def _last_slot(now: datetime, schedule: tuple[int, int]) -> datetime:
+    """Most recent scheduled import slot that had time to finish by ``now``."""
+    hour, minute = schedule
+    ref = now - FRESH_GRACE
+    slot = ref.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if slot > ref:
+        slot -= timedelta(days=1)
+    return slot
+
+
+def _freshness(
+    as_of: datetime | None,
+    now: datetime,
+    banks: list[dict[str, Any]],
+    schedule: tuple[int, int] | None = None,
+) -> dict:
+    """``fresh`` / ``stale`` / ``error`` for the data-status chip.
+
+    With a daily schedule (``(hour, minute)``) the data is fresh when it was
+    imported at or after the most recent slot (minus a grace); stale only when
+    that slot passed without an import. Without a schedule (daily refresh off)
+    it is fresh for 24h. A bank error or an expired consent wins.
+    """
     status = "stale"
-    if as_of is not None and (now - as_of).total_seconds() < FRESH_SECONDS:
-        status = "fresh"
+    if as_of is not None:
+        if schedule is not None:
+            if as_of >= _last_slot(now, schedule) - FRESH_GRACE:
+                status = "fresh"
+        elif now - as_of < FRESH_UNSCHEDULED:
+            status = "fresh"
     if any(b.get("last_error") for b in banks) or any(
         b.get("consent_state") == "expired" for b in banks
     ):
@@ -529,6 +586,10 @@ def build_home(  # noqa: PLR0912, PLR0915
     include_recent: bool = False,
     refund_allocations: dict[str, dict[str, float]] | None = None,
     year_inputs: dict[str, Any] | None = None,
+    refresh_schedule: tuple[int, int] | None = (
+        DEFAULT_DAILY_REFRESH_HOUR,
+        DEFAULT_DAILY_REFRESH_MINUTE,
+    ),
 ) -> dict[str, Any]:
     """Assemble the home contract. ``view`` degrades to household without a person."""
     today = now.date()
@@ -669,7 +730,7 @@ def build_home(  # noqa: PLR0912, PLR0915
         ),
         "viewer_person": viewer_person,
         "horizon": horizon,
-        "freshness": _freshness(as_of, now, banks),
+        "freshness": _freshness(as_of, now, banks, refresh_schedule),
         "alerts": _alerts(banks),
         "questions_open": len(questions),
         "questions_total": questions_total,
