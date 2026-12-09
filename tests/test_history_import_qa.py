@@ -411,3 +411,18 @@ def test_extract_history_refuses_up_front_when_the_budget_cannot_cover_all_calls
         )
         assert out == (None, "no_provider")
         assert load.await_count == 0 and ask.await_count == 0
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "15.01.2024;Miete KW45 Zahlung an DE89370400440532013000;-800,00",
+        "RE24 Abschlag NL91 ABNA 0417 1643 00",
+        "KW45 Miete DE89 3704 0044 0532 0130 00",
+    ],
+)
+def test_a_short_code_before_an_iban_does_not_leak_it_to_the_ai(text) -> None:
+    masked = hi.mask_sensitive(text)
+    assert "[IBAN]" in masked
+    for group in ("3704", "0532", "ABNA", "NL91", "DE89"):
+        assert group not in masked

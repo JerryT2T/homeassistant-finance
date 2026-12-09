@@ -9,7 +9,9 @@ longest prefix ending at a group boundary whose mod-97 check passes is
 masked, the rest of the text stays. When no prefix passes, the candidate is
 masked up to the first word that cannot be an IBAN group (letters only and
 longer than four, e.g. "Stadtwerke"), so privacy stays the default without
-eating the merchant behind a mistyped IBAN.
+eating the merchant behind a mistyped IBAN. A candidate that is masked
+neither way ("KW45 Miete DE89 ...") is rescanned right after its first token,
+so a real IBAN it swallowed is still found.
 
 Groups may be separated by one or two spaces or by a dash
 ("DE89-3704-0044-0532-0130-00"): all three are written in remittance text.
@@ -94,8 +96,14 @@ def mask_ibans(text: str, placeholder: str = "[IBAN]") -> str:
             out.append(placeholder)
             pos = match.start() + cut
         else:
-            out.append(match.group(0))
-            pos = match.end()
+            # No IBAN starts here. Keep only the first token ("KW45") and scan
+            # on behind it: the candidate may have swallowed a real IBAN after
+            # the plain word ("KW45 Miete DE89 ..."), and no IBAN can start
+            # inside the first token (a word boundary is needed).
+            first = _TOKEN.match(candidate)
+            step = first.end() if first else len(candidate)
+            out.append(candidate[:step])
+            pos = match.start() + step
     out.append(text[pos:])
     return "".join(out)
 

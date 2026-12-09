@@ -129,3 +129,19 @@ def test_invalid_iban_is_masked_but_the_merchant_behind_it_stays(sep) -> None:
 
 def test_a_plain_word_never_makes_a_short_code_an_iban() -> None:
     assert mask_ibans("KW12 Stadtwerke") == "KW12 Stadtwerke"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("KW45 Miete DE89 3704 0044 0532 0130 00", "KW45 Miete [IBAN]"),
+        ("RE24 Abschlag NL91 ABNA 0417 1643 00", "RE24 Abschlag [IBAN]"),
+        ("Miete KW45 Zahlung an DE89370400440532013000", "Miete KW45 Zahlung an [IBAN]"),
+        ("KW45 Miete DE89-3704-0044-0532-0130-00 Juni", "KW45 Miete [IBAN] Juni"),
+    ],
+)
+def test_a_short_code_never_hides_the_iban_behind_it(text, expected) -> None:
+    masked = mask_ibans(text)
+    assert masked == expected
+    for group in ("3704", "0532", "ABNA", "0417"):
+        assert group not in masked
