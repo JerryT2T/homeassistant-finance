@@ -208,6 +208,9 @@ class FinanceDashboardReprocessView(HomeAssistantView):
         except Exception as exc:
             _LOGGER.exception("Reprocess failed")
             return self.json({"ok": False, "reason": "error", "message": str(exc)[:200]})
+        if stats.get("outcome") == "demo":
+            # demo data has no raw archive; the real ledger stays out of the demo view
+            return self.json({"ok": False, "reason": "demo_mode", "stats": stats})
 
         domain_data = hass.data.get(DOMAIN, {})
         entry = domain_data.get("entry")

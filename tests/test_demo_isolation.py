@@ -1,0 +1,179 @@
+"""Demo mode never mixes with the real data (#25, #16).
+
+The ledger holds the real bookings; in demo mode no path may derive them into
+the demo view, write demo accounts into the entry or learn demo payees into
+the real contract store. Switching demo off restores the real state, the last
+import's stats included.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from custom_components.finance_dashboard.const import DOMAIN
+from tests.test_admin_gating import _FakeJsonMixin, _make_request
+from tests.test_lifelong_history import _archive, _client, _manager, eb_tx
+
+BAL = {"balances": [{"balance_type": "CLBD", "balance_amount": {"amount": "5", "currency": "EUR"}}]}
+
+
+class _Entries:
+    def async_update_entry(self, entry, options):
+        entry.options = options
+
+
+async def _real_manager_with_one_booking():
+    client = _client(
+        [
+            (lambda p: "/transactions" in p, {"transactions": [eb_tx("r1", "2026-02-01")]}),
+            (lambda p: "/balances" in p, BAL),
+        ]
+    )
+    raw = _archive()
+    mgr = _manager(client, raw)
+    await mgr.async_refresh_transactions(psu_ip="10.0.0.9")
+    await raw.async_flush()
+    assert len(mgr._transactions) == 1
+    return mgr, client
+
+
+@pytest.mark.asyncio
+async def test_reprocess_in_demo_keeps_the_demo_data_and_the_ledger() -> None:
+    from custom_components.finance_dashboard import async_apply_demo_mode
+
+    mgr, client = await _real_manager_with_one_booking()
+    hass = SimpleNamespace(config_entries=_Entries())
+    await async_apply_demo_mode(hass, mgr._entry, mgr, None, True)
+    demo = list(mgr._transactions)
+    assert len(demo) > 1
+    calls = len(client.calls)
+
+    stats = await mgr.async_reprocess_and_derive()
+    assert stats == {"outcome": "demo", "transaction_count": len(demo)}
+    assert mgr._transactions == demo  # no real booking in the demo view
+    assert mgr._derive_from_ledger({}) == demo  # any other derive caller alike
+    kinds = [e["kind"] for e in mgr._ledger.meta["import_log"]]
+    assert kinds == ["import_attended"]  # nothing rebuilt
+    assert len(client.calls) == calls
+
+
+@pytest.mark.asyncio
+async def test_demo_off_restores_the_real_state_and_stats() -> None:
+    from custom_components.finance_dashboard import async_apply_demo_mode
+
+    mgr, _unused = await _real_manager_with_one_booking()
+    real_stats = mgr.last_refresh_stats
+    assert real_stats["outcome"] != "demo"
+    hass = SimpleNamespace(config_entries=_Entries())
+
+    await async_apply_demo_mode(hass, mgr._entry, mgr, None, True)
+    assert mgr.last_refresh_stats["outcome"] == "demo"
+    await async_apply_demo_mode(hass, mgr._entry, mgr, None, False)
+
+    assert mgr.demo_mode is False
+    assert mgr.last_refresh_stats == real_stats
+    assert mgr.get_refresh_status()["stats"]["outcome"] != "demo"
+    assert len(mgr._transactions) == 1  # re-derived from the ledger
+    assert mgr._entry.options == {"demo_mode": False}
+
+
+@pytest.mark.asyncio
+async def test_reprocess_waits_for_a_demo_switch_and_then_refuses() -> None:
+    """Demo switched on while "Aktualisieren" waited for the lock: still nothing derived."""
+    from custom_components.finance_dashboard.manager._persistence import PersistenceMixin
+
+    mgr = SimpleNamespace(
+        _demo_mode=False,
+        _refresh_lock=asyncio.Lock(),
+        _transactions=["demo-tx"],
+        async_reprocess=AsyncMock(),
+        _derive_from_ledger=MagicMock(),
+    )
+    await mgr._refresh_lock.acquire()
+    task = asyncio.ensure_future(PersistenceMixin.async_reprocess_and_derive(mgr))
+    await asyncio.sleep(0)
+    mgr._demo_mode = True
+    mgr._refresh_lock.release()
+    assert (await task)["outcome"] == "demo"
+    mgr.async_reprocess.assert_not_awaited()
+    mgr._derive_from_ledger.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_reprocess_view_reports_demo_mode() -> None:
+    from custom_components.finance_dashboard.api import FinanceDashboardReprocessView
+
+    view = FinanceDashboardReprocessView()
+    view.json = _FakeJsonMixin().json
+    mgr = MagicMock()
+    mgr.async_reprocess_and_derive = AsyncMock(
+        return_value={"outcome": "demo", "transaction_count": 3}
+    )
+    with patch("custom_components.finance_dashboard.api.refresh._get_manager", return_value=mgr):
+        resp = await view.post(_make_request(is_admin=True))
+    assert resp._data["ok"] is False and resp._data["reason"] == "demo_mode"
+
+
+# -- accounts and contracts --------------------------------------------------------
+
+
+def test_savings_flag_never_writes_demo_accounts() -> None:
+    from custom_components.finance_dashboard.contracts import set_account_savings
+
+    mgr = SimpleNamespace(
+        demo_mode=True,
+        _accounts=[{"id": "d1", "iban": "DE00DEMO", "name": "Demo"}],
+        async_set_accounts=MagicMock(),
+    )
+    assert set_account_savings(mgr, "iban:DE00DEMO", True) is False
+    mgr.async_set_accounts.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_savings_view_refuses_in_demo() -> None:
+    from custom_components.finance_dashboard.api.contracts import (
+        FinanceDashboardAccountSavingsView,
+    )
+
+    view = FinanceDashboardAccountSavingsView()
+    view.json = _FakeJsonMixin().json
+    mgr = SimpleNamespace(demo_mode=True, _accounts=[], async_set_accounts=MagicMock())
+    req = _make_request(is_admin=True)
+    req.json = AsyncMock(return_value={"savings": True})
+    with patch("custom_components.finance_dashboard.api.contracts._get_manager", return_value=mgr):
+        resp = await view.put(req, "iban:DE00")
+    assert resp._status == 400 and resp._data["error"] == "demo_mode"
+    mgr.async_set_accounts.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_demo_contract_store_is_separate_and_never_saved() -> None:
+    from custom_components.finance_dashboard import contracts
+
+    real = MagicMock()
+    manager = SimpleNamespace(demo_mode=True)
+    hass = MagicMock()
+    hass.data = {
+        DOMAIN: {
+            "entry": SimpleNamespace(entry_id="e"),
+            "e": manager,
+            contracts._STORE_KEY: real,
+        }
+    }
+    demo = await contracts.async_get_store(hass)
+    assert demo is not real
+    assert await contracts.async_get_store(hass) is demo  # one per demo session
+    demo.learn_alias("demo payee", "s1")
+    await demo.async_save_if_changed()  # in memory only: no file, no error
+    demo.structure.merge("a", "b")
+    await demo.structure.async_save()
+    assert real.mock_calls == []  # the real store never saw the demo
+
+    manager.demo_mode = False
+    assert await contracts.async_get_store(hass) is real
+    assert contracts._DEMO_STORE_KEY not in hass.data[DOMAIN]  # next demo starts clean
+

@@ -37,7 +37,11 @@ handler resolves the loaded config entry at call time; with none (unloaded, disa
 setting up) it raises `ServiceValidationError` `not_loaded` and never reaches the manager. A
 shut-down manager also refuses to build a bank client. `toggle_demo`, `POST /demo/toggle` and
 the `demo_mode` option share `async_apply_demo_mode` (real-data backup, option persisted,
-applied live without a reload); `enable_total_balance_sensor` reloads the entry.
+applied live without a reload, serialised with imports and reprocesses on `_refresh_lock`;
+switching off re-derives from the ledger). In demo mode nothing reads the real ledger:
+`reprocess_data` and `POST /reprocess` answer `outcome`/`reason` `demo`/`demo_mode`, the derive
+step keeps the demo data, contracts use an in-memory store of their own, and
+`PUT /accounts/{key}/savings` returns 400 `demo_mode`; `enable_total_balance_sensor` reloads the entry.
 
 Admin-only (like `POST /refresh`): `refresh_accounts`, `refresh_transactions`,
 `categorize_transactions`, `set_budget_limit`, `export_csv`, `toggle_demo`, `import_spreadsheet`,

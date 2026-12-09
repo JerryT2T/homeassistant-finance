@@ -72,6 +72,7 @@ STORAGE_KEY_CONTRACTS = f"{DOMAIN}_contracts"
 EVENT_NOTICE_DUE = f"{DOMAIN}_notice_due"
 NOTICE_EVENT_WINDOW_DAYS = 30
 _STORE_KEY = "_contract_store"
+_DEMO_STORE_KEY = "_contract_store_demo"
 
 NOTICE_UNITS = ("days", "weeks", "months")
 REF_END_OF_TERM = "end_of_term"
@@ -580,9 +581,41 @@ def merge_mismatch(target: dict[str, Any], source: dict[str, Any]) -> str | None
     return None
 
 
+class _MemoryOnlyStore:
+    """A Store stand-in that never reads or writes a file (demo session)."""
+
+    async def async_load(self) -> None:
+        return None
+
+    async def async_save(self, _data: Any) -> None:
+        return None
+
+
+def _demo_active(domain_data: dict) -> bool:
+    entry = domain_data.get("entry")
+    manager = domain_data.get(getattr(entry, "entry_id", None)) if entry is not None else None
+    return getattr(manager, "demo_mode", False) is True
+
+
 async def async_get_store(hass: HomeAssistant) -> ContractStore:
-    """Lazily created, loaded store shared by the API and the daily hook."""
+    """Lazily created, loaded store shared by the API and the daily hook.
+
+    In demo mode this is a separate store that lives in memory only: demo
+    payees must not be learned as aliases of the real store, and an edit made
+    in the demo must not land on a real contract. It is dropped when the demo
+    ends, so the next demo starts clean.
+    """
     domain_data = hass.data.setdefault(DOMAIN, {})
+    if _demo_active(domain_data):
+        demo = domain_data.get(_DEMO_STORE_KEY)
+        if demo is None:
+            demo = ContractStore(hass)
+            demo._store = _MemoryOnlyStore()
+            demo.structure = ContractStructure(None, store=_MemoryOnlyStore())
+            demo._loaded = True
+            domain_data[_DEMO_STORE_KEY] = demo
+        return demo
+    domain_data.pop(_DEMO_STORE_KEY, None)
     store = domain_data.get(_STORE_KEY)
     if store is None:
         store = ContractStore(hass)
@@ -1221,7 +1254,13 @@ async def _save_notified(store: Any, before: set[str], today: date | None) -> No
 
 
 def set_account_savings(manager: Any, key: str, savings: bool) -> bool:
-    """Flag/unflag an account as savings account. False when the key is unknown."""
+    """Flag/unflag an account as savings account. False when the key is unknown.
+
+    Refused (False) in demo mode: the manager then holds the demo accounts,
+    and writing them would replace the real accounts in the entry.
+    """
+    if getattr(manager, "demo_mode", False) is True:
+        return False
     accounts = [dict(a) for a in manager._accounts]  # noqa: SLF001 - same package
     found = False
     for acc in accounts:

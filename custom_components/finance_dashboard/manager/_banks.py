@@ -366,8 +366,11 @@ class BankMixin:
         Account tags, categories and transfer-chain enrichment are computed
         here and never stored in the ledger.  Fills ``_tx_by_account`` (keyed
         by the current session uid, as the rest of the code expects) and
-        ``_transactions``.
+        ``_transactions``.  In demo mode the ledger (real bookings) is not
+        read: the demo data stays as it is.
         """
+        if getattr(self, "_demo_mode", False) is True:
+            return list(self._transactions)
         from ..account_identity import account_key
         from ..labels import apply_contract_categories
 

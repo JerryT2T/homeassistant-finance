@@ -255,8 +255,14 @@ class PersistenceMixin:
 
         Never touches the bank or the fetch budget.  Serialised with live
         refreshes through ``_refresh_lock``.  The caller pushes the coordinator.
+        In demo mode nothing is rebuilt or derived: the ledger holds the real
+        bookings, and deriving them would put them into the demo view (and
+        match them against the demo accounts).
         """
         async with self._refresh_lock:
+            # checked under the lock: demo may have been switched on meanwhile
+            if getattr(self, "_demo_mode", False) is True:
+                return {"outcome": "demo", "transaction_count": len(self._transactions)}
             result = await self.async_reprocess(force=True)
             overrides = await self._async_load_transfer_overrides()
             derived = self._derive_from_ledger(overrides)
