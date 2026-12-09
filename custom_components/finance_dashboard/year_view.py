@@ -139,9 +139,12 @@ def _split(
     plan: BudgetPlan, month: int, year: int, split_options: tuple | None
 ) -> dict[str, Any]:
     """The plan's split of that month, keyed by person (the configured model)."""
-    mode, remainder, ratios = split_options or (DEFAULT_SPLIT_MODEL, "none", {})
+    opts = tuple(split_options or (DEFAULT_SPLIT_MODEL, "none", {}))
+    mode, remainder, ratios = opts[:3]
+    overrides = opts[3] if len(opts) > 3 else {}  # the 4th value is optional
     model, shared = model_from_plan(
-        plan, month, year, split_mode=mode, remainder_mode=remainder, custom_ratios=ratios
+        plan, month, year, split_mode=mode, remainder_mode=remainder, custom_ratios=ratios,
+        category_overrides=overrides,
     )
     return {r.person: r for r in model.calculate_split(shared)}
 

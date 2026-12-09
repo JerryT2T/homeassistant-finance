@@ -48,6 +48,7 @@ from ..const import (
     ENABLEBANKING_RATE_LIMIT_DAILY,
     OPT_BENCHMARK_POSTCODE,
     OPT_BENCHMARK_STATE,
+    OPT_CATEGORY_OVERRIDES,
     OPT_WATER_RATIO,
     OWNER_SHARED,
     STORAGE_KEY_LEDGER,
@@ -55,7 +56,7 @@ from ..const import (
 )
 from ..data_store import Ledger, StorageDecryptError
 from ..fetch_budget import FetchBudget
-from ..household import HouseholdMember, HouseholdModel, model_from_plan
+from ..household import HouseholdMember, HouseholdModel, model_from_plan, override_fractions
 from ..pots import Pot, PotStore
 from ..counted import counted_transactions, is_income_line, movement_reasons, net_counted
 from ..household_summary import (
@@ -821,12 +822,19 @@ class FinanceDashboardManager(
         """The current budget plan (empty until imported or entered)."""
         return self._plan_store.plan
 
-    def _split_options(self) -> tuple[str, str, dict[str, float]]:
-        """Split configuration from the config entry options."""
+    def _split_options(
+        self,
+    ) -> tuple[str, str, dict[str, float], dict[str, dict[str, float]]]:
+        """Split configuration from the config entry options.
+
+        The fourth value is the category-level override as fractions
+        (``{life_area: {person: 0.6}}``); the option stores percentages.
+        """
         return (
             self._entry.options.get("split_model", DEFAULT_SPLIT_MODEL),
             self._entry.options.get("remainder_mode", "none"),
             self._entry.options.get("custom_ratios", {}) or {},
+            override_fractions(self._entry.options.get(OPT_CATEGORY_OVERRIDES)),
         )
 
     async def async_import_spreadsheet(self, path: str) -> dict[str, Any]:
@@ -1275,7 +1283,7 @@ class FinanceDashboardManager(
         target_year = year or now.year
         plan = self.budget_plan
 
-        split_mode, remainder_mode, custom_ratios = self._split_options()
+        split_mode, remainder_mode, custom_ratios, overrides = self._split_options()
         model, shared_costs = model_from_plan(
             plan,
             target_month,
@@ -1283,6 +1291,7 @@ class FinanceDashboardManager(
             split_mode=split_mode,
             remainder_mode=remainder_mode,
             custom_ratios=custom_ratios,
+            category_overrides=overrides,
         )
         results = model.calculate_split(shared_costs)
 
@@ -1359,7 +1368,7 @@ class FinanceDashboardManager(
         target_year = year or now.year
         plan = self.budget_plan
 
-        split_mode, remainder_mode, custom_ratios = self._split_options()
+        split_mode, remainder_mode, custom_ratios, overrides = self._split_options()
         model, shared_costs = model_from_plan(
             plan,
             target_month,
@@ -1367,6 +1376,7 @@ class FinanceDashboardManager(
             split_mode=split_mode,
             remainder_mode=remainder_mode,
             custom_ratios=custom_ratios,
+            category_overrides=overrides,
         )
         results = model.calculate_split(shared_costs)
 
@@ -1669,7 +1679,7 @@ class FinanceDashboardManager(
             now = dt_util.now()
             target_month = month or now.month
             target_year = year or now.year
-            split_mode, remainder_mode, custom_ratios = self._split_options()
+            split_mode, remainder_mode, custom_ratios, overrides = self._split_options()
             model, shared_costs = model_from_plan(
                 plan,
                 target_month,
@@ -1677,6 +1687,7 @@ class FinanceDashboardManager(
                 split_mode=split_mode,
                 remainder_mode=remainder_mode,
                 custom_ratios=custom_ratios,
+                category_overrides=overrides,
             )
             results = model.calculate_split(shared_costs)
             return {
@@ -1735,7 +1746,7 @@ class FinanceDashboardManager(
 
         shared_costs = max(0.0, owners.get(OWNER_SHARED, {}).get("expenses", 0.0))
         shared_cost_items: list[dict[str, Any]] = [
-            {"category": category, "amount": -spent}
+            {"category": category, "amount": spent}
             for (owner, category), spent in ((fig or {}).get("categories") or {}).items()
             if owner == OWNER_SHARED and spent > 0
         ]
@@ -1755,13 +1766,14 @@ class FinanceDashboardManager(
                 )
             )
 
-        split_mode, remainder_mode, custom_ratios = self._split_options()
+        split_mode, remainder_mode, custom_ratios, overrides = self._split_options()
 
         model = HouseholdModel(
             members=members,
             split_mode=split_mode,
             remainder_mode=remainder_mode,
             custom_ratios=custom_ratios,
+            category_overrides=overrides,
         )
 
         results = model.calculate_split(shared_costs, shared_cost_items or None)

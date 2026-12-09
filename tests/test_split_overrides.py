@@ -1,0 +1,171 @@
+"""Category-level split override (household-model.md, optional override).
+
+All amounts are invented.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from custom_components.finance_dashboard.budget_plan import BudgetPlan, CostPosition, IncomeEntry
+from custom_components.finance_dashboard.const import (
+    OPT_CATEGORY_OVERRIDES,
+    OWNER_SHARED,
+    SPLIT_MODEL_EQUAL,
+    SPLIT_MODEL_POOLED_EQUAL,
+    SPLIT_MODEL_PROPORTIONAL,
+)
+from custom_components.finance_dashboard.household import (
+    model_from_plan,
+    override_fractions,
+    validate_category_overrides,
+)
+
+MONTH, YEAR = 6, 2026
+
+
+def _plan() -> BudgetPlan:
+    plan = BudgetPlan()
+    plan.set_income(IncomeEntry(person="A", deposit=3000.0))
+    plan.set_income(IncomeEntry(person="B", deposit=1000.0))
+    plan.upsert_position(
+        CostPosition(id="rent", name="Rent", owner=OWNER_SHARED, amount=1000.0,
+                     category="housing_cold")
+    )
+    plan.upsert_position(
+        CostPosition(id="food", name="Food", owner=OWNER_SHARED, amount=600.0,
+                     category="groceries")
+    )
+    plan.upsert_position(
+        CostPosition(id="back", name="Billed onward", owner=OWNER_SHARED, amount=-200.0,
+                     category="media")
+    )
+    return plan
+
+
+def _shares(mode: str, overrides: dict | None = None) -> dict[str, float]:
+    model, shared = model_from_plan(
+        _plan(), MONTH, YEAR, split_mode=mode,
+        category_overrides=override_fractions(overrides or {}),
+    )
+    return {r.person: r.shared_costs_share for r in model.calculate_split(shared)}
+
+
+def test_without_override_the_model_decides() -> None:
+    assert _shares(SPLIT_MODEL_EQUAL) == {"A": 700.0, "B": 700.0}
+
+
+def test_override_changes_only_the_named_category() -> None:
+    shares = _shares(SPLIT_MODEL_EQUAL, {"housing_cold": {"A": 70, "B": 30}})
+    # rent 1000 -> 700/300; food 600 and the -200 credit stay 50/50
+    assert shares == {"A": 700.0 + 200.0, "B": 300.0 + 200.0}
+    assert sum(shares.values()) == pytest.approx(1400.0)  # still the net shared cost
+
+
+def test_override_applies_in_proportional_mode() -> None:
+    plain = _shares(SPLIT_MODEL_PROPORTIONAL)
+    assert plain == {"A": 1050.0, "B": 350.0}  # 75 / 25 by income
+    shares = _shares(SPLIT_MODEL_PROPORTIONAL, {"groceries": {"A": 50, "B": 50}})
+    # rent 750/250, food 300/300, credit -150/-50
+    assert shares == {"A": 900.0, "B": 500.0}
+
+
+def test_pooled_equal_ignores_the_override() -> None:
+    plain = _shares(SPLIT_MODEL_POOLED_EQUAL)
+    assert _shares(SPLIT_MODEL_POOLED_EQUAL, {"housing_cold": {"A": 90, "B": 10}}) == plain
+
+
+def test_validation_accepts_a_clean_mapping_and_drops_empty_rows() -> None:
+    out = validate_category_overrides(
+        {"housing_cold": {"A": 60, "B": 40}, "media": {}}, ["A", "B"]
+    )
+    assert out == {"housing_cold": {"A": 60.0, "B": 40.0}}
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        [],
+        {"rent": {"A": 50, "B": 50}},  # not a life area
+        {"housing_cold": {"A": 50, "C": 50}},  # unknown person
+        {"housing_cold": {"A": 60, "B": 30}},  # sums to 90
+        {"housing_cold": {"A": 120, "B": -20}},  # out of range
+        {"housing_cold": {"A": True, "B": 50}},  # not a number
+        {"housing_cold": "60/40"},
+    ],
+)
+def test_validation_rejects(raw) -> None:
+    with pytest.raises(ValueError):
+        validate_category_overrides(raw, ["A", "B"])
+
+
+def test_override_fractions_skips_malformed_values() -> None:
+    assert override_fractions({"housing_cold": {"A": 60, "B": "x"}, "bad": 3}) == {
+        "housing_cold": {"A": 0.6}
+    }
+    assert override_fractions(None) == {}
+
+
+class _Json:
+    def json(self, data, status_code=200):
+        return SimpleNamespace(_data=data, _status=status_code)
+
+
+def _request(is_admin: bool, body=None):
+    user = SimpleNamespace(id="u1", name="Max", is_admin=is_admin)
+    request = MagicMock()
+    request.get.side_effect = lambda k, d=None: user if k == "hass_user" else d
+    request.query = {}
+    request.json = AsyncMock(return_value=body or {})
+    hass = MagicMock()
+    request.app = {"hass": hass}
+    return request
+
+
+async def test_split_endpoint_stores_validated_percentages(monkeypatch) -> None:
+    from custom_components.finance_dashboard.api import setup
+
+    entry = SimpleNamespace(data={}, options={"split_model": SPLIT_MODEL_EQUAL})
+    mgr = SimpleNamespace(persons=[{"name": "A"}, {"name": "B"}], budget_plan=_plan(),
+                          _entry=entry)
+    monkeypatch.setattr(setup, "_get_manager", lambda hass: mgr)
+
+    def _update(_entry, **kw):
+        entry.options = kw["options"]
+
+    view = setup.FinanceDashboardSplitView()
+    view.json = _Json().json
+
+    assert (await view.get(_request(False)))._status == 403
+
+    resp = await view.get(_request(True))
+    assert resp._data["applies"] is True
+    assert resp._data["persons"] == ["A", "B"]
+    assert "housing_cold" in resp._data["categories"]
+
+    bad = _request(True, body={"category_overrides": {"housing_cold": {"A": 60, "B": 30}}})
+    bad.app["hass"].config_entries = SimpleNamespace(async_update_entry=_update)
+    resp = await view.put(bad)
+    assert resp._status == 400 and OPT_CATEGORY_OVERRIDES not in entry.options
+
+    good = _request(True, body={"category_overrides": {"housing_cold": {"A": 60, "B": 40}}})
+    good.app["hass"].config_entries = SimpleNamespace(async_update_entry=_update)
+    resp = await view.put(good)
+    assert resp._status == 200
+    assert entry.options[OPT_CATEGORY_OVERRIDES] == {"housing_cold": {"A": 60.0, "B": 40.0}}
+    assert entry.options["split_model"] == SPLIT_MODEL_EQUAL  # other options kept
+
+
+async def test_split_endpoint_reports_pooled_as_not_applying(monkeypatch) -> None:
+    from custom_components.finance_dashboard.api import setup
+
+    entry = SimpleNamespace(data={}, options={})  # default model: pooled_equal
+    mgr = SimpleNamespace(persons=[{"name": "A"}], budget_plan=_plan(), _entry=entry)
+    monkeypatch.setattr(setup, "_get_manager", lambda hass: mgr)
+    view = setup.FinanceDashboardSplitView()
+    view.json = _Json().json
+    resp = await view.get(_request(True))
+    assert resp._data["applies"] is False

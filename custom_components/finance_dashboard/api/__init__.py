@@ -88,6 +88,7 @@ from .setup import (
     FinanceDashboardPointsView,
     FinanceDashboardPotSuggestionsView,
     FinanceDashboardSetupView,
+    FinanceDashboardSplitView,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -197,6 +198,7 @@ async def async_register_api(hass: HomeAssistant) -> None:
     hass.http.register_view(FinanceDashboardGoalsView())
     hass.http.register_view(FinanceDashboardGoalView())
     hass.http.register_view(FinanceDashboardPointsView())
+    hass.http.register_view(FinanceDashboardSplitView())
     hass.http.register_view(FinanceDashboardAiView())
     hass.http.register_view(FinanceDashboardAiTestView())
     hass.http.register_view(FinanceDashboardPlanWizardView())

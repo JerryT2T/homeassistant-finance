@@ -9,7 +9,7 @@
  *                          points, ai). `embedded` hides the own Save bar; the wizard calls save().
  *   (neither)              legacy "Personen & Konten" card (persons + accounts) used by fd-overview.
  *
- * Sections: persons, accounts, payday, region, notifications, ai, points, goals, banks, advanced.
+ * Sections: persons, accounts, payday, region, notifications, ai, points, goals, split, banks, advanced.
  *
  *   GET/PUT finance_dashboard/assignments
  *     {persons:[{name, display_name, ha_users:[id]}], ha_users:[...],
@@ -20,6 +20,7 @@
  *                                              PUT {purpose, granted}; the setup shows only "categorize", Settings lists all
  *   GET/PUT finance_dashboard/setup/points     {entity_id}
  *   GET/POST finance_dashboard/setup/goals, DELETE setup/goals/{id}
+ *   GET/PUT finance_dashboard/setup/split     {split_model, applies, persons, categories, category_overrides:{area:{person:pct}}}
  *   POST finance_dashboard/demo/toggle
  *
  * Properties: hass (required), data (optional pre-loaded /assignments payload).
@@ -31,7 +32,7 @@
  */
 
 const DOMAIN = "finance_dashboard";
-const ALL = ["persons", "accounts", "review", "payday", "region", "notifications", "ai", "history", "points", "goals", "banks", "advanced"];
+const ALL = ["persons", "accounts", "review", "payday", "region", "notifications", "ai", "history", "points", "goals", "split", "banks", "advanced"];
 const POINTS_EVENT = "finance_dashboard_points_awarded";
 const STATES = [
   ["DE-BW", "Baden-Württemberg"], ["DE-BY", "Bayern"], ["DE-BE", "Berlin"], ["DE-BB", "Brandenburg"],
@@ -134,6 +135,15 @@ const FB = {
     "settings.sec.history": "Buchungshistorie",
     "settings.sec.points": "Punkte",
     "settings.sec.goals": "Sparziele",
+    "settings.sec.split": "Aufteilung je Bereich",
+    "settings.split.intro": "Gemeinsame Kosten werden nach dem Aufteilungsmodell verteilt. Für einzelne Lebensbereiche kannst du eine eigene Aufteilung festlegen, zum Beispiel Wohnen 60/40.",
+    "settings.split.pooled": "Beim Modell „Gemeinsamer Topf“ zahlt der Topf alle gemeinsamen Kosten. Eine Aufteilung je Bereich wirkt dort nicht.",
+    "settings.split.need_two": "Eine eigene Aufteilung braucht mindestens zwei Personen.",
+    "settings.split.empty": "Noch keine eigene Aufteilung: alle Bereiche folgen dem Aufteilungsmodell.",
+    "settings.split.add": "Bereich hinzufügen",
+    "settings.split.remove": "Entfernen",
+    "settings.split.sum": "Summe: $sum %",
+    "settings.split.sum_err": "$category: Die Anteile müssen zusammen 100 % ergeben.",
     "settings.sec.banks": "Banken",
     "settings.sec.advanced": "Erweitert",
     "settings.sec.review": "Abgleich",
@@ -306,6 +316,15 @@ const FB = {
     "settings.sec.history": "Booking history",
     "settings.sec.points": "Points",
     "settings.sec.goals": "Savings goals",
+    "settings.sec.split": "Split per area",
+    "settings.split.intro": "Shared costs follow the split model. For single life areas you can set a split of their own, for example housing 60/40.",
+    "settings.split.pooled": "With the “shared pool” model the pool pays every shared cost, so a split per area has no effect.",
+    "settings.split.need_two": "A split of its own needs at least two people.",
+    "settings.split.empty": "No split of its own yet: every area follows the split model.",
+    "settings.split.add": "Add area",
+    "settings.split.remove": "Remove",
+    "settings.split.sum": "Total: $sum %",
+    "settings.split.sum_err": "$category: the shares must add up to 100 %.",
     "settings.sec.banks": "Banks",
     "settings.sec.advanced": "Advanced",
     "settings.sec.review": "Reconciliation",
@@ -604,7 +623,7 @@ class FdSettings extends HTMLElement {
     this._loaded = new Set();
     this._d = {};
     this._msg = {};
-    this._dr = { payday: {}, region: {}, notif: {}, ai: {}, points: { q: "" }, goal: null };
+    this._dr = { payday: {}, region: {}, notif: {}, ai: {}, points: { q: "" }, goal: null, split: {} };
     this._base = {};
     return this.load();
   }
@@ -617,6 +636,7 @@ class FdSettings extends HTMLElement {
       accounts: [["hhcat", "ownership/household-categories"]],
       review: [["review", "review"]],
       ai: [["ai", "setup/ai"], ["consents", "setup/ai/consents"]], points: [["points", "setup/points"]],
+      split: [["split", "setup/split"]],
     }[sec] || [];
     for (const [key, path] of need) {
       if (this._loaded.has(key)) continue;
@@ -654,8 +674,11 @@ class FdSettings extends HTMLElement {
       this._dr.hhcat = new Set(v.categories || []);
     } else if (key === "points") {
       this._dr.points = { entity_id: v.entity_id || "", q: "" };
+    } else if (key === "split") {
+      this._dr.split = Object.fromEntries(Object.entries(v.category_overrides || {}).map(([cat, shares]) =>
+        [cat, Object.fromEntries(Object.entries(shares || {}).map(([p, pct]) => [p, String(pct)]))]));
     }
-    const actions = { setup: ["payday", "region", "notif"], ai: ["ai"], hhcat: ["hhcat"], points: ["points"] }[key] || [];
+    const actions = { setup: ["payday", "region", "notif"], ai: ["ai"], hhcat: ["hhcat"], points: ["points"], split: ["split"] }[key] || [];
     for (const a of actions) this._base[a] = this._snap(a);
   }
 
@@ -1151,6 +1174,68 @@ class FdSettings extends HTMLElement {
       <div class="bar"><button type="button" class="btn" data-goal-add>${escHtml(tr("settings.goals.add"))}</button></div>`;
   }
 
+  /** Per life area: a share per person that replaces the split model for that area. */
+  _s_split() {
+    const { escHtml, catLabel } = window._fd;
+    const v = this._d.split;
+    if (!v) return this._loading("split");
+    const intro = `<p class="muted">${escHtml(tr("settings.split.intro"))}</p>`;
+    if (!v.applies) return `${intro}<p class="muted">${escHtml(tr("settings.split.pooled"))}</p>`;
+    const persons = v.persons || [];
+    if (persons.length < 2) return `${intro}<p class="muted">${escHtml(tr("settings.split.need_two"))}</p>`;
+    const dr = this._dr.split || (this._dr.split = {});
+    const dn = (n) => { const p = this._personList().find((x) => x.name === n); return p ? this._dn(p) : n; };
+    const rows = Object.keys(dr).map((cat) => {
+      const fields = persons.map((p) => `<div class="f"><label>${escHtml(dn(p))}
+        <input type="number" min="0" max="100" step="any" inputmode="decimal" data-sp="${escHtml(cat)}|${escHtml(p)}" value="${escHtml(dr[cat][p] ?? "")}"></label></div>`).join("");
+      return `<div class="row"><div class="who"><b>${escHtml(catLabel(cat))}</b><span data-spsum="${escHtml(cat)}">${escHtml(this._splitSumText(cat))}</span></div>
+        <div class="flds">${fields}</div>
+        <button type="button" class="btn ghost sm" data-sprm="${escHtml(cat)}" aria-label="${escHtml(tr("settings.split.remove") + ": " + catLabel(cat))}">${escHtml(tr("settings.split.remove"))}</button></div>`;
+    }).join("");
+    const free = (v.categories || []).filter((c) => !(c in dr));
+    const add = free.length ? `<h4>${escHtml(tr("settings.split.add"))}</h4><div class="opts">${free.map((c) =>
+      `<button type="button" class="chip-btn" data-spadd="${escHtml(c)}">+ ${escHtml(catLabel(c))}</button>`).join("")}</div>` : "";
+    return `${intro}${rows || `<p class="muted">${escHtml(tr("settings.split.empty"))}</p>`}${add}${this._bar("split")}`;
+  }
+
+  _splitShares(cat) {
+    const persons = (this._d.split || {}).persons || [];
+    const row = (this._dr.split || {})[cat] || {};
+    return persons.map((p) => [p, Number(String(row[p] ?? "").replace(",", "."))]);
+  }
+
+  _splitSumText(cat) {
+    const sum = this._splitShares(cat).reduce((a, [, x]) => a + (Number.isFinite(x) ? x : 0), 0);
+    return tr("settings.split.sum", { sum: Math.round(sum * 100) / 100 });
+  }
+
+  /** New area: an equal share each (the remainder cent goes to the first person). */
+  _splitAdd(cat) {
+    const persons = (this._d.split || {}).persons || [];
+    const each = Math.floor(10000 / persons.length) / 100;
+    const first = Math.round((100 - each * (persons.length - 1)) * 100) / 100;
+    this._dr.split[cat] = Object.fromEntries(persons.map((p, i) => [p, String(i ? each : first)]));
+  }
+
+  async _saveSplit() {
+    const body = {};
+    for (const cat of Object.keys(this._dr.split || {})) {
+      const shares = this._splitShares(cat);
+      if (shares.some(([, x]) => !Number.isFinite(x) || x < 0 || x > 100)
+        || Math.abs(shares.reduce((a, [, x]) => a + x, 0) - 100) > 0.01) {
+        return this._fail(tr("settings.split.sum_err", { category: window._fd.catLabel(cat) }), "split"), false;
+      }
+      body[cat] = Object.fromEntries(shares);
+    }
+    try {
+      this._d.split = await this._put("setup/split", { category_overrides: body });
+      this._initDraft("split");
+      this._renderSec("split"); this._done("split", this._d.split);
+      this._toast(tr("settings.recalculated"), "success");
+      return true;
+    } catch (e) { this._fail(this._errText(e), "split"); return false; }
+  }
+
   _s_review() {
     const { escHtml, fmtDate } = window._fd;
     const at = this._d.review && this._d.review.reviewed_at;
@@ -1259,6 +1344,12 @@ class FdSettings extends HTMLElement {
         this._removeKey();
       } else if (d.aiTest !== undefined) {
         this._testAi();
+      } else if (d.spadd) {
+        this._splitAdd(d.spadd);
+        this._renderSec("split");
+      } else if (d.sprm) {
+        delete this._dr.split[d.sprm];
+        this._renderSec("split");
       } else if (d.goalAdd !== undefined) {
         this._addGoal();
       } else if (d.goalRm) {
@@ -1285,6 +1376,14 @@ class FdSettings extends HTMLElement {
           const q = sh.getElementById("pt-q");
           if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
         }
+        return;
+      }
+      if (d.sp !== undefined) {
+        const j = d.sp.indexOf("|");
+        const cat = d.sp.slice(0, j);
+        if (this._dr.split[cat]) this._dr.split[cat][d.sp.slice(j + 1)] = el.value;
+        const sum = sh.querySelector(`[data-spsum="${window.CSS.escape(cat)}"]`);
+        if (sum) sum.textContent = this._splitSumText(cat);
         return;
       }
       const cardAt = (v) => { const j = v.lastIndexOf(":"); return this._draft.cards[v.slice(0, j)]?.[Number(v.slice(j + 1))]; };
@@ -1334,7 +1433,8 @@ class FdSettings extends HTMLElement {
 
   _saveSection(kind) {
     return { assign: () => this._save(), payday: () => this._savePayday(), region: () => this._saveRegion(),
-      notif: () => this._saveNotif(), ai: () => this._saveAi(), points: () => this._savePoints() }[kind]?.();
+      notif: () => this._saveNotif(), ai: () => this._saveAi(), points: () => this._savePoints(),
+      split: () => this._saveSplit() }[kind]?.();
   }
 
   async _put(path, body) {

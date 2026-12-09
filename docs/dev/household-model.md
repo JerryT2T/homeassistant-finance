@@ -19,7 +19,10 @@ Four modes for cost distribution:
 applying it again would flatten exactly the individual-cost differences the model preserves.
 
 Additional: remainder split ("no split" or "equal distribution"); optional category-level override
-of the split (not implemented yet).
+of the split: entry option `category_overrides` `{life_area: {person: pct}}` (Settings → "Aufteilung je
+Bereich", `PUT /setup/split`). It applies to the ratio models (equal / proportional / custom) and only to
+the areas it names; `pooled_equal` pays shared costs from the pool and ignores it. The plan path passes
+the month's shared positions as cost items (`model_from_plan`), so a shared credit nets inside its area.
 
 ## Account owner sets and who owns an expense (`ownership.py`)
 
