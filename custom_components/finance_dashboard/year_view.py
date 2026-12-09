@@ -50,6 +50,7 @@ from .tx_dates import effective_day
 TOP_CATEGORIES = 8
 TOP_OUTLIERS = 5
 TOP_FIXED = 5
+CONTRACT_SHARED = "shared"  # the household as contracts and their filter spell it
 HINT_MIN_EUR = 100.0
 HINT_MIN_SHARE = 0.02
 
@@ -202,12 +203,15 @@ def fixed_year(contracts: list[dict[str, Any]] | None, view: str, person: str | 
 
     Person view: the person's own contracts; household view: shared ones only
     (a person's contract is private). Candidates and ended series never count.
+    Contracts spell the household ``"shared"`` (``contracts._owner_of``), not
+    ``OWNER_SHARED``; both are read, ``owner`` is the contracts filter token.
     """
-    owner = person if view == "person" else OWNER_SHARED
+    owner = person if view == "person" else CONTRACT_SHARED
+    wanted = {owner} if view == "person" else {CONTRACT_SHARED, OWNER_SHARED}
     rows = [
         c
         for c in contracts or []
-        if c.get("owner") == owner
+        if c.get("owner") in wanted
         and not c.get("candidate")
         and c.get("status") != "ended"
         and c.get("kind", "contract") in ("contract", "subscription")
