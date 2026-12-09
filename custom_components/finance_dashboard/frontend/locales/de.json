@@ -44,7 +44,7 @@
   "home.alert.bank_limit": "$bank: Abruflimit erreicht",
   "home.alert.renew": "Zugang erneuern",
   "home.alert.open_status": "Datenstand öffnen",
-  "home.alert.bank_limit_until": "Wieder möglich ab $time",
+  "home.alert.bank_limit_until": "Automatischer Abruf pausiert bis $time – manueller Import möglich",
   "home.alert.open": "Eilmeldungen öffnen",
   "home.alert.count": "$n Meldungen",
   "home.alert.one": "1 Meldung",

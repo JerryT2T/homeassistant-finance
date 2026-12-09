@@ -44,7 +44,7 @@
   "home.alert.bank_limit": "$bank: fetch limit reached",
   "home.alert.renew": "Renew access",
   "home.alert.open_status": "Open data status",
-  "home.alert.bank_limit_until": "Possible again from $time",
+  "home.alert.bank_limit_until": "Automatic fetch paused until $time – manual import still works",
   "home.alert.open": "Open alerts",
   "home.alert.count": "$n alerts",
   "home.alert.one": "1 alert",

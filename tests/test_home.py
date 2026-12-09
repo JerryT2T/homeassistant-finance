@@ -638,5 +638,24 @@ def test_alert_actions_follow_the_alert_kind() -> None:
     assert [x["id"] for x in out["consent_expired"]["actions"]] == ["renew_consent"]
     # a failed fetch or a bank limit does not ask to renew a consent that is still valid
     assert [x["id"] for x in out["bank_error"]["actions"]] == ["open_bank_status"]
-    assert out["bank_limit"]["actions"] == []
+    # a limit pauses only the scheduled fetch: a manual import still works, so
+    # the alert leads to the data status where it is started
+    assert [x["id"] for x in out["bank_limit"]["actions"]] == ["open_bank_status"]
+    assert out["bank_limit"]["actions"][0]["bank_id"] == "b3"
     assert out["bank_limit"]["until"] == "2026-04-15T13:00:00+00:00"
+
+
+def test_bank_limit_alert_text_does_not_gate_the_manual_import() -> None:
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    loc = root / "custom_components" / "finance_dashboard" / "frontend" / "locales"
+    de = json.loads((loc / "de.json").read_text(encoding="utf-8"))["home.alert.bank_limit_until"]
+    en = json.loads((loc / "en.json").read_text(encoding="utf-8"))["home.alert.bank_limit_until"]
+    # blocked_until gates only the background fetch (fetch_budget.decide):
+    # the text must not tell the user to wait before importing by hand
+    assert "$time" in de and "$time" in en
+    assert "Automatischer Abruf" in de and "manueller Import" in de
+    assert "Automatic fetch" in en and "manual import" in en
+    assert "Wieder möglich" not in de and "Possible again" not in en

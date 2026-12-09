@@ -468,9 +468,10 @@ def _alerts(banks: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "severity": "info",
                     "kind": "bank_limit",
                     "title": title,
-                    # A limit has no action: the alert says when fetching works again.
+                    # The block pauses only the scheduled (background) fetch; an
+                    # attended import still runs, so the alert leads to it.
                     "until": b.get("blocked_until"),
-                    "actions": [],
+                    "actions": [{"id": "open_bank_status", "bank_id": bid}],
                 }
             )
     return out
