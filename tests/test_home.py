@@ -625,3 +625,18 @@ def test_plan_month_of_a_person_cycle_that_starts_in_the_previous_household_cycl
         )
         assert out["cycle"]["start"] == "2026-12-01"
         assert out["person_budget"]["budget"] == 1500.0  # 2000 - December's 500
+
+
+def test_alert_actions_follow_the_alert_kind() -> None:
+    from custom_components.finance_dashboard.home import _alerts
+
+    out = {a["kind"]: a for a in _alerts([
+        {"bank_id": "b1", "title": "B1", "consent_state": "expired"},
+        {"bank_id": "b2", "title": "B2", "last_error": "timeout"},
+        {"bank_id": "b3", "title": "B3", "blocked_until": "2026-04-15T13:00:00+00:00"},
+    ])}
+    assert [x["id"] for x in out["consent_expired"]["actions"]] == ["renew_consent"]
+    # a failed fetch or a bank limit does not ask to renew a consent that is still valid
+    assert [x["id"] for x in out["bank_error"]["actions"]] == ["open_bank_status"]
+    assert out["bank_limit"]["actions"] == []
+    assert out["bank_limit"]["until"] == "2026-04-15T13:00:00+00:00"

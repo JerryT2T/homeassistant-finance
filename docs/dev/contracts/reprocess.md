@@ -16,11 +16,16 @@ No body. Replays the raw archive into a fresh ledger (forced), re-derives catego
 
 ## GET /api/finance_dashboard/freshness  (cache read; auth required)
 
-Non-admin: `{as_of, last_import}`.
+Non-admin: `{as_of, last_import, daily_refresh}`.
+
+`daily_refresh` (every user; "Veraltet" depends on it): `{enabled, hour, minute, next_at}` from the
+`daily_refresh_*` options (`freshness.daily_refresh_info`); `next_at` is the next local slot (ISO),
+`null` with `enabled:false`. Read from the options only, never a bank call.
 
 Admin:
 ```json
 {
+  "daily_refresh": {"enabled": true, "hour": 6, "minute": 30, "next_at": "ISO ts | null"},
   "as_of": "ISO ts of last successful bank refresh (now if none)",
   "last_import": "ISO ts | null  (newest non-failed import_* log entry)",
   "last_reprocess": "ISO ts | null (newest non-failed reprocess / processing_upgrade)",

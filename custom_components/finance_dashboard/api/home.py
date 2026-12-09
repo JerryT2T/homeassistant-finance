@@ -95,18 +95,38 @@ class FinanceDashboardHomeView(HomeAssistantView):
                 )
             except Exception:  # noqa: BLE001 - the home renders without the hint
                 _LOGGER.debug("Home hint inputs unavailable", exc_info=True)
-        return self.json(
-            manager.get_home(
-                person=person,
-                view=view,
-                horizon=horizon,
-                demo=want_demo,
-                include_recent=is_admin(request),  # individual bookings: admin only
-                year_inputs=year_inputs,
-                goals=goals,
-                insight_inputs=insight_inputs,
-            )
+        payload = manager.get_home(
+            person=person,
+            view=view,
+            horizon=horizon,
+            demo=want_demo,
+            include_recent=is_admin(request),  # individual bookings: admin only
+            year_inputs=year_inputs,
+            goals=goals,
+            insight_inputs=insight_inputs,
         )
+        if is_admin(request) and not (want_demo or getattr(manager, "demo_mode", False) is True):
+            await _count_question_queue(request, manager, payload)
+        return self.json(payload)
+
+
+async def _count_question_queue(request: web.Request, manager, payload: dict) -> None:
+    """Set the Start badge to the Fragen page's count (admin only, cache read).
+
+    ``build_home`` counts only the merchant questions of the viewed scope; the
+    page also asks about refunds, transfers and contracts, always for the
+    household. Without this the badge said "Alles erledigt" while the page
+    had cards. Non-admins keep the merchant count: their badge is hidden.
+    """
+    from .questions import async_question_queue
+
+    try:
+        queue = await async_question_queue(request, manager)
+    except Exception:  # noqa: BLE001 - the home renders with the merchant count
+        _LOGGER.debug("Question queue unavailable", exc_info=True)
+        return
+    if isinstance(queue, dict) and isinstance(queue.get("questions_open"), int):
+        payload["questions_open"] = queue["questions_open"]
 
 
 class FinanceDashboardPotsView(HomeAssistantView):

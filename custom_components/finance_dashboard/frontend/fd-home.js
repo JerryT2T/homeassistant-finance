@@ -824,8 +824,10 @@ class FdHome extends HTMLElement {
     const star = q ? this._t("home.star", { n: q }) : this._t("home.star.none");
     const gear = this._t("home.settings");
     const hhc = this._view === "household" ? `<span class="hhchip">${this._t("home.view.household")}</span>` : "";
-    return `${hhc}<button class="ib ask" data-act="ask" data-tip="${this._e(star)}" aria-label="${this._e(star)}">
-    <span class="ring" style="--p:${q ? 86 : 100}%"><span>★</span></span>${q ? `<b>${Math.min(q, 10)}</b>` : ""}<span class="qt">${this._e(q ? this._plural("home.top.questions", q) : this._t("home.top.questions_none"))}</span></button>
+    // The Fragen page is admin-only: a member's star would lead to "nur für Administratoren".
+    const ask = this._isAdmin ? `<button class="ib ask" data-act="ask" data-tip="${this._e(star)}" aria-label="${this._e(star)}">
+    <span class="ring" style="--p:${q ? 86 : 100}%"><span>★</span></span>${q ? `<b>${Math.min(q, 10)}</b>` : ""}<span class="qt">${this._e(q ? this._plural("home.top.questions", q) : this._t("home.top.questions_none"))}</span></button>` : "";
+    return `${hhc}${ask}
   <button class="ib gear" data-act="settings" data-tip="${this._e(gear)}" aria-label="${this._e(gear)}">${GEAR}</button>`;
   }
 
@@ -838,10 +840,22 @@ class FdHome extends HTMLElement {
   _panelsHtml() {
     const d = this._data || {};
     if (!this._alertsOpen || !(d.alerts || []).length) return "";
-    return `<div class="panel" role="region" aria-label="${this._t("home.alert.open")}">${d.alerts.map((a) => `
-        <div class="alert ${a.severity}"><span>${this._e(this._alertTitle(a))}</span>
-        <span><button class="btn sm" data-act="renew">${this._t("home.alert.renew")}</button></span></div>`).join("")}
+    return `<div class="panel" role="region" aria-label="${this._t("home.alert.open")}">${d.alerts.map((a) => {
+      const btns = (a.actions || []).map((x) => this._alertAction(x)).join("");
+      const until = a.kind === "bank_limit" && a.until ? window._fd.fmtDate(a.until, true) : "";
+      const title = this._e(this._alertTitle(a)) + (until ? `<br><small class="muted">${this._e(this._t("home.alert.bank_limit_until", { time: until }))}</small>` : "");
+      return `
+        <div class="alert ${a.severity}"><span>${title}</span>${btns ? `<span>${btns}</span>` : ""}</div>`;
+    }).join("")}
         <div class="acts"><button class="btn ghost sm" data-act="alerts">${this._t("home.alert.close")}</button></div></div>`;
+  }
+
+  /** One button per action the backend sent; an unknown action draws nothing. */
+  _alertAction(x) {
+    const id = x && x.id;
+    if (id === "renew_consent") return `<button class="btn sm" data-act="renew">${this._t("home.alert.renew")}</button>`;
+    if (id === "open_bank_status") return `<button class="btn sm" data-act="fresh">${this._t("home.alert.open_status")}</button>`;
+    return "";
   }
 
   // ---- segment ----------------------------------------------------------
@@ -1167,7 +1181,8 @@ class FdHome extends HTMLElement {
     const g = this._gate;
     if (g && !g.ready) {
       const when = g.ready_from ? window._fd.fmtDate(g.ready_from) : "";
-      return `<span class="muted" role="status">${when ? this._t("home.plan.gate", { date: when }) : this._t("home.plan.gate_nodata")}</span>`;
+      // Older bookings close the gate sooner than waiting: link the history import.
+      return `<span class="muted" role="status">${when ? this._t("home.plan.gate", { date: when }) : this._t("home.plan.gate_nodata", { required: g.required || 3 })}</span> <button class="${cls}" data-act="settings" data-section="history">${this._t("home.plan.history")}</button>`;
     }
     return `<button class="${cls}" data-act="planwizard">${this._t("home.cycle.plan_create")}</button>`;
   }
@@ -1513,10 +1528,14 @@ class FdHome extends HTMLElement {
     const f = y.fixed_year;
     if (!f || !(f.yearly > 0)) return "";
     const items = (f.items || []).slice(0, 3).map((i) => `<div class="row"><span>${this._e(i.name)}</span><span class="amt">${this._m(i.yearly, false)}</span></div>`).join("");
-    return `<section class="card"><div class="h"><span>${this._t("home.year.fixed_title")}</span></div>
+    // The card counts one owner's contracts (household: shared only); the title
+    // says so and the link opens the contracts filtered the same way.
+    const title = y.scope === "household" ? "home.year.fixed_title_shared" : y.scope === "person" ? "home.year.fixed_title_own" : "home.year.fixed_title";
+    const owner = f.owner ? ` data-fowner="${this._e(f.owner)}"` : "";
+    return `<section class="card"><div class="h"><span>${this._t(title)}</span></div>
       <div class="yrow"><span class="big sm">${this._m(f.yearly, false)}</span></div>
       <div class="cap">${this._plural("home.year.fixed_sub", f.count || 0, { monthly: this._m(f.monthly, false) })}</div>${items}
-      <button class="more" data-act="nav" data-target="${this._e(f.link || "contracts")}">${this._t("home.year.fixed_open")} ›</button></section>`;
+      <button class="more" data-act="nav" data-target="${this._e(f.link || "contracts")}"${owner}>${this._t("home.year.fixed_open")} ›</button></section>`;
   }
 
   /** Shared first, then each person as a total; the bar shows the proportions. */
@@ -1718,7 +1737,7 @@ class FdHome extends HTMLElement {
           : this._t("home.opt.under", { amount: this._m(Math.abs(dev), false) });
         const acts = light ? "" : `<div class="acts">
           <button class="btn sm dsk ghost" data-act="editpot" data-id="${this._e(p.id)}">${this._t("home.opt.adjust")}</button>
-          ${over ? `<button class="btn sm dsk ghost" data-act="nav" data-target="questions">${this._t("home.opt.rule")}</button>` : ""}
+          ${over && this._isAdmin ? `<button class="btn sm dsk ghost" data-act="nav" data-target="questions">${this._t("home.opt.rule")}</button>` : ""}
           ${cats.some((c) => CONTRACT_CATS.has(c)) ? `<button class="btn sm dsk ghost" data-act="nav" data-target="contracts">${this._t("home.opt.contract")}</button>` : ""}</div>`;
         return `<div class="opt ${this._cls(p.status)}"><div class="row"><span><b>${this._e(p.name)}</b></span><span class="amt">${this._m(p.spent, false)} / ${this._m(p.cycle_budget, false)}</span></div>
           <p><span class="chip">${over ? "+" : "−"}${this._m(Math.abs(dev), false)}</span> ${reading}</p>${acts}</div>`;
@@ -1945,7 +1964,7 @@ class FdHome extends HTMLElement {
       case "alerts": this._alertsOpen = !this._alertsOpen; this._paint(); break;
       case "fresh": this._nav("freshness"); break;
       case "settings": this._nav("settings", t.dataset.section ? { section: t.dataset.section } : {}); break;
-      case "nav": this._nav(t.dataset.target); break;
+      case "nav": this._nav(t.dataset.target, t.dataset.fowner ? { filter: { owners: [t.dataset.fowner] } } : undefined); break;
       case "ask": this._nav("questions"); break;
       case "review": this._nav("review"); break;
       case "ycyc": {

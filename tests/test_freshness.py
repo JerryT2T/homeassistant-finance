@@ -139,7 +139,7 @@ async def test_import_and_reprocess_are_logged_and_reprocess_never_calls_bank():
     assert data["last_import"] and data["last_reprocess"]
     assert data["log"][0]["kind"] == "reprocess"
     assert data["derivation"]["ok"] is True
-    assert set(mgr.get_freshness(admin=False)) == {"as_of", "last_import"}
+    assert set(mgr.get_freshness(admin=False)) == {"as_of", "last_import", "daily_refresh"}
 
 
 @pytest.mark.asyncio
@@ -186,3 +186,27 @@ def test_data_quality_is_admin_only():
     kw = {"as_of": "x", "log": [], "processing_version": 1, "validity": [], "check": {}}
     assert build_freshness(**kw, admin=True, data_quality=q)["data_quality"] == q
     assert "data_quality" not in build_freshness(**kw, admin=False, data_quality=q)
+
+
+def test_daily_refresh_info_names_the_next_slot():
+    from datetime import datetime
+
+    from custom_components.finance_dashboard.freshness import daily_refresh_info
+
+    before = datetime(2026, 4, 15, 6, 0)
+    info = daily_refresh_info((6, 30), before)
+    assert info == {"enabled": True, "hour": 6, "minute": 30,
+                    "next_at": "2026-04-15T06:30:00"}
+    # once the slot passed, the next one is tomorrow
+    assert daily_refresh_info((6, 30), datetime(2026, 4, 15, 6, 30))["next_at"] == (
+        "2026-04-16T06:30:00")
+    assert daily_refresh_info(None, before) == {
+        "enabled": False, "hour": None, "minute": None, "next_at": None}
+
+
+def test_every_user_sees_when_the_daily_import_runs():
+    kw = {"as_of": "A", "log": [], "processing_version": 2, "validity": [], "check": {}}
+    dr = {"enabled": True, "hour": 6, "minute": 30, "next_at": "N"}
+    assert build_freshness(admin=False, daily_refresh=dr, **kw)["daily_refresh"] == dr
+    assert build_freshness(admin=True, daily_refresh=dr, **kw)["daily_refresh"] == dr
+    assert "daily_refresh" not in build_freshness(admin=True, **kw)

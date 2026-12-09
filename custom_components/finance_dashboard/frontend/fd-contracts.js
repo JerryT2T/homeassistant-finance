@@ -600,6 +600,9 @@ class FdContracts extends HTMLElement {
     this._wired = false;
   }
 
+  /** A filter spec to open with (e.g. {owners: ["shared"]}); applied on the next load. */
+  set initialSpec(spec) { this._initSpec = spec && typeof spec === "object" ? spec : null; }
+
   get hass() { return this._hass; }
   set hass(h) {
     const first = !this._hass;
@@ -639,6 +642,12 @@ class FdContracts extends HTMLElement {
       return this._render();
     }
     if (!this._f) { this._f = this._cf().defaultSpec(); this._restoreSpec(); this._syncToolbar(true); }
+    if (this._initSpec) {
+      // Opened from a pre-filtered link: that filter alone, so a remembered one cannot hide its scope.
+      this._f = this._cf().validateSpec({ ...this._cf().defaultSpec(), ...this._initSpec }).spec;
+      this._initSpec = null;
+      this._syncToolbar(true);
+    }
     // The add-ons (AI search status, reserves, the account list) start now, in
     // parallel, and must not hold the contracts back: the list renders as soon
     // as /contracts and the labels are in.

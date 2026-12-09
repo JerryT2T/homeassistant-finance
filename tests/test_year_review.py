@@ -79,6 +79,8 @@ def test_privacy_person_and_household_scopes(world):
     assert p["categories_scope"] == "own"
     assert p["fixed_year"]["count"] == 2 or p["fixed_year"]["count"] == 1  # own contracts only
     assert all(i["name"] != "Autoversicherung" for i in p["fixed_year"]["items"])
+    # the card's link opens the contracts filtered to the same owner
+    assert p["fixed_year"]["owner"] == "Anna" and h["fixed_year"]["owner"] == "shared"
 
 
 def test_person_saved_carries_shared_part_and_budget_includes_free_money(world):

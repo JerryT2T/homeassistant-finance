@@ -268,6 +268,8 @@ ${SHARED_CSS}
         el.setAttribute("mode", "page");
         if (detail && detail.section) el.setAttribute("section", detail.section);
       }
+      // A link that opens the contracts pre-filtered (Start's year card: its owner).
+      if (target === "contracts" && detail && detail.filter) el.initialSpec = detail.filter;
       el.classList.add("subbody");
       if (DEMO_AWARE.has(target) || target === "settings") el.demo = this._demo;
       el.hass = this._hass;
@@ -277,6 +279,7 @@ ${SHARED_CSS}
     } else if (target === "settings" && detail && detail.section) {
       this._subEl.setAttribute("section", detail.section);
     } else {
+      if (target === "contracts" && detail && detail.filter) this._subEl.initialSpec = detail.filter;
       this._reloadSub();
     }
     this._sub = target;

@@ -131,7 +131,7 @@ to the last 4 digits everywhere. `tests/test_docs_routes.py` fails when a regist
 | GET | `/refresh_status` | all (reduced) | cache | Refresh snapshot; non-admins get the stats without free text |
 | POST | `/refresh` | admin | **bank** | User import; needs `{"trigger": "user_import"}` (else 400), attended with PSU headers |
 | POST | `/reprocess` | admin | write | "Aktualisieren": rebuild from the stored raw data, no bank call |
-| GET | `/freshness` | all (reduced) | cache | Data freshness, import log, monthly validity; non-admin: `as_of` / `last_import` |
+| GET | `/freshness` | all (reduced) | cache | Data freshness, import log, monthly validity; non-admin: `as_of` / `last_import` / `daily_refresh` |
 | GET | `/bank_status` | all | cache | Per-bank consent, fetch budget, block, last error (no IBANs, no bookings) |
 | GET | `/settings` | all | cache | Panel options (`show_household`) and `is_admin` |
 | GET, POST | `/transfer_chains` | admin | cache / write | Detected transfer chains; POST confirms or rejects one |

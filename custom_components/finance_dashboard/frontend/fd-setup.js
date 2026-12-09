@@ -99,6 +99,7 @@ const FB = {
     "setup.gate.wait": "Haushaltsplan ab ca. $date möglich – dafür braucht es $required volle Monate Buchungen (bisher $cycles).",
     "setup.gate.wait_nodate": "Haushaltsplan möglich, sobald $required volle Monate Buchungen da sind (bisher $cycles).",
     "setup.gate.no_data": "Noch keine Buchungen. Für den Haushaltsplan braucht es $required volle Monate Buchungen.",
+    "setup.gate.history": "Ältere Buchungen nachladen",
     "setup.status.done": "erledigt",
     "setup.status.skipped": "übersprungen",
     "setup.status.pending": "offen",
@@ -172,6 +173,7 @@ const FB = {
     "setup.gate.wait": "Household plan possible from about $date – it needs $required full months of bookings (so far $cycles).",
     "setup.gate.wait_nodate": "Household plan possible once $required full months of bookings are in (so far $cycles).",
     "setup.gate.no_data": "No bookings yet. The household plan needs $required full months of bookings.",
+    "setup.gate.history": "Load older bookings",
     "setup.status.done": "done",
     "setup.status.skipped": "skipped",
     "setup.status.pending": "open",
@@ -474,9 +476,15 @@ class FdSetup extends HTMLElement {
     const { escHtml, fmtDate } = window._fd;
     const g = this._gate;
     if (!g || g.ready) return "";
-    if (!g.earliest_booked) return `<div class="note">${escHtml(tr("setup.gate.no_data", { required: g.required || 3 }))}</div>`;
+    if (!g.earliest_booked) return `<div class="note">${escHtml(tr("setup.gate.no_data", { required: g.required || 3 }))} ${this._historyLink()}</div>`;
     const when = g.ready_from ? (fmtDate ? fmtDate(g.ready_from) : g.ready_from) : "";
-    return `<div class="note">${escHtml(tr(when ? "setup.gate.wait" : "setup.gate.wait_nodate", { date: when, cycles: g.cycles || 0, required: g.required || 3 }))}</div>`;
+    return `<div class="note">${escHtml(tr(when ? "setup.gate.wait" : "setup.gate.wait_nodate", { date: when, cycles: g.cycles || 0, required: g.required || 3 }))} ${this._historyLink()}</div>`;
+  }
+
+  /** Older bookings close the plan gate sooner than waiting: link the history import. */
+  _historyLink() {
+    const { escHtml } = window._fd;
+    return `<button type="button" class="btn text" data-a="finish_history">${escHtml(tr("setup.gate.history"))}</button>`;
   }
 
   /** persons / accounts steps reuse fd-settings in "section" mode (its own Save bar hidden). */
@@ -541,6 +549,7 @@ class FdSetup extends HTMLElement {
     else if (a === "next") this._advance("done");
     else if (a === "finish") this._finish();
     else if (a === "finish_plan") this._finish(true);
+    else if (a === "finish_history") this._finish(false, true);
   }
 
   _go(i) {
@@ -634,13 +643,15 @@ class FdSetup extends HTMLElement {
     return n;
   }
 
-  async _finish(openPlan = false) {
+  async _finish(openPlan = false, openHistory = false) {
     if (this._busy) return;
     this._busy = true;
     try {
       await this._put({ complete: true });
       this._busy = false;
       if (openPlan) this.dispatchEvent(new CustomEvent("fd-open-plan-wizard", { bubbles: true, composed: true }));
+      // Settings > Buchungshistorie opens under the overlay before it closes.
+      if (openHistory) this.dispatchEvent(new CustomEvent("fd-navigate", { bubbles: true, composed: true, detail: { target: "settings", section: "history" } }));
       this._close(true);
     } catch (e) {
       this._busy = false;

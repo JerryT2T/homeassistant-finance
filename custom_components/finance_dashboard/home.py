@@ -468,6 +468,8 @@ def _alerts(banks: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "severity": "info",
                     "kind": "bank_limit",
                     "title": title,
+                    # A limit has no action: the alert says when fetching works again.
+                    "until": b.get("blocked_until"),
                     "actions": [],
                 }
             )

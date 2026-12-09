@@ -7,7 +7,7 @@ ever written to the log.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from .counted import amount_of
@@ -214,7 +214,23 @@ def derivation_check(
     }
 
 
-def build_freshness(
+def daily_refresh_info(schedule: tuple[int, int] | None, now: datetime) -> dict[str, Any]:
+    """When the one scheduled import runs: ``{enabled, hour, minute, next_at}``.
+
+    ``schedule`` is ``home.daily_refresh_schedule`` (``None``: switched off),
+    ``now`` local time. ``next_at`` is the next slot strictly after ``now``.
+    Pure: it only reads the options, it never starts a fetch.
+    """
+    if schedule is None:
+        return {"enabled": False, "hour": None, "minute": None, "next_at": None}
+    hour, minute = schedule
+    slot = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if slot <= now:
+        slot += timedelta(days=1)
+    return {"enabled": True, "hour": hour, "minute": minute, "next_at": slot.isoformat()}
+
+
+def build_freshness(  # noqa: PLR0913
     *,
     as_of: str,
     log: list[dict[str, Any]],
@@ -224,18 +240,24 @@ def build_freshness(
     admin: bool,
     last_bank_success: str | None = None,
     data_quality: list[dict[str, Any]] | None = None,
+    daily_refresh: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Assemble the endpoint payload; non-admins get only ``as_of`` / ``last_import``.
+    """Assemble the endpoint payload; non-admins get only ``as_of`` / ``last_import``
+    (and ``daily_refresh`` when given).
 
     ``last_bank_success`` covers imports from before the import log existed:
     without a logged import, the newest successful bank fetch is the last import.
+    ``daily_refresh`` (:func:`daily_refresh_info`) says when the scheduled
+    import runs; every user sees it, since "Veraltet" depends on it.
     """
     last_import = last_of(log, IMPORT_KINDS)
     li = last_import["at"] if last_import else last_bank_success
+    schedule = {"daily_refresh": daily_refresh} if daily_refresh is not None else {}
     if not admin:
-        return {"as_of": as_of, "last_import": li}
+        return {"as_of": as_of, "last_import": li, **schedule}
     last_rp = last_of(log, REPROCESS_KINDS)
     return {
+        **schedule,
         "as_of": as_of,
         "last_import": li,
         "last_reprocess": last_rp["at"] if last_rp else None,

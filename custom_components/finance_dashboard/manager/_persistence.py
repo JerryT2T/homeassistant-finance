@@ -355,15 +355,19 @@ class PersistenceMixin:
         """Freshness payload (cache read only, no bank call)."""
         from datetime import date
 
+        from homeassistant.util import dt as dt_util
+
         from ..account_identity import account_key
         from ..const import PROCESSING_VERSION
         from ..freshness import (
             LOG_KEY,
             build_freshness,
+            daily_refresh_info,
             derivation_check,
             monthly_validity,
             undated_accounts,
         )
+        from ..home import daily_refresh_schedule
 
         meta = self._ledger.meta
         log = list(meta.get(LOG_KEY) or [])
@@ -388,6 +392,10 @@ class PersistenceMixin:
             check=check,
             admin=admin,
             data_quality=quality,
+            daily_refresh=daily_refresh_info(
+                daily_refresh_schedule(getattr(getattr(self, "_entry", None), "options", None)),
+                dt_util.now(),
+            ),
             last_bank_success=max(
                 (b["last_success"] for b in self.get_bank_status() if b.get("last_success")),
                 default=None,

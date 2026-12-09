@@ -174,7 +174,7 @@ class FdBudgetPlan extends HTMLElement {
     const g = this._gate;
     if (g && !g.ready) {
       const when = g.ready_from ? window._fd.fmtDate(g.ready_from) : "";
-      return `<span class="muted" role="status">${when ? T("home.plan.gate", "Haushaltsplan ab ca. $date möglich", "Household plan possible from about $date", { date: when }) : T("home.plan.gate_nodata", "Haushaltsplan möglich, sobald 3 volle Monate Buchungen da sind", "Household plan possible once 3 full months of bookings are in")}</span>`;
+      return `<span class="muted" role="status">${when ? T("home.plan.gate", "Haushaltsplan ab ca. $date möglich", "Household plan possible from about $date", { date: when }) : T("home.plan.gate_nodata", "Haushaltsplan möglich, sobald $required volle Monate Buchungen da sind", "Household plan possible once $required full months of bookings are in", { required: g.required || 3 })}</span>`;
     }
     return `<button type="button" data-act="planwizard" style="min-height:var(--fd-touch);padding:0 16px;border:0;border-radius:var(--fd-r-pill);background:var(--fd-a700);color:var(--fd-on-accent);font:inherit;font-weight:500;cursor:pointer">${T("hh.plan.cta", "Haushaltsplan erstellen", "Create household plan")}</button>`;
   }

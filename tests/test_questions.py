@@ -457,3 +457,90 @@ def test_booking_answer_with_explicit_account_owner_clears_the_earlier_owner() -
     mem.set_booking_owner("k|L1", "Anna")
     mem.learn_booking("k|L1", "food", "")
     assert mem.booking_rule({"_ledger_id": "L1", "_account_key": "k"}) == {"category": "food"}
+
+
+# ---------------------------------------------------------------------------
+# One question queue: the Start badge counts what the Fragen page shows
+# ---------------------------------------------------------------------------
+
+
+def _candidate(sid: str, annual: float = 120.0) -> dict:
+    return {"id": sid, "candidate": True, "status": "active", "annual_cost": annual,
+            "creditor": f"Creditor {sid}", "dates": []}
+
+
+def test_queue_merges_refund_transfer_contract_and_merchant_cards() -> None:
+    from custom_components.finance_dashboard.manager._questions import merge_question_queue
+
+    data = {
+        "questions": [{"kind": "refund", "id": "r"}, {"kind": "transfer", "id": "t"},
+                      {"id": "m1"}, {"id": "m2"}],
+        "questions_open": 4, "questions_total": 4, "week_answered": 0,
+    }
+    out = merge_question_queue(data, [_candidate("c1")], date(2026, 4, 15))
+    assert [q["id"] for q in out["questions"]] == ["r", "t", "contract:c1", "m1", "m2"]
+    assert out["questions_open"] == 5 and out["questions_total"] == 5
+
+
+def test_queue_contract_and_merchant_cards_share_the_weekly_quota() -> None:
+    from custom_components.finance_dashboard.manager._questions import merge_question_queue
+
+    data = {"questions": [{"kind": "refund", "id": "r"}, *({"id": f"m{i}"} for i in range(10))],
+            "questions_total": 11, "week_answered": 8}  # 2 left this week
+    out = merge_question_queue(data, [_candidate("c1"), _candidate("c2"), _candidate("c3")],
+                               date(2026, 4, 15))
+    # refunds sit outside the quota; contract cards fill the two slots first
+    assert [q["id"] for q in out["questions"]] == ["r", "contract:c1", "contract:c2"]
+    assert out["questions_open"] == 3
+
+
+def test_queue_without_contracts_keeps_refund_and_merchant_cards() -> None:
+    from custom_components.finance_dashboard.manager._questions import merge_question_queue
+
+    data = {"questions": [{"kind": "transfer", "id": "t"}, {"id": "m1"}], "week_answered": 0}
+    out = merge_question_queue(data, None, date(2026, 4, 15))
+    assert out["questions_open"] == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("admin", "expected"), [(True, 7), (False, None)])
+async def test_home_badge_counts_the_whole_queue_for_admins(admin, expected) -> None:
+    from custom_components.finance_dashboard.api import home
+
+    def _get_home(**kw):
+        return {"view": kw["view"], "questions_open": 0}
+
+    mgr = SimpleNamespace(resolve_person=lambda u: None, get_home=_get_home, demo_mode=False)
+    queue = AsyncMock(return_value={"questions_open": 7})
+    view = home.FinanceDashboardHomeView()
+    view.json = lambda data, status_code=200: SimpleNamespace(_data=data, _status=status_code)
+    req = MagicMock()
+    user = SimpleNamespace(id="u1", is_admin=admin)
+    req.get.side_effect = lambda k, d=None: user if k == "hass_user" else d
+    req.query = {"horizon": "week", "view": "household"}
+    req.app = {"hass": MagicMock()}
+    with patch.object(home, "_get_manager", return_value=mgr), \
+         patch.object(home, "load_refund_inputs", AsyncMock()), \
+         patch("custom_components.finance_dashboard.api.questions.async_question_queue", queue):
+        resp = await view.get(req)
+    assert resp._status == 200
+    # members keep the merchant count: their badge is hidden, the page is admin-only
+    assert resp._data["questions_open"] == (expected if admin else 0)
+    assert queue.await_count == (1 if admin else 0)
+
+
+def test_digest_names_the_whole_queue() -> None:
+    from custom_components.finance_dashboard import notify
+
+    seen = {}
+
+    def _queue(user_id, contracts):
+        seen["contracts"] = contracts
+        return {"questions_open": 4}
+
+    mgr = SimpleNamespace(get_question_queue=_queue)
+    out = notify._with_question_queue(mgr, {"status": "good", "questions_open": 1}, ["c"])
+    assert out == {"status": "good", "questions_open": 4} and seen["contracts"] == ["c"]
+    assert notify._with_question_queue(SimpleNamespace(), {"questions_open": 1}, []) == {
+        "questions_open": 1}
+    assert notify._with_question_queue(mgr, None, []) is None

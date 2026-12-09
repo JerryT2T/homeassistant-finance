@@ -619,6 +619,25 @@ def _exceptions(
     return found
 
 
+def _with_question_queue(
+    manager: Any, home: dict[str, Any] | None, contracts: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """``home`` with ``questions_open`` of the whole queue the Fragen page shows.
+
+    The home payload counts only merchant questions; the digest names the
+    same number as the page (refund, transfer, contract and merchant cards).
+    """
+    queue = getattr(manager, "get_question_queue", None)
+    if home is None or queue is None:
+        return home
+    try:
+        count = queue(None, contracts)["questions_open"]
+    except Exception:  # noqa: BLE001 - the digest keeps the merchant count
+        _LOGGER.debug("Digest without the question queue", exc_info=True)
+        return home
+    return {**home, "questions_open": count} if isinstance(count, int) else home
+
+
 async def _run(hass: HomeAssistant, manager: Any, now: datetime | None) -> None:
     if getattr(manager, "demo_mode", False):
         return
@@ -662,6 +681,7 @@ async def _run(hass: HomeAssistant, manager: Any, now: datetime | None) -> None:
             home = manager.get_home(person=None, view="household", horizon="cycle")
         except Exception:  # noqa: BLE001
             _LOGGER.debug("Digest without home payload", exc_info=True)
+        home = _with_question_queue(manager, home, contracts)
         digest = build_digest(transactions, today, home)
         hass.bus.async_fire(EVENT_WEEKLY_DIGEST, digest)
         _persistent(hass, f"digest_{week}", "Finance – Wochenüberblick", digest["text"])

@@ -12,6 +12,7 @@ import json
 import logging
 import re
 from collections import Counter
+from datetime import date
 from typing import Any
 
 from homeassistant.util import dt as dt_util
@@ -19,6 +20,7 @@ from homeassistant.util import dt as dt_util
 from ..const import CATEGORY_OTHER, DEFAULT_CATEGORIES, DOMAIN
 from ..merchants import POINT_EVERY, _counterparty, merchant_key
 from ..points_target import async_award, person_of_user
+from ..questions import MAX_CONTRACT_QUESTIONS, WEEKLY_QUESTIONS, contract_questions
 from ..refund_matcher import QUESTION_PREFIX, refund_questions
 from ..storage_guard import StorageReadOnlyError, check_writable
 from ..transfer_detector import transfer_questions
@@ -42,6 +44,36 @@ class QuestionError(Exception):
         super().__init__(code)
         self.code = code
         self.detail = detail
+
+
+_UNSURE_KINDS = ("refund", "transfer")
+
+
+def merge_question_queue(
+    data: dict[str, Any], contracts: list[dict[str, Any]] | None, today: date
+) -> dict[str, Any]:
+    """The one question queue the Fragen page shows and the Start badge counts.
+
+    ``data`` is :meth:`QuestionsMixin.get_questions` (refund and transfer cards
+    first, then the merchant cards). Contract questions (#117 B, G) go after the
+    refund and transfer cards (#119, #174: outside the weekly quota) and before
+    the merchant ones; contract and merchant questions share the weekly quota.
+    ``contracts`` are the admin contract views (``None``: none known).
+    """
+    left = max(0, WEEKLY_QUESTIONS - int(data.get("week_answered") or 0))
+    cq, total = contract_questions(
+        contracts or [], today=today, limit=min(MAX_CONTRACT_QUESTIONS, left)
+    )
+    rest = list(data.get("questions") or [])
+    unsure = [q for q in rest if q.get("kind") in _UNSURE_KINDS]
+    merchants = [q for q in rest if q.get("kind") not in _UNSURE_KINDS]
+    merged = unsure + cq + merchants[: max(0, left - len(cq))]
+    return {
+        **data,
+        "questions": merged,
+        "questions_open": len(merged),
+        "questions_total": int(data.get("questions_total") or 0) + total,
+    }
 
 
 def require_writable(store: Any) -> None:
@@ -110,6 +142,16 @@ class QuestionsMixin:
             "points": mem.points if mem else 0,
             "points_every": POINT_EVERY,
         }
+
+    def get_question_queue(
+        self, user_id: str | None = None, contracts: list[dict[str, Any]] | None = None
+    ) -> dict[str, Any]:
+        """:meth:`get_questions` plus the contract questions: the whole queue.
+
+        Cache read. ``questions_open`` is the number the Start badge and the
+        weekly digest show, so they agree with the Fragen page.
+        """
+        return merge_question_queue(self.get_questions(user_id), contracts, dt_util.now().date())
 
     def get_question_history(self) -> dict[str, Any]:
         """Past categorisations (merchant memory, cache read, admin only)."""

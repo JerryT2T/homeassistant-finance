@@ -219,6 +219,9 @@ def fixed_year(contracts: list[dict[str, Any]] | None, view: str, person: str | 
         "monthly": _r(yearly / 12),
         "count": len(rows),
         "link": "contracts",
+        # The contracts filter the link opens: same owner, so the page's
+        # Fixkosten total matches this card.
+        "owner": owner,
         "items": [
             {
                 "id": c.get("id"),

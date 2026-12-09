@@ -45,6 +45,8 @@ const FB = {
     "pw.gate.body": "Für einen belastbaren Plan braucht es $required volle Zahltag-Monate an Buchungen. Bisher sind $cycles vollständig.",
     "pw.gate.when": "Es geht ab ca. $date los.",
     "pw.gate.nodata": "Sobald genug Buchungen da sind, geht es los.",
+    "pw.gate.history_hint": "Schneller geht es, wenn du ältere Buchungen aus einem Kontoauszug nachlädst.",
+    "pw.gate.history": "Buchungshistorie nachladen",
     "pw.confirm.title": "Plan neu aufbauen?",
     "pw.confirm.body": "Der Haushaltsplan wird neu aufgebaut. Bestehende Posten und Einkommen werden ersetzt. Töpfe und Sparziele bleiben.",
     "pw.confirm.go": "Neu aufbauen",
@@ -136,6 +138,8 @@ const FB = {
     "pw.gate.body": "A reliable plan needs $required full payday months of bookings. $cycles are complete so far.",
     "pw.gate.when": "It starts around $date.",
     "pw.gate.nodata": "It starts as soon as enough bookings are in.",
+    "pw.gate.history_hint": "It goes faster if you load older bookings from a bank statement.",
+    "pw.gate.history": "Load booking history",
     "pw.confirm.title": "Rebuild the plan?",
     "pw.confirm.body": "The household plan will be rebuilt. Existing positions and income are replaced. Pots and savings goals stay.",
     "pw.confirm.go": "Rebuild",
@@ -423,9 +427,11 @@ class FdPlanWizard extends HTMLElement {
     else if (this._mode === "loading") sh.innerHTML = simple(tr("pw.title"), "…");
     else if (this._mode === "gate") {
       const g = this._gate || {};
-      const when = g.ready_from ? new Date(g.ready_from).toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" }) : "";
-      const body = `${escHtml(tr("pw.gate.body", { required: g.required ?? 3, cycles: g.cycles ?? 0 }))} ${escHtml(when ? tr("pw.gate.when", { date: when }) : tr("pw.gate.nodata"))}`;
-      sh.innerHTML = simple(tr("pw.gate.title"), body);
+      const when = g.ready_from ? window._fd.fmtDate(g.ready_from) : "";
+      const body = `${escHtml(tr("pw.gate.body", { required: g.required ?? 3, cycles: g.cycles ?? 0 }))} ${escHtml(when ? tr("pw.gate.when", { date: when }) : tr("pw.gate.nodata"))} ${escHtml(tr("pw.gate.history_hint"))}`;
+      // Older bookings close the gate sooner than waiting: offer the history import.
+      sh.innerHTML = simple(tr("pw.gate.title"), body,
+        `<div class="acts"><button type="button" class="btn" data-a="history">${escHtml(tr("pw.gate.history"))}</button></div>`);
     } else if (this._mode === "confirm") {
       sh.innerHTML = simple(tr("pw.confirm.title"), escHtml(tr("pw.confirm.body")),
         `<div class="acts"><button type="button" class="btn ghost" data-a="close">${escHtml(tr("pw.close"))}</button><button type="button" class="btn" data-a="restart">${escHtml(tr("pw.confirm.go"))}</button></div>`);
@@ -659,6 +665,11 @@ class FdPlanWizard extends HTMLElement {
 
   _action(a) {
     if (a === "close") this._close(false);
+    else if (a === "history") {
+      // Open Settings > Buchungshistorie under the overlay, then close the overlay.
+      this.dispatchEvent(new CustomEvent("fd-navigate", { bubbles: true, composed: true, detail: { target: "settings", section: "history" } }));
+      this._close(false);
+    }
     else if (a === "retry") { this._loadFailed = false; this._load(); }
     else if (a === "reload_result") this._enter();
     else if (a === "restart") this._restart();
