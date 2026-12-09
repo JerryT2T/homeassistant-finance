@@ -110,7 +110,7 @@
         },
         "year": {
           "name": "Year",
-          "description": "Year. Defaults to the current cycle's year."
+          "description": "Year of the month (only used together with month). Defaults to the current calendar year."
         }
       }
     },

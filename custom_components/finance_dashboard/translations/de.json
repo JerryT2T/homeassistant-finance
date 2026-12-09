@@ -110,7 +110,7 @@
         },
         "year": {
           "name": "Jahr",
-          "description": "Jahr. Standard ist das Jahr des aktuellen Zyklus."
+          "description": "Jahr des Monats (nur zusammen mit Monat). Standard ist das aktuelle Kalenderjahr."
         }
       }
     },
