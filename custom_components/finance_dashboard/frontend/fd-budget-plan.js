@@ -88,6 +88,7 @@ tr.ed { cursor: pointer; }
 .sheet h3 { margin: 0 0 4px; font-size: var(--fd-fs-title); font-weight: 500; }
 .sheet label, .sheet .lbl { display: block; margin: 12px 0 4px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .sheet input[type=text], .sheet input[type=number], .sheet input[type=month], .sheet select { box-sizing: border-box; width: 100%; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
+.sheet input[aria-invalid=true] { border-color: var(--fd-danger); }
 .sheet .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .sheet .two label { margin-top: 12px; }
 .sheet .opts { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -723,9 +724,23 @@ ${this._renderTransfer(escHtml)}
     const s = this._edit;
     if (!s) return;
     const root = this.shadowRoot;
+    s.bad = s.bad || new Set();
     root.querySelectorAll("#sheet [data-f]").forEach((el) => {
-      s.d[el.dataset.f] = el.type === "checkbox" ? el.checked : el.value;
+      const f = el.dataset.f;
+      s.d[f] = el.type === "checkbox" ? el.checked : el.value;
+      // A number field the browser cannot parse ("1.200,50") reports value "":
+      // remember it, so a save refuses instead of storing 0. The mark stays
+      // across a repaint (which empties the field) until a valid value is typed.
+      if (el.type === "number") {
+        if (el.validity && el.validity.badInput) s.bad.add(f);
+        else if (el.value !== "") s.bad.delete(f);
+      }
     });
+  }
+
+  /** aria-invalid for a number field the browser rejected. */
+  _inv(s, f) {
+    return s.bad && s.bad.has(f) ? ' aria-invalid="true"' : "";
   }
 
   _setKind(kind) {
@@ -780,10 +795,10 @@ ${this._renderTransfer(escHtml)}
     const val = (v) => e(v === null || v === undefined ? "" : String(v));
     const kindBtn = (k, label) => `<button type="button" class="chip-btn" data-act="kind" data-kind="${k}" aria-pressed="${d.kind === k}">${e(label)}</button>`;
     const amount = d.kind === "buffer"
-      ? `<div class="two"><div><label for="e-units">${T("hh.edit.units", "Menge", "Units")}</label><input id="e-units" type="number" step="0.01" inputmode="decimal" data-f="buffer_units" data-buf value="${val(d.buffer_units)}"></div>
-<div><label for="e-price">${T("hh.edit.unit_price", "Preis pro Einheit", "Price per unit")}</label><input id="e-price" type="number" step="0.01" inputmode="decimal" data-f="buffer_unit_price" data-buf value="${val(d.buffer_unit_price)}"></div></div>
+      ? `<div class="two"><div><label for="e-units">${T("hh.edit.units", "Menge", "Units")}</label><input id="e-units" type="number" step="0.01" inputmode="decimal" data-f="buffer_units" data-buf value="${val(d.buffer_units)}"${this._inv(s, "buffer_units")}></div>
+<div><label for="e-price">${T("hh.edit.unit_price", "Preis pro Einheit", "Price per unit")}</label><input id="e-price" type="number" step="0.01" inputmode="decimal" data-f="buffer_unit_price" data-buf value="${val(d.buffer_unit_price)}"${this._inv(s, "buffer_unit_price")}></div></div>
 <div class="hint" id="e-buftotal" aria-live="polite"></div>`
-      : `<label for="e-amount">${T("hh.edit.amount", "Betrag pro Monat", "Amount per month")}</label><input id="e-amount" type="number" step="0.01" inputmode="decimal" data-f="amount" value="${val(d.amount)}" aria-describedby="e-amount-hint">
+      : `<label for="e-amount">${T("hh.edit.amount", "Betrag pro Monat", "Amount per month")}</label><input id="e-amount" type="number" step="0.01" inputmode="decimal" data-f="amount" value="${val(d.amount)}" aria-describedby="e-amount-hint"${this._inv(s, "amount")}>
 <div class="hint" id="e-amount-hint">${T("hh.edit.amount_hint", "Ausgabe positiv, Erstattung oder Gutschrift negativ.", "Expense positive, refund or credit negative.")}</div>`;
     const title = s.id ? T("hh.edit.title", "Position bearbeiten", "Edit position") : T("hh.edit.add_title", "Neue Position", "New position");
     const confirm = s.confirm
@@ -812,7 +827,7 @@ ${confirm}
   _incomeForm(s, e) {
     const d = s.d;
     const val = (v) => e(v === null || v === undefined ? "" : String(v));
-    const field = (id, f, label, hint, v) => `<label for="${id}">${label}</label><input id="${id}" type="number" step="0.01" inputmode="decimal" data-f="${f}" value="${val(v)}" aria-describedby="${id}-hint">
+    const field = (id, f, label, hint, v) => `<label for="${id}">${label}</label><input id="${id}" type="number" step="0.01" inputmode="decimal" data-f="${f}" value="${val(v)}" aria-describedby="${id}-hint"${this._inv(s, f)}>
 <div class="hint" id="${id}-hint">${hint}</div>`;
     return `<h3 id="e-h">${e(T("hh.income.edit_title", "Einkommen von $n", "Income of $n", { n: s.person }))}</h3>
 ${field("e-deposit", "deposit", T("hh.income.deposit", "Eingang", "Deposit"), T("hh.income.deposit_hint", "Was monatlich netto aufs Konto kommt.", "What lands on the account each month, net."), d.deposit)}
@@ -844,7 +859,10 @@ ${field("e-tax", "tax", T("hh.income.tax", "Steuerausgleich", "Tax adjustment"),
         return { error: T("hh.edit.need_buffer", "Bitte Menge und Preis pro Einheit angeben.", "Please enter units and the price per unit.") };
       }
     } else {
-      body.amount = num(d.amount) ?? 0;
+      body.amount = num(d.amount);
+      if (body.amount === null) {
+        return { error: T("hh.edit.need_amount", "Bitte einen Betrag eingeben.", "Please enter an amount.") };
+      }
     }
     return { body };
   }
@@ -853,6 +871,14 @@ ${field("e-tax", "tax", T("hh.income.tax", "Steuerausgleich", "Tax adjustment"),
     const s = this._edit;
     if (!s || s.saving) return;
     this._readForm();
+    // Only the fields of the current form count (a kind switch hides the others).
+    const shown = s.type === "income" ? ["deposit", "insurance", "tax"]
+      : s.d.kind === "buffer" ? ["buffer_units", "buffer_unit_price"] : ["amount"];
+    if (shown.some((f) => s.bad.has(f))) {
+      s.error = T("hh.edit.bad_number", "Bitte eine gültige Zahl eingeben.", "Please enter a valid number.");
+      this._paintEdit();
+      return;
+    }
     let path;
     let body;
     if (s.type === "income") {
