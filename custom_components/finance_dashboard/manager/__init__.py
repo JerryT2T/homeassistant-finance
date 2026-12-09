@@ -1751,12 +1751,22 @@ class FinanceDashboardManager(
         if not persons:
             return None
 
-        shared_costs = max(0.0, owners.get(OWNER_SHARED, {}).get("expenses", 0.0))
-        shared_cost_items: list[dict[str, Any]] = [
-            {"category": category, "amount": spent}
-            for (owner, category), spent in ((fig or {}).get("categories") or {}).items()
-            if owner == OWNER_SHARED and spent > 0
-        ]
+        net_shared = owners.get(OWNER_SHARED, {}).get("expenses", 0.0)
+        shared_costs = max(0.0, net_shared)
+        # Every shared category with its sign: a refund netted into a category
+        # lowers that category's share, so the items add up to ``shared_costs``
+        # exactly (the per-category figures sum to the owner's expenses). When
+        # the shared side nets to a credit, ``shared_costs`` is clamped to 0 and
+        # no category split applies.
+        shared_cost_items: list[dict[str, Any]] = (
+            [
+                {"category": category, "amount": spent}
+                for (owner, category), spent in ((fig or {}).get("categories") or {}).items()
+                if owner == OWNER_SHARED
+            ]
+            if net_shared > 0
+            else []
+        )
 
         # Build HouseholdMembers
         members = []

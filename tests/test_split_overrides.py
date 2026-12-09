@@ -109,6 +109,57 @@ def test_override_fractions_skips_malformed_values() -> None:
     assert override_fractions(None) == {}
 
 
+def _no_plan_split(categories: dict, overrides: dict | None = None) -> dict:
+    """The no-plan fallback of the manager, fed with cycle figures directly."""
+    from custom_components.finance_dashboard.manager import FinanceDashboardManager
+
+    mgr = FinanceDashboardManager.__new__(FinanceDashboardManager)
+    mgr._accounts = [{"id": "a1", "person": "A"}, {"id": "b1", "person": "B"}]
+    options = {"split_model": SPLIT_MODEL_EQUAL}
+    if overrides is not None:
+        options[OPT_CATEGORY_OVERRIDES] = overrides
+    mgr._entry = SimpleNamespace(data={}, options=options)
+    expenses = sum(v for (o, _c), v in categories.items() if o == OWNER_SHARED)
+    fig = {
+        "owners": {
+            "A": {"income": 2000.0, "expenses": 0.0},
+            "B": {"income": 2000.0, "expenses": 0.0},
+            OWNER_SHARED: {"income": 0.0, "expenses": expenses},
+        },
+        "categories": categories,
+    }
+    return mgr._household_from_transactions(fig)
+
+
+def test_no_plan_split_counts_a_netted_refund_with_an_override() -> None:
+    # groceries 400 spent, a 50 refund in media for last cycle's charge
+    cats = {(OWNER_SHARED, "groceries"): 400.0, (OWNER_SHARED, "media"): -50.0}
+    plain = _no_plan_split(cats)
+    # an override on a category without spending must change nothing
+    with_override = _no_plan_split(cats, {"housing_cold": {"A": 70, "B": 30}})
+    for result in (plain, with_override):
+        shares = {m["person"]: m["shared_costs_share"] for m in result["members"]}
+        assert shares == {"A": 175.0, "B": 175.0}
+        assert sum(shares.values()) == pytest.approx(result["total_shared_costs"])
+    assert plain["total_shared_costs"] == 350.0
+
+
+def test_no_plan_split_override_on_the_refunded_category() -> None:
+    cats = {(OWNER_SHARED, "groceries"): 400.0, (OWNER_SHARED, "media"): -50.0}
+    result = _no_plan_split(cats, {"media": {"A": 100, "B": 0}})
+    shares = {m["person"]: m["shared_costs_share"] for m in result["members"]}
+    # groceries 200/200, the media credit lowers only A's share
+    assert shares == {"A": 150.0, "B": 200.0}
+    assert sum(shares.values()) == pytest.approx(350.0)
+
+
+def test_no_plan_split_net_shared_credit_splits_nothing() -> None:
+    cats = {(OWNER_SHARED, "groceries"): 20.0, (OWNER_SHARED, "media"): -50.0}
+    result = _no_plan_split(cats, {"groceries": {"A": 100, "B": 0}})
+    assert result["total_shared_costs"] == 0.0
+    assert all(m["shared_costs_share"] == 0.0 for m in result["members"])
+
+
 class _Json:
     def json(self, data, status_code=200):
         return SimpleNamespace(_data=data, _status=status_code)
