@@ -1045,6 +1045,7 @@
   "tx.cancel": "Abbrechen",
   "tx.close": "Schließen",
   "tx.save_failed": "Speichern fehlgeschlagen.",
+  "tx.demo_not_saved": "Im Demo-Modus wird nichts gespeichert: die Beispieldaten bleiben unverändert.",
   "tx.open_booking": "Buchung öffnen",
   "tx.export": "Exportieren",
   "tx.export_hint": "Gefilterte Buchungen als CSV herunterladen",

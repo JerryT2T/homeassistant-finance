@@ -41,7 +41,8 @@ applied live without a reload, serialised with imports and reprocesses on `_refr
 switching off re-derives from the ledger). In demo mode nothing reads the real ledger:
 `reprocess_data` and `POST /reprocess` answer `outcome`/`reason` `demo`/`demo_mode`, the derive
 step keeps the demo data, contracts use an in-memory store of their own, and
-`PUT /accounts/{key}/savings` returns 400 `demo_mode`; `enable_total_balance_sensor` reloads the entry.
+`PUT /accounts/{key}/savings`, `PUT /transactions/{id}/labels` and `PUT`/`DELETE
+/refunds/{id}` return 400 `demo_mode` (demo booking refs never reach the real stores); `enable_total_balance_sensor` reloads the entry.
 
 Admin-only (like `POST /refresh`): `refresh_accounts`, `refresh_transactions`,
 `categorize_transactions`, `set_budget_limit`, `export_csv`, `toggle_demo`, `import_spreadsheet`,

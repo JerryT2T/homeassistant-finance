@@ -524,10 +524,10 @@ class FdTransactions extends HTMLElement {
       d.saving = false;
       if (this._dlg === d) this._paintDialog();
       this._load(this._tx.offset);
-    } catch (_) {
+    } catch (err) {
       d.saving = false;
       if (this._dlg !== d) return;
-      d.rfError = tr("rf.err");
+      d.rfError = tr(err && err.body && err.body.error === "demo_mode" ? "tx.demo_not_saved" : "rf.err");
       this._paintDialog();
     }
   }
@@ -705,10 +705,10 @@ class FdTransactions extends HTMLElement {
       d.x.labels_own = (r && r.labels_own) || [...d.sel];
       if (this._dlg === d) this._closeDialog();
       this._paintList();
-    } catch (_) {
+    } catch (err) {
       d.saving = false;
       if (this._dlg !== d) return;
-      d.error = tr("tx.save_failed");
+      d.error = tr(err && err.body && err.body.error === "demo_mode" ? "tx.demo_not_saved" : "tx.save_failed");
       this._paintDialog();
       this._focusDialog('[data-act="save"]'); // repaint dropped focus; keep the trap working
     }

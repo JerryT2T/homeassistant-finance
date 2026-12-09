@@ -1045,6 +1045,7 @@
   "tx.cancel": "Cancel",
   "tx.close": "Close",
   "tx.save_failed": "Saving failed.",
+  "tx.demo_not_saved": "Nothing is saved in demo mode: the sample data stays as it is.",
   "tx.open_booking": "Open booking",
   "tx.export": "Export",
   "tx.export_hint": "Download the filtered bookings as CSV",

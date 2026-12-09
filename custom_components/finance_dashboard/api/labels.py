@@ -106,6 +106,9 @@ class FinanceDashboardBookingLabelsView(HomeAssistantView):
         if body is None:
             return self.json({"error": "invalid_body"}, status_code=400)
         manager = _get_manager(request.app["hass"])
+        if getattr(manager, "demo_mode", False) is True:
+            # the demo bookings must never land in the real label store
+            return self.json({"error": "demo_mode"}, status_code=400)
         known = manager and any(
             booking_key(t) == ledger_id for t in manager._transactions  # noqa: SLF001
         )
