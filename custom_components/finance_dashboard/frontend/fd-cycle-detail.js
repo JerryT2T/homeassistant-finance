@@ -21,8 +21,7 @@
  *   cycle   "current" (default) | "previous"
  *   layout  see above (attribute)
  *   nostrip (attribute) leave out the head + strip card, e.g. when the host's hero shows the same figures
- *   data    (setter) any set re-reads everything, like the old fd-household-cycle
- *   reload() public
+ *   reload() public: fd-home calls it when the data changed; the shown figures stay until then
  *
  * Privacy: `privacy: "restricted"` / `owners[].restricted` -> totals only, no fixed/variable
  * split; `plan_vs_actual.restricted` -> no category rows. Another person's accounts show as a sum.
@@ -279,9 +278,6 @@ class FdCycleDetail extends HTMLElement {
     else if (name === "cycle") this.cycle = val;
     else if (name === "nostrip" && this._built) this._render();
   }
-
-  /** The panel pushes new data on every refresh; re-read then. */
-  set data(_v) { if (this._hass && this._built) this.reload(); }
 
   async reload() {
     if (!this._hass) return;
