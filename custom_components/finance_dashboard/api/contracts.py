@@ -51,16 +51,22 @@ def _viewer(manager, request: web.Request) -> dict:
     return {"me": me, "persons": persons}
 
 
-async def _contracts_for(request: web.Request, manager):
+async def _contracts_for(request: web.Request, manager, dismissed: list | None = None):
     """All expense contracts from the cache (never hits the bank).
 
     Only real expenses count: own transfers between household accounts
-    (whole chains, also their source leg) are not contracts.
+    (whole chains, also their source leg) are not contracts. A ``dismissed``
+    list collects the series answered "Kein Vertrag" (#158).
     """
     store = await async_get_store(request.app["hass"])
     txns = counted_transactions(manager._transactions, manager._accounts)  # noqa: SLF001
     txns += pending_debits(manager._transactions)  # noqa: SLF001
-    contracts = build_contracts(txns, store, own_names=own_account_names(manager._accounts))  # noqa: SLF001
+    contracts = build_contracts(
+        txns,
+        store,
+        own_names=own_account_names(manager._accounts),  # noqa: SLF001
+        dismissed=dismissed,
+    )
     await store.async_save_if_changed()
     remember = getattr(manager, "remember_contract_categories", None)
     if remember is not None:
@@ -69,7 +75,11 @@ async def _contracts_for(request: web.Request, manager):
 
 
 class FinanceDashboardContractsView(HomeAssistantView):
-    """Series + contract fields + derived deadlines, soonest deadline first."""
+    """Series + contract fields + derived deadlines, soonest deadline first.
+
+    ``?include=dismissed`` (admin) adds ``dismissed``: the series answered
+    "Kein Vertrag", so they can be restored with ``PUT {review: null}`` (#158).
+    """
 
     url = f"/api/{DOMAIN}/contracts"
     name = f"api:{DOMAIN}:contracts"
@@ -79,15 +89,21 @@ class FinanceDashboardContractsView(HomeAssistantView):
         manager = _get_manager(request.app["hass"])
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
-        _store, contracts = await _contracts_for(request, manager)
-        if is_admin(request):
-            return self.json(
-                {
-                    "contracts": contracts,
-                    "totals": contract_totals(contracts),
-                    "viewer": _viewer(manager, request),
-                }
-            )
+        admin = is_admin(request)
+        want_dismissed = admin and request.query.get("include") == "dismissed"
+        dismissed: list | None = [] if want_dismissed else None
+        _store, contracts = await _contracts_for(request, manager, dismissed)
+        if admin:
+            body = {
+                "contracts": contracts,
+                "totals": contract_totals(contracts),
+                "viewer": _viewer(manager, request),
+            }
+            if dismissed is not None:
+                body["dismissed"] = sorted(
+                    dismissed, key=lambda d: str(d["display_name"]).casefold()
+                )
+            return self.json(body)
         person = manager.resolve_person(request.get("hass_user"))
         shown = [aggregate_view(c) for c in contracts if visible_to(c, person)]
         return self.json(

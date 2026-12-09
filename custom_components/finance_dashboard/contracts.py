@@ -672,13 +672,16 @@ def build_contracts(
     *,
     today: date | None = None,
     own_names: set[str] | frozenset[str] = frozenset(),
+    dismissed: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Expense series with contract fields and derived deadlines.
 
     Sorted by next notice deadline (soonest first); contracts without a
     deadline come last. ``own_names`` are the household's account holder
     names (normalised): a payment to one of them is an own transfer the
-    chain detector missed, never a contract.
+    chain detector missed, never a contract. A list passed as ``dismissed``
+    collects the series answered "Kein Vertrag" (see ``dismissed_view``),
+    so they can be listed and restored (#158).
     """
     today = today or date.today()
     structure = getattr(store, "structure", None)
@@ -711,7 +714,10 @@ def build_contracts(
             }
         stored = store.contracts.get(s["id"])
         if stored is not None and stored.review == REVIEW_NOT_CONTRACT:
-            continue  # "Kein Vertrag": never shown again (#130)
+            # "Kein Vertrag": never in the list again (#130), only under "Ausgeblendete" (#158)
+            if dismissed is not None:
+                dismissed.append(dismissed_view(s, stored))
+            continue
         if s.get("candidate") and stored is not None:
             # confirmed, or edited by the user: a contract, whatever the score says
             s = {**s, "candidate": False}
@@ -729,6 +735,19 @@ def build_contracts(
         out.append(_contract_view(s, store.get(mid), today))
     out.sort(key=lambda c: (c["next_deadline"] is None, c["next_deadline"] or ""))
     return out
+
+
+def dismissed_view(series: dict[str, Any], contract: Contract) -> dict[str, Any]:
+    """A series answered "Kein Vertrag" as the restore list shows it: name and monthly amount."""
+    return {
+        "id": series["id"],
+        "creditor": series["creditor"],
+        "display_name": contract.display_name or series.get("display_name") or series["creditor"],
+        "category": contract.category or series.get("category"),
+        "interval": series.get("interval"),
+        "monthly_equivalent": round(float(series.get("annual_cost") or 0) / 12, 2),
+        "last_seen": series.get("last_seen"),
+    }
 
 
 _MONTHS = {"monthly": 1, "quarterly": 3, "half_yearly": 6, "yearly": 12}
