@@ -81,8 +81,32 @@
       }
     },
     "number": {
-      "budget_limit": {
-        "default": "mdi:cash"
+      "budget_limit_housing_cold": {
+        "default": "mdi:home"
+      },
+      "budget_limit_housing_warm": {
+        "default": "mdi:radiator"
+      },
+      "budget_limit_groceries": {
+        "default": "mdi:cart"
+      },
+      "budget_limit_mobility": {
+        "default": "mdi:car"
+      },
+      "budget_limit_health": {
+        "default": "mdi:heart-pulse"
+      },
+      "budget_limit_leisure": {
+        "default": "mdi:party-popper"
+      },
+      "budget_limit_media": {
+        "default": "mdi:cellphone-wireless"
+      },
+      "budget_limit_finance": {
+        "default": "mdi:bank"
+      },
+      "budget_limit_other": {
+        "default": "mdi:dots-horizontal"
       }
     },
     "select": {

@@ -361,8 +361,9 @@ async def test_refresh_button_refuses_in_demo_mode():
     manager.demo_mode = True
     coordinator = FakeCoordinator(manager)
     button = RefreshButton(coordinator, FakeEntry(manager, coordinator))
-    with pytest.raises(HomeAssistantError):
+    with pytest.raises(HomeAssistantError) as err:
         await button.async_press()
+    assert (err.value.translation_domain, err.value.translation_key) == (DOMAIN, "demo_active")
     assert manager.refresh_calls == []
 
 
@@ -387,7 +388,7 @@ async def test_refresh_button_refuses_a_non_admin():
     """A non-admin press would spend the bank's daily budget the 06:30 run needs."""
     from types import SimpleNamespace
 
-    from homeassistant.exceptions import HomeAssistantError
+    from homeassistant.exceptions import Unauthorized
 
     from custom_components.finance_dashboard.button import RefreshButton
 
@@ -395,8 +396,9 @@ async def test_refresh_button_refuses_a_non_admin():
     coordinator = FakeCoordinator(manager)
     button = RefreshButton(coordinator, FakeEntry(manager, coordinator))
     _pressed_by(button, "kid", {"kid": SimpleNamespace(is_admin=False)})
-    with pytest.raises(HomeAssistantError, match="admin_required"):
+    with pytest.raises(Unauthorized) as err:
         await button.async_press()
+    assert err.value.user_id == "kid"
     assert manager.refresh_calls == []
 
 
@@ -450,12 +452,49 @@ def test_select_options_are_stable_slugs():
 
 
 def test_number_has_translation_and_main_device():
+    from homeassistant.const import EntityCategory
+
     from custom_components.finance_dashboard.number import BudgetLimitNumber
 
-    num = BudgetLimitNumber(FakeEntry(FakeManager(), _coord()), "housing")
-    assert num.unique_id == f"{DOMAIN}_budget_housing"
-    assert num.translation_key == "budget_limit"
+    num = BudgetLimitNumber(FakeEntry(FakeManager(), _coord()), "housing_cold")
+    assert num.unique_id == f"{DOMAIN}_budget_housing_cold"
+    assert num.translation_key == "budget_limit_housing_cold"
+    assert num.entity_category is EntityCategory.CONFIG
     assert num.device_info["identifiers"] == {(DOMAIN, "main_entry1")}
+
+
+def test_config_entities_are_translated_with_icons_from_icons_json():
+    """Every budget number and both selects: CONFIG category, a translated
+    name in en and de, an icon in icons.json and no hard-coded icon."""
+    import json
+    from pathlib import Path
+
+    from homeassistant.const import EntityCategory
+
+    from custom_components.finance_dashboard import const
+    from custom_components.finance_dashboard.number import BudgetLimitNumber
+    from custom_components.finance_dashboard.select import (
+        RemainderModeSelect,
+        SplitModelSelect,
+    )
+
+    pkg = Path(const.__file__).parent
+    icons = json.loads((pkg / "icons.json").read_text(encoding="utf-8"))["entity"]
+    texts = [
+        json.loads((pkg / rel).read_text(encoding="utf-8"))["entity"]
+        for rel in ("strings.json", "translations/en.json", "translations/de.json")
+    ]
+    entry = FakeEntry(FakeManager(), _coord())
+    entities = [("number", BudgetLimitNumber(entry, c)) for c in const.DEFAULT_CATEGORIES]
+    entities += [("select", SplitModelSelect(entry)), ("select", RemainderModeSelect(entry))]
+    for platform, ent in entities:
+        key = ent.translation_key
+        assert ent.entity_category is EntityCategory.CONFIG, key
+        assert ent.icon is None, key  # icons.json, not a hard-coded override
+        assert icons[platform][key]["default"].startswith("mdi:"), key
+        for text in texts:
+            name = text[platform][key]["name"]
+            assert name and "{" not in name, key
 
 
 def test_monthly_summary_is_unknown_without_a_summary():

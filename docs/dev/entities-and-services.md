@@ -11,7 +11,9 @@ Read this before adding or changing entities, services, events or HTTP endpoints
   request behind it, so it is a *background* fetch: it spends one of each bank's 4 daily slots and
   skips a bank that is blocked or spent. The panel's "Neu importieren" is the attended path.
 - Aggregates: `total_balance` (optional), `monthly_summary`. There are no per-person sensors.
-- Number per category: budget limit. Selects: `split_model` and `remainder_mode` (`select.py`).
+- Number per category: budget limit, translation key `budget_limit_<category>` (name and icon in
+  `icons.json`). Selects: `split_model` and `remainder_mode` (`select.py`). All three are
+  `EntityCategory.CONFIG`; the numbers stay enabled because `budget_limits.py` reads their state.
 - Unique ids go through `account_identity.py` (IBAN-based), never the raw uid.
 - Balance history is imported as long-term statistics (`balance_statistics.py`).
 
@@ -39,9 +41,13 @@ applied live without a reload); `enable_total_balance_sensor` reloads the entry.
 
 Admin-only (like `POST /refresh`): `refresh_accounts`, `refresh_transactions`,
 `categorize_transactions`, `set_budget_limit`, `export_csv`, `toggle_demo`, `import_spreadsheet`,
-`reprocess_data`, `get_transfer_plan` (like `GET /transfer_plan`) and the refresh button. A non-admin user gets `admin_required`; a call without a
+`reprocess_data`, `get_transfer_plan` (like `GET /transfer_plan`) and the refresh button. A non-admin user gets `Unauthorized`; a call without a
 user (an automation or script, which only admins write) is allowed, as in Home Assistant's own
 admin services. One non-admin press would otherwise spend the budget the 06:30 run needs.
+
+Errors are translated (`strings.json` `exceptions`): input errors raise `ServiceValidationError`
+(`path_required`, `path_not_allowed`, `file_not_found`, `unknown_category`, `not_loaded`), failures
+`HomeAssistantError` (`demo_active`, `refresh_failed`, `import_failed`).
 
 Responses: `get_balance` and `get_monthly_summary` (`OPTIONAL`) return the cached data;
 `get_balance` carries `iban_masked` only, never the IBAN. `get_monthly_summary` for a non-admin

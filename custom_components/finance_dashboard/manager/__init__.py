@@ -748,7 +748,11 @@ class FinanceDashboardManager(
             else None
         )
         if entity_id is None:
-            raise ServiceValidationError(f"Unknown budget category: {category}")
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unknown_category",
+                translation_placeholders={"category": str(category)},
+            )
         await self._hass.services.async_call(
             "number",
             "set_value",

@@ -338,6 +338,11 @@ class RefreshMixin:
         skipped: dict[str, int] = {}
         rate_limited_round = False
         enriched = False
+        # Banks that made a call, and those that answered 401/403 (with the
+        # consent valid at the time): when ALL of them were rejected, the
+        # application key itself may be the cause, not each bank's consent.
+        banks_called: set[str] = set()
+        auth_rejected: dict[str, Any] = {}
 
         for bank in targets:
             bank_id = bank["bank_id"]
@@ -373,6 +378,7 @@ class RefreshMixin:
                     continue
                 akey = account_key(account)
                 name = account.get("name", uid)
+                banks_called.add(bank_id)
                 self._budget.record_attempt(
                     bank_id, akey, attended=attended, scheduled=scheduled and not attended
                 )
@@ -444,7 +450,7 @@ class RefreshMixin:
                     break  # only THIS bank stops; other banks continue
                 except aiohttp.ClientResponseError as exc:
                     if exc.status in (401, 403):
-                        self._mark_consent_error(bank_id, bank["valid_until"])
+                        auth_rejected[bank_id] = bank["valid_until"]
                     self._budget.record_error(bank_id, f"http_{exc.status}")
                     _LOGGER.error("Fetch failed for account %s: HTTP %s", uid[:8], exc.status)
                     errors.append(f"{name}: HTTP {exc.status}")
@@ -454,6 +460,23 @@ class RefreshMixin:
                     errors.append(f"{name}: {str(exc)[:120]}")
                 else:
                     self._budget.record_success(bank_id)
+
+        if auth_rejected:
+            if (
+                accounts_hit == 0
+                and set(auth_rejected) == banks_called
+                and await self._async_application_key_rejected(client)
+            ):
+                # Not N expired consents: one rejected application key. The
+                # bank repairs' fix (subentry reconfigure) would fail on it.
+                self._start_main_reauth()
+                errors.append(
+                    "Enable Banking hat den Anwendungsschlüssel abgelehnt — "
+                    "bitte die Integration neu authentifizieren"
+                )
+            else:
+                for bank_id, valid_until in auth_rejected.items():
+                    self._mark_consent_error(bank_id, valid_until)
 
         if enriched:
             self.async_set_accounts(list(self._accounts))
@@ -748,6 +771,36 @@ class RefreshMixin:
         # Successful client creation — clear any stale repair issue
         self._clear_credentials_issue()
         return self._banking_client
+
+    async def _async_application_key_rejected(self, client: Any) -> bool:
+        """Whether Enable Banking rejects the application key itself.
+
+        Probes the ``/aspsps`` catalog once. It is served by Enable Banking,
+        not by a bank, so it neither spends nor is bound by any bank's quota.
+        Only a 401/403 there counts; any other outcome leaves the banks'
+        consent errors in charge.
+        """
+        import aiohttp
+
+        probe = getattr(client, "async_get_institutions", None)
+        if probe is None:
+            return False
+        try:
+            await probe("DE")
+        except aiohttp.ClientResponseError as exc:
+            return exc.status in (401, 403)
+        except Exception:  # network trouble proves nothing
+            _LOGGER.debug("Application key probe failed", exc_info=True)
+            return False
+        return False
+
+    def _start_main_reauth(self) -> None:
+        """Start the main entry's reauth flow (no-op while one is running)."""
+        _LOGGER.error("Enable Banking rejected the application key — starting re-authentication")
+        try:
+            self._entry.async_start_reauth(self._hass)
+        except Exception:  # never break the refresh over the flow
+            _LOGGER.debug("Could not start the reauth flow", exc_info=True)
 
     def _raise_credentials_issue(self, kind: str) -> None:
         """Surface credential problems via the Repairs flow.

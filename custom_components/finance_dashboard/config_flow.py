@@ -1,6 +1,7 @@
 """Config flow for Finance.
 
-Main entry: Enable Banking application id + private key (also reconfigurable).
+Main entry: Enable Banking application id + private key (also reconfigurable,
+and re-authenticated when Enable Banking rejects the application key itself).
 Banks are config subentries (type ``bank``): the subentry flow picks an ASPSP,
 sends the user to the bank via an external step (redirect through
 my.home-assistant.io), exchanges the code for a session, runs a test call and
@@ -10,6 +11,7 @@ stores the session in the credential store (never in the subentry data).
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Any
 
@@ -233,6 +235,39 @@ class FinanceDashboardConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="reconfigure",
+            data_schema=_credentials_schema(),
+            errors=errors,
+            description_placeholders=self._placeholders(),
+        )
+
+    async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
+        """Start re-authentication: the stored application key is missing or rejected.
+
+        Started by setup (``ConfigEntryAuthFailed`` without stored credentials)
+        and by a refresh in which every bank and the quota-free ``/aspsps``
+        catalog answered 401/403. The banks' sessions stay untouched.
+        """
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the current application id and private key."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            application_id = user_input["application_id"].strip()
+            pem = _normalize_pem(user_input["private_key_pem"].strip())
+            error = await _async_validate_credentials(self.hass, application_id, pem)
+            if error:
+                errors["base"] = error
+            else:
+                await self._async_store_credentials(application_id, pem)
+                return self.async_update_reload_and_abort(
+                    self._get_reauth_entry(), reason="reauth_successful"
+                )
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
             data_schema=_credentials_schema(),
             errors=errors,
             description_placeholders=self._placeholders(),

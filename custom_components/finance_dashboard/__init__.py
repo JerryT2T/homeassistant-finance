@@ -123,8 +123,33 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     return True
 
 
+async def _async_has_api_credentials(hass: HomeAssistant) -> bool:
+    """Whether Enable Banking credentials are stored (local read, no bank call).
+
+    A storage error counts as present: it is not the user's key, so it must
+    not start a reauth; the refresh path reports it as before.
+    """
+    from .connect import async_credentials
+
+    try:
+        cred = await async_credentials(hass)
+        return bool(await cred.async_get_api_credentials())
+    except Exception:  # storage trouble: see docstring
+        _LOGGER.exception("Could not read the stored Enable Banking credentials")
+        return True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: FinanceDashboardConfigEntry) -> bool:
     """Set up Finance Dashboard from a config entry."""
+    from homeassistant.exceptions import ConfigEntryAuthFailed
+
+    # Without an application key nothing can ever reach Enable Banking: ask
+    # for it through the reauth flow instead of a non-fixable repair later.
+    if not await _async_has_api_credentials(hass):
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN, translation_key="credentials_missing"
+        )
+
     # Initialize the manager (core business logic)
     from .manager import FinanceDashboardManager
     from .taxonomy_migration import async_migrate_taxonomy
@@ -419,11 +444,11 @@ async def _caller_is_admin(hass: HomeAssistant, call) -> bool:
 
 
 async def _require_admin(hass: HomeAssistant, call) -> None:
-    """Refuse a service call from a non-admin user (``admin_required``)."""
-    from homeassistant.exceptions import HomeAssistantError
+    """Refuse a service call from a non-admin user with ``Unauthorized``."""
+    from homeassistant.exceptions import Unauthorized
 
     if not await _caller_is_admin(hass, call):
-        raise HomeAssistantError("admin_required")
+        raise Unauthorized(context=getattr(call, "context", None))
 
 
 def _balance_response(balances: dict) -> dict:
@@ -559,7 +584,7 @@ async def _async_register_services(hass: HomeAssistant) -> None:
         against Home Assistant's allowlist so the service cannot be used to
         read arbitrary files off the host.
         """
-        from homeassistant.exceptions import HomeAssistantError
+        from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
         await _require_admin(hass, call)
         rt = _runtime(hass)
@@ -567,19 +592,26 @@ async def _async_register_services(hass: HomeAssistant) -> None:
 
         path = str(call.data.get("path") or "").strip()
         if not path:
-            raise HomeAssistantError("A 'path' to the .xlsx file is required")
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="path_required")
         if not hass.config.is_allowed_path(path):
-            raise HomeAssistantError(
-                "Path not allowed. Add its directory to allowlist_external_dirs "
-                "in configuration.yaml, or place the file in the config directory."
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="path_not_allowed"
             )
 
         try:
             report = await manager.async_import_spreadsheet(path)
         except FileNotFoundError as err:
-            raise HomeAssistantError(f"File not found: {path}") from err
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="file_not_found",
+                translation_placeholders={"path": path},
+            ) from err
         except (ImportError, ValueError) as err:
-            raise HomeAssistantError(str(err)) from err
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="import_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
 
         await coordinator.async_refresh()
         return report

@@ -12,7 +12,7 @@ import pytest
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import SupportsResponse
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
 
 from custom_components.finance_dashboard import SERVICE_SCHEMAS, _async_register_services
 from custom_components.finance_dashboard.const import DOMAIN
@@ -155,8 +155,9 @@ def _call(user_id, **data):
 async def test_non_admin_is_refused_before_anything_runs(name) -> None:
     handlers, manager = await _registered()
     handler, _mode = handlers[name]
-    with pytest.raises(HomeAssistantError, match="admin_required"):
+    with pytest.raises(Unauthorized) as err:
         await handler(_call("kid", category="food", limit=10, path="/config/x.xlsx"))
+    assert err.value.user_id == "kid"
     assert manager.calls == []
 
 
@@ -253,6 +254,100 @@ def test_not_loaded_message_exists_in_every_language() -> None:
     for rel in ("strings.json", "translations/en.json", "translations/de.json"):
         data = json.loads((pkg / rel).read_text(encoding="utf-8"))
         assert data["exceptions"]["not_loaded"]["message"], rel
+
+
+EXCEPTION_KEYS = (
+    "not_loaded",
+    "demo_active",
+    "refresh_failed",
+    "path_required",
+    "path_not_allowed",
+    "file_not_found",
+    "import_failed",
+    "unknown_category",
+    "credentials_missing",
+)
+
+
+def test_exception_messages_are_translated_with_the_same_placeholders() -> None:
+    import json
+    import re
+    from pathlib import Path
+
+    pkg = Path(__file__).resolve().parent.parent / "custom_components" / "finance_dashboard"
+    texts = {
+        rel: json.loads((pkg / rel).read_text(encoding="utf-8"))["exceptions"]
+        for rel in ("strings.json", "translations/en.json", "translations/de.json")
+    }
+    base = texts["strings.json"]
+    assert set(EXCEPTION_KEYS) <= set(base)
+    for rel, exceptions in texts.items():
+        assert set(exceptions) == set(base), rel
+        for key, value in exceptions.items():
+            placeholders = set(re.findall(r"{(\w+)}", value["message"]))
+            assert placeholders == set(re.findall(r"{(\w+)}", base[key]["message"])), (rel, key)
+    # the keys the code raises are exactly the translated ones
+    source = "\n".join(
+        f.read_text(encoding="utf-8")
+        for f in [pkg / "__init__.py", pkg / "button.py", pkg / "manager" / "__init__.py"]
+    )
+    assert set(re.findall(r'translation_key="(\w+)"', source)) == set(EXCEPTION_KEYS)
+
+
+def _hass_with_paths(allowed: bool):
+    services = _Services()
+    manager = _Manager()
+    coordinator = _Coordinator()
+    entry = _entry(manager, coordinator)
+    hass = SimpleNamespace(
+        services=services,
+        auth=_Auth(),
+        config_entries=_ConfigEntries([entry]),
+        config=SimpleNamespace(is_allowed_path=lambda path: allowed),
+    )
+    return hass, services, manager
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("path", "allowed", "key"),
+    [("", True, "path_required"), ("/etc/passwd", False, "path_not_allowed")],
+)
+async def test_import_spreadsheet_input_errors_are_translated_validation_errors(
+    path, allowed, key
+) -> None:
+    hass, services, _manager = _hass_with_paths(allowed)
+    await _async_register_services(hass)
+    handler, _mode = services.handlers["import_spreadsheet"]
+    with pytest.raises(ServiceValidationError) as err:
+        await handler(_call("adm", path=path))
+    assert (err.value.translation_domain, err.value.translation_key) == (DOMAIN, key)
+
+
+@pytest.mark.asyncio
+async def test_import_spreadsheet_missing_file_and_bad_workbook_are_translated() -> None:
+    hass, services, manager = _hass_with_paths(True)
+
+    async def missing(path):
+        raise FileNotFoundError(path)
+
+    manager.async_import_spreadsheet = missing
+    await _async_register_services(hass)
+    handler, _mode = services.handlers["import_spreadsheet"]
+    with pytest.raises(ServiceValidationError) as err:
+        await handler(_call("adm", path="/config/x.xlsx"))
+    assert err.value.translation_key == "file_not_found"
+    assert err.value.translation_placeholders == {"path": "/config/x.xlsx"}
+
+    async def broken(path):
+        raise ValueError("no sheet")
+
+    manager.async_import_spreadsheet = broken
+    with pytest.raises(HomeAssistantError) as err:
+        await handler(_call("adm", path="/config/x.xlsx"))
+    assert not isinstance(err.value, ServiceValidationError)
+    assert err.value.translation_key == "import_failed"
+    assert err.value.translation_placeholders == {"error": "no sheet"}
 
 
 # -- schemas --------------------------------------------------------------------

@@ -212,3 +212,56 @@ def test_daily_refresh_disabled_registers_nothing() -> None:
     _captured, entry, _m, _c, track, _unsub = _schedule({"daily_refresh_enabled": False})
     track.assert_not_called()
     assert entry.unloaders == []
+
+
+# -- reauth when no application key is stored ----------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_setup_without_stored_credentials_raises_auth_failed() -> None:
+    """No key: HA starts the reauth flow; the manager is never built."""
+    from homeassistant.exceptions import ConfigEntryAuthFailed
+
+    import custom_components.finance_dashboard as integration
+
+    cred = MagicMock()
+    cred.async_get_api_credentials = AsyncMock(return_value=None)
+    with patch(
+        "custom_components.finance_dashboard.connect.async_credentials",
+        AsyncMock(return_value=cred),
+    ), patch("custom_components.finance_dashboard.manager.FinanceDashboardManager") as mgr_cls:
+        with pytest.raises(ConfigEntryAuthFailed) as err:
+            await integration.async_setup_entry(MagicMock(), SimpleNamespace(entry_id="e"))
+    assert err.value.translation_key == "credentials_missing"
+    mgr_cls.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stored", "raises", "expected"),
+    [
+        ({"application_id": "a", "private_key_pem": "k"}, None, True),
+        (None, None, False),
+        (None, OSError("disk"), True),  # storage trouble is not a rejected key
+    ],
+)
+async def test_credential_presence_check(stored, raises, expected) -> None:
+    import custom_components.finance_dashboard as integration
+
+    cred = MagicMock()
+    cred.async_get_api_credentials = AsyncMock(return_value=stored, side_effect=raises)
+    with patch(
+        "custom_components.finance_dashboard.connect.async_credentials",
+        AsyncMock(return_value=cred),
+    ):
+        assert await integration._async_has_api_credentials(MagicMock()) is expected
+
+
+def test_quality_scale_claims_reauth_and_exception_translations() -> None:
+    import yaml
+
+    rules = yaml.safe_load((PKG / "quality_scale.yaml").read_text(encoding="utf-8"))["rules"]
+    assert rules["reauthentication-flow"]["status"] == "done"
+    assert rules["exception-translations"]["status"] == "done"
+    assert rules["entity-disabled-by-default"]["status"] == "exempt"
+    assert "budget_limits" in rules["entity-disabled-by-default"]["comment"]
