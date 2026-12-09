@@ -196,7 +196,7 @@ h3.hd { display: flex; align-items: center; justify-content: space-between; gap:
 .bk + .bk { border-top: 1px solid var(--fd-line); }
 .bk .nm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-weight: 500; overflow-wrap: anywhere; }
 .bk .bf { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
-.bk .bf .warn { color: var(--fd-over); }
+.bk .bf .warn { color: var(--fd-over-tx); }
 .btn:disabled { cursor: progress; }
 .dsk-only { display: none; }
 @media (hover: hover) and (pointer: fine) and (min-width: 900px) { .dsk-only { display: inline-flex; align-items: center; } }
@@ -214,9 +214,9 @@ h3 { margin: 0 0 2px; font-size: var(--fd-fs-sub); font-weight: 500; }
 .row .l span, .row .r span { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .row .r { text-align: right; }
 .chip { display: inline-flex; align-items: center; padding: 1px 10px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; white-space: nowrap; }
-.chip.ok { background: var(--fd-ok-bg); color: var(--fd-ok); }
-.chip.near { background: var(--fd-near-bg); color: var(--fd-near); }
-.chip.over { background: var(--fd-over-bg); color: var(--fd-over); }
+.chip.ok { background: var(--fd-ok-bg); color: var(--fd-ok-tx); }
+.chip.near { background: var(--fd-near-bg); color: var(--fd-near-tx); }
+.chip.over { background: var(--fd-over-bg); color: var(--fd-over-tx); }
 .chip.unk { background: var(--fd-sunk); color: var(--fd-t2); }
 .card > .lab { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }

@@ -215,7 +215,7 @@ h2 { margin: 0 0 4px; font-size: var(--fd-fs-title); font-weight: 500; outline: 
 .foot { position: sticky; bottom: 0; background: color-mix(in srgb, var(--fd-page) 92%, transparent); border-top: 1px solid var(--fd-line); padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px)); backdrop-filter: blur(6px); }
 .foot > div { max-width: 680px; margin: 0 auto; display: flex; align-items: center; gap: 8px; }
 .foot .sp { flex: 1; }
-.err { color: var(--fd-danger); font-size: var(--fd-fs-cap); margin: 8px 0 0; min-height: 0; }
+.err { color: var(--fd-danger-tx); font-size: var(--fd-fs-cap); margin: 8px 0 0; min-height: 0; }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .row { display: flex; align-items: center; gap: 10px; min-height: var(--fd-touch); padding: 8px 0; flex-wrap: wrap; }
 .row + .row { border-top: 1px solid var(--fd-line); }
@@ -224,7 +224,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--fd-a500); o
 .row .who span { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .sw { box-sizing: border-box; flex: none; position: relative; width: 52px; height: 32px; border-radius: 16px; border: 1px solid var(--fd-line); background: var(--fd-sunk); padding: 0; }
 .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: var(--fd-t3); transition: transform .15s, background .15s; }
-.sw[aria-checked="true"] { background: var(--fd-a700); border-color: var(--fd-a700); }
+.sw[aria-checked="true"] { background: var(--fd-a-fill); border-color: var(--fd-a-fill); }
 .sw[aria-checked="true"]::after { transform: translateX(20px); background: var(--fd-on-accent); }
 .hit { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 52px; min-height: var(--fd-touch); }
 input[type=number] { box-sizing: border-box; width: 92px; min-height: var(--fd-touch); padding: 0 10px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; text-align: right; }

@@ -194,10 +194,10 @@ select { box-sizing: border-box; min-height: var(--fd-touch); padding: 0 10px; b
 .btn:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a700); outline-offset: 2px; }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
-.err { color: var(--fd-danger); font-size: var(--fd-fs-cap); overflow-wrap: anywhere; }
+.err { color: var(--fd-danger-tx); font-size: var(--fd-fs-cap); overflow-wrap: anywhere; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .chip { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-a50); color: var(--fd-a900); }
-.chip.warn { background: var(--fd-sunk); color: var(--fd-over); }
+.chip.warn { background: var(--fd-sunk); color: var(--fd-over-tx); }
 .scroll { max-height: 340px; overflow: auto; border: 1px solid var(--fd-line); border-radius: 10px; }
 table { border-collapse: collapse; width: 100%; font-size: var(--fd-fs-cap); }
 th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--fd-line); vertical-align: top; }

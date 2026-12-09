@@ -294,7 +294,7 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .center h3 { margin: 12px 0 6px; font-size: 20px; font-weight: 500; }
 .center p { margin: 0 auto 16px; max-width: 34ch; color: var(--fd-t2); }
 .big { font-size: 56px; line-height: 1; color: var(--fd-ok); }
-.primary { min-height: var(--fd-touch); padding: 0 22px; border: 0; border-radius: var(--fd-r-pill); background: var(--fd-a700); color: var(--fd-on-accent); font-weight: 500; }
+.primary { min-height: var(--fd-touch); padding: 0 22px; border: 0; border-radius: var(--fd-r-pill); background: var(--fd-a-fill); color: var(--fd-on-accent); font-weight: 500; }
 .primary:hover { background: var(--fd-a900); }
 .desk { display: none; margin-top: 10px; text-align: center; }
 @media (hover: hover) and (min-width: 900px) { .desk { display: block; } }
