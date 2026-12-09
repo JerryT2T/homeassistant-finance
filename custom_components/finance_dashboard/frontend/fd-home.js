@@ -33,6 +33,8 @@
 const DOMAIN = "finance_dashboard";
 const HORIZONS = ["today", "week", "cycle", "year"];
 const DISMISS_KEY = "fd_home_dismissed_suggestions";
+const INSIGHT_KEY = "fd_home_dismissed_insights";
+const INSIGHT_KEEP = 50;
 const SUGGEST_SKIP = { has: (k) => k === "other" || k === "transfers" || String(k).startsWith("income") };
 const CONTRACT_CATS = new Set(["housing_cold", "housing_warm", "media", "finance", "health"]);
 // Person colours come from the shared palette (identity only, #180).
@@ -1167,6 +1169,28 @@ class FdHome extends HTMLElement {
     return `<div style="margin:0 0 12px"><span class="chip ${d.fixed_costs_covered ? "st-ok" : "st-near"}">${d.fixed_costs_covered ? "✓ " : ""}${this._t(d.fixed_costs_covered ? "home.cycle.fixed_ok" : "home.cycle.fixed_no")}</span></div>`;
   }
 
+  /**
+   * Household "Wusstest du schon?": the one evidence-based hint the server picked (highest
+   * yearly euro impact), neutral, with a link to where it can be acted on. Dismissed per hint
+   * id in localStorage; a new hint (other id) shows again.
+   */
+  _insight(d) {
+    const k = d.insight;
+    if (!k || d.view !== "household" || this._insightsDismissed().includes(k.id)) return "";
+    const v = k.vars || {};
+    const vars = { ...v, yearly: this._m(k.euro_impact, false) };
+    if (v.monthly !== undefined) vars.monthly = this._m(v.monthly, false);
+    if (v.statistic) vars.statistic = this._t(`home.insight.stat.${v.statistic}`);
+    const text = this._t(k.text_key || `home.insight.${k.kind}`, vars);
+    return `<section class="card know" role="note"><span><b>${this._t("home.dyk.title")}</b>${this._e(text)}
+      <span class="acts" style="justify-content:flex-start;margin-top:8px"><button class="btn ghost sm" data-act="nav" data-target="${this._e(k.target)}">${this._t(`home.insight.open.${k.target}`)} ›</button>
+      <button class="btn ghost sm" data-act="insdismiss" data-id="${this._e(k.id)}">${this._t("home.insight.dismiss")}</button></span></span></section>`;
+  }
+
+  _insightsDismissed() {
+    try { return JSON.parse(localStorage.getItem(INSIGHT_KEY) || "[]"); } catch (_) { return []; }
+  }
+
   /** Savings goals of this cycle: one compact row each (server figures, one counting rule). */
   _goals(d) {
     const goals = d.goals || [];
@@ -1231,7 +1255,7 @@ class FdHome extends HTMLElement {
   _cycle_(d) {
     // H1 · Held oben, Kassenbuch darunter: hero, then ledger | Als Nächstes + Einrichten.
     // fd-cycle-detail sits under the grid on mobile (desktop: analysis cards below, see _sideHtml).
-    return this._hero(d) + this._settle(d) + this._fixed(d) + this._goals(d)
+    return this._hero(d) + this._insight(d) + this._settle(d) + this._fixed(d) + this._goals(d)
       + `<div class="hl-grid"><div class="hl-main">${this._ledger(d)}</div><div class="hl-side">${this._next(d)}${this._strip(d)}</div></div>`
       + (this._wide ? "" : `<div id="cdslot"></div>`);
   }
@@ -1939,6 +1963,13 @@ class FdHome extends HTMLElement {
       case "sugcreate": {
         const k = t.dataset.k;
         this._openSheet(null, { name: (window._fd.CAT_LABELS || {})[k] || k, category_keys: [k] });
+        break;
+      }
+      case "insdismiss": {
+        const list = this._insightsDismissed().filter((x) => x !== t.dataset.id);
+        list.push(t.dataset.id);
+        try { localStorage.setItem(INSIGHT_KEY, JSON.stringify(list.slice(-INSIGHT_KEEP))); } catch (_) { /* ignore */ }
+        this._paint();
         break;
       }
       case "sugdismiss": {

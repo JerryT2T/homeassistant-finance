@@ -81,6 +81,19 @@ class FinanceDashboardHomeView(HomeAssistantView):
                 goals = await async_get_goals(hass)
             except Exception:  # noqa: BLE001 - the home renders without goal progress
                 _LOGGER.debug("Savings goals unavailable", exc_info=True)
+        insight_inputs = None
+        household = view == "household" or not person  # an unmapped user sees the household
+        if (
+            household
+            and horizon == "cycle"
+            and not (want_demo or getattr(manager, "demo_mode", False) is True)
+        ):
+            try:
+                insight_inputs = await manager.async_home_insight_inputs(
+                    is_admin=is_admin(request)
+                )
+            except Exception:  # noqa: BLE001 - the home renders without the hint
+                _LOGGER.debug("Home hint inputs unavailable", exc_info=True)
         return self.json(
             manager.get_home(
                 person=person,
@@ -90,6 +103,7 @@ class FinanceDashboardHomeView(HomeAssistantView):
                 include_recent=is_admin(request),  # individual bookings: admin only
                 year_inputs=year_inputs,
                 goals=goals,
+                insight_inputs=insight_inputs,
             )
         )
 

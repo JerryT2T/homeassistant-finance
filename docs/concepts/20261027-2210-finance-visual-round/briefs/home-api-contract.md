@@ -40,6 +40,13 @@ Per horizon:
   rate_percent|null, status|null}`, `target_by_date {target_amount, target_date, months_left, monthly}`,
   `reserve_topup {monthly, pot_name|null, pot_balance|null}`. Figures are `household_summary.figures` over
   the current `cycle_windows` window (`savings_goals.goal_progress`).
+- `cycle`, household view only: `insight` (`null` | `{id, kind, text_key, vars, euro_impact, target}`), the
+  "Wusstest du schon?" top info (`home.top_insight`): the one hint with the highest yearly euro impact among
+  an open price increase of a shared contract (`kind: price`, `vars {name}`), a household category above the
+  benchmark (`benchmark`, `vars {label, monthly, statistic, source, ref_year}`, admin requests only, as the
+  benchmark itself) and a shared fixed plan position without a booking for two finished cycles
+  (`plan_unbooked`, `vars {name}`). `target` is `contracts` | `benchmark` | `plan`; the panel hides a hint
+  per `id` once dismissed (localStorage). Neutral wording, never addressed at a person.
 - `year` adds `year: {cycles[{start,end,status,current}], vs_last_year{available, spent, spent_last_year, delta}, benchmark{available:false, reason}}`
   (`benchmark` is the marked placeholder for inflation/purchasing power comparison, no runtime fetch).
 

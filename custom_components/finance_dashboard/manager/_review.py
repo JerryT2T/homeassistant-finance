@@ -132,6 +132,24 @@ class ReviewMixin:
         )
         return payload, txs
 
+    # -- household home hint inputs -----------------------------------------
+    async def async_home_insight_inputs(self, *, is_admin: bool) -> dict[str, Any]:
+        """Contracts (+ benchmark rows for admins) for the household "Wusstest du schon?".
+
+        Cache only. The benchmark stays admin-only, as on the year view.
+        """
+        out: dict[str, Any] = {"contracts": [], "benchmark": []}
+        try:
+            out["contracts"] = await self._contracts_list()
+        except Exception:  # noqa: BLE001 - the hint is optional
+            _LOGGER.debug("Contracts for the home hint unavailable", exc_info=True)
+        if is_admin:
+            try:
+                out["benchmark"] = (await self.async_get_benchmarks()).get("comparisons", [])
+            except Exception:  # noqa: BLE001 - the hint is optional
+                _LOGGER.debug("Benchmark for the home hint unavailable", exc_info=True)
+        return out
+
     # -- year view inputs --------------------------------------------------
     async def async_year_inputs(self, *, is_admin: bool) -> dict[str, Any]:
         """Contracts, benchmark teaser and review state for ``GET /home?horizon=year``."""

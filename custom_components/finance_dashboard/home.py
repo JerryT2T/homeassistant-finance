@@ -507,6 +507,151 @@ def _goal_rows(  # noqa: PLR0913
     return goal_progress(goals, fig, window, today, person=person, reserves=reserves)
 
 
+# --- "Wusstest du schon?" (household top info, product-concept § Goals) -----
+INSIGHT_PLAN_CYCLES = 2  # finished cycles without a booking before a plan gap is news
+BENCH_MONTHLY_UNIT = "EUR/month"
+
+
+def _price_insight(contracts: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
+    """Open price increases of shared contracts, as yearly extra cost."""
+    from .questions import _price_open
+    from .recurring import INTERVALS
+
+    out = []
+    for c in contracts:
+        pc = c.get("price_change") or {}
+        if (
+            c.get("owner") != POT_OWNER_SHARED
+            or c.get("candidate")
+            or not pc.get("increase")
+            or not _price_open(c, today)
+        ):
+            continue
+        per_year = INTERVALS.get(str(c.get("interval")), (0, 0, 0))[1]
+        delta = abs(float(pc.get("last") or 0)) - abs(float(pc.get("previous") or 0))
+        if per_year <= 0 or delta <= 0:
+            continue
+        out.append({
+            "id": f"price:{c.get('id')}:{pc.get('date')}",
+            "kind": "price",
+            "vars": {"name": str(c.get("display_name") or c.get("creditor") or "")},
+            "euro_impact": round(delta * per_year, 2),
+            "target": "contracts",
+        })
+    return out
+
+
+def _benchmark_insight(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Household categories above the benchmark, always with statistic, source and year."""
+    out = []
+    for r in rows:
+        if (
+            r.get("manual")
+            or r.get("unit") != BENCH_MONTHLY_UNIT
+            or r.get("band") != "above"
+            or r.get("better")
+        ):
+            continue
+        delta = float(r.get("user_value") or 0) - float(r.get("benchmark_value") or 0)
+        if delta <= 0:
+            continue
+        out.append({
+            "id": f"benchmark:{r.get('dimension')}:{r.get('year')}",
+            "kind": "benchmark",
+            "vars": {
+                "label": str(r.get("label") or ""),
+                "monthly": round(delta, 2),
+                "statistic": "median" if r.get("statistic") == "median" else "mean",
+                "source": str(r.get("publisher") or r.get("source_id") or ""),
+                "ref_year": r.get("reference_year"),
+            },
+            "euro_impact": round(delta * 12, 2),
+            "target": "benchmark",
+        })
+    return out
+
+
+def plan_gaps(
+    plan: BudgetPlan | None,
+    booked: list[dict[str, Any]],
+    windows: list[tuple[date, date] | None],
+    persons: list[str] | None,
+) -> list[dict[str, Any]]:
+    """Shared fixed plan positions without a booking in each of the finished windows.
+
+    ``windows`` are finished cycles (``cycle_windows`` previous ones); all of
+    them must be known. Matching is the plan's own (``plan_match``).
+    """
+    from .const import OWNER_SHARED
+    from .plan_match import assign_positions
+
+    if plan is None or plan.is_empty() or not windows or any(w is None for w in windows):
+        return []
+    missing: dict[str, Any] | None = None
+    for start, end in windows:  # type: ignore[misc]
+        active = [
+            p for p in plan.active_positions(end.month, end.year)
+            if p.owner == OWNER_SHARED and p.kind == "fixed" and not getattr(p, "suspended", False)
+            and p.effective_amount(end.month, end.year) > 0
+        ]
+        in_window = [t for t in booked if (d := effective_day(t)) and start <= d <= end]
+        got = assign_positions(in_window, active, persons)
+        unbooked = {p.id: p for p in active if not got.get(p.id)}
+        missing = (
+            unbooked if missing is None else {k: v for k, v in missing.items() if k in unbooked}
+        )
+    last = windows[0][1]  # type: ignore[index]
+    return [
+        {
+            "id": f"plan:{p.id}",
+            "kind": "plan_unbooked",
+            "vars": {"name": p.name},
+            "euro_impact": round(p.effective_amount(last.month, last.year) * 12, 2),
+            "target": "plan",
+        }
+        for p in (missing or {}).values()
+    ]
+
+
+def top_insight(
+    contracts: list[dict[str, Any]],
+    benchmark_rows: list[dict[str, Any]],
+    gaps: list[dict[str, Any]],
+    today: date,
+) -> dict[str, Any] | None:
+    """At most one evidence-based, neutral hint: the highest yearly euro impact.
+
+    Sources (product-concept § Goals and reserves): an open price increase of
+    a shared contract, a category above the benchmark, a shared plan position
+    without a booking for ``INSIGHT_PLAN_CYCLES`` finished cycles. Never
+    addressed at a person; the text key is ``home.insight.<kind>``.
+    """
+    found = [*_price_insight(contracts, today), *_benchmark_insight(benchmark_rows), *gaps]
+    if not found:
+        return None
+    best = max(found, key=lambda h: h["euro_impact"])
+    return {**best, "text_key": f"home.insight.{best['kind']}"}
+
+
+def _insight(  # noqa: PLR0913
+    inputs: dict[str, Any],
+    transactions: list[dict[str, Any]],
+    *,
+    plan: BudgetPlan | None,
+    plan_people: list[str],
+    persons: list[dict[str, Any]] | None,
+    today: date,
+) -> dict[str, Any] | None:
+    from .household_summary import cycle_windows
+
+    booked = [t for t in transactions if t.get("_status", "booked") == "booked"]
+    windows = cycle_windows(booked, today, persons)[0]
+    gaps = plan_gaps(plan, booked, windows[1 : 1 + INSIGHT_PLAN_CYCLES], plan_people)
+    return top_insight(
+        inputs.get("contracts") or [], inputs.get("benchmark") or [], gaps, today
+    )
+
+
 def _display_name(person: str, persons: list[dict[str, Any]] | None) -> str:
     """Nickname of a person (``display_name``), falling back to the stable ``name``."""
     for cfg in persons or []:
@@ -616,6 +761,7 @@ def build_home(  # noqa: PLR0912, PLR0915
     refund_allocations: dict[str, dict[str, float]] | None = None,
     year_inputs: dict[str, Any] | None = None,
     goals: list[dict[str, Any]] | None = None,
+    insight_inputs: dict[str, Any] | None = None,
     refresh_schedule: tuple[int, int] | None = (
         DEFAULT_DAILY_REFRESH_HOUR,
         DEFAULT_DAILY_REFRESH_MINUTE,
@@ -894,6 +1040,12 @@ def build_home(  # noqa: PLR0912, PLR0915
         out["goals"] = _goal_rows(
             goals, transactions, plan=plan, recurring=recurring, plan_people=plan_people,
             persons=persons_cfg, today=today, person=person, reserves=reserves,
+        )
+
+    if view == "household" and horizon == "cycle" and insight_inputs is not None:
+        out["insight"] = _insight(
+            insight_inputs, transactions,
+            plan=plan, plan_people=plan_people, persons=persons_cfg, today=today,
         )
 
     if view == "household" and horizon in ("cycle", "year"):
