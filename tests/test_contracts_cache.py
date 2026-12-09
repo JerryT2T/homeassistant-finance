@@ -9,6 +9,7 @@ bypasses the cache.
 
 from __future__ import annotations
 
+from datetime import date
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -22,9 +23,10 @@ from custom_components.finance_dashboard.manager import FinanceDashboardManager
 from custom_components.finance_dashboard.manager._banks import BankMixin
 from custom_components.finance_dashboard.manager._derived import DerivedMixin
 from custom_components.finance_dashboard.manager._review import ReviewMixin
+from custom_components.finance_dashboard.recurring import add_months
 from custom_components.finance_dashboard.refund_store import RefundStore
 from tests.fakes import FakeStore
-from tests.test_contracts import blank_store
+from tests.test_contracts import blank_store, monthly
 
 
 class _Host(ReviewMixin, DerivedMixin):
@@ -291,6 +293,52 @@ def test_a_contract_category_change_invalidates_once(analyse_calls) -> None:
     assert mgr._contract_cat_rev == rev
     mgr.get_refund_analysis()
     assert len(analyse_calls) == 2
+
+
+def _mixed_candidate_rows() -> list[dict]:
+    """Card payments at one payee: a candidate, four times leisure and once other."""
+    rows = monthly(
+        [-20.0, -21.0, -20.0, -21.0, -20.0],
+        name="Kletterhalle",
+        start=add_months(date.today(), -5),
+        category="leisure",
+        remittanceInformationUnstructured="VISA Debitkartenumsatz",
+        _account_key="k",
+    )
+    for i, row in enumerate(rows):
+        row["_ledger_id"] = f"L{i}"
+    rows[2]["category"] = "other"
+    return rows
+
+
+async def test_a_contract_answer_moves_its_bookings_without_a_contracts_read() -> None:
+    """The question queue never applies contract categories, so the answer has to."""
+    from custom_components.finance_dashboard.api import questions
+    from custom_components.finance_dashboard.merchants import MerchantMemory
+
+    mgr, _labels, _refunds = _manager()
+    with patch.object(contracts_mod, "Store", FakeStore):
+        store = contracts_mod.ContractStore(MagicMock())
+    mgr._hass.data[DOMAIN]["_contract_store"] = store
+    mgr._entry = SimpleNamespace(data={})
+    mgr._memory = MerchantMemory(store=FakeStore())
+    mgr._transactions = _mixed_candidate_rows()
+    await mgr._async_refresh_contract_categories()
+    (item,) = await mgr.async_contracts()
+    assert item["candidate"] and item["category"] == "leisure"
+    rev = mgr._contract_cat_rev
+    assert [t["category"] for t in mgr._counted_view()].count("other") == 1
+
+    request = MagicMock()
+    request.app = {"hass": mgr._hass}
+    request.__getitem__ = MagicMock(return_value=SimpleNamespace(id="u1"))
+    body = {"type": "contract", "id": f"contract:{item['id']}", "answer": "subscription"}
+    out = await questions._answer_contract_question(request, mgr, body)
+    assert out["answered_household"] == 1
+
+    assert mgr._contract_cat_rev == rev + 1
+    assert mgr._transactions[2]["_own_category"] == "other"
+    assert {t["category"] for t in mgr._counted_view()} == {"leisure"}
 
 
 def test_the_manager_carries_the_cache() -> None:

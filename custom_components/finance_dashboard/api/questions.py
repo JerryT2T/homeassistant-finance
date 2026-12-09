@@ -51,7 +51,7 @@ async def async_question_queue(request: web.Request, manager) -> dict:
     and the Start badge counts it, so both show the same number. The
     contracts come from the memoised list (``DerivedMixin.async_contracts``):
     a GET neither reruns detection, nor saves the contract store, nor rewrites
-    booking categories (the derive keeps those current).
+    booking categories (the derive and a contract answer keep those current).
     """
     from .contracts import _contracts_for
 
@@ -100,6 +100,11 @@ async def _answer_contract_question(request: web.Request, manager, body: dict) -
     structure = getattr(store, "structure", None)
     if contract.review == "not_contract" and structure and structure.merges.pop(sid, None):
         await structure.async_save()  # its merged sources come back on their own
+    # the answer decides which bookings count under the contract's category;
+    # no derive follows it, and the question queue never rewrites bookings
+    refresh = getattr(manager, "_async_refresh_contract_categories", None)
+    if refresh is not None:
+        await refresh()
     count = getattr(manager, "async_count_contract_answer", None)
     if count is None:  # a host without the questions mixin awards nothing
         return {"point_awarded": False}
