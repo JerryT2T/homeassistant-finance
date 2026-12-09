@@ -854,7 +854,7 @@ class FdReview extends HTMLElement {
   }
 
   _fig(k, v, cls = "") { return `<div class="fig"><div class="v ${cls}">${window._fd.escHtml(v)}</div><div class="k">${window._fd.escHtml(k)}</div></div>`; }
-  _pct(v) { return v == null ? "–" : `${new Intl.NumberFormat(this._lang(), { maximumFractionDigits: 1 }).format(v * 100)} %`; }
+  _pct(v) { return v == null ? "–" : `${window._fd.numFmt({ maximumFractionDigits: 1 }).format(v * 100)} %`; }
 
   _positions(rows) {
     const e = window._fd.escHtml;

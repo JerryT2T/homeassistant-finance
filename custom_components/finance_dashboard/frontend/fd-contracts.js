@@ -715,7 +715,7 @@ class FdContracts extends HTMLElement {
 
   // ---- formatting -------------------------------------------------------
   _m(v, dec = 0) {
-    return new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR", minimumFractionDigits: dec, maximumFractionDigits: dec }).format(v || 0);
+    return window._fd.money(v, { dec });
   }
   _lang() { return (this._hass && this._hass.language) || navigator.language || "de"; }
   _date(iso, long = false) {

@@ -197,7 +197,7 @@ class FdCategorize extends HTMLElement {
       return;
     }
     const prevScroll = body.querySelector(".fdc-txns")?.scrollTop || 0;
-    const eur = (v) => new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(v);
+    const { eur } = window._fd;
     const cats = this._cats();
     const opts = `<option value="">${this._e(tr("cz.pick"))}</option>${cats.map((c) => `<option value="${this._e(c)}">${this._e(window._fd.catLabel(c))}</option>`).join("")}`;
     const items = groups.map((g, i) => {

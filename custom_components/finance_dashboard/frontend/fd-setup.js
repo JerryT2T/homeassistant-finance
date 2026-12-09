@@ -427,7 +427,7 @@ class FdSetup extends HTMLElement {
       const val = (this._draft.paydays || {})[p.name] ?? "";
       let hint = tr("setup.payday.none");
       if (s && s.suggested_day) {
-        const amount = s.amount ? new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(Math.abs(s.amount)) : "";
+        const amount = s.amount ? window._fd.money(Math.abs(s.amount), { dec: 0 }) : "";
         hint = s.source && amount ? tr("setup.payday.suggest", { day: s.suggested_day, source: s.source, amount }) : tr("setup.payday.suggest_short", { day: s.suggested_day });
       }
       const confirmed = p.payday && (typeof p.payday === "object" ? p.payday.confirmed : true);

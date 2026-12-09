@@ -455,7 +455,6 @@ class FdQuestions extends HTMLElement {
 </div>`;
   }
 
-  /** Pick list of the "other expense" step: picked rows stay on top, then the search hits, RF_SHOWN at most. */
   _rfLine(b) {
     const { eur, escHtml } = window._fd;
     return `<div class="l1"><span class="flow">${escHtml(this._fmtDay(b.date))} · ${escHtml(b.party || b.description || "")}</span><b>${escHtml(eur(Math.abs(b.amount)))}</b></div>`;
@@ -480,6 +479,7 @@ class FdQuestions extends HTMLElement {
     }, RF_DEBOUNCE_MS);
   }
 
+  /** Pick list of the "other expense" step: picked rows stay on top, then the search hits, RF_SHOWN at most. */
   _rfRows(c) {
     const { eur } = window._fd;
     const all = [...c.proposed, ...c.others];
@@ -506,7 +506,7 @@ class FdQuestions extends HTMLElement {
   }
 
   _fmtDates(dates) {
-    const f = new Intl.DateTimeFormat((this._hass && this._hass.language) || "de", { day: "numeric", month: "short" });
+    const f = new Intl.DateTimeFormat((this._hass && this._hass.language) || navigator.language || "en", { day: "numeric", month: "short" });
     return (dates || []).slice(0, 3).map((d) => { const x = new Date(d); return isNaN(x) ? d : f.format(x); }).join(", ");
   }
 
@@ -514,7 +514,7 @@ class FdQuestions extends HTMLElement {
     const x = new Date(d);
     if (isNaN(x)) return d;
     const opt = withYear ? { month: "short", year: "numeric" } : { day: "numeric", month: "short" };
-    return new Intl.DateTimeFormat((this._hass && this._hass.language) || "de", opt).format(x);
+    return new Intl.DateTimeFormat((this._hass && this._hass.language) || navigator.language || "en", opt).format(x);
   }
 
   /** History line + the card's bookings: own account → counterparty, amount, remittance text. */

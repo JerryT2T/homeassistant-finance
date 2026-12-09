@@ -6,12 +6,41 @@
  * The export keywords also remain for future ES-module migration.
  */
 
-/** EUR currency formatter (German locale). */
+// hass.locale.number_format -> a locale that writes numbers that way ("system" = the browser's).
+const _NUM_LOCALES = {
+  comma_decimal: "en-US", decimal_comma: "de-DE", space_comma: "fr-FR", quote_decimal: "de-CH", none: "en-US", system: undefined,
+};
+const _numFmts = new Map();
+
+/** Locale of every number and amount: the number format of the HA profile, else the UI language. */
+export function numLocale(hass) {
+  const h = hass || (window._fd && window._fd._hass) || {};
+  const { number_format: fmt, language } = h.locale || {};
+  if (fmt in _NUM_LOCALES) return _NUM_LOCALES[fmt];
+  return language || h.language || navigator.language || "en";
+}
+
+/** The one Intl.NumberFormat per locale and options; hass defaults to the panel's. */
+export function numFmt(opts = {}, hass) {
+  const loc = numLocale(hass);
+  const h = hass || (window._fd && window._fd._hass) || {};
+  const o = (h.locale || {}).number_format === "none" ? { useGrouping: false, ...opts } : opts;
+  const key = `${loc}|${JSON.stringify(o)}`;
+  let f = _numFmts.get(key);
+  if (!f) _numFmts.set(key, (f = new Intl.NumberFormat(loc, o)));
+  return f;
+}
+
+/** The one currency formatter. dec = fixed decimals (default: the currency's own). */
+export function money(v, { dec, currency = "EUR" } = {}, hass) {
+  const opts = { style: "currency", currency };
+  if (dec != null) opts.minimumFractionDigits = opts.maximumFractionDigits = dec;
+  return numFmt(opts, hass).format(Number(v) || 0);
+}
+
+/** EUR amount with cents. */
 export function eur(v) {
-  return new Intl.NumberFormat("de-DE", {
-    style: "currency",
-    currency: "EUR",
-  }).format(v || 0);
+  return money(v);
 }
 
 /** Percentage formatter. */
@@ -787,6 +816,9 @@ window._fd = {
   escHtml,
   esc,
   eur,
+  money,
+  numFmt,
+  numLocale,
   pct,
   CAT_COLORS,
   CAT_LABELS,

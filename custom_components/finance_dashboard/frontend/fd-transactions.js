@@ -407,7 +407,7 @@ class FdTransactions extends HTMLElement {
     if (!t.items.length) { list.innerHTML = `<div class="empty">${e(tr("tx.empty"))}</div>`; return; }
     const fmtAmt = (x) => {
       const n = parseFloat(x.amount);
-      try { return new Intl.NumberFormat(undefined, { style: "currency", currency: x.currency || "EUR" }).format(n); }
+      try { return window._fd.money(n, { currency: x.currency || "EUR" }); }
       catch (_) { return `${x.amount} ${x.currency || ""}`; }
     };
     const { catLabel, labelChips } = window._fd;
@@ -508,7 +508,7 @@ class FdTransactions extends HTMLElement {
     const r = d.rf;
     if (!r) return "";
     const { escHtml: e, fmtDate } = window._fd;
-    const money = (n) => { try { return new Intl.NumberFormat(undefined, { style: "currency", currency: d.x.currency || "EUR" }).format(n); } catch (_) { return String(n); } };
+    const money = (n) => { try { return window._fd.money(n, { currency: d.x.currency || "EUR" }); } catch (_) { return String(n); } };
     const line = (c) => `${fmtDate(c.date)} · ${c.party || c.description} · ${money(Math.abs(c.amount))}`;
     if (r.kind === "expense") {
       if (!(r.refunded || []).length) return "";

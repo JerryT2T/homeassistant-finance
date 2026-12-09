@@ -518,3 +518,189 @@ def test_cycle_detail_follows_a_home_reload() -> None:
     for method in ("_savePot", "_deletePot", "_doCarry", "_doAdjust"):
         body = _block(src, rf"^  async {method}\(.*?^  \}}$")
         assert "this.reload()" in body and "this._load()" not in body, method
+
+
+def _run_node(*parts: str) -> dict:
+    done = subprocess.run(
+        ["node", "-e", "\n".join(parts)],
+        capture_output=True, text=True, encoding="utf-8", check=True, timeout=60,
+    )
+    return json.loads(done.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
+def test_browser_back_keeps_an_unsaved_settings_draft() -> None:
+    """Run the panel's real back and popstate code: one question per way out of Settings."""
+    shell = _src("finance-dashboard-panel.js")
+    methods = ("_back", "_leaveSettingsOk", "_syncFromLocation")
+    harness = """
+const SUBPAGES = { settings: {}, review: {} };
+const run = ({ dirty = true, stay = true, back = false, path = "/fin", hash = "" }) => {
+  let asked = 0;
+  const pushed = [];
+  const p = Object.assign(new P(), {
+    _rendered: true, _sub: "settings", _subPath: "/fin", closed: 0, opened: [],
+    _subEl: { hasUnsaved: () => dirty },
+    _closeSub() { this._sub = null; this.closed++; },
+    _openSub(t) { this._sub = t; this.opened.push(t); },
+  });
+  const loc = { pathname: "/fin", search: "", hash: "#sub=settings" };
+  const pop = () => { loc.pathname = path; loc.hash = hash; p._syncFromLocation(); };
+  globalThis.window = { _fd: { tSync: (k) => k }, confirm: () => { asked++; return !stay; } };
+  globalThis.location = loc;
+  globalThis.history = { state: { fdSub: "settings" }, back: pop,
+    pushState: (s, _, url) => pushed.push([s.fdSub, url]) };
+  if (back) p._back(); else pop();
+  return [asked, p.closed, p.opened.join(), pushed.map((x) => x.join(" ")).join()];
+};
+console.log(JSON.stringify({
+  stay: run({}), leave: run({ stay: false }), clean: run({ dirty: false }),
+  toReview: run({ hash: "#sub=review" }), otherPath: run({ path: "/lovelace" }),
+  backStay: run({ back: true }), backLeave: run({ back: true, stay: false }),
+}));
+process.exit(0);
+"""
+    got = _run_node(
+        "class P {", *(_block(shell, rf"^  {m}\(\) \{{.*?^  \}}$") for m in methods), "}", harness
+    )
+    restored = "settings /fin#sub=settings"
+    assert got == {
+        "stay": [1, 0, "", restored],
+        "leave": [1, 1, "", ""],
+        "clean": [0, 1, "", ""],
+        "toReview": [1, 0, "", restored],
+        # Home Assistant is leaving the panel: its history stays untouched
+        "otherPath": [0, 1, "", ""],
+        "backStay": [1, 0, "", ""],
+        "backLeave": [1, 1, "", ""],
+    }
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
+def test_settings_sections_sharing_a_payload_all_paint_it() -> None:
+    """Payday, region and notifications read the same GET: none may stay at "…"."""
+    src = _src("fd-settings.js")
+    harness = """
+const tr = (k) => k;
+console.warn = () => {};
+const DOMAIN = "finance_dashboard";
+const open = [];
+const s = Object.assign(new S(), {
+  _d: {}, _msg: {}, _pending: {}, _stale: new Set(), painted: [], _initDraft() {},
+  _renderSec(sec) { this.painted.push(`${sec}:${this._d.setup ? this._d.setup.v : "…"}`); },
+  _hass: { callApi: (m, p) => new Promise((ok, no) => open.push({ p, ok, no })) },
+});
+const tick = () => new Promise((r) => setTimeout(r, 0)), out = {};
+const ensure = () => { for (const x of ["payday", "region", "notifications"]) s._ensure(x); };
+const step = async (name, go) => {
+  s.painted = [];
+  go();
+  await tick();
+  out[name] = [open.length, s.painted.join(" ")];
+};
+(async () => {
+  await step("loading", ensure);
+  await step("failed", () => open[0].no(new Error("x")));
+  out.msg = Object.keys(s._msg).join(" ");
+  await step("retry", ensure);
+  await step("done", () => open[1].ok({ v: 1 }));
+  await step("cached", ensure);
+  await step("stale", () => { s._stale.add("setup"); s._ensure("payday"); });
+  out.kept = s._d.setup.v;
+  await step("again", () => open[2].ok({ v: 2 }));
+  // an answer from before reload() must not bring the old payload back
+  s._stale.add("setup");
+  s._ensure("region");
+  s._d = {}; s._pending = {}; s._stale = new Set();
+  await step("dropped", () => open[3].ok({ v: 3 }));
+  out.gone = s._d.setup === undefined;
+  console.log(JSON.stringify(out));
+})();
+"""
+    methods = ("async _ensure", "_fetch")
+    got = _run_node(
+        "class S {", *(_block(src, rf"^  {m}\(.*?\) \{{.*?^  \}}$") for m in methods), "}", harness
+    )
+    blank = "payday:… region:… notifications:…"
+    assert got == {
+        "loading": [1, ""], "failed": [1, blank], "msg": "payday region notifications",
+        "retry": [2, ""], "done": [2, "payday:1 region:1 notifications:1"],
+        "cached": [2, "payday:1 region:1 notifications:1"],
+        "stale": [3, ""], "kept": 1, "again": [3, "payday:2"],
+        "dropped": [4, "region:…"], "gone": True,
+    }
+
+
+def test_search_fields_are_not_replaced_while_typing() -> None:
+    """A rewritten input loses its caret and breaks IME and dead-key input (#150)."""
+    q = _src("fd-questions.js")
+    wire = _block(q, r'^    const q = this\.shadowRoot\.getElementById\("rfq"\);.*?^    \}$')
+    assert "isComposing" in wire and "compositionend" in wire and "_keepRender" not in wire
+    typed = _block(q, r"^  _rfTyped\(q\) \{.*?^  \}$")
+    assert 'getElementById("rfres")' in typed and "_keepRender" not in typed
+    assert "_rfResHtml(c)" in _block(q, r"^  _refundCardHtml\(\) \{.*?^  \}$")
+
+    st = _src("fd-settings.js")
+    branch = _block(st, r'^        \} else if \(d\.b === "points\.q"\) \{.*?^        \}$')
+    assert "isComposing" in branch and "_renderSec" not in branch
+    assert "setSelectionRange" not in st
+    assert '<div id="pt-list">' in st
+
+    ct = _src("fd-contracts.js")
+    search = _block(ct, r"^  _search\(q\) \{.*?^  \}$")
+    assert search.count("this._paintBqHits(s)") == 2 and "_paintKeep" not in search
+    ended = _block(ct, r'^    sh\.addEventListener\("compositionend".*?^    \}\);$')
+    assert '"f-q"' in ended and '"f-bq"' in ended
+
+
+def test_question_card_shows_the_saved_owner_rule() -> None:
+    src = _src("fd-questions.js")
+    reset = _block(src, r"^  _resetCard\(\) \{.*?\}$")
+    assert "this._card.owner" in reset and "this._ownerTouched = false" in reset
+    # an untouched card sends no owner, so a shown rule is never rewritten
+    assert "if (this._ownerTouched) body.owner = this._owner;" in src
+
+
+def test_booking_list_paging_starts_at_the_top() -> None:
+    src = _src("fd-transactions.js")
+    paint = _block(src, r"^  _paintList\(\) \{.*?^  \}$")
+    assert "t.offset - PAGE_SIZE), true)" in paint and "t.offset + PAGE_SIZE, true)" in paint
+    assert '"aria-busy"' in paint
+    load = _block(src, r"^  async _load\(offset, paged\) \{.*?^  \}$")
+    assert 'if (paged && this._status === "ok") this._toListTop();' in load
+    top = _block(src, r"^  _toListTop\(\) \{.*?^  \}$")
+    assert "prefers-reduced-motion" in top and "scrollIntoView" in top
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
+def test_amounts_follow_the_ui_language() -> None:
+    shared = _src("fd-shared-styles.js")
+    for path in sorted(FRONTEND.glob("*.js")):
+        if path.name != "fd-shared-styles.js":
+            assert "Intl.NumberFormat" not in path.read_text(encoding="utf-8"), path.name
+    names = ("numLocale", "numFmt", "money", "eur")
+    funcs = [
+        _block(shared, rf"^export function {n}\(.*?^\}}$").removeprefix("export ") for n in names
+    ]
+    harness = """
+globalThis.window = { _fd: { _hass: null } };
+const at = (hass) => { window._fd._hass = hass; return eur(1234.5).replace(/\\s/g, " "); };
+const nf = (number_format, language = "de") =>
+  at({ language, locale: { language, number_format } });
+console.log(JSON.stringify({
+  de: at({ language: "de" }), en: at({ language: "en" }),
+  same: nf("language", "en"), comma: nf("comma_decimal"), point: nf("decimal_comma", "en"),
+  none: nf("none"), dec: money(1234.5, { dec: 0 }, { language: "de" }).replace(/\\s/g, " "),
+  usd: money(2, { currency: "USD" }, { language: "en" }),
+  empty: money(null, {}, { language: "en" }),
+}));
+"""
+    consts = [
+        _block(shared, r"^const _NUM_LOCALES = \{.*?^\};$"),
+        _block(shared, r"^const _numFmts = .*?;$"),
+    ]
+    assert _run_node(*consts, *funcs, harness) == {
+        "de": "1.234,50 €", "en": "€1,234.50", "same": "€1,234.50", "comma": "€1,234.50",
+        "point": "1.234,50 €", "none": "€1234.50", "dec": "1.235 €", "usd": "$2.00",
+        "empty": "€0.00",
+    }

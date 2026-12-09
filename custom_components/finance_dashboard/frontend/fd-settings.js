@@ -1199,7 +1199,7 @@ class FdSettings extends HTMLElement {
   }
 
   _goalSummary(g) {
-    const eur = (x) => new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(Number(x) || 0);
+    const eur = (x) => window._fd.money(x, { dec: 0 });
     const cats = window._fd.CAT_LABELS || {};
     return tr(`settings.goals.sum.${g.kind}`, {
       amount: eur(g.target_amount ?? g.cap_amount ?? g.monthly_amount), date: g.target_date || "",

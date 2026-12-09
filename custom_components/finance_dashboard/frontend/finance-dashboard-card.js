@@ -76,8 +76,9 @@ class FinanceDashboardCard extends HTMLElement {
       ]);
 
       const fmt = (amount, currency) =>
-        new Intl.NumberFormat("de-DE", { style: "currency", currency: currency || "EUR" })
-          .format(parseFloat(amount));
+        (window._fd
+          ? window._fd.money(parseFloat(amount), { currency: currency || "EUR" }, this._hass)
+          : `${amount} ${currency || "EUR"}`);
 
       const accounts = Object.values(balances || {}).filter((a) => a && !a.error);
       let total = 0;

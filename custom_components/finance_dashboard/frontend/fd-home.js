@@ -583,10 +583,7 @@ class FdHome extends HTMLElement {
   get _isAdmin() { return !!(this._hass && this._hass.user && this._hass.user.is_admin); }
   _e(s) { return window._fd.escHtml(s); }
   _m(v, dec) {
-    return new Intl.NumberFormat("de-DE", {
-      style: "currency", currency: "EUR",
-      minimumFractionDigits: dec ? 2 : 0, maximumFractionDigits: dec ? 2 : 0,
-    }).format(v || 0);
+    return window._fd.money(v, { dec: dec ? 2 : 0 });
   }
   _lang() { return (this._hass && this._hass.language) || navigator.language || "de"; }
   _date(iso) { return new Date(`${iso}T12:00:00`); }

@@ -318,7 +318,7 @@ class FdBenchmark extends HTMLElement {
 
   /** Value with its unit, e.g. "505 €/Monat" – decimals follow the magnitude of the unit. */
   _val(v, unit) {
-    const n = (x, d) => new Intl.NumberFormat(this._lang(), { minimumFractionDigits: d, maximumFractionDigits: d }).format(x);
+    const n = (x, d) => window._fd.numFmt({ minimumFractionDigits: d, maximumFractionDigits: d }).format(x);
     const de = this._lang().toLowerCase().startsWith("de");
     switch (unit) {
       case "EUR/month": return `${n(v, 0)} €${de ? "/Monat" : "/month"}`;
