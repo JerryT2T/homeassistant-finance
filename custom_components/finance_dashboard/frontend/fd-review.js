@@ -23,6 +23,10 @@ const DOMAIN = "finance_dashboard";
 const STEPS = ["acc", "links", "fixed", "owner", "cat", "check"];
 const AI_STEPS = new Set(["fixed", "owner", "cat"]);
 const SHARED = "__shared__";
+// What identifies a control across a repaint (window._fd.focusKey).
+const FOCUS_ATTRS = ["data-confirm", "data-change", "data-toggle", "data-set-owner+data-v", "data-set-cat+data-v",
+  "data-link+data-v", "data-susp", "data-all", "data-ai", "data-ai-settings", "data-step", "data-go", "data-tab",
+  "data-jump+data-ids", "data-complete", "data-close"];
 const TABS = ["hh_year", "hh_cycle", "p_year", "p_cycle", "settle", "diff"];
 
 const FB = {
@@ -351,6 +355,8 @@ h4 { margin: 12px 0 4px; font-size: var(--fd-fs-cap); font-weight: 500; letter-s
 .grps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .grp { padding: 10px 12px; border: 1px solid var(--fd-line); border-radius: 12px; background: var(--fd-card); }
 .grp.done { background: var(--fd-ok-bg); border-color: transparent; }
+.grp[aria-busy="true"] .act, .grp[aria-busy="true"] .pick { opacity: .6; pointer-events: none; }
+.btn[aria-busy="true"] { opacity: .5; cursor: progress; }
 .grp.hl { border-color: var(--fd-near); box-shadow: 0 0 0 2px var(--fd-near-bg); }
 .gh { all: unset; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; width: 100%; cursor: pointer; border-radius: 8px; }
 .gh:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
@@ -422,6 +428,7 @@ class FdReview extends HTMLElement {
     this._hl = new Set();       // highlighted group ids (jump from the check)
     this._pick = null;          // group id with the picker open
     this._busy = new Set();     // group ids being saved
+    this._autosOpen = false;    // "automatisch erkannt" unfolded
     this._ai = null;            // {kind, text, consent}
     this._aiBusy = false;
     this._tab = "hh_year";
@@ -441,9 +448,14 @@ class FdReview extends HTMLElement {
   }
 
   get demo() { return this._demo; }
-  set demo(v) { this._demo = !!v; }
+  set demo(v) {
+    if (!!v === this._demo) return;
+    this._demo = !!v;
+    this._state = "loading"; // the other mode's groups must not stay on screen
+  }
 
-  reload() { return this.load(); }
+  /** Re-read; the step and what is shown stay until the answer is there. */
+  reload() { return window._fd.refreshing(this, () => this.load()); }
 
   _q(path, extra = "") {
     const demo = this._demo || /[?&]demo=1\b/.test(location.search);
@@ -455,8 +467,9 @@ class FdReview extends HTMLElement {
     if (!this._hass) return;
     const seq = ++this._seq;
     await window._fd.t("review.title");
-    this._state = "loading";
-    this._render();
+    if (seq !== this._seq) return;
+    const again = this._state === "ok";
+    if (!again) { this._state = "loading"; this._render(); }
     try {
       try {
         const a = await this._hass.callApi("GET", `${DOMAIN}/assignments`);
@@ -466,13 +479,16 @@ class FdReview extends HTMLElement {
       const res = await this._hass.callApi("GET", this._q("review"));
       if (seq !== this._seq) return;
       this._data = res;
-      const s = res.start_step;
-      const idx = typeof s === "number" ? s : STEPS.indexOf(s);
-      this._i = Math.min(STEPS.length - 1, Math.max(0, idx));
+      if (!again) {
+        const s = res.start_step;
+        const idx = typeof s === "number" ? s : STEPS.indexOf(s);
+        this._i = Math.min(STEPS.length - 1, Math.max(0, idx));
+      }
       this._state = "ok";
       this._done = null;
       this._ai = null;
     } catch (e) {
+      if (seq !== this._seq) return;
       console.warn("fd-review: load failed:", e);
       this._state = e && (e.status_code === 403 || e.status === 403) ? "denied" : "error";
     }
@@ -547,7 +563,28 @@ class FdReview extends HTMLElement {
   }
 
   // ---- render ----------------------------------------------------------------
-  _render() {
+  /**
+   * Run a repaint and hand the keyboard focus back when it took the focused
+   * control away: to its replacement, else to the same group's next action (or
+   * its header), else to the current step. `fallback` goes before those.
+   */
+  _kept(paint, fallback) {
+    const sh = this.shadowRoot;
+    const had = sh.activeElement;
+    const key = window._fd.focusKey(sh, FOCUS_ATTRS);
+    const li = had && had.closest("[data-g]");
+    const grp = li ? `[data-g="${window.CSS.escape(li.dataset.g)}"]` : "";
+    const acting = !!(had && had.closest(".act, .pick"));
+    paint();
+    if (!had || sh.activeElement) return;
+    for (const sel of [key, fallback, grp && acting && `${grp} .act .btn:not([disabled])`, grp && `${grp} [data-toggle]`, ".stp.cur"]) {
+      if (sel && window._fd.restoreFocus(sh, sel)) return;
+    }
+  }
+
+  _render(fallback) { this._kept(() => this._paint(), fallback); }
+
+  _paint() {
     const e = window._fd.escHtml;
     let body;
     if (this._state === "loading") body = `<div class="msg" role="status">${e(tr("review.loading"))}</div>`;
@@ -558,25 +595,88 @@ class FdReview extends HTMLElement {
     // keep the scroll position through re-renders (a confirm must not jump the page)
     const y = window.scrollY;
     this.shadowRoot.innerHTML = `<style>${window._fd.SHARED_CSS}${CSS}</style><div class="root">${head}${body}</div>`;
-    this._wire();
+    this._wire(this.shadowRoot);
     if (y) window.scrollTo?.({ top: y });
     this.shadowRoot.querySelectorAll(".bk:not([hidden])").forEach((b) => this._mountChips(b));
   }
 
-  _body() {
-    const e = window._fd.escHtml;
+  /** Swap one part of the page for new markup; the rest of the page is left alone. */
+  _swap(el, html) {
+    if (!el) return;
+    const box = document.createElement("template");
+    box.innerHTML = html;
+    const next = box.content.firstElementChild;
+    el.replaceWith(next);
+    this._wire(next);
+    next.querySelectorAll(".bk:not([hidden])").forEach((b) => this._mountChips(b));
+  }
+
+  /** The list item of a group, when its step is the one shown. */
+  _li(gid) {
+    const bk = this.shadowRoot.getElementById(`bk-${gid}`);
+    return bk ? bk.closest("[data-g]") : null;
+  }
+
+  /** Repaint one group in place. */
+  _paintGroup(gid) {
+    const li = this._li(gid);
+    const g = li && (this._stepData(STEPS[this._i]).groups || []).find((x) => x.group_id === gid);
+    if (g) this._kept(() => this._swap(li, this._group(STEPS[this._i], g)));
+  }
+
+  /** Repaint what counts the open groups: stepper, status, KI bar, "Alle bestätigen", "Weiter". */
+  _paintCounts(fallback) {
+    if (this._state !== "ok") return;
+    const sh = this.shadowRoot;
     const id = STEPS[this._i];
+    this._kept(() => {
+      this._swap(sh.querySelector(".stepper"), this._stepper());
+      if (id === "check") return;
+      const step = this._stepData(id);
+      sh.querySelector(".sh .st").textContent = this._status(step);
+      if (AI_STEPS.has(id)) this._swap(sh.querySelector(".sh .ai"), this._aiBar(id, this._openGroups(step).length));
+      this._swap(sh.querySelector(".bulk"), this._bulk(id, step));
+      this._swap(sh.querySelector(".nav"), this._stepNav(step));
+    }, fallback);
+  }
+
+  _stepper() {
+    const e = window._fd.escHtml;
     const openCount = (sid) => this._counts(this._stepData(sid)).open;
-    const stepper = `<ol class="stepper" aria-label="${e(tr("review.stepper"))}">${STEPS.map((sid, k) => {
+    return `<ol class="stepper" aria-label="${e(tr("review.stepper"))}">${STEPS.map((sid, k) => {
       const cur = k === this._i;
       const c = sid === "check" ? 0 : openCount(sid);
       const done = sid !== "check" && c === 0 && k !== this._i;
       return `<li><button type="button" class="stp${cur ? " cur" : ""}${done ? " done" : ""}" data-step="${k}" ${cur ? 'aria-current="step"' : ""}>
         <span class="n" aria-hidden="true">${done ? "✓" : k + 1}</span><span class="t">${e(tr("review.step." + sid))}</span>${c ? `<span class="k" aria-label="${e(tr("review.open_n", { n: c, amount: this._eur(this._counts(this._stepData(sid)).amount) }))}">${c}</span>` : ""}</button></li>`;
     }).join("")}</ol>`;
+  }
+
+  _body() {
+    const e = window._fd.escHtml;
+    const id = STEPS[this._i];
     const progress = `<div class="progress">${e(tr("review.step_of", { n: this._i + 1, total: STEPS.length }))}</div>`;
     const main = id === "check" ? this._checkStep() : this._groupStep(id);
-    return `${progress}${stepper}${main}`;
+    return `${progress}${this._stepper()}${main}`;
+  }
+
+  _status(step) {
+    const c = this._counts(step);
+    return c.open ? tr("review.open_n", { n: c.open, amount: this._eur(c.amount) }) : tr("review.open_none");
+  }
+
+  _bulk(id, step) {
+    const unclear = this._openGroups(step);
+    const on = unclear.length > 1 && id !== "links" && unclear.every((g) => this._hasValue(id, g));
+    return `<div class="bulk">${on ? `<div class="act" style="margin:0 0 8px"><button type="button" class="btn ghost sm" data-all="${id}">${window._fd.escHtml(tr("review.confirm_all", { n: unclear.length }))}</button></div>` : ""}</div>`;
+  }
+
+  _stepNav(step) {
+    const e = window._fd.escHtml;
+    const open = this._counts(step).open;
+    const last = this._i === STEPS.length - 1;
+    return `<div class="nav"><button type="button" class="btn ghost" data-go="-1" ${this._i === 0 ? "disabled" : ""}>${e(tr("review.prev"))}</button>
+      <button type="button" class="btn${open ? " ghost" : ""}" data-go="1">${e(tr(open || (step.groups || []).length ? "review.next" : "review.skip"))}${last ? "" : " ›"}</button></div>`;
   }
 
   _groupStep(id) {
@@ -587,19 +687,13 @@ class FdReview extends HTMLElement {
     const open = gs.filter((g) => !g.auto);
     const autos = gs.filter((g) => g.auto);
     const rec = c.total === 1 ? tr("review.recognized_one", { m: c.auto }) : tr("review.recognized", { n: c.total, m: c.auto });
-    const status = c.open ? tr("review.open_n", { n: c.open, amount: this._eur(c.amount) }) : tr("review.open_none");
-    const unclear = this._openGroups(step);
-    const aiBox = AI_STEPS.has(id) ? this._aiBox(id, unclear.length) : "";
-    const bulk = unclear.length > 1 && id !== "links" && unclear.every((g) => this._hasValue(id, g))
-      ? `<button type="button" class="btn ghost sm" data-all="${id}">${e(tr("review.confirm_all", { n: unclear.length }))}</button>` : "";
+    const aiBox = AI_STEPS.has(id) ? this._aiBox(id, this._openGroups(step).length) : "";
     const list = open.length ? `<ul class="grps">${open.map((g) => this._group(id, g)).join("")}</ul>` : `<p class="muted">${e(tr("review.empty"))}</p>`;
-    const autoList = autos.length ? `<details class="autos"><summary>${e(tr("review.auto", { n: c.auto }))}</summary><ul class="grps">${autos.map((g) => this._group(id, g)).join("")}</ul></details>` : "";
-    const last = this._i === STEPS.length - 1;
+    const autoList = autos.length ? `<details class="autos"${this._autosOpen ? " open" : ""}><summary>${e(tr("review.auto", { n: c.auto }))}</summary><ul class="grps">${autos.map((g) => this._group(id, g)).join("")}</ul></details>` : "";
     return `<section class="card sh"><h2>${e(tr("review.step." + id))}</h2><p class="muted" style="margin:4px 0 0">${e(tr("review.hint." + id))}</p>
-      <div class="rec">${e(rec)}</div><div class="st">${e(status)}</div>${aiBox}</section>
-      ${bulk ? `<div class="act" style="margin:0 0 8px">${bulk}</div>` : ""}${list}${autoList}
-      <div class="nav"><button type="button" class="btn ghost" data-go="-1" ${this._i === 0 ? "disabled" : ""}>${e(tr("review.prev"))}</button>
-      <button type="button" class="btn${c.open ? " ghost" : ""}" data-go="1">${e(tr(c.open ? "review.next" : (open.length || autos.length ? "review.next" : "review.skip")))}${last ? "" : " ›"}</button></div>`;
+      <div class="rec">${e(rec)}</div><div class="st">${e(this._status(step))}</div>${aiBox}</section>
+      ${this._bulk(id, step)}${list}${autoList}
+      ${this._stepNav(step)}`;
   }
 
   _aiBox(id, n) {
@@ -609,8 +703,13 @@ class FdReview extends HTMLElement {
       msg = `<div class="aimsg${this._ai.warn ? " warn" : ""}" role="status">${e(this._ai.text)}${this._ai.consent
         ? `<br><button type="button" class="btn ghost sm" data-ai-settings>${e(tr("review.ai_settings"))}</button>` : ""}</div>`;
     }
+    return `${this._aiBar(id, n)}${msg}`;
+  }
+
+  _aiBar(id, n) {
+    const e = window._fd.escHtml;
     return `<div class="ai"><div class="tx">${e(n ? tr("review.ai_sub", { n }) : tr("review.ai_none_open"))}</div>
-      <button type="button" class="btn" data-ai="${id}" ${n && !this._aiBusy ? "" : "disabled"} ${this._aiBusy ? 'aria-busy="true"' : ""}>${this._aiBusy ? e(tr("review.ai_busy")) : "✦ " + e(tr("review.ai"))}</button></div>${msg}`;
+      <button type="button" class="btn" data-ai="${id}" ${n ? "" : "disabled"} ${this._aiBusy ? 'aria-busy="true"' : ""}>${this._aiBusy ? e(tr("review.ai_busy")) : "✦ " + e(tr("review.ai"))}</button></div>`;
   }
 
   /** Whether the group already carries a value to confirm in one tap. */
@@ -636,7 +735,7 @@ class FdReview extends HTMLElement {
     if (conf != null) metas.push(`<span class="pill conf${g.auto || g.confirmed ? " hi" : ""}">${e(tr("review.conf", { pct: conf }))}</span>`);
     metas.push(`<span class="muted">${e(g.source === "ai" || g.reason === "ai" ? tr("review.reason.ai") : this._reason(g))}</span>`);
     const bcount = !g.count ? tr("review.no_booking") : g.count === 1 ? tr("review.bookings_one") : tr("review.bookings", { n: g.count });
-    return `<li class="grp${g.confirmed ? " done" : ""}${this._hl.has(g.group_id) ? " hl" : ""}" data-g="${gid}">
+    return `<li class="grp${g.confirmed ? " done" : ""}${this._hl.has(g.group_id) ? " hl" : ""}" data-g="${gid}"${busy ? ' aria-busy="true"' : ""}>
       <button type="button" class="gh" data-toggle="${gid}" aria-expanded="${expanded}" aria-controls="bk-${gid}">
         <span class="nm">${e(g.label || g.key)} <span class="muted">· ${e(bcount)}</span></span>
         <span><span class="am">${e(this._eur(g.amount))}</span><span class="chev" aria-hidden="true">›</span></span></button>
@@ -747,7 +846,7 @@ class FdReview extends HTMLElement {
       ? `<section class="card done-card"><h3>${e(tr("review.completed", { date: this._fmtDate(this._done) }))}</h3>
          <div class="act"><button type="button" class="btn" data-close>${e(tr("review.close"))}</button></div></section>`
       : `<div class="nav"><button type="button" class="btn ghost" data-go="-1">${e(tr("review.prev"))}</button>
-         <button type="button" class="btn" data-complete ${this._busy.has("complete") ? "disabled" : ""}>${e(tr("review.complete"))}</button></div>
+         <button type="button" class="btn" data-complete ${this._busy.has("complete") ? 'aria-busy="true"' : ""}>${e(tr("review.complete"))}</button></div>
          <p class="muted" style="margin-top:-12px">${e(tr("review.complete_hint"))}</p>`;
     return `<section class="card sh"><h2>${e(tr("review.step.check"))}</h2>
       <div class="rec">${e(tr(ok ? "review.check_ok" : "review.check_open"))}</div>
@@ -844,15 +943,15 @@ class FdReview extends HTMLElement {
   }
 
   // ---- events ----------------------------------------------------------------
-  _wire() {
-    const sh = this.shadowRoot;
-    const on = (sel, fn) => sh.querySelectorAll(sel).forEach((el) => el.addEventListener("click", () => fn(el)));
+  /** Attach the handlers to everything below root (the page, or one part of it). */
+  _wire(root) {
+    const on = (sel, fn) => root.querySelectorAll(sel).forEach((el) => el.addEventListener("click", () => fn(el)));
     on("#retry", () => this.load());
     on("[data-step]", (el) => this._goto(Number(el.dataset.step)));
     on("[data-go]", (el) => this._goto(this._i + Number(el.dataset.go)));
     on("[data-toggle]", (el) => this._toggle(el.dataset.toggle, el));
     on("[data-confirm]", (el) => this._confirm(el.dataset.confirm));
-    on("[data-change]", (el) => { this._pick = this._pick === el.dataset.change ? null : el.dataset.change; this._render(); });
+    on("[data-change]", (el) => this._togglePick(el.dataset.change));
     on("[data-set-owner]", (el) => this._confirm(el.dataset.setOwner, { owner: el.dataset.v }));
     on("[data-set-cat]", (el) => this._confirm(el.dataset.setCat, { category: el.dataset.v }));
     on("[data-link]", (el) => this._confirm(el.dataset.link, { confirmed: el.dataset.v === "1" }));
@@ -864,6 +963,7 @@ class FdReview extends HTMLElement {
     on("[data-tab]", (el) => { this._tab = el.dataset.tab; this._render(); });
     on("[data-complete]", () => this._complete());
     on("[data-close]", () => this._nav({ target: "back" }));
+    root.querySelectorAll(".autos").forEach((el) => el.addEventListener("toggle", () => { this._autosOpen = el.open; }));
   }
 
   _nav(detail) { this.dispatchEvent(new CustomEvent("fd-navigate", { bubbles: true, composed: true, detail })); }
@@ -873,6 +973,7 @@ class FdReview extends HTMLElement {
     if (k < 0 || k >= STEPS.length) return;
     this._i = k;
     this._pick = null;
+    this._autosOpen = false;
     this._hl = new Set();
     window.scrollTo?.({ top: 0 });
     this._render();
@@ -898,10 +999,21 @@ class FdReview extends HTMLElement {
     if (open) { box.innerHTML = this._bookings(f.group); this._mountChips(box); } else box.innerHTML = "";
   }
 
-  async _confirm(gid, extra = {}) {
+  /** Open or close the picker of one group; at most one is open. */
+  _togglePick(gid) {
+    if (this._busy.has(gid)) return;
+    const prev = this._pick;
+    this._pick = prev === gid ? null : gid;
+    if (prev && prev !== gid) this._paintGroup(prev);
+    this._paintGroup(gid);
+  }
+
+  /** Save one group; only its list item (and, unless quiet, the counts) is repainted. */
+  async _confirm(gid, extra = {}, quiet = false) {
     const f = this._findGroup(gid);
     if (!f || this._busy.has(gid)) return false;
-    const { group: g, step } = f;
+    const { step } = f;
+    let g = f.group;
     const body = { group_id: g.group_id, kind: g.kind };
     if (step.id === "cat") body.category = extra.category || g.suggested_category || g.category;
     else if (step.id === "links") body.confirmed = extra.confirmed !== undefined ? extra.confirmed : true;
@@ -909,9 +1021,18 @@ class FdReview extends HTMLElement {
     if (extra.suspended !== undefined) body.suspended = extra.suspended;
     if (extra.suspended !== undefined) { delete body.owner; }
     this._busy.add(gid);
-    this._render();
+    // The buttons stay enabled for the moment (_busy drops a second click), so the pressed one keeps the focus.
+    const li = this._li(gid);
+    if (li) {
+      li.setAttribute("aria-busy", "true");
+      const btn = li.querySelector("[data-confirm]");
+      if (btn) btn.textContent = tr("review.saving");
+    }
+    let ok = false;
     try {
       const res = await this._hass.callApi("POST", this._q("review/confirm"), body);
+      const now = this._findGroup(gid); // a refresh may have replaced the data meanwhile
+      if (now) g = now.group;
       g.confirmed = true;
       g.confidence = (res && res.confidence) || 95;
       g.reason = "confirmed";
@@ -919,29 +1040,34 @@ class FdReview extends HTMLElement {
       if (body.owner) {
         g.owner = (res && res.owner) || body.owner;
         for (const b of g.bookings || []) { b.owner = g.owner; b.owner_source = "confirmed"; b.owner_confidence = g.confidence; }
-        if (this._open.has(gid)) this._open.delete(gid), this._open.add(gid);
       }
       if (body.category) { g.category = body.category; g.suggested_category = body.category; }
       if (body.confirmed !== undefined) g.is_transfer = body.confirmed;
       if (body.suspended !== undefined) g.suspended = body.suspended;
-      this._pick = null;
-      this._busy.delete(gid);
-      this._render();
-      return true;
+      if (this._pick === gid) this._pick = null;
+      ok = true;
     } catch (e) {
       console.warn("fd-review: confirm failed:", e);
-      this._busy.delete(gid);
       this._toast(tr("review.save_error"), "error");
-      this._render();
-      return false;
     }
+    this._busy.delete(gid);
+    this._paintGroup(gid);
+    if (!quiet) this._paintCounts();
+    return ok;
   }
 
+  /** One group after the other; each repaints itself, the counts follow once at the end. */
   async _confirmAll(stepId) {
+    if (this._allBusy) return;
+    this._allBusy = true;
+    const btn = this.shadowRoot.querySelector("[data-all]");
+    if (btn) { btn.textContent = tr("review.saving"); btn.setAttribute("aria-busy", "true"); }
     for (const g of this._openGroups(this._stepData(stepId))) {
-      const ok = await this._confirm(g.group_id);
+      const ok = await this._confirm(g.group_id, {}, true);
       if (!ok) break;
     }
+    this._allBusy = false;
+    this._paintCounts('.nav [data-go="1"]');
   }
 
   async _askAi(stepId) {
@@ -978,6 +1104,7 @@ class FdReview extends HTMLElement {
   _jump(stepId, ids) {
     const k = STEPS.indexOf(stepId);
     this._i = k;
+    this._autosOpen = false;
     this._hl = new Set(ids);
     ids.forEach((i) => this._open.add(i));
     this._render();
@@ -998,7 +1125,7 @@ class FdReview extends HTMLElement {
       this._toast(tr("review.save_error"), "error");
     }
     this._busy.delete("complete");
-    this._render();
+    this._render("[data-close]");
   }
 }
 

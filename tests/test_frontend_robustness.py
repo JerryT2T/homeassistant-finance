@@ -301,3 +301,126 @@ def test_settings_toasts_name_what_was_saved() -> None:
     assert consent is not None
     assert 'tr("settings.saved")' not in consent.group(1)
     assert "settings.consent_granted" in consent.group(1)
+
+
+def test_only_admins_are_offered_to_renew_a_bank_consent() -> None:
+    """Renewing opens HA's integration page, which a member may not see."""
+    src = _src("fd-home.js")
+    action = _block(src, r"^  _alertAction\(x\) \{.*?^  \}$")
+    renew = re.search(r'if \(id === "renew_consent"\) return ([^\n]*)', action)
+    assert renew is not None
+    assert renew.group(1).startswith("this._isAdmin ?")
+    assert re.search(r'case "renew":\s+case "connect": if \(this\._isAdmin\)', src)
+
+
+def test_subpage_reload_keeps_what_is_shown() -> None:
+    """reload() marks the page busy instead of blanking it to a loading line."""
+    for name in ("fd-contracts.js", "fd-benchmark.js", "fd-review.js", "fd-questions.js"):
+        body = _block(_src(name), r"^  reload\(\) \{[^\n]*\}$")
+        assert "window._fd.refreshing(this, () => this.load())" in body, name
+    assert "if (failed || !this._items) this._render()" in _src("fd-contracts.js")
+    assert 'if (this._state !== "ok") { this._state = "loading"' in _src("fd-benchmark.js")
+    assert 'if (!again) { this._state = "loading"' in _src("fd-review.js")
+    assert 'if (this._state !== "ready") { this._state = "loading"' in _src("fd-questions.js")
+    plan = _src("fd-budget-plan.js")
+    assert "this._loaded = false" in plan  # the constructor, and only there
+    assert plan.count("this._loaded = false") == 1
+    # a call during a running load reads once more instead of being dropped
+    assert "if (this._loading) { this._again = true; return this._run; }" in plan
+    shared = _src("fd-shared-styles.js")
+    assert ':host([aria-busy="true"]) .root' in shared
+    assert 'el.removeAttribute("aria-busy")' in _block(
+        shared, r"^async function refreshing\(.*?^\}$"
+    )
+
+
+def test_review_confirm_repaints_only_its_group() -> None:
+    src = _src("fd-review.js")
+    for method in (r"async _confirm\(", r"async _confirmAll\(", r"_togglePick\("):
+        body = _block(src, rf"^  {method}.*?^  \}}$")
+        assert "this._render(" not in body, method
+    assert "this._paintCounts" in _block(src, r"^  async _confirmAll\(.*?^  \}$")
+    # a full repaint keeps the focus and the unfolded "automatisch erkannt" list
+    assert "_render(fallback) { this._kept(() => this._paint(), fallback); }" in src
+    assert '<details class="autos"${this._autosOpen ? " open" : ""}>' in src
+    # the module's own `const CSS` (the stylesheet) hides the global one
+    assert not re.search(r"(?<!window\.)\bCSS\.escape", src)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
+def test_home_reload_keeps_figures_and_drops_stale_answers() -> None:
+    """Run fd-home's real reload/summary/accounts code with controllable answers."""
+    home = _src("fd-home.js")
+    parts = [
+        'const DOMAIN = "finance_dashboard";',
+        "class H {",
+        *(
+            _block(home, rf"^  (?:async )?{m}\(.*?\) \{{.*?\}}$")
+            if one_line
+            else _block(home, rf"^  (?:async )?{m}\(.*?\) \{{.*?^  \}}$")
+            for m, one_line in (
+                ("reload", False),
+                ("_needsSummary", False),
+                ("_needsAccounts", True),
+                ("_loadSummary", False),
+                ("_loadAccounts", False),
+            )
+        ),
+        "}",
+    ]
+    harness = """
+const open = [];
+const h = Object.assign(new H(), {
+  _gen: 0, _sum: {}, _sumGen: {}, _sumPend: {}, _acc: undefined, _accGen: -1, _accPend: -1,
+  _isAdmin: false, _data: { view: "household" },
+  _hass: { callApi: () => new Promise((ok, no) => open.push({ ok, no })) },
+  _budgetTotals: () => ({ budget: 0 }), _paint() {}, _paintSide() {}, _load() {},
+});
+const d = h._data, tick = () => new Promise((r) => setTimeout(r, 0)), out = {};
+(async () => {
+  out.first = h._needsSummary(d);
+  h._loadSummary("household");
+  out.loading = h._sum.household === null;
+  out.once = !h._needsSummary(d);
+  open[0].ok({ income: 1 }); await tick();
+  out.shown = h._sum.household.income;
+  h.reload();
+  out.kept = h._sum.household.income;
+  out.again = h._needsSummary(d);
+  h._loadSummary("household"); h.reload(); h._loadSummary("household");
+  out.keptWhileLoading = h._sum.household.income;
+  open[2].ok({ income: 3 }); await tick();
+  open[1].ok({ income: 2 }); await tick();
+  out.newest = h._sum.household.income;
+  out.settled = !h._needsSummary(d);
+
+  h._loadAccounts();
+  h.reload();
+  out.accounts = h._needsAccounts();
+  h._loadAccounts();
+  open[4].ok({ b: {} }); await tick();
+  open[3].ok({ a: {} }); await tick();
+  out.account = h._acc.accounts.map((x) => x.id).join();
+  console.log(JSON.stringify(out));
+})();
+"""
+    done = subprocess.run(
+        ["node", "-e", "\n".join([*parts, harness])],
+        capture_output=True, text=True, encoding="utf-8", check=True, timeout=60,
+    )
+    assert json.loads(done.stdout) == {
+        "first": True, "loading": True, "once": True, "shown": 1,
+        "kept": 1, "again": True, "keptWhileLoading": 1,
+        "newest": 3, "settled": True, "accounts": True, "account": "b",
+    }
+
+
+def test_cycle_detail_follows_a_home_reload() -> None:
+    src = _src("fd-home.js")
+    place = _block(src, r"^  _placeCycleDetail\(\) \{.*?^  \}$")
+    assert "this._cdGen !== this._gen" in place and "this._cd.reload?.()" in place
+    # pot and owner changes made on Start go through reload(), not a bare _load()
+    assert 'addEventListener("fd-owner-changed", () => this.reload())' in src
+    for method in ("_savePot", "_deletePot", "_doCarry", "_doAdjust"):
+        body = _block(src, rf"^  async {method}\(.*?^  \}}$")
+        assert "this.reload()" in body and "this._load()" not in body, method

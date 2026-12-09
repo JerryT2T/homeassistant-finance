@@ -337,6 +337,7 @@ class FdQuestions extends HTMLElement {
     this._rfPick = new Set();
     this._meta = { answered_total: 0, week_answered: 0, points: 0, points_every: 7 };
     this._state = "loading"; // loading | ready | error | denied
+    this._seq = 0; // newest load; older answers are dropped
     this._i = 0;
     this._reach = "merchant";
     this._owner = "";
@@ -378,17 +379,23 @@ class FdQuestions extends HTMLElement {
   get _isAdmin() { return !!(this._hass && this._hass.user && this._hass.user.is_admin); }
 
   /** Subpage contract: the panel calls reload() after the categorise dialog closes. */
-  reload() { return this.load(); }
+  reload() { return window._fd.refreshing(this, () => this.load()); }
 
   async load() {
     if (!this._hass) return;
-    this._state = "loading";
-    this._render();
+    const seq = ++this._seq;
+    if (this._state !== "ready") { this._state = "loading"; this._render(); }
     if (!this._isAdmin) { this._state = "denied"; this._render(); return; }
     await window._fd.t("questions.title");
+    let same = null;
     try {
       const d = await this._hass.callApi("GET", `${DOMAIN}/questions`);
-      this._q = d.questions || [];
+      if (seq !== this._seq) return;
+      // A reload keeps the card that is shown, with what was already picked on it.
+      const shown = this._state === "ready" ? this._card : null;
+      const all = d.questions || [];
+      same = shown && all.find((q) => q.id === shown.id);
+      this._q = same ? [same, ...all.filter((q) => q !== same)] : all;
       this._meta = {
         answered_total: d.answered_total || 0,
         week_answered: d.week_answered || 0,
@@ -398,15 +405,16 @@ class FdQuestions extends HTMLElement {
       this._i = 0;
       this._session = 0;
       this._state = "ready";
-      this._resetCard();
+      if (!same) this._resetCard();
       this._hass.callApi("GET", `${DOMAIN}/assignments`)
         .then((a) => { this._persons = (a.persons || []).map((p) => p.name); this._keepRender(); })
         .catch(() => {});
     } catch (e) {
+      if (seq !== this._seq) return;
       console.warn("fd-questions: load failed:", e);
       this._state = "error";
     }
-    this._render();
+    if (same) this._keepRender(); else this._render();
   }
 
   _resetCard() { this._reach = "merchant"; this._owner = ""; this._ownerTouched = false; this._more = false; this._msg = ""; this._rfOther = false; this._rfPick = new Set(); this._rfQuery = ""; }
@@ -809,6 +817,13 @@ class FdQuestions extends HTMLElement {
     return tr(map[code] || "questions.err");
   }
 
+  /** Take an answered card out, by id: a reload may have replaced the list meanwhile. */
+  _drop(c) {
+    const at = this._q.findIndex((q) => q.id === c.id);
+    if (at >= 0) this._q.splice(at, 1);
+    if (this._i >= this._q.length) this._i = 0;
+  }
+
   async _answer(category, refundAnswer) {
     const c = this._card;
     if (!c || this._busy) return;
@@ -831,8 +846,7 @@ class FdQuestions extends HTMLElement {
       this._meta.week_answered = r.week_answered ?? this._meta.week_answered + 1;
       if (r.point_awarded) this._meta.points += 1;
       this._session += 1;
-      this._q.splice(this._i, 1);
-      if (this._i >= this._q.length) this._i = 0;
+      this._drop(c);
       this._resetCard();
       this._busy = false;
       if (r.point_awarded) this._celebrate = "point";
@@ -843,8 +857,7 @@ class FdQuestions extends HTMLElement {
       const code = e && ((e.body && e.body.error) || e.error);
       if (code === "unknown_question") {
         // Already settled elsewhere: drop the card silently, no dead end.
-        this._q.splice(this._i, 1);
-        if (this._i >= this._q.length) this._i = 0;
+        this._drop(c);
         this._resetCard();
       } else {
         this._msg = this._errText(e);

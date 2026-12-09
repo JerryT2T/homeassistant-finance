@@ -621,7 +621,7 @@ class FdContracts extends HTMLElement {
   get _isAdmin() { return !!(this._hass && this._hass.user && this._hass.user.is_admin); }
 
   /** Subpage contract: the panel calls reload() after a wizard or dialog closes. */
-  reload() { return this.load(); }
+  reload() { return window._fd.refreshing(this, () => this.load()); }
 
   async load() {
     if (!this._hass) return;
@@ -631,9 +631,9 @@ class FdContracts extends HTMLElement {
     const stale = () => seq !== this._loadSeq;
     await window._fd.t("ct.title");
     if (stale()) return;
+    const failed = this._err;
     this._err = false;
-    this._items = null;
-    this._render();
+    if (failed || !this._items) this._render(); // "loading" only while there is no list yet
     // The pure filter logic is its own file; same cache-busting query as this module.
     // A failed import is cached per URL, so a retry asks with a fresh query (#150).
     if (!this._cf()) {
@@ -655,6 +655,7 @@ class FdContracts extends HTMLElement {
       this._f = this._cf().validateSpec({ ...this._cf().defaultSpec(), ...this._initSpec }).spec;
       this._initSpec = null;
       this._syncToolbar(true);
+      if (this._items) this._render(); // the list that is already shown follows the new filter
     }
     // The add-ons (AI search status, reserves, the account list) start now, in
     // parallel, and must not hold the contracts back: the list renders as soon

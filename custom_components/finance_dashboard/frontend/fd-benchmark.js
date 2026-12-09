@@ -274,6 +274,7 @@ class FdBenchmark extends HTMLElement {
     this._data = null;
     this._demo = false;
     this._state = "loading"; // loading | ok | denied | error
+    this._seq = 0;           // newest load; older answers are dropped
   }
 
   get hass() { return this._hass; }
@@ -284,20 +285,29 @@ class FdBenchmark extends HTMLElement {
   }
 
   get demo() { return this._demo; }
-  set demo(v) { this._demo = !!v; }
+  set demo(v) {
+    if (!!v === this._demo) return;
+    this._demo = !!v;
+    this._state = "loading"; // the other mode's figures must not stay on screen
+  }
 
-  reload() { return this.load(); }
+  /** Re-read; what is shown stays until the answer is there. */
+  reload() { return window._fd.refreshing(this, () => this.load()); }
 
   async load() {
     if (!this._hass) return;
+    const seq = ++this._seq;
     await window._fd.t("bm.title");
-    this._state = "loading";
-    this._render();
+    if (seq !== this._seq) return;
+    if (this._state !== "ok") { this._state = "loading"; this._render(); }
     const demo = this._demo || /[?&]demo=1\b/.test(location.search);
     try {
-      this._data = await this._hass.callApi("GET", `${DOMAIN}/benchmark${demo ? "?demo=1" : ""}`);
+      const d = await this._hass.callApi("GET", `${DOMAIN}/benchmark${demo ? "?demo=1" : ""}`);
+      if (seq !== this._seq) return;
+      this._data = d;
       this._state = "ok";
     } catch (e) {
+      if (seq !== this._seq) return;
       console.warn("fd-benchmark: load failed:", e);
       this._state = e && (e.status_code === 403 || e.status === 403) ? "denied" : "error";
     }

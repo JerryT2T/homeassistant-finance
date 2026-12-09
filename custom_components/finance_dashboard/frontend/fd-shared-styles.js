@@ -390,6 +390,8 @@ textarea:focus-visible,
 /* A small button keeps the 44px target where the pointer is a finger. */
 @media (pointer: coarse) { .btn.sm { min-height: var(--fd-touch); } }
 .btn:disabled { opacity: .5; cursor: default; }
+/* A page that re-reads what it shows (see refreshing()): the content stays, dimmed when it takes a moment. */
+:host([aria-busy="true"]) .root { opacity: .6; transition: opacity var(--fd-dur-fast) var(--fd-ease) .2s; }
 @media (hover: hover) {
   .btn:not(:disabled):hover { background: var(--fd-a-fill-hi); }
   .btn.ghost:not(:disabled):hover, .btn.text:not(:disabled):hover, .btn.danger:not(:disabled):hover {
@@ -754,6 +756,17 @@ function keyOf(el, attrs) {
   return "";
 }
 
+/**
+ * Run a page's reload() while its content stays on screen: the host carries
+ * aria-busy (dimmed by SHARED_CSS) until the last running reload has ended.
+ */
+async function refreshing(el, load) {
+  el._refreshes = (el._refreshes || 0) + 1;
+  el.setAttribute("aria-busy", "true");
+  try { return await load(); }
+  finally { if (!--el._refreshes) el.removeAttribute("aria-busy"); }
+}
+
 /** Focus the control behind key again; a gone or disabled one falls back to fallbackSel. */
 function restoreFocus(root, key, fallbackSel) {
   if (!root || !key) return false;
@@ -803,6 +816,7 @@ window._fd = {
   focusKey,
   keyOf,
   restoreFocus,
+  refreshing,
   _hass: null,  // Set by panel shell: window._fd._hass = hass
 };
 

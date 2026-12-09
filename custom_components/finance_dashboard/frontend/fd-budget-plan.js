@@ -179,12 +179,23 @@ class FdBudgetPlan extends HTMLElement {
     return `<button type="button" data-act="planwizard" style="min-height:var(--fd-touch);padding:0 16px;border:0;border-radius:var(--fd-r-pill);background:var(--fd-a-fill);color:var(--fd-on-accent);font:inherit;font-weight:500;cursor:pointer">${T("hh.plan.cta", "Haushaltsplan erstellen", "Create household plan")}</button>`;
   }
 
-  /** Reload all plan data. Safe to call repeatedly; overlapping calls are dropped. */
-  async _load() {
-    if (!this._hass || this._loading) return;
+  /**
+   * Reload all plan data. Safe to call repeatedly: a call while a load is in
+   * flight reads once more after it, and resolves with it.
+   */
+  _load() {
+    if (!this._hass) return Promise.resolve();
+    if (this._loading) { this._again = true; return this._run; }
+    return (this._run = this._read());
+  }
+
+  async _read() {
     this._loading = true;
-    this._error = null;
-    this._render();
+    // A plan that is already shown stays until the new one is there.
+    if (this._error || !this._loaded) {
+      this._error = null;
+      this._render();
+    }
 
     const qs = [];
     if (this._month) qs.push(`month=${this._month}`);
@@ -219,13 +230,12 @@ class FdBudgetPlan extends HTMLElement {
 
   /** Public: re-fetch after an import or an edit. */
   refresh() {
-    this._loaded = false;
-    this._load();
+    return window._fd.refreshing(this, () => this._load());
   }
 
   /** Subpage contract: the panel calls reload() after a wizard or dialog closes. */
   reload() {
-    this.refresh();
+    return this.refresh();
   }
 
   /** Category key shared by plan (free text) and bank (keys). */
@@ -950,8 +960,7 @@ ${field("e-tax", "tax", T("hh.income.tax", "Steuerausgleich", "Tax adjustment"),
     if (host) host.innerHTML = "";
     this.dispatchEvent(new CustomEvent("fd-toast", { bubbles: true, composed: true, detail: { message, type: "success" } }));
     this.dispatchEvent(new CustomEvent("fd-plan-changed", { bubbles: true, composed: true }));
-    if (this._loading) this._again = true; // a load is in flight: read once more after it
-    else await this._load();
+    await this._load();
     if (back) this._focusBack(back);
   }
 
