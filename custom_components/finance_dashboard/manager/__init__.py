@@ -64,8 +64,9 @@ from ..household_summary import (
     Classifier,
     cycle_windows,
     figures,
-    month_of_window,
+    month_of_cycle,
     plan_persons,
+    scale_plan_to_span,
     window_of_month,
 )
 from ..labels import apply_contract_categories, contract_categories
@@ -560,33 +561,44 @@ class FinanceDashboardManager(
         txs: list[dict[str, Any]],
         month: int | None = None,
         year: int | None = None,
+        *,
+        cycle: str | None = None,
     ) -> tuple[tuple[date, date], int, int, dict[str, Any]]:
         """``(window, month, year, period)``: the same income cycle the panel shows.
 
-        No selection is the current cycle; a month stands for the cycle the
-        year view shows for it (``windows_of_year``). ``month`` / ``year``
-        name the plan month that goes with it.
+        No selection is the current cycle, ``cycle="previous"`` the one before
+        it (the current one while there is none, ``period.selected`` says
+        which); a month stands for the cycle the year view shows for it
+        (``windows_of_year``). ``month`` / ``year`` name the plan month that
+        goes with it: always the month the year view files the window under
+        (``month_of_cycle``), so a month without a cycle of its own answers
+        with its owner's month, never a second month for the same window.
         """
         now = dt_util.now()
+        today = now.date()
         if month and not 1 <= month <= 12:  # noqa: PLR2004
             month = None
+        selected: str | None = None
         if month:
             windows, rule, anchor = window_of_month(
-                txs, month, year or now.year, self.persons, now.date()
+                txs, month, year or now.year, self.persons, today
             )
+            window = windows[0]
         else:
-            windows, rule, anchor = cycle_windows(txs, now.date(), self.persons)
-        window = windows[0]
-        label_month, label_year = month_of_window(window)
+            windows, rule, anchor = cycle_windows(txs, today, self.persons)
+            selected = "previous" if cycle == "previous" and windows[1] is not None else "current"
+            window = windows[1] if selected == "previous" else windows[0]
+        label_month, label_year = month_of_cycle(txs, window, today)
         return (
             window,
-            month or label_month,
-            (year or now.year) if month else label_year,
+            label_month,
+            label_year,
             {
                 "start": window[0].isoformat(),
                 "end": window[1].isoformat(),
                 "rule": rule,
                 "anchor": anchor,
+                "selected": selected,
             },
         )
 
@@ -1403,7 +1415,7 @@ class FinanceDashboardManager(
         ).to_dict()
 
     def get_plan_vs_actual(
-        self, month: int | None = None, year: int | None = None
+        self, month: int | None = None, year: int | None = None, *, cycle: str | None = None
     ) -> dict[str, Any]:
         """Compare planned positions against what the bank actually booked.
 
@@ -1415,13 +1427,17 @@ class FinanceDashboardManager(
           as such rather than silently showing 0
 
         Amounts are normalised to the plan's sign convention (expense
-        positive), so plan and actual are directly comparable.
+        positive), so plan and actual are directly comparable. A window
+        longer than a month (two cycles merged, an overdue salary) is
+        compared with the plan scaled to its length, as in the year view.
         """
         from ..budget_plan import actual_amount_to_plan_sign
 
         plan = self.budget_plan
         counted = self._counted_view()
-        window, target_month, target_year, period = self._period(counted, month, year)
+        window, target_month, target_year, period = self._period(
+            counted, month, year, cycle=cycle
+        )
         start, end = window
 
         # The same bookings as every other total: movement and income never
@@ -1442,7 +1458,10 @@ class FinanceDashboardManager(
             category = txn.get("category", "other")
             actual_by_category[category] = round(actual_by_category.get(category, 0.0) + amount, 2)
 
-        planned_by_category = plan.category_totals(target_month, target_year)
+        planned_by_category = {
+            category: scale_plan_to_span(amount, window)
+            for category, amount in plan.category_totals(target_month, target_year).items()
+        }
 
         active = plan.active_positions(target_month, target_year)
         assigned = assign_positions(booked, active, plan_persons(plan, self._accounts))
@@ -1459,7 +1478,9 @@ class FinanceDashboardManager(
                 ),
                 2,
             )
-            planned = position.effective_amount(target_month, target_year)
+            planned = scale_plan_to_span(
+                position.effective_amount(target_month, target_year), window
+            )
             positions.append(
                 {
                     "id": position.id,
@@ -1478,6 +1499,7 @@ class FinanceDashboardManager(
             "month": target_month,
             "year": target_year,
             "period": period,
+            "plan_scaled": scale_plan_to_span(1.0, window) != 1.0,
             "has_actuals": bool(booked),
             "categories": [
                 {

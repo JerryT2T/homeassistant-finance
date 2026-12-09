@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from itertools import pairwise
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -11,9 +13,11 @@ from custom_components.finance_dashboard.budget_plan import BudgetPlan, CostPosi
 from custom_components.finance_dashboard.household_summary import (
     Classifier,
     cycle_windows,
+    month_of_cycle,
     window_of_month,
     windows_of_year,
 )
+from custom_components.finance_dashboard.manager import FinanceDashboardManager
 from custom_components.finance_dashboard.year_view import (
     account_earliest,
     actual_year,
@@ -208,3 +212,170 @@ def test_account_earliest_merges_the_ledger(extra, expected):
     ]
     out = account_earliest(txs, extra)
     assert out == {"k1": expected}
+
+
+# ---------------------------------------------------------------------------
+# one cycle-to-month rule for summary, plan against actual and the year view
+# ---------------------------------------------------------------------------
+
+AVG_MONTH = 365.25 / 12
+ACCOUNTS = [{"id": "k1", "type": "personal", "person": "Anna", "name": "Anna Muster",
+             "institution": "Bank A", "iban": "DE00111"}]
+
+
+def _manager(transactions, plan=None):
+    mgr = FinanceDashboardManager.__new__(FinanceDashboardManager)
+    hass = MagicMock()
+    hass.data = {}
+    hass.states.get.return_value = None
+    mgr._hass = hass
+    mgr._entry = SimpleNamespace(data={"persons": []}, options={})
+    mgr._accounts = ACCOUNTS
+    mgr._transactions = transactions
+    mgr._recurring_patterns = []
+    mgr._plan_store = SimpleNamespace(plan=plan or BudgetPlan())
+    mgr._pot_store = SimpleNamespace(pots=[])
+    mgr._demo_mode = False
+    mgr._last_refresh = None
+    mgr._last_refresh_stats = {}
+    mgr._refresh_in_flight = False
+    mgr._contract_categories = {}
+    mgr._transfer_overrides = {}
+    return mgr
+
+
+def _freeze(monkeypatch, day):
+    from homeassistant.util import dt as dt_util
+
+    monkeypatch.setattr(dt_util, "now", lambda: datetime(day.year, day.month, day.day, 12, 0))
+
+
+def _drifting_payday():
+    # 15 Dec, 13 Jan, 16 Feb: the cycle from 16 Feb holds 15 March only, yet
+    # it is February's (January is taken, February would stay empty).
+    salaries = [date(2025, 12, 15), date(2026, 1, 13), date(2026, 2, 16)]
+    txs = [row("k1", "Anna", 3000, d, "ACME GmbH") for d in salaries]
+    txs += [row("k1", "Anna", -100, date(2025, 12, 20), "Markt", cat="groceries"),
+            row("k1", "Anna", -100, date(2026, 2, 18), "Markt", cat="groceries")]
+    return txs
+
+
+def test_summary_and_plan_name_a_cycle_by_the_year_views_month(monkeypatch):
+    today = date(2026, 2, 20)
+    _freeze(monkeypatch, today)
+    txs = _drifting_payday()
+    feb = (date(2026, 2, 16), date(2026, 3, 19))
+    assert windows_of_year(txs, 2026, None, today)[2] == feb
+    assert month_of_cycle(txs, feb, today) == (2, 2026)
+
+    mgr = _manager(txs, plan=_plan())
+    counted = mgr._counted_view()
+    window, month, year, period = mgr._period(counted)
+    assert window == feb and (month, year) == (2, 2026)
+    assert period["selected"] == "current"
+    pva = mgr.get_plan_vs_actual()
+    assert (pva["month"], pva["year"]) == (2, 2026)
+    # March has no cycle of its own: the answer is February's cycle under
+    # February, never the same window a second time under March.
+    window3, month3, year3, _p = mgr._period(counted, 3, 2026)
+    assert window3 == feb and (month3, year3) == (2, 2026)
+
+
+def test_a_cycle_at_the_turn_of_the_year_goes_by_one_month_in_both_years():
+    today = date(2026, 2, 20)
+    txs = _drifting_payday()
+    dec = (date(2025, 12, 1), date(2026, 1, 12))  # the stub and 15 Dec merged: January is taken
+    assert windows_of_year(txs, 2025, None, today)[12] == dec
+    assert dec not in windows_of_year(txs, 2026, None, today).values()
+    assert month_of_cycle(txs, (date(2025, 12, 15), date(2026, 1, 12)), today) == (12, 2025)
+    assert window_of_month(txs, 12, 2025, None, today)[0][0] == dec
+
+
+def test_plan_against_actual_scales_the_plan_of_a_merged_span(monkeypatch):
+    today = date(2026, 2, 20)
+    _freeze(monkeypatch, today)
+    mgr = _manager(_drifting_payday(), plan=_plan(2000.0))
+    out = mgr.get_plan_vs_actual(12, 2025)
+    assert (out["period"]["start"], out["period"]["end"]) == ("2025-12-01", "2026-01-12")
+    assert (out["month"], out["year"]) == (12, 2025)
+    scaled = round(2000.0 * 43 / AVG_MONTH, 2)
+    assert out["plan_scaled"] is True
+    assert [c["planned"] for c in out["categories"] if c["planned"]] == [scaled]
+    assert out["positions"][0]["planned"] == scaled
+    # One cycle of a month's length keeps the plan as it is.
+    assert mgr.get_plan_vs_actual(1, 2026)["positions"][0]["planned"] == 2000.0
+
+
+def test_plan_against_actual_follows_the_selected_cycle(monkeypatch):
+    today = date(2026, 2, 20)
+    _freeze(monkeypatch, today)
+    mgr = _manager(_drifting_payday(), plan=_plan())
+    pva = mgr.get_plan_vs_actual(cycle="previous")
+    hh = mgr.get_household_summary(cycle="previous", is_admin=True)["cycle"]
+    assert (pva["period"]["start"], pva["period"]["end"]) == (hh["start"], hh["end"])
+    assert pva["period"]["start"] == "2026-01-13" and pva["period"]["selected"] == "previous"
+    assert (pva["month"], pva["year"]) == (1, 2026)
+    cur = mgr.get_plan_vs_actual(cycle="current")
+    assert cur["period"]["start"] == mgr.get_household_summary(is_admin=True)["cycle"]["start"]
+
+
+def test_previous_cycle_before_a_second_salary_answers_with_the_current(monkeypatch):
+    today = date(2026, 1, 20)
+    _freeze(monkeypatch, today)
+    txs = [row("k1", "Anna", 3000, date(2026, 1, 15), "ACME GmbH")]
+    mgr = _manager(txs, plan=_plan())
+    pva = mgr.get_plan_vs_actual(cycle="previous")
+    hh = mgr.get_household_summary(cycle="previous", is_admin=True)["cycle"]
+    assert pva["period"]["selected"] == hh["selected"] == "current"
+    assert pva["period"]["start"] == hh["start"] == "2026-01-15"
+
+
+def test_past_month_without_its_own_cycle_is_merged_not_future():
+    # No salary in March: the February cycle runs to 31 March, March is over
+    # and its money is in February's figures, not "still to come".
+    salaries = [date(2026, m, 1) for m in (1, 2, 4, 5, 6)]
+    txs = [row("k1", "Anna", 3000, d, "ACME GmbH") for d in salaries]
+    txs += [row("k1", "Anna", -100, date(2026, 3, 10), "Markt", cat="groceries")]
+    today = date(2026, 6, 10)
+    windows = windows_of_year(txs, 2026, None, today)
+    assert 3 not in windows
+    assert windows[2] == (date(2026, 2, 1), date(2026, 3, 31))
+    year = build_year(txs=txs, plan=_plan(), clf=Classifier(None, None), persons=None,
+                      today=today, view="household", person=None)
+    by_month = {c["month"]: c for c in year["cycles"]}
+    march = by_month[3]
+    assert march["future"] is False and march["merged"] is True and march["spent"] is None
+    assert by_month[2]["spent"] == 100.0  # March's booking, counted once in February
+    assert by_month[6]["future"] is False and by_month[6]["merged"] is False
+    assert by_month[7]["future"] is True and by_month[7]["merged"] is False
+
+
+def test_overdue_salary_stretches_the_open_cycle():
+    # Salaries on the 28th from May to September, none since: the cycle from
+    # 28 Sep runs on to today and goes by October (its expected length).
+    salaries = [date(2026, m, 28) for m in range(5, 10)]
+    txs = [row("k1", "Anna", 3000, d, "ACME GmbH") for d in salaries]
+    txs += [row("k1", "Anna", -100, date(2026, m, 5), "Markt", cat="groceries")
+            for m in range(1, 13)]
+    today = date(2026, 12, 9)
+    windows = windows_of_year(txs, 2026, None, today)
+    assert windows[10] == (date(2026, 9, 28), today)
+    assert 11 not in windows and 12 not in windows
+    assert _contiguous(windows.values())
+    year = build_year(txs=txs, plan=_plan(2000.0), clf=Classifier(None, None), persons=None,
+                      today=today, view="household", person=None)
+    by_month = {c["month"]: c for c in year["cycles"]}
+    october = by_month[10]
+    assert october["current"] is True
+    assert october["spent"] == 300.0  # the groceries of October, November and December
+    unscaled = by_month[6]["budget"]  # 28 May - 27 Jun: one month's plan as it is
+    assert unscaled
+    assert october["budget"] == round(unscaled * 73 / AVG_MONTH, 2)
+    # November is over and inside October's stretched cycle; December is not over.
+    assert by_month[11]["merged"] is True and by_month[11]["future"] is False
+    assert by_month[11]["spent"] is None
+    assert by_month[12]["future"] is True and by_month[12]["spent"] is None
+    # A month selection of November names October's cycle, under October.
+    nov = window_of_month(txs, 11, 2026, None, today)[0][0]
+    assert nov == windows[10]
+    assert month_of_cycle(txs, nov, today) == (10, 2026)

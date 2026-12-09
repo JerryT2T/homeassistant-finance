@@ -517,17 +517,19 @@ def diff(before: dict[str, Any] | None, after: dict[str, Any]) -> dict[str, Any]
     }
 
 
-def _plan_vs_actual(
+def _plan_vs_actual(  # noqa: PLR0913
     plan: BudgetPlan | None,
     txs: list[dict[str, Any]],
     window: tuple[date, date],
     persons: list[str],
     owner: str | None,
+    *,
+    today: date | None = None,
 ) -> list[dict[str, Any]]:
     """Plan position against its matched bookings in the window (plan sign)."""
     if plan is None or plan.is_empty():
         return []
-    month, year = _month_of(window)
+    month, year = _month_of(txs, window, today)
     active = [p for p in plan.active_positions(month, year) if owner is None or p.owner == owner]
     booked = [t for t in txs if (d := effective_day(t)) and window[0] <= d <= window[1] and not is_income_line(t)]
     got = assign_positions(booked, active, persons)
@@ -547,10 +549,13 @@ def _plan_vs_actual(
     return rows
 
 
-def _month_of(window: tuple[date, date]) -> tuple[int, int]:
-    from .household_summary import month_of_window
+def _month_of(
+    txs: list[dict[str, Any]], window: tuple[date, date], today: date | None
+) -> tuple[int, int]:
+    """The month the year view files ``window`` under (``month_of_cycle``)."""
+    from .household_summary import month_of_cycle
 
-    return month_of_window(window)
+    return month_of_cycle(txs, window, today)
 
 
 def build_report(  # noqa: PLR0913, PLR0914
@@ -590,7 +595,7 @@ def build_report(  # noqa: PLR0913, PLR0914
     hh_cycle = {
         "start": cycle[0].isoformat(), "end": cycle[1].isoformat(), **totals,
         "shared": round(fig["owners"].get(OWNER_SHARED, {}).get("expenses", 0.0), 2),
-        "positions": _plan_vs_actual(plan, booked, cycle, person_names, None),
+        "positions": _plan_vs_actual(plan, booked, cycle, person_names, None, today=today),
     }
     p_year: dict[str, Any] = {}
     p_cycle: dict[str, Any] = {}
@@ -616,7 +621,7 @@ def build_report(  # noqa: PLR0913, PLR0914
         if full:
             p_cycle[name].update(
                 fixed=round(own.get("fixed", 0.0), 2), variable=round(own.get("variable", 0.0), 2),
-                positions=_plan_vs_actual(plan, booked, cycle, person_names, name),
+                positions=_plan_vs_actual(plan, booked, cycle, person_names, name, today=today),
             )
             p_year[name].update(categories=yr["categories"], split=yr["split"], cycles=yr["cycles"])
     year_window = (date(today.year, 1, 1), today)

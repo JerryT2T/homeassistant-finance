@@ -36,6 +36,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from ..budget_plan import PositionExistsError
 from ..const import DOMAIN, OWNER_SHARED
+from ..household_summary import CYCLES
 from ..sheet_source import SheetSourceError, decode_upload, fetch_google_sheet
 from ._helpers import _get_manager, admin_denied, is_admin
 from .refunds import load_refund_inputs
@@ -122,15 +123,23 @@ class FinanceDashboardPlanVsActualView(HomeAssistantView):
     requires_auth = True
 
     async def get(self, request: web.Request) -> web.Response:
-        """Return the plan-vs-actual comparison (cache read)."""
+        """Return the plan-vs-actual comparison (cache read).
+
+        ``cycle=current|previous`` picks the same cycle as ``household_summary``
+        does for that value, so the cycle detail shows one period; anything
+        else is the current cycle (a stray query string must not break it).
+        """
         hass = request.app["hass"]
         manager = _get_manager(hass)
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
 
         month, year = _month_year(request)
+        cycle = request.query.get("cycle")
         await load_refund_inputs(hass)  # manual allocations + labels (#119)
-        result = manager.get_plan_vs_actual(month, year)
+        result = manager.get_plan_vs_actual(
+            month, year, cycle=cycle if cycle in CYCLES else None
+        )
 
         if not is_admin(request):
             result = dict(result)

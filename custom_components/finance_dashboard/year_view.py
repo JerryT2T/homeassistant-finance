@@ -26,6 +26,7 @@ absent and so is every ``delta_prev``.
 
 from __future__ import annotations
 
+import calendar
 from collections import defaultdict
 from datetime import date, timedelta
 from typing import Any
@@ -39,6 +40,7 @@ from .household_summary import (
     Classifier,
     figures,
     owner_fields,
+    scale_plan_to_span,
     windows_of_year,
 )
 from .labels import booking_key
@@ -50,10 +52,6 @@ TOP_OUTLIERS = 5
 TOP_FIXED = 5
 HINT_MIN_EUR = 100.0
 HINT_MIN_SHARE = 0.02
-# A cycle is about a month; a span longer than this (two cycles merged, an
-# overdue salary) gets its plan budget scaled to its length.
-SPAN_MAX_DAYS = 35
-AVG_MONTH_DAYS = 365.25 / 12
 
 Window = tuple[date, date]
 
@@ -307,13 +305,17 @@ def build_year(  # noqa: PLR0912, PLR0914, PLR0915
     per_owner: dict[str, float] = defaultdict(float)
     used: list[tuple[int, Window]] = []
     for month, window in windows:
+        month_end = date(year, month, calendar.monthrange(year, month)[1])
         row: dict[str, Any] = {
             "month": month,
             "year": year,
             "start": window[0].isoformat() if window else None,
             "end": window[1].isoformat() if window else None,
             "current": bool(window and window[0] <= today <= window[1]),
-            "future": window is None or window[0] > today,
+            "future": (window[0] > today) if window else month_end >= today,
+            # A month already over without a cycle of its own (a skipped or
+            # late salary): its money is in the neighbouring cycle's figures.
+            "merged": window is None and month_end < today,
             "before_history": bool(
                 window and window[0] <= today and (first_booking is None or window[0] < first_booking)
             ),
@@ -322,10 +324,9 @@ def build_year(  # noqa: PLR0912, PLR0914, PLR0915
             "budget": _month_budget(plan, month, year, view, person, split_options),
             "status": None,
         }
-        if window and row["budget"] and (window[1] - window[0]).days + 1 > SPAN_MAX_DAYS:
+        if window and row["budget"]:
             # one month's plan must not be compared with two months' spending
-            span = (window[1] - window[0]).days + 1
-            row["budget"] = _r(row["budget"] * span / AVG_MONTH_DAYS)
+            row["budget"] = scale_plan_to_span(row["budget"], window)
         if window and not row["future"] and not row["before_history"]:
             fig = figures(booked, window, clf)
             b = _bucket(fig, view, person)

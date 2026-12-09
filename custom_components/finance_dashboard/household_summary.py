@@ -50,6 +50,10 @@ from .tx_dates import effective_day
 
 CYCLES = ("current", "previous")
 MONTH_ANCHOR_DAY = 15
+# A cycle is about a month; a span longer than this (two cycles merged, an
+# overdue salary) gets its plan budget scaled to its length.
+SPAN_MAX_DAYS = 35
+AVG_MONTH_DAYS = 365.25 / 12
 OWNER_OPEN = "open"
 __all__ = ["counted_transactions", "paypal_account_ids"]  # the shared rule, re-exported
 
@@ -166,7 +170,11 @@ def _month_sequence(
 ) -> list[MonthCycle] | None:
     """``[((month, year), window, anchor)]`` from the real cycle sequence, ascending.
 
-    Covers ``year - 1`` and ``year``. Before the first known salary the calendar
+    Covers at least ``year - 1`` to ``year + 1``. The sequence is always built
+    from the same origin (the month before the first salary, or earlier) and
+    looks one year ahead, so the month a cycle goes by does not depend on which
+    year asks: December's year view and January's next year file a cycle at
+    the turn of the year under the same month. Before the first known salary the calendar
     months stand in, the month holding that salary ending the day before it, so
     no day is in two cycles. Every cycle goes by exactly one month
     (:func:`month_of_window`), with two corrections for a payday pushed past the
@@ -179,8 +187,9 @@ def _month_sequence(
     starts = sorted(household_starts(person_incomes(transactions)))
     if not starts:
         return None
-    lo, hi = date(year - 1, 1, 1), date(year, 12, 31)
     first = starts[0][0]
+    lo = min(date(year - 1, 1, 1), _first_of(_month_index((first.month, first.year)) - 1))
+    hi = date(year + 1, 12, 31)
     # (start, end, anchor, end the month is judged by)
     seq: list[tuple[date, date, str | None, date]] = []
     cursor = lo
@@ -277,18 +286,55 @@ def window_of_month(
 
     A salary on the 29th opens "next month's" cycle, one on the 1st its own, so
     a month selection means the same period as the panel and the year view.
-    A month no cycle goes by falls back to the cycle holding its 15th.
+    A month no cycle goes by (merged into its neighbour, or not begun yet) gets
+    the cycle that holds its 15th, else the latest one: a window that already
+    goes by another month, which :func:`month_of_cycle` names, never a second
+    copy of it under this month's name. Only without any salary the cycle
+    holding the 15th stands in.
     """
+    probe = date(year, month, MONTH_ANCHOR_DAY)
     seq = _month_sequence(transactions, year, today)
-    keys = [key for key, _w, _a in seq or []]
-    if seq is None or (month, year) not in keys:
-        return cycle_windows(transactions, date(year, month, MONTH_ANCHOR_DAY), persons)
-    idx = keys.index((month, year))
+    if seq is None:
+        return cycle_windows(transactions, probe, persons)
+    keys = [key for key, _w, _a in seq]
+    if (month, year) in keys:
+        idx = keys.index((month, year))
+    else:
+        idx = next(
+            (i for i, (_k, (s, e), _a) in enumerate(seq) if s <= probe <= e), len(seq) - 1
+        )
     windows: list[tuple[date, date] | None] = [
         seq[idx - back][1] if idx - back >= 0 else None for back in (0, 1, 2)
     ]
     anchor = seq[idx][2]
     return windows, "household_7_day" if anchor else "calendar_fallback", anchor
+
+
+def month_of_cycle(
+    transactions: list[dict[str, Any]],
+    window: tuple[date, date],
+    today: date | None = None,
+) -> tuple[int, int]:
+    """``(month, year)`` the year view files ``window`` under (:func:`windows_of_year`).
+
+    The entry of the cycle sequence whose span holds the window's start, so the
+    summary, plan against actual and the review name a cycle by the same month
+    as the year view, also when a payday pushed past the 15th moved it to the
+    month before. Without any known salary :func:`month_of_window` decides.
+    """
+    for key, (s, e), _a in _month_sequence(transactions, window[0].year, today) or []:
+        if s <= window[0] <= e:
+            return key
+    return month_of_window(window)
+
+
+def scale_plan_to_span(amount: float, window: tuple[date, date]) -> float:
+    """One month's plan ``amount`` for ``window``: scaled to its length past
+    :data:`SPAN_MAX_DAYS` (two cycles merged, an overdue salary), else as is."""
+    span = (window[1] - window[0]).days + 1
+    if span <= SPAN_MAX_DAYS:
+        return amount
+    return round(amount * span / AVG_MONTH_DAYS, 2)
 
 
 def month_of_window(window: tuple[date, date]) -> tuple[int, int]:

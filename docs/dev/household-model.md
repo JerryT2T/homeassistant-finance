@@ -75,7 +75,10 @@ it, and of two cycles of the same month the later one goes by the free month aft
 neither applies are they merged,
 and any span longer than 35 days (merged, or stretched by an overdue salary) gets the plan budget scaled to its
 length (`budget` per average month). So no day is counted twice and no cycle is lost when payday drifts across the 15th. A cycle before the first booking is
-`before_history`, one after today `future`; the prior-year comparison needs every counted account to reach back
+`before_history`, one after today `future`, a month already over that no cycle goes by (merged into its
+neighbour) `merged`; the summary, plan against actual and the review name a cycle by the same month
+(`month_of_cycle`), and the sequence is built from a fixed origin with a year of look-ahead, so a cycle at
+the turn of the year goes by the same month in both years' views; the prior-year comparison needs every counted account to reach back
 to the prior-year window start, else the whole `vs_last_year` block and every `delta_prev` are omitted. The
 benchmark's actual side (`actual_year`) averages only finished cycles every counted account already
 reaches, so a bank linked later does not pull the monthly averages down. In the
