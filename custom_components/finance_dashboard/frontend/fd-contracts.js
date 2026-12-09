@@ -524,7 +524,7 @@ button.ct { min-height: var(--fd-touch); }
 .kf button:active, .opts button:active, .fbtn:active, .afc:active { transform: scale(.98); }
 @media (prefers-reduced-motion: reduce) { .kf button, .opts button, .fbtn { transition: none; } .kf button:active, .opts button:active, .fbtn:active, .afc:active { transform: none; } }
 .cnt { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--fd-a-fill); color: var(--fd-on-accent); font-size: var(--fd-fs-cap); }
-.lnk { position: relative; padding: 0; border: 0; background: transparent; color: var(--fd-a700); text-decoration: underline; font-size: inherit; min-height: 32px; }
+.lnk { position: relative; padding: 0; border: 0; background: transparent; color: var(--fd-a-tx); text-decoration: underline; font-size: inherit; min-height: 32px; }
 .lnk::after { content: ""; position: absolute; inset: -6px -4px; }
 .fcount { margin: 4px 0 6px; }
 [hidden] { display: none !important; }

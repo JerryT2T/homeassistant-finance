@@ -208,7 +208,7 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 :host([layout="strip"]) .cell .val { grid-row: 1 / span 2; grid-column: 2; margin: 0; font-size: var(--fd-fs-title); text-align: right; }
 :host([layout="strip"]) .cell .dl { grid-column: 1; }
 .quiet { margin: 8px 0 0; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
-.link { display: inline-flex; align-items: center; min-height: var(--fd-touch); padding: 0 4px; border: 0; background: transparent; color: var(--fd-a700); font-weight: 500; }
+.link { display: inline-flex; align-items: center; min-height: var(--fd-touch); padding: 0 4px; border: 0; background: transparent; color: var(--fd-a-tx); font-weight: 500; }
 .dtag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-desktop-bg); color: var(--fd-desktop-tx); white-space: nowrap; }
 .dtag::before { content: "\\25C6"; font-size: var(--fd-fs-cap); }
 .dsk { display: none; }

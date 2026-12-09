@@ -482,7 +482,7 @@ input[type=text], input[type=password], input[type=number] { box-sizing: border-
 .f { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; min-width: 0; }
 .f > label, .lbl { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
-.chips .chip-btn { border-style: dashed; border-color: var(--fd-a300); color: var(--fd-a700); }
+.chips .chip-btn { border-style: dashed; border-color: var(--fd-a300); color: var(--fd-a-tx); }
 details { margin-top: 8px; }
 summary { min-height: var(--fd-touch); display: flex; align-items: center; color: var(--fd-t2); cursor: pointer; }
 .acc { padding: 8px 0; min-width: 0; }

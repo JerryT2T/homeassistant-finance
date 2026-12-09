@@ -135,6 +135,11 @@ TEXT_PAIRS = [
     # text on the accent fill: primary buttons, selected chips, badges (#45)
     ("--fd-on-accent", "--fd-a-fill"),
     ("--fd-on-accent", "--fd-a-fill-hi"),
+    # accent as text: links, ghost buttons, accent labels, on the card and its tints
+    ("--fd-a-tx", "--fd-card"),
+    ("--fd-a-tx", "--fd-a50"),
+    ("--fd-a-tx", "--fd-sunk"),
+    ("--fd-a-tx", "--fd-page"),
     # status text on its tint, the card and the sunk surface (#47)
     ("--fd-ok-tx", "--fd-ok-bg"),
     ("--fd-near-tx", "--fd-near-bg"),
@@ -185,6 +190,15 @@ def test_on_accent_text_sits_on_the_accent_fill() -> None:
         for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if re.search(r"(?<![-\w])color:\s*var\(--fd-on-accent\)", line):
                 assert "var(--fd-a-fill" in line, f"{path.name}:{n}"
+
+
+def test_accent_text_uses_the_text_token() -> None:
+    """--fd-a700 and the lighter accent steps are lines and fills; as text --fd-a700 was 3.8:1
+    on the card in HA's default light theme, so accent text reads --fd-a-tx."""
+    raw = re.compile(r"(?<![-\w])color:\s*var\(--fd-a(?:500|700|300|100|50)\b")
+    for path in sorted(FRONTEND.glob("*.js")):
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            assert not raw.search(line), f"{path.name}:{n}"
 
 
 def test_status_text_uses_the_text_tokens() -> None:

@@ -165,7 +165,8 @@ export const MONTH_NAMES = [
  *
  *   role                    token                      used for
  *   ----------------------  -------------------------  --------------------------------------------
- *   accent                  --fd-a500 / --fd-a700      links, selected tab, bar fill
+ *   accent                  --fd-a500 / --fd-a700      selected tab, bar fill, focus ring, lines
+ *   accent text             --fd-a-tx                  links, ghost buttons: accent as text
  *   accent fill             --fd-a-fill                primary actions (.btn), selected chips: the
  *                                                      fill behind --fd-on-accent text
  *   good                    --fd-ok / --fd-ok-bg       on-plan verdict, credits, 'Aktuell' chip
@@ -193,10 +194,13 @@ export const SHARED_CSS = `
 
      Colour roles (#180) - one meaning per hue, nothing else may borrow it:
        role            token(s)                       used for                          never for
-       accent          --fd-a500/700/…, --primary     links, selection, progress,       status, warnings
+       accent          --fd-a500/700/…, --primary     selection, progress, the          status, warnings
                                                       focus ring, the person's own
                                                       cycle bar (--fd-a700 = accent
-                                                      as text or line)
+                                                      as line or ring, never text)
+       accent text     --fd-a-tx                      links, ghost buttons, accent      fills, bars
+                                                      labels (>= 4.5:1 on the card,
+                                                      --fd-a50 and --fd-sunk)
        accent fill     --fd-a-fill (+ -hi on hover)   the fill behind --fd-on-accent    accent as text
                                                       text: primary buttons, selected
                                                       chips, badges
@@ -230,6 +234,10 @@ export const SHARED_CSS = `
   --fd-a300: color-mix(in srgb, var(--fd-a500) 60%, var(--fd-card));
   --fd-a100: color-mix(in srgb, var(--fd-a500) 28%, var(--fd-card));
   --fd-a50: color-mix(in srgb, var(--fd-a500) 12%, var(--fd-card));
+  /* Accent as text: --fd-a700 is a line colour; as 12-14px text it measured 3.8:1 on the
+     card in HA's default light theme (#03a9f4). Mixed further towards the text colour it
+     holds >= 4.5:1 on the card, --fd-a50 and --fd-sunk in light and dark themes. */
+  --fd-a-tx: color-mix(in srgb, var(--fd-a500) 58%, var(--fd-t1));
   /* Accent fill: the background behind --fd-on-accent text. --fd-a700 mixes towards the
      text colour, which lightens it on dark themes (white on it measured 2.3:1); the fill
      mixes away from the on-accent text instead, so it stays >= 6:1 with white on light
@@ -375,7 +383,7 @@ textarea:focus-visible,
   text-decoration: none; cursor: pointer;
   transition: background-color var(--fd-dur-fast) var(--fd-ease), border-color var(--fd-dur-fast) var(--fd-ease), transform var(--fd-dur-fast) var(--fd-ease);
 }
-.btn.ghost { background: transparent; color: var(--fd-a700); border-color: var(--fd-a100); }
+.btn.ghost { background: transparent; color: var(--fd-a-tx); border-color: var(--fd-a100); }
 .btn.text { background: transparent; color: var(--fd-t2); padding: 0 12px; }
 .btn.danger { background: transparent; color: var(--fd-danger-tx); border-color: color-mix(in srgb, var(--fd-danger) 30%, var(--fd-card)); }
 .btn.sm { min-height: 36px; padding: 0 12px; font-size: var(--fd-fs-cap); }

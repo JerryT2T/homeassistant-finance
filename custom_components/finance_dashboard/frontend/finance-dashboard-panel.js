@@ -174,7 +174,7 @@ ${SHARED_CSS}
 .foot { display: none; margin-top: 48px; text-align: right; font-size: var(--fd-fs-cap); color: var(--fd-t2); opacity: .45; }
 .foot:hover, .foot:focus-within { opacity: 1; }
 .foot a { color: inherit; text-decoration: none; }
-.foot a:hover { color: var(--fd-a700); text-decoration: underline; }
+.foot a:hover { color: var(--fd-a-tx); text-decoration: underline; }
 @media (hover: hover) and (pointer: fine) and (min-width: 900px) { .foot { display: block; } }
 /* Toast host: one for the whole panel, above the bottom pill. */
 .toast { position: fixed; left: 50%; bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--fd-nav-h) + 16px); z-index: 70;
@@ -508,7 +508,7 @@ ${SHARED_CSS}
     box.style.cssText = "width:min(720px,100%);max-height:90dvh;overflow:auto;border-radius:16px;background:var(--fd-card);";
     const close = document.createElement("button");
     close.textContent = tSync("home.alert.close");
-    close.style.cssText = "display:block;margin:8px 8px 0 auto;min-height:44px;padding:0 16px;border:0;border-radius:999px;background:transparent;color:var(--fd-a700);font:inherit;cursor:pointer;";
+    close.style.cssText = "display:block;margin:8px 8px 0 auto;min-height:44px;padding:0 16px;border:0;border-radius:999px;background:transparent;color:var(--fd-a-tx);font:inherit;cursor:pointer;";
     const card = document.createElement("fd-categorize");
     card.setConfig?.({});
     card.hass = this._hass;

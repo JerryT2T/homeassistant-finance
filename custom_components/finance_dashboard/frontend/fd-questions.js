@@ -235,7 +235,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .bar { display: flex; align-items: center; gap: 8px; min-height: var(--fd-touch); }
 .bar h2 { flex: 1; margin: 0; font-size: var(--fd-fs-title); font-weight: 500; }
-.ghost { min-height: var(--fd-touch); min-width: var(--fd-touch); padding: 0 14px; border: 0; border-radius: var(--fd-r-pill); background: transparent; color: var(--fd-a700); font-weight: 500; }
+.ghost { min-height: var(--fd-touch); min-width: var(--fd-touch); padding: 0 14px; border: 0; border-radius: var(--fd-r-pill); background: transparent; color: var(--fd-a-tx); font-weight: 500; }
 .ghost:hover { background: var(--fd-a50); }
 .prog { margin: 4px 0 12px; padding: 10px 12px; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh1); }
 .prog .row { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
@@ -263,7 +263,7 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .bk .flow { color: var(--fd-t1); overflow-wrap: anywhere; }
 .bk .l2 { color: var(--fd-t2); font-size: var(--fd-fs-cap); overflow-wrap: anywhere; margin-top: 2px; }
 .bk .l2.none { color: var(--fd-t2); font-style: italic; }
-.toggle { margin-top: 6px; min-height: var(--fd-touch); padding: 0; border: 0; background: transparent; color: var(--fd-a700); font-weight: 500; font-size: var(--fd-fs-body); }
+.toggle { margin-top: 6px; min-height: var(--fd-touch); padding: 0; border: 0; background: transparent; color: var(--fd-a-tx); font-weight: 500; font-size: var(--fd-fs-body); }
 .prompt { margin: 16px 0 8px; font-weight: 500; }
 .cats { display: grid; gap: 8px; }
 .cat { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 0 16px; border: 1px solid var(--fd-line); border-radius: 14px; background: var(--fd-sunk); text-align: left; font-size: var(--fd-fs-title); }
@@ -276,7 +276,7 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 @media (hover: hover) { .cat kbd { display: inline-block; } .cat:hover kbd, .cat:focus-visible kbd { opacity: 1; } }
 .picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-top: 8px; }
 .picker .cat { min-height: 48px; font-size: var(--fd-fs-sub); padding: 0 12px; }
-.more { margin-top: 8px; width: 100%; min-height: var(--fd-touch); border: 1px dashed var(--fd-line); border-radius: 14px; background: transparent; color: var(--fd-a700); font-weight: 500; }
+.more { margin-top: 8px; width: 100%; min-height: var(--fd-touch); border: 1px dashed var(--fd-line); border-radius: 14px; background: transparent; color: var(--fd-a-tx); font-weight: 500; }
 .more:hover { background: var(--fd-a50); }
 .sub { margin: 16px 0 6px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .seg { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -313,9 +313,9 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .hrow .m small { display: block; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .hrow .ch { flex: none; padding: 1px 10px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); font-size: var(--fd-fs-cap); font-weight: 500; white-space: nowrap; }
 .hrow .src { flex: none; min-width: 26px; padding: 1px 6px; border-radius: 6px; font-size: var(--fd-fs-cap); text-align: center; color: var(--fd-t2); border: 1px solid var(--fd-line); }
-.hrow .src.ai { color: var(--fd-a700); border-color: var(--fd-a300); }
+.hrow .src.ai { color: var(--fd-a-tx); border-color: var(--fd-a300); }
 .hsay { margin: 0 0 8px; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
-.hlist details summary { min-height: var(--fd-touch); display: flex; align-items: center; color: var(--fd-a700); font-weight: 500; cursor: pointer; }
+.hlist details summary { min-height: var(--fd-touch); display: flex; align-items: center; color: var(--fd-a-tx); font-weight: 500; cursor: pointer; }
 .load { padding: 40px; text-align: center; color: var(--fd-t2); }
 @media (prefers-reduced-motion: reduce) {
   .card, .meter > i { transition: none; }
