@@ -135,7 +135,7 @@ to the last 4 digits everywhere. `tests/test_docs_routes.py` fails when a regist
 | GET | `/bank_status` | all | cache | Per-bank consent, fetch budget, block, last error (no IBANs, no bookings) |
 | GET | `/settings` | all | cache | Panel options (`show_household`) and `is_admin` |
 | GET, POST | `/transfer_chains` | admin | cache / write | Detected transfer chains; POST confirms or rejects one |
-| POST | `/demo/toggle` | admin | write | Switch demo mode |
+| POST | `/demo/toggle` | admin | write | Set demo mode to `{"enabled": bool}` (idempotent; no body flips, for older panels) |
 | GET | `/demo/data` | all | cache | A generated demo dataset (invented data) |
 | GET | `/budget_plan` | all (reduced) | cache | The plan for a month; non-admins get shared positions only |
 | GET | `/transfer_plan` | admin | cache | Transfer plan for a month |

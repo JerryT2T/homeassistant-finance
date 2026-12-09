@@ -623,7 +623,9 @@ ${SHARED_CSS}
     }
     this._demoBusy = true;
     try {
-      const r = await this._hass.callApi("POST", `${DOMAIN}/demo/toggle`);
+      // send the state the button promises, never a blind flip: the cached
+      // state can be stale when someone else switched the demo meanwhile
+      const r = await this._hass.callApi("POST", `${DOMAIN}/demo/toggle`, { enabled: !this._demo });
       this._setDemo(!!(r && r.demo_mode), true);
       this._toast(tSync(this._demo ? "toast.demo_started" : "toast.demo_stopped"), "info");
     } catch (e) {

@@ -120,6 +120,64 @@ async def test_reprocess_view_reports_demo_mode() -> None:
     assert resp._data["ok"] is False and resp._data["reason"] == "demo_mode"
 
 
+def _toggle_request(body):
+    req = _make_request(is_admin=True)
+    entry = SimpleNamespace(entry_id="e", options={})
+    req.app["hass"].data = {DOMAIN: {"entry": entry}}
+    if isinstance(body, Exception):
+        req.json = AsyncMock(side_effect=body)
+    else:
+        req.json = AsyncMock(return_value=body)
+    return req
+
+
+async def _post_toggle(body, demo_on: bool):
+    from custom_components.finance_dashboard.api.demo import (
+        FinanceDashboardDemoToggleView,
+    )
+
+    view = FinanceDashboardDemoToggleView()
+    view.json = _FakeJsonMixin().json
+    mgr = SimpleNamespace(demo_mode=demo_on)
+    apply = AsyncMock()
+    with (
+        patch("custom_components.finance_dashboard.api.demo._get_manager", return_value=mgr),
+        patch("custom_components.finance_dashboard.async_apply_demo_mode", apply),
+    ):
+        resp = await view.post(_toggle_request(body))
+    return resp, apply
+
+
+@pytest.mark.asyncio
+async def test_demo_stop_on_a_stale_panel_never_turns_the_demo_back_on() -> None:
+    """The marker says "Demo beenden" but someone else already ended it: stays off."""
+    resp, apply = await _post_toggle({"enabled": False}, demo_on=False)
+    assert resp._status == 200 and resp._data == {"demo_mode": False}
+    assert apply.await_args.args[-1] is False
+
+
+@pytest.mark.asyncio
+async def test_demo_start_on_a_stale_panel_keeps_the_demo_on() -> None:
+    resp, apply = await _post_toggle({"enabled": True}, demo_on=True)
+    assert resp._data == {"demo_mode": True}
+    assert apply.await_args.args[-1] is True
+
+
+@pytest.mark.asyncio
+async def test_demo_toggle_without_a_state_still_flips() -> None:
+    """An older cached panel posts no body: the legacy flip still works."""
+    resp, apply = await _post_toggle(ValueError("no body"), demo_on=True)
+    assert resp._data == {"demo_mode": False}
+    assert apply.await_args.args[-1] is False
+
+
+@pytest.mark.asyncio
+async def test_demo_toggle_rejects_a_non_bool_state() -> None:
+    resp, apply = await _post_toggle({"enabled": "false"}, demo_on=True)
+    assert resp._status == 400
+    apply.assert_not_awaited()
+
+
 # -- accounts and contracts --------------------------------------------------------
 
 
@@ -210,6 +268,11 @@ def test_a_demo_import_answer_is_not_an_import_failure() -> None:
     body = _method(src, "_toastImport(d) {")
     assert body.index('reason === "demo"') < body.index("shell.toast.import_error")
     assert 'r.reason === "demo_mode"' in src  # the reprocess answer too
+
+
+def test_panel_sends_the_promised_demo_state() -> None:
+    body = _method(_src("finance-dashboard-panel.js"), "async _toggleDemo() {")
+    assert "`${DOMAIN}/demo/toggle`, { enabled: !this._demo }" in body
 
 
 def test_settings_uses_the_shells_demo_toggle() -> None:

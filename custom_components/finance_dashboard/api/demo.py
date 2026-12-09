@@ -1,7 +1,7 @@
 """Demo mode endpoints for Finance.
 
 Provides:
-- DemoToggleView  — toggle demo mode on/off (admin only)
+- DemoToggleView  — switch demo mode to the requested state (admin only)
 - DemoDataView    — return a fresh demo dataset (no manager required)
 """
 
@@ -26,7 +26,7 @@ class FinanceDashboardDemoToggleView(HomeAssistantView):
     requires_auth = True
 
     async def post(self, request: web.Request) -> web.Response:
-        """Toggle demo mode and return new state."""
+        """Set demo mode to ``{"enabled": bool}`` (idempotent) and return the state."""
         hass = request.app["hass"]
 
         if not is_admin(request):
@@ -50,7 +50,20 @@ class FinanceDashboardDemoToggleView(HomeAssistantView):
         # refreshed.
         from .. import async_apply_demo_mode
 
-        enabled = not manager.demo_mode
+        # The panel sends the state its button promises ({"enabled": bool}):
+        # a blind flip would turn the demo back on when another admin, the
+        # options dialog or an automation switched it off meanwhile. Only a
+        # body without the key (an older cached panel) still flips.
+        try:
+            body = await request.json()
+        except Exception:
+            body = None
+        if isinstance(body, dict) and "enabled" in body:
+            enabled = body["enabled"]
+            if not isinstance(enabled, bool):
+                return self.json({"error": "invalid_enabled"}, status_code=400)
+        else:
+            enabled = not manager.demo_mode
         coordinator = hass.data.get(DOMAIN, {}).get(f"{entry.entry_id}_coordinator")
         await async_apply_demo_mode(hass, entry, manager, coordinator, enabled)
         return self.json({"demo_mode": enabled})
