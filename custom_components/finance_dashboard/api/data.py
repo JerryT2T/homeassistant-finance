@@ -200,11 +200,13 @@ def _tx_matches(txn: dict, needle: str) -> bool:
 
 
 def _filter_rows(rows: list[dict], request: web.Request) -> list[dict]:
-    """The list's filter: ``q``, ``account``, ``category``, ``from`` / ``to`` (inclusive)."""
+    """The list's filter: ``q``, ``account``, ``category``, ``status``, ``from``/``to`` (incl.)."""
     q = (request.query.get("q") or "").strip().lower()
     account = (request.query.get("account") or "").strip()
     # exact category, e.g. "other" for the drag-and-drop categoriser (#159)
     category = (request.query.get("category") or "").strip()
+    # "pending": only bookings the bank has not booked yet (the list's "Vorgemerkt" chip, #182)
+    pending_only = (request.query.get("status") or "").strip() == "pending"
     date_from = (request.query.get("from") or "").strip()
     date_to = (request.query.get("to") or "").strip()
     filtered = []
@@ -212,6 +214,8 @@ def _filter_rows(rows: list[dict], request: web.Request) -> list[dict]:
         if account and txn.get("_account_key") != account:
             continue
         if category and (txn.get("category") or "other") != category:
+            continue
+        if pending_only and (txn.get("_status") or "booked") == "booked":
             continue
         day = effective_date_str(txn)
         if date_from and day < date_from:
@@ -298,7 +302,7 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
 
     Admin query params (all optional, server-side): ``q`` free text,
     ``account`` account key, ``category`` exact category (e.g. ``other``),
-    ``from`` / ``to`` booking date (YYYY-MM-DD,
+    ``status`` (``pending`` = not booked yet), ``from`` / ``to`` booking date (YYYY-MM-DD,
     inclusive), ``limit`` (default 50, max 500), ``offset``.
     """
 

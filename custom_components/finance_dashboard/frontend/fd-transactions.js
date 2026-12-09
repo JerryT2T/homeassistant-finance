@@ -9,10 +9,12 @@
  *   <fd-transactions>   property: hass (required); attribute `embedded` = no own header
  *
  * Data (cache reads, never a bank call):
- *   GET finance_dashboard/transactions?q&account&limit&offset   admin only
+ *   GET finance_dashboard/transactions?q&account&status&category&limit&offset   admin only
+ *       (the quick filters: "Vorgemerkt" = status=pending, "Ohne Kategorie" = category=other;
+ *       the range line under the list then counts the filtered bookings)
  *       (non-admins get {privacy:"aggregate_only"} -> one quiet line, no rows)
  *   GET finance_dashboard/balances                              only the account names for the filter
- *   GET /api/finance_dashboard/export.csv?q&account             admin only; "Exportieren" downloads the
+ *   GET /api/finance_dashboard/export.csv?q&account&status&category             admin only; "Exportieren" downloads the
  *       current filter as CSV (built in memory server-side, no file is kept). Desktop only.
  * IBANs appear masked only (last 4 digits), as the API delivers them.
  *
@@ -52,7 +54,9 @@ const FB = {
     "tx.error": "Transaktionen konnten nicht geladen werden.",
     "tx.retry": "Erneut versuchen",
     "tx.loading": "Wird geladen …",
-    "tx.desktop_only": "Die Transaktionsliste gibt es nur am Desktop.",
+    "tx.f.label": "Schnellfilter",
+    "tx.f.pending": "Vorgemerkt",
+    "tx.f.uncat": "Ohne Kategorie",
     "tx.export": "Exportieren",
     "tx.export_hint": "Gefilterte Buchungen als CSV herunterladen",
     "tx.exporting": "Exportiert …",
@@ -81,7 +85,9 @@ const FB = {
     "tx.error": "Could not load transactions.",
     "tx.retry": "Try again",
     "tx.loading": "Loading …",
-    "tx.desktop_only": "The transaction list is available on desktop only.",
+    "tx.f.label": "Quick filters",
+    "tx.f.pending": "Pending",
+    "tx.f.uncat": "Uncategorised",
     "tx.export": "Export",
     "tx.export_hint": "Download the filtered bookings as CSV",
     "tx.exporting": "Exporting …",
@@ -114,6 +120,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .filters select { flex: 1 1 200px; min-width: 0; text-overflow: ellipsis; }
 .filters .btn { flex: 0 0 auto; }
 .exerr { flex: 1 0 100%; margin: 0; }
+.qf { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+.qf .chip-btn { font-size: var(--fd-fs-cap); }
 .exerr:empty { display: none; }
 @media (max-width: 1023px) { #export, .exerr { display: none; } }
 .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 0; }
@@ -121,6 +129,11 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .row .l { min-width: 0; }
 .row .p { font-weight: 500; overflow-wrap: anywhere; }
 .row .oc { margin-top: 4px; }
+/* The account's default owner: kept out of sight until the row is hovered or focused. */
+@media (hover: hover) {
+  .row .oc.dflt { visibility: hidden; }
+  .row:hover .oc.dflt, .row:focus-within .oc.dflt { visibility: visible; }
+}
 .row .d { color: var(--fd-t2); font-size: 12px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .row .m { grid-column: 1 / -1; min-width: 0; color: var(--fd-t2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .a { grid-column: 2; grid-row: 1; flex: none; text-align: right; white-space: nowrap; font-weight: 500; font-variant-numeric: tabular-nums; }
@@ -179,6 +192,7 @@ class FdTransactions extends HTMLElement {
     this._tx = { items: [], total: 0, offset: 0 };
     this._status = "idle"; // idle | loading | ok | admin | error
     this._q = "";
+    this._quick = ""; // "" | "pending" | "uncat"
     this._account = "";
     this._exporting = false;
     this._timer = null;
@@ -238,13 +252,20 @@ class FdTransactions extends HTMLElement {
     sel.value = this._account;
   }
 
+  /** The current filter as query parameters (list and export read the same filter). */
+  _filterParams(params) {
+    if (this._q) params.set("q", this._q);
+    if (this._account) params.set("account", this._account);
+    if (this._quick === "pending") params.set("status", "pending");
+    if (this._quick === "uncat") params.set("category", "other");
+  }
+
   async _load(offset) {
     const seq = ++this._seq;
     this._status = "loading";
     this._paintList();
     const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
-    if (this._q) params.set("q", this._q);
-    if (this._account) params.set("account", this._account);
+    this._filterParams(params);
     // Catalogue is fetched once (cached in the shared helper); chips need the custom names.
     const labelsP = window._fd.getLabels(this._hass).then((l) => { this._labels = l; });
     try {
@@ -282,6 +303,8 @@ class FdTransactions extends HTMLElement {
     <button class="btn ghost" id="export" type="button" title="${e(tr("tx.export_hint"))}">${e(tr("tx.export"))}</button>
     <p class="err exerr" id="exerr" role="status"></p>
   </div>
+  <div class="qf" role="group" aria-label="${e(tr("tx.f.label"))}">${["pending", "uncat"].map((k) =>
+    `<button type="button" class="chip-btn" data-quick="${k}" aria-pressed="${this._quick === k}">${e(tr("tx.f." + k))}</button>`).join("")}</div>
   <div id="list"></div>
 </div>`;
     }
@@ -297,6 +320,11 @@ class FdTransactions extends HTMLElement {
         this._load(0);
       });
       this.shadowRoot.getElementById("export").addEventListener("click", () => this._export());
+      this.shadowRoot.querySelectorAll("[data-quick]").forEach((b) => b.addEventListener("click", () => {
+        this._quick = this._quick === b.dataset.quick ? "" : b.dataset.quick;
+        this.shadowRoot.querySelectorAll("[data-quick]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.quick === this._quick)));
+        this._load(0);
+      }));
     }
     this._paintList();
   }
@@ -311,8 +339,7 @@ class FdTransactions extends HTMLElement {
     btn.textContent = tr("tx.exporting");
     if (err) err.textContent = "";
     const params = new URLSearchParams();
-    if (this._q) params.set("q", this._q);
-    if (this._account) params.set("account", this._account);
+    this._filterParams(params);
     try {
       const res = await this._hass.fetchWithAuth(`/api/${DOMAIN}/export.csv?${params}`);
       if (!res.ok) throw new Error(String(res.status));
@@ -334,6 +361,18 @@ class FdTransactions extends HTMLElement {
       btn.disabled = false;
       btn.textContent = tr("tx.export");
     }
+  }
+
+  /**
+   * Owner chip for one row (#182). A booking whose owner only comes from its account
+   * repeats the same chip on nearly every row, so it is left out; an admin on desktop
+   * still gets it on row hover / keyboard focus to correct it.
+   */
+  _ownerChip(x, idx) {
+    if (!x.ledger_id || x.counted === false || x.owner === undefined) return "";
+    const dflt = x.owner_source === "account";
+    if (dflt && !(this._isAdmin && this._desktop)) return "";
+    return `<div class="oc${dflt ? " dflt" : ""}"><fd-owner-chip data-i="${idx}"></fd-owner-chip></div>`;
   }
 
   /** Repaint only the list so the search field keeps focus while typing. */
@@ -374,7 +413,7 @@ class FdTransactions extends HTMLElement {
       const dh = x.date !== lastDay ? `<div class="day">${e(dayName(x.date))}</div>` : "";
       lastDay = x.date;
       return `${dh}<div class="row${multi ? "" : " noac"}${x.status && x.status !== "booked" ? " pend" : ""}"${open}>
-  <div class="l"><div class="p">${e(party)}${pend}</div><div class="d">${e(x.description)}</div>${cat}${x.ledger_id && x.counted !== false && x.owner !== undefined ? `<div class="oc"><fd-owner-chip data-i="${idx}"></fd-owner-chip></div>` : ""}</div>
+  <div class="l"><div class="p">${e(party)}${pend}</div><div class="d">${e(x.description)}</div>${cat}${this._ownerChip(x, idx)}</div>
   <div class="a ${n > 0 ? "in" : ""}">${e(fmtAmt(x))}</div>
   <div class="lb"><div class="lcs">${chips}</div></div>
   ${multi ? `<div class="m"><span class="ac">${e(x.account_name || "")}</span></div>` : ""}
