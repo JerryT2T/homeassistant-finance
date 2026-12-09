@@ -452,14 +452,14 @@ class FinanceDashboardPointsView(HomeAssistantView):
     requires_auth = True
 
     @staticmethod
-    async def _view(hass, manager) -> dict:
+    async def _view(hass, manager, user_id: str | None = None) -> dict:
         state = await wiz.async_load_state(hass)
         mem = getattr(manager, "_memory", None)
         return {
             "entity_id": state["points_target"],
             "event": pts.EVENT_POINTS_AWARDED,
             "every": POINT_EVERY,
-            "answered_total": mem.answered if mem else 0,
+            "answered_total": mem.answered_of(manager._answerer(user_id)) if mem else 0,  # the viewer's own count
         }
 
     async def get(self, request: web.Request) -> web.Response:
@@ -469,7 +469,7 @@ class FinanceDashboardPointsView(HomeAssistantView):
         manager = _get_manager(hass)
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
-        return self.json(await self._view(hass, manager))
+        return self.json(await self._view(hass, manager, request["hass_user"].id))
 
     async def put(self, request: web.Request) -> web.Response:
         """``{"entity_id": "counter.x" | "input_number.x" | ""}`` ("" clears)."""
@@ -491,7 +491,7 @@ class FinanceDashboardPointsView(HomeAssistantView):
         state = await wiz.async_load_state(hass)
         state["points_target"] = target
         await wiz.async_save_state(hass, state)
-        return self.json(await self._view(hass, manager))
+        return self.json(await self._view(hass, manager, request["hass_user"].id))
 
 
 def _ai_usable(hass, cfg: dict, manager) -> bool:
