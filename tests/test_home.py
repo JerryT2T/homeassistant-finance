@@ -543,3 +543,61 @@ def test_pending_booking_and_expected_recurring_count_once() -> None:
     pot = Pot(id="fun", name="Fun", owner="Anna", category_keys=["leisure"], cycle_budget=150.0)
     proj = pot_projection([pot], [{"cycle_budget": 150.0, "spent": 0.0, "per_day_typical": 0.0}], future, date(2026, 11, 30))
     assert proj["upcoming"] == 35.0
+
+
+# --- plan month of the cycle (one period rule) --------------------------------------
+
+
+def _plan_month_home(salary_day: int, months: tuple[int, ...], now: datetime, position) -> dict:
+    """Home with Anna's salary on ``salary_day`` and one fixed plan position of hers."""
+    from custom_components.finance_dashboard.budget_plan import IncomeEntry
+
+    plan = BudgetPlan(persons=["Anna"])
+    plan.set_income(IncomeEntry(person="Anna", deposit=3000.0))
+    plan.upsert_position(position)
+    txs = [_tx("a1", 3000, "income", salary_day, "Employer", month=m) for m in months]
+
+    def home(view: str, person: str | None) -> dict:
+        return build_home(
+            accounts=ACCOUNTS, transactions=txs, plan=plan, pots=[], recurring=[], banks=[],
+            as_of=now, now=now, person=person, view=view, horizon="cycle",
+        )
+
+    return {"txs": txs, "household": home("household", None), "anna": home("person", "Anna")}
+
+
+def test_plan_month_is_the_month_the_cycle_goes_by_not_today() -> None:
+    """Salary on the 27th: on 28 Nov the cycle 27 Nov - 26 Dec goes by December,
+    so a position valid from December is in the home's plan figures already,
+    as in the summary's (``month_of_cycle``)."""
+    from custom_components.finance_dashboard.budget_plan import CostPosition
+    from custom_components.finance_dashboard.household_summary import month_of_cycle
+
+    rent = CostPosition(id="rent", name="Rent", owner="Anna", amount=5000.0,
+                        category="housing", valid_from="2026-12")
+    now = datetime(2026, 11, 28, 12, 0).astimezone()
+    out = _plan_month_home(27, (9, 10, 11), now, rent)
+    cycle = out["household"]["cycle"]
+    assert cycle["start"] == "2026-11-27"
+    window = (date.fromisoformat(cycle["start"]), date.fromisoformat(cycle["end"]))
+    assert month_of_cycle(out["txs"], window, now.date()) == (12, 2026)
+    assert out["anna"]["person_budget"]["budget"] == -2000.0  # 3000 - December's 5000
+    assert out["household"]["fixed_costs_covered"] is False  # 3000 income < 5000 fixed
+
+
+def test_plan_month_of_a_cycle_that_runs_into_the_next_month() -> None:
+    """Salary on the 10th: on 5 Dec the cycle 10 Nov - 9 Dec goes by November,
+    so a position valid until November still counts."""
+    from custom_components.finance_dashboard.budget_plan import CostPosition
+    from custom_components.finance_dashboard.household_summary import month_of_cycle
+
+    rent = CostPosition(id="rent", name="Rent", owner="Anna", amount=5000.0,
+                        category="housing", valid_until="2026-11")
+    now = datetime(2026, 12, 5, 12, 0).astimezone()
+    out = _plan_month_home(10, (9, 10, 11), now, rent)
+    cycle = out["household"]["cycle"]
+    assert cycle["start"] == "2026-11-10"
+    window = (date.fromisoformat(cycle["start"]), date.fromisoformat(cycle["end"]))
+    assert month_of_cycle(out["txs"], window, now.date()) == (11, 2026)
+    assert out["anna"]["person_budget"]["budget"] == -2000.0  # 3000 - November's 5000
+    assert out["household"]["fixed_costs_covered"] is False

@@ -187,3 +187,65 @@ def test_person_goal_counts_the_persons_own_cycle_like_the_pot() -> None:
     (pot,) = [p for p in out["pots"] if p["id"] == "p"]
     assert goal["spent"] == 30.0
     assert goal["spent"] == pot["spent"]
+
+
+def test_shared_goal_reads_the_household_cycle_in_the_person_view() -> None:
+    """Max (higher income) is paid on the 27th, Anna on the 1st: Anna's screen
+    runs from her 1st, but a shared goal shows the household cycle (from Max's
+    27th) there too, so it reads the same as on the household screen. Anna's
+    own goal keeps her own cycle."""
+    accounts = [
+        {"id": "a1", "type": "personal", "person": "Anna"},
+        {"id": "m1", "type": "personal", "person": "Max"},
+        {"id": "s1", "type": "shared", "person": ""},
+    ]
+
+    def tx(person, amount, cat, month, day):
+        return {
+            "bookingDate": f"2026-{month:02d}-{day:02d}",
+            "transactionAmount": {"amount": str(amount), "currency": "EUR"},
+            "creditorName" if amount < 0 else "debtorName":
+                "Markt" if amount < 0 else f"Arbeitgeber {person}",
+            "category": cat,
+            "_account_type": "shared" if person == "" else "personal",
+            "_account_person": person,
+            "_status": "booked",
+        }
+
+    txs = [tx("Max", 4000, "income_work", m, 27) for m in (9, 10, 11)]
+    txs += [tx("Anna", 2000, "income_work", m, 1) for m in (10, 11, 12)]
+    txs += [
+        tx("", -120.0, "groceries", 11, 28),  # household cycle only (Nov 27..)
+        tx("", -40.0, "groceries", 12, 3),  # both cycles
+        tx("Anna", -50.0, "leisure", 11, 29),  # household cycle only
+        tx("Anna", -30.0, "leisure", 12, 3),  # Anna's cycle (Dec 1..) too
+    ]
+    goals = [
+        {"id": "cap", "kind": "category_cap", "name": "Essen", "owner": "shared",
+         "category": "groceries", "cap_amount": 400.0},
+        {"id": "own", "kind": "category_cap", "name": "Freizeit", "owner": "Anna",
+         "category": "leisure", "cap_amount": 100.0},
+        {"id": "rate", "kind": "savings_rate", "name": "Sparquote", "owner": "shared",
+         "rate_percent": 20},
+    ]
+    now = datetime(2026, 12, 9, 12, 0).astimezone()
+
+    def home(view, person):
+        return build_home(
+            accounts=accounts, transactions=txs, plan=BudgetPlan(), pots=[], recurring=[],
+            banks=[], as_of=now, now=now, person=person, view=view, horizon="cycle",
+            goals=goals,
+        )
+
+    household = home("household", None)
+    anna = home("person", "Anna")
+    assert household["cycle"]["start"] == "2026-11-27"
+    assert anna["cycle"]["start"] == "2026-12-01"
+
+    shared = [g for g in anna["goals"] if g["owner"] == "shared"]
+    assert shared == household["goals"]
+    assert [g["id"] for g in anna["goals"]] == ["cap", "own", "rate"]  # goal order kept
+    rows = {g["id"]: g for g in anna["goals"]}
+    assert rows["cap"]["spent"] == 160.0  # household cycle, not Anna's 40
+    assert rows["rate"]["rate_percent"] is not None
+    assert rows["own"]["spent"] == 30.0  # Anna's own cycle
