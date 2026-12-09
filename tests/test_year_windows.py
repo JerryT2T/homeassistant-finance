@@ -11,6 +11,7 @@ import pytest
 
 from custom_components.finance_dashboard.budget_plan import BudgetPlan, CostPosition
 from custom_components.finance_dashboard.household_summary import (
+    scale_plan_to_span,
     Classifier,
     cycle_windows,
     month_of_cycle,
@@ -379,3 +380,13 @@ def test_overdue_salary_stretches_the_open_cycle():
     nov = window_of_month(txs, 11, 2026, None, today)[0][0]
     assert nov == windows[10]
     assert month_of_cycle(txs, nov, today) == (10, 2026)
+
+
+def test_review_plan_scales_planned_for_an_overdue_cycle():
+    from custom_components.finance_dashboard import review as rv
+
+    window = (date(2025, 9, 28), date(2025, 11, 5))  # 39 days: salary is late
+    rows = rv._plan_vs_actual(_plan(), [], window, ["Anna"], None, today=date(2025, 11, 5))  # noqa: SLF001
+    assert rows[0]["planned"] == scale_plan_to_span(2000.0, window) > 2000.0
+    short = rv._plan_vs_actual(_plan(), [], (date(2025, 10, 1), date(2025, 10, 31)), ["Anna"], None, today=date(2025, 11, 5))  # noqa: SLF001
+    assert short[0]["planned"] == 2000.0

@@ -529,6 +529,8 @@ def _plan_vs_actual(  # noqa: PLR0913
     """Plan position against its matched bookings in the window (plan sign)."""
     if plan is None or plan.is_empty():
         return []
+    from .household_summary import scale_plan_to_span
+
     month, year = _month_of(txs, window, today)
     active = [p for p in plan.active_positions(month, year) if owner is None or p.owner == owner]
     booked = [t for t in txs if (d := effective_day(t)) and window[0] <= d <= window[1] and not is_income_line(t)]
@@ -537,7 +539,7 @@ def _plan_vs_actual(  # noqa: PLR0913
     for p in active:
         matched = got.get(p.id, [])
         actual = round(sum(-amount_of(t) for t in matched), 2)
-        planned = p.effective_amount(month, year)
+        planned = scale_plan_to_span(p.effective_amount(month, year), window)
         rows.append(
             {
                 "id": p.id, "name": p.name, "owner": p.owner, "category": p.category,
