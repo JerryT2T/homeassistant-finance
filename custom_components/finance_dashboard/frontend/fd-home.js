@@ -1634,6 +1634,7 @@ class FdHome extends HTMLElement {
   }
 
   async _doAdjust() {
+    if (this._adjBusy) return;
     const sh = this.shadowRoot;
     const pots = (this._data && this._data.pots) || [];
     const from = pots.find((p) => p.id === sh.getElementById("adjFrom")?.value);
@@ -1648,15 +1649,26 @@ class FdHome extends HTMLElement {
     const put = (p, budget) => this._hass.callApi("PUT", `${DOMAIN}/pots`, {
       id: p.id, name: p.name, owner: p.owner, kind: p.kind || "spend", category_keys: p.category_keys || [], cycle_budget: budget,
     });
+    // The PUT is a partial edit: fields left out here (account binding, auto
+    // marker) keep their stored values on the server.
+    this._adjBusy = true;
+    let fromSaved = false;
     try {
       await put(from, Math.round(((from.cycle_budget || 0) - amt) * 100) / 100);
+      fromSaved = true;
       await put(to, Math.round(((to.cycle_budget || 0) + amt) * 100) / 100);
       this._adj = null;
       this._toast(this._t("home.adj.done", { amount: this._m(amt, false) }));
       this._load();
     } catch (e) {
+      // The source pot was already lowered: give the amount back so it is not lost.
+      if (fromSaved) {
+        try { await put(from, from.cycle_budget || 0); } catch (_) { this._load(); }
+      }
       this._adj.error = this._t("home.pot.failed");
       this._paintSide();
+    } finally {
+      this._adjBusy = false;
     }
   }
 

@@ -1113,6 +1113,13 @@ class FinanceDashboardManager(
     async def async_save_pot(self, data: dict[str, Any], *, replace: bool) -> dict[str, Any]:
         """Create (``replace=False``) or replace a pot. Raises ``ValueError``/``KeyError``."""
         # Server-side id on create, never client-chosen.
+        if replace:
+            # A PUT is a partial edit: a field the client leaves out (the sheet
+            # never sends account_key/account_keys/auto) keeps its stored value;
+            # a field it sends, even an explicit null, wins.
+            existing = self._pot_store.get(str(data.get("id") or ""))
+            if existing is not None:
+                data = {**existing.to_dict(), **data}
         pot = Pot.from_dict({**data, "id": data.get("id") if replace else ""})
         saved = await self._pot_store.async_upsert(pot, replace_existing=replace)
         return saved.to_dict()
