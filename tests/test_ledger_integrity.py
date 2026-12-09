@@ -286,6 +286,72 @@ async def test_rebuild_keeps_the_renames_when_a_store_fails(monkeypatch):
     assert mgr._ledger.meta["lid_renames"] == {KEY: {"id:old-r1": "id:r1"}}
 
 
+@pytest.mark.asyncio
+async def test_rebuild_keeps_the_renames_while_the_merchant_memory_is_read_only(monkeypatch):
+    """An unreadable memory runs empty: finding nothing to move proves nothing."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from custom_components.finance_dashboard import contracts, labels, refund_store
+    from custom_components.finance_dashboard.merchants import MerchantMemory
+
+    page = {"transactions": [eb_tx("r1", "2026-02-01")]}
+    client = _client(
+        [
+            (lambda p: "/transactions" in p, page),
+            (lambda p: "/balances" in p, {"balances": []}),
+        ]
+    )
+    raw = _archive()
+    mgr = _manager(client, raw)
+    await mgr.async_refresh_transactions(psu_ip="10.0.0.9")
+    await raw.async_flush()
+    mgr._ledger.data["accounts"][KEY]["transactions"][0]["_ledger_id"] = "id:old-r1"
+    old_ref, new_ref = f"{KEY}|id:old-r1", f"{KEY}|id:r1"
+
+    # The file on disk holds the answer, but it could not be read.
+    disk = FakeStore()
+    readable = MerchantMemory(store=disk)
+    readable.learn_booking(old_ref, "food", owner="Anna")
+    readable.learn_series_owner("s1", "Anna", [old_ref])
+    await readable.async_save()
+    mgr._memory = MerchantMemory(store=disk)
+    mgr._memory.writable = False
+
+    label_store = SimpleNamespace(bookings={old_ref: ["urlaub"]}, async_save=AsyncMock())
+    refunds = SimpleNamespace(manual={}, async_save=AsyncMock())
+    structure = SimpleNamespace(assignments={}, async_save=AsyncMock())
+
+    async def _labels(_hass):
+        return label_store
+
+    async def _refunds(_hass):
+        return refunds
+
+    async def _contracts(_hass):
+        return SimpleNamespace(structure=structure)
+
+    monkeypatch.setattr(labels, "async_get_label_store", _labels)
+    monkeypatch.setattr(refund_store, "async_get_refund_store", _refunds)
+    monkeypatch.setattr(contracts, "async_get_store", _contracts)
+
+    await mgr.async_reprocess(force=True)
+
+    # the writable stores followed, the renames wait for the memory
+    assert label_store.bookings == {new_ref: ["urlaub"]}
+    assert mgr._ledger.meta["lid_renames"] == {KEY: {"id:old-r1": "id:r1"}}
+
+    # a later start reads the memory again: the answers follow, the renames go
+    mgr._memory = readable
+    await mgr._async_follow_renames(mgr._ledger.meta["lid_renames"])
+    assert readable.booking_rule({"_ledger_id": "id:r1", "_account_key": KEY}) == {
+        "category": "food",
+        "owner": "Anna",
+    }
+    assert readable.series_decisions()["s1"]["ledger_ids"] == [new_ref]
+    assert "lid_renames" not in mgr._ledger.meta
+
+
 def test_backup_rotation_never_drops_the_newest_pre_upgrade_backup():
     p = STORAGE_KEY_LEDGER_BACKUP
     keys = [f"{p}3_t0", f"{p}4_t1", f"{p}4_t2"]

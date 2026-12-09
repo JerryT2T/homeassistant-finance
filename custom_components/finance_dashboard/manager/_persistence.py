@@ -453,8 +453,18 @@ class PersistenceMixin:
 
     async def _async_follow_renames(self, pending: dict[str, dict[str, str]]) -> None:
         """Move the booking references, then drop the pending renames from the meta."""
+        from ..storage_guard import StorageReadOnlyError
+
         try:
             await self._async_rename_booking_refs(pending)
+        except StorageReadOnlyError as err:
+            # A store could not be read: its references stay under the old
+            # ids until it can, so the renames are kept for that start.
+            _LOGGER.info(
+                "Booking references not migrated, %s is read-only; retrying at next start",
+                err.storage_key,
+            )
+            return
         except Exception:  # noqa: BLE001 - retried at the next start, must not stop this one
             _LOGGER.warning(
                 "Booking references not migrated, retrying at next start", exc_info=True
@@ -495,10 +505,17 @@ class PersistenceMixin:
 
     async def _async_rename_booking_refs(self, renames: dict[str, dict[str, str]]) -> None:
         """One-off answers, series members, labels, manual refunds and assignments
-        follow a new ledger id."""
+        follow a new ledger id.
+
+        Raises :class:`StorageReadOnlyError` when the merchant memory could not
+        be read: it runs on an empty state then, so finding nothing to move
+        proves nothing, and the caller must keep the renames for a later
+        start.  The other stores still follow (moving a key is idempotent).
+        """
         from ..contracts import async_get_store
         from ..labels import async_get_label_store
         from ..refund_store import async_get_refund_store
+        from ..storage_guard import check_writable
 
         by_key = {
             f"{akey}|{old}": f"{akey}|{new}"
@@ -506,7 +523,8 @@ class PersistenceMixin:
             for old, new in ids.items()
         }
         memory = getattr(self, "_memory", None)
-        if memory is not None:
+        memory_read_only = memory is not None and not getattr(memory, "writable", True)
+        if memory is not None and not memory_read_only:
             moved = memory.rename_bookings(by_key)
             moved = memory.rename_series_members(by_key) or moved
             if moved:
@@ -525,6 +543,8 @@ class PersistenceMixin:
         structure = (await async_get_store(self._hass)).structure
         if _rename_keys(structure.assignments, by_key):
             await structure.async_save()
+        if memory_read_only:
+            check_writable(memory)
 
     def _clear_storage_corrupt_issue(self, storage_key: str) -> None:
         """Drop the repair of a store that loads fine again (a persistent issue
