@@ -2,6 +2,33 @@
 
 All notable changes to the Finance will be documented in this file.
 
+## [0.47.0] — 2026-12-09
+
+### Added
+- Transfers: a credit-card settlement is linked to the card account by its purpose text
+- Start: alerts carry their own action button, the question badge counts every open question, and the page says when the daily import runs
+- First run offers the demo directly; the panel shows whether demo mode is on after a reload
+- Docs: an event reference and advice on keeping finance events out of the recorder
+
+### Changed
+- One IBAN mask for AI payloads, the history import and every display, also for dashed and double-spaced IBANs
+- Split-model selects, budget-limit numbers, pot carry decisions and pot account bindings are admin-only; member pot writes are bounded
+- HA users are matched to a person by id, not by display name
+- Ledger encryption and serialisation run off the event loop
+- Import duplicates are matched order-independently, and payee names under both umlaut spellings count as the same name
+- Start, review, plan wizard gate and shared savings goals use one period rule
+- Higher contrast for primary buttons, links, status text and person colours in light and dark themes; dialogs trap focus and return it to their opener; Esc in a text field no longer closes the page
+
+### Fixed
+- The AI config is no longer overwritten by a copy read before a call
+- The raw archive, a rebuild and cached balances stay consistent; stale balances of old session ids are dropped; the pre-upgrade backup is kept
+- Owner corrections are no longer lost when a question is answered, one-off answers stay on their booking, and deleting a person clears its references
+- An unreadable budget plan or merchant memory blocks edits instead of being overwritten with an empty copy
+- Demo mode no longer mixes with the real ledger, and switching it off restores the real refresh stats
+- An oversized xlsx workbook is refused before it is unpacked
+- Transfer planning no longer logs account labels or amounts
+- The bank-limit alert no longer blocks a manual import, and the household fixed-cost card counts shared contracts
+
 ## [0.46.0] — 2026-12-09
 
 ### Added
