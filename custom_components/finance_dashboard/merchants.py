@@ -136,7 +136,9 @@ class MerchantMemory:
                 # None = the defaults of ownership.DEFAULT_HOUSEHOLD_CATEGORIES
                 "household_categories": None,
                 # reconciliation review: confirmed group ids, reviewed_at, snapshots
-                "review": {}}
+                "review": {},
+                # bank debits the user took out of their PayPal pair (booking refs)
+                "paypal_rejected": []}
 
     async def async_load(self) -> None:
         try:
@@ -364,18 +366,24 @@ class MerchantMemory:
         bookings[ref] = rule
 
     def rename_bookings(self, renames: dict[str, str]) -> bool:
-        """One-off answers follow a booking whose ledger id changed.
+        """One-off answers and rejected PayPal pairs follow a booking whose ledger id changed.
 
         ``renames`` maps ``"<account_key>|<old id>"`` to ``"<account_key>|<new id>"``.
         A file not yet re-keyed (:meth:`scope_bookings`) still holds bare ids;
         those follow the bare rename, as before.
         """
+        rejected = self._data["paypal_rejected"]
+        moved = any(ref in renames for ref in rejected)
+        if moved:
+            self._data["paypal_rejected"] = list(
+                dict.fromkeys(renames.get(ref, ref) for ref in rejected)
+            )
         pairs = dict(renames)
         if not self.bookings_scoped:
             pairs.update({o.partition("|")[2]: n.partition("|")[2] for o, n in renames.items()})
         bookings = self._data["bookings"]
         if not any(k in pairs for k in bookings):
-            return False
+            return moved
         self._data["bookings"] = {pairs.get(k, k): v for k, v in bookings.items()}
         return True
 
@@ -458,6 +466,27 @@ class MerchantMemory:
     def set_household_categories(self, categories: list[str] | None) -> None:
         """``None`` restores the defaults."""
         self._data["household_categories"] = None if categories is None else list(categories)
+
+    def paypal_link_rejected(self, tx: dict[str, Any]) -> bool:
+        """Whether the user said this bank debit is no mirror of a PayPal line."""
+        rejected = self._data["paypal_rejected"]
+        return bool(rejected) and self.booking_ref(tx) in rejected
+
+    def set_paypal_link_rejected(self, ref: str, rejected: bool) -> bool:
+        """Take a bank debit (its :meth:`booking_ref`) out of its PayPal pair, or put it back.
+
+        False when nothing changed.
+        """
+        refs = self._data["paypal_rejected"]
+        if rejected == (ref in refs):
+            return False
+        if not rejected:
+            refs.remove(ref)
+            return True
+        if len(refs) >= MAX_BOOKING_RULES:
+            refs.pop(0)
+        refs.append(ref)
+        return True
 
     def review_state(self) -> dict[str, Any]:
         """The reconciliation review's persisted state (live dict)."""

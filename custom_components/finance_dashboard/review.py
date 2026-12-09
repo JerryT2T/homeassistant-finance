@@ -28,10 +28,10 @@ from typing import Any
 from .budget_plan import BudgetPlan
 from .const import OWNER_SHARED
 from .counted import (
-    MOVEMENT_PAYPAL,
+    PaypalMatch,
     amount_of,
     is_income_line,
-    movement_reasons,
+    paypal_mirrors,
 )
 from .household_settle import settlement_balances
 from .household_summary import Classifier, OWNER_OPEN, owner_fields
@@ -48,12 +48,15 @@ CONFIRMED_CONFIDENCE = 95
 OPEN_OWNERSHIP_LIMIT = 50.0  # EUR: above this an unassigned amount fails the check
 MAX_OPEN_GROUPS = 50
 MAX_AUTO_GROUPS = 10
+MAX_MIRROR_GROUPS = 50  # newest PayPal pairs listed one by one; the rest is one group
+MIRROR_CONFIDENCE = 90  # same amount within days; only sometimes the same payee name
 MAX_BOOKINGS = 20
 HINT_MIN_EUR = 100.0
 HINT_MIN_SHARE = 0.02
 
 KIND_SERIES, KIND_MERCHANT, KIND_CATEGORY = "series", "merchant", "category"
 KIND_ACCOUNT, KIND_CHAIN, KIND_POSITION, KIND_LINK = "account", "chain", "position", "link"
+KIND_PAYPAL = "paypal"
 
 
 def ref_of(tx: dict[str, Any]) -> str:
@@ -175,7 +178,10 @@ def expense_groups(
 def _step(step_id: str, groups: list[dict[str, Any]], seen: set[str]) -> dict[str, Any]:
     open_ = [g for g in groups if not g["auto"]]
     auto = [g for g in groups if g["auto"]]
-    shown = open_[:MAX_OPEN_GROUPS] + auto[:MAX_AUTO_GROUPS]
+    # a PayPal pair must be reachable to be undone: it is not cut with the other automatic groups
+    pairs = [g for g in auto if g["kind"] == KIND_PAYPAL]
+    others = [g for g in auto if g["kind"] != KIND_PAYPAL]
+    shown = open_[:MAX_OPEN_GROUPS] + others[:MAX_AUTO_GROUPS] + pairs
     return {
         "id": step_id,
         "group_ids": [g["group_id"] for g in groups],
@@ -227,7 +233,7 @@ def link_groups(
     raw: list[dict[str, Any]], accounts: list[dict[str, Any]], state: dict[str, Any] | None,
     clf: Classifier,
 ) -> list[dict[str, Any]]:
-    """Transfer chains (confirmable), PayPal mirrors and own transfers (informational)."""
+    """Transfer chains and PayPal pairs (undoable), own transfers and refunds (informational)."""
     confirmed = (state or {}).get("confirmed") or {}
     chains: dict[str, dict[str, Any]] = {}
     for tx in raw:
@@ -253,10 +259,10 @@ def link_groups(
                 "bookings": c["bookings"][:MAX_BOOKINGS],
             }
         )
-    reasons = movement_reasons(raw, accounts)
-    mirrors = [t for t in raw if reasons.get(id(t)) == MOVEMENT_PAYPAL]
-    if mirrors:
-        out.append(_info_group("paypal", mirrors, clf))
+    pairs, rest = _split_mirrors(paypal_mirrors(raw, accounts))
+    out.extend(_mirror_group(m, clf) for m in pairs)
+    if rest:
+        out.append(_info_group("paypal", [m.debit for m in rest], clf))
     own = [t for t in raw if str(t.get("category") or "") == "transfers" and not t.get("_transfer_chain_id")]
     if own:
         out.append(_info_group("own_transfers", own, clf))
@@ -265,6 +271,44 @@ def link_groups(
         out.append(_info_group("refunds", refunds, clf))
     out.sort(key=lambda g: (g["auto"], -g["amount"]))
     return out
+
+
+def _split_mirrors(
+    mirrors: list[PaypalMatch],
+) -> tuple[list[PaypalMatch], list[PaypalMatch]]:
+    """``(listed one by one, summed up)``: every rejected pair and the newest booked ones.
+
+    A pending debit stays in the sum: its booking id changes when it books, so a
+    decision on it would be lost.
+    """
+    listed = [m for m in mirrors if m.rejected]
+    rest = [m for m in mirrors if not m.rejected]
+    rest.sort(key=lambda m: effective_day(m.debit) or date.min, reverse=True)
+    single = [
+        m
+        for m in rest
+        if booking_key(m.debit) and m.debit.get("_status", "booked") == "booked"
+    ]
+    listed += single[:MAX_MIRROR_GROUPS]
+    shown = {id(m.debit) for m in listed}
+    return listed, [m for m in rest if id(m.debit) not in shown]
+
+
+def _mirror_group(match: PaypalMatch, clf: Classifier) -> dict[str, Any]:
+    """One PayPal pair: the bank debit and the PayPal lines it stands for."""
+    key = booking_key(match.debit) or ""
+    rows = [t for t in (match.debit, match.purchase, match.funding) if t is not None]
+    named = match.purchase or match.debit
+    return {
+        "group_id": group_id(KIND_PAYPAL, key), "kind": KIND_PAYPAL, "key": key,
+        "label": str(named.get("creditorName") or match.debit.get("creditorName") or "PayPal"),
+        "amount": round(abs(amount_of(match.debit)), 2), "count": len(rows),
+        "owner": None, "source": "counted",
+        "confidence": CONFIRMED_CONFIDENCE if match.rejected else MIRROR_CONFIDENCE,
+        "reason": "confirmed" if match.rejected else "paypal_pair", "auto": True,
+        "confirmed": match.rejected, "rejected": match.rejected, "category": None,
+        "bookings": [_booking(t, clf) for t in rows],
+    }
 
 
 def _info_group(name: str, txs: list[dict[str, Any]], clf: Classifier) -> dict[str, Any]:

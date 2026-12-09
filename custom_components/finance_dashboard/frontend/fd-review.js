@@ -25,7 +25,7 @@ const AI_STEPS = new Set(["fixed", "owner", "cat"]);
 const SHARED = "__shared__";
 // What identifies a control across a repaint (window._fd.focusKey).
 const FOCUS_ATTRS = ["data-confirm", "data-change", "data-toggle", "data-set-owner+data-v", "data-set-cat+data-v",
-  "data-link+data-v", "data-susp", "data-all", "data-ai", "data-ai-settings", "data-step", "data-go", "data-tab",
+  "data-link+data-v", "data-pair", "data-susp", "data-all", "data-ai", "data-ai-settings", "data-step", "data-go", "data-tab",
   "data-jump+data-ids", "data-complete", "data-close"];
 const TABS = ["hh_year", "hh_cycle", "p_year", "p_cycle", "settle", "diff"];
 
@@ -80,6 +80,10 @@ const FB = {
     "review.transfer_no": "Nein, zählt normal",
     "review.transfer_is": "Als Umbuchung bestätigt",
     "review.transfer_isnt": "Als normale Buchung bestätigt",
+    "review.pair_is": "PayPal und Konto verknüpft: zählt einmal",
+    "review.pair_isnt": "Getrennt: beide Buchungen zählen",
+    "review.pair_reject": "Trennen",
+    "review.pair_restore": "Wieder verknüpfen",
     "review.suspend": "Ausgesetzt",
     "review.unsuspend": "Wieder aktiv",
     "review.suspended": "Ausgesetzt",
@@ -93,6 +97,7 @@ const FB = {
     "review.reason.category": "Vermutung: Kategorie $cat",
     "review.reason.ai": "KI-Vorschlag",
     "review.reason.account": "Vermutung: Standard des Kontos",
+    "review.reason.paypal_pair": "Automatisch erkannt: gleicher Betrag, nahes Datum",
     "review.reason.other": "Vermutung",
     "review.suggest_cat": "Vorschlag: $cat",
     "review.ai": "KI fragen",
@@ -218,6 +223,10 @@ const FB = {
     "review.transfer_no": "No, counts normally",
     "review.transfer_is": "Confirmed as a transfer",
     "review.transfer_isnt": "Confirmed as a normal booking",
+    "review.pair_is": "PayPal and account linked: counts once",
+    "review.pair_isnt": "Separated: both bookings count",
+    "review.pair_reject": "Separate",
+    "review.pair_restore": "Link again",
     "review.suspend": "Suspended",
     "review.unsuspend": "Active again",
     "review.suspended": "Suspended",
@@ -231,6 +240,7 @@ const FB = {
     "review.reason.category": "Guess: category $cat",
     "review.reason.ai": "AI suggestion",
     "review.reason.account": "Guess: account default",
+    "review.reason.paypal_pair": "Found automatically: same amount, close date",
     "review.reason.other": "Guess",
     "review.suggest_cat": "Suggestion: $cat",
     "review.ai": "Ask AI",
@@ -754,6 +764,10 @@ class FdReview extends HTMLElement {
       if (g.confirmed) return `<div class="act"><span class="muted">✓ ${e(tr("review.confirmed"))}</span></div>`;
       return `<div class="act"><button type="button" class="btn sm" data-link="${gid}" data-v="1" ${dis}>${e(tr("review.ok"))}</button></div>`;
     }
+    if (id === "links" && g.kind === "paypal") {
+      return `<div class="act"><span class="muted">${e(tr(g.rejected ? "review.pair_isnt" : "review.pair_is"))}</span>
+        <button type="button" class="btn ghost sm" data-pair="${gid}" ${dis}>${e(tr(g.rejected ? "review.pair_restore" : "review.pair_reject"))}</button></div>`;
+    }
     if (id === "links") {
       if (g.confirmed) {
         return `<div class="act"><span class="muted">${e(tr(g.is_transfer === false ? "review.transfer_isnt" : "review.transfer_is"))}</span>
@@ -955,6 +969,7 @@ class FdReview extends HTMLElement {
     on("[data-set-owner]", (el) => this._confirm(el.dataset.setOwner, { owner: el.dataset.v }));
     on("[data-set-cat]", (el) => this._confirm(el.dataset.setCat, { category: el.dataset.v }));
     on("[data-link]", (el) => this._confirm(el.dataset.link, { confirmed: el.dataset.v === "1" }));
+    on("[data-pair]", (el) => this._pairLink(el.dataset.pair));
     on("[data-susp]", (el) => this._confirm(el.dataset.susp, { suspended: el.dataset.v === "1" }));
     on("[data-all]", (el) => this._confirmAll(el.dataset.all));
     on("[data-ai]", (el) => this._askAi(el.dataset.ai));
@@ -1051,6 +1066,26 @@ class FdReview extends HTMLElement {
     this._paintGroup(gid);
     if (!quiet) this._paintCounts();
     return ok;
+  }
+
+  /** Undo a PayPal pair, or link it again. The groups are read again: another debit may take the line. */
+  async _pairLink(gid) {
+    const g = this._findGroup(gid, "links");
+    if (!g || this._busy.has(gid)) return;
+    this._busy.add(gid);
+    const li = this._li(gid);
+    if (li) li.setAttribute("aria-busy", "true");
+    let ok = false;
+    try {
+      await this._hass.callApi("POST", this._q("review/link"), { booking: g.key, action: g.rejected ? "restore" : "reject" });
+      ok = true;
+    } catch (e) {
+      console.warn("fd-review: link failed:", e);
+      this._toast(tr("review.save_error"), "error");
+    }
+    this._busy.delete(gid);
+    if (ok) await this._refresh();
+    else this._paintGroup(gid);
   }
 
   /** One group after the other; each repaints itself, the counts follow once at the end. */

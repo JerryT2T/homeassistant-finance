@@ -14,7 +14,10 @@ same total everywhere. What is left out is *movement*:
   merchant and are the counted side. The bank debit that funds such a line, a
   top-up with its funding credit and a pay-later instalment are movement.
   Without a counterpart (PayPal not linked, or no such line) the debit is the
-  only trace of the purchase and counts.
+  only trace of the purchase and counts. A pending debit pairs too, so it is
+  not announced as still to come; a booked debit pairs only with a booked line,
+  or it would leave the totals before its line enters them. A pair the user
+  rejected is ordinary bookings again.
 
 Only booked lines with a date count; ``include_pending`` keeps pending ones for
 views that show what is still to come.
@@ -32,7 +35,7 @@ from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from datetime import date
 from functools import partial
-from typing import Any
+from typing import Any, NamedTuple
 
 from .life_areas import (
     INCOME_REFUND,
@@ -133,19 +136,45 @@ class _Lines:
         return best_tx
 
 
-def _paypal_movement(booked: list[dict[str, Any]], pp_ids: set[str]) -> dict[int, str]:
-    """``id(tx)`` -> reason for the lines that only move money to PayPal.
+def _is_booked(tx: dict[str, Any]) -> bool:
+    return tx.get("_status", "booked") == "booked"
+
+
+class PaypalMatch(NamedTuple):
+    """One bank debit to PayPal with the PayPal lines found for it."""
+
+    debit: dict[str, Any]
+    purchase: dict[str, Any] | None
+    funding: dict[str, Any] | None
+    rejected: bool
+
+
+def _accepts(booked_only: bool, merchant: str, line: dict[str, Any]) -> bool:
+    return (not booked_only or _is_booked(line)) and _same_merchant(merchant, line)
+
+
+def _debit_merchant(tx: dict[str, Any]) -> str:
+    """The merchant a debit to PayPal names in its remittance, if any."""
+    remittance = str(tx.get("remittanceInformationUnstructured") or "")
+    return canonical_name(processor_merchant_text(remittance))
+
+
+def _paypal_matches(transactions: list[dict[str, Any]], pp_ids: set[str]) -> list[PaypalMatch]:
+    """Every bank debit to PayPal with its PayPal lines.
 
     Each PayPal line pairs with one debit (same amount, within
     ``PAYPAL_MIRROR_DAYS``), so a second equal purchase is not swallowed by the
-    first debit.
+    first debit. Booked debits choose first and take booked lines only; a
+    pending one may take either. A debit the user said is no mirror comes last:
+    it is matched to show what it was paired with and takes no line from
+    another debit.
     """
     if not pp_ids:
-        return {}
+        return []
     purchases: dict[int, _Lines] = defaultdict(_Lines)
     credits_: dict[int, _Lines] = defaultdict(_Lines)
-    debits: list[tuple[date, dict[str, Any]]] = []
-    for position, tx in enumerate(booked):
+    debits: list[tuple[bool, bool, date, dict[str, Any]]] = []
+    for position, tx in enumerate(transactions):
         day = effective_day(tx)
         if day is None:
             continue
@@ -158,27 +187,40 @@ def _paypal_movement(booked: list[dict[str, Any]], pp_ids: set[str]) -> dict[int
         elif amount_of(tx) < 0 and is_paypal(
             f"{tx.get('creditorName', '')} {tx.get('debtorName', '')}"
         ):
-            debits.append((day, tx))
+            rejected = tx.get("_paypal_link_rejected") is True
+            debits.append((rejected, not _is_booked(tx), day, tx))
     for lines in (*purchases.values(), *credits_.values()):
         lines.seal()
-    debits.sort(key=lambda entry: entry[0])  # stable: equal days keep the ledger order
+    debits.sort(key=lambda entry: entry[:3])  # stable: equal days keep the ledger order
 
-    out: dict[int, str] = {}
-    for day, tx in debits:
+    out: list[PaypalMatch] = []
+    for rejected, pending, day, tx in debits:
         cents = round(amount_of(tx) * 100)
-        remittance = str(tx.get("remittanceInformationUnstructured") or "")
-        merchant = canonical_name(processor_merchant_text(remittance))
-        credit = credits_[cents].take(day) if cents in credits_ else None
+        credit = (
+            credits_[cents].take(day, None if pending else _is_booked)
+            if cents in credits_
+            else None
+        )
         bought = (
-            purchases[cents].take(day, partial(_same_merchant, merchant))
+            purchases[cents].take(day, partial(_accepts, not pending, _debit_merchant(tx)))
             if cents in purchases
             else None
         )
+        out.append(PaypalMatch(tx, bought, credit, rejected))
+    return out
+
+
+def _paypal_movement(transactions: list[dict[str, Any]], pp_ids: set[str]) -> dict[int, str]:
+    """``id(tx)`` -> reason for the lines that only move money to PayPal."""
+    out: dict[int, str] = {}
+    for tx, bought, credit, rejected in _paypal_matches(transactions, pp_ids):
+        if rejected:
+            continue
         if credit is not None:
             out[id(credit)] = MOVEMENT_TOPUP
         if credit is not None or bought is not None:
             out[id(tx)] = MOVEMENT_PAYPAL if bought is not None else MOVEMENT_TOPUP
-        elif _PAY_LATER.search(remittance):
+        elif _PAY_LATER.search(str(tx.get("remittanceInformationUnstructured") or "")):
             # repays purchases already counted on the PayPal account
             out[id(tx)] = MOVEMENT_PAY_LATER
     return out
@@ -188,14 +230,25 @@ def movement_reasons(
     transactions: list[dict[str, Any]], accounts: list[dict[str, Any]]
 ) -> dict[int, str]:
     """``id(tx)`` -> why a booking does not count (absent: it counts)."""
-    booked = [t for t in transactions if t.get("_status", "booked") == "booked"]
-    out = _paypal_movement(booked, paypal_account_ids(accounts))
+    out = _paypal_movement(transactions, paypal_account_ids(accounts))
     for tx in transactions:
         if tx.get("_transfer_chain_id") and tx.get("_transfer_confirmed") is not False:
             out[id(tx)] = MOVEMENT_CHAIN
         elif str(tx.get("category") or "") == TRANSFERS:
             out[id(tx)] = MOVEMENT_OWN
     return out
+
+
+def paypal_mirrors(
+    transactions: list[dict[str, Any]], accounts: list[dict[str, Any]]
+) -> list[PaypalMatch]:
+    """The PayPal pairs behind ``MOVEMENT_PAYPAL``, and the debits the user took out of one."""
+    reasons = movement_reasons(transactions, accounts)
+    return [
+        m
+        for m in _paypal_matches(transactions, paypal_account_ids(accounts))
+        if m.rejected or reasons.get(id(m.debit)) == MOVEMENT_PAYPAL
+    ]
 
 
 def counted_transactions(

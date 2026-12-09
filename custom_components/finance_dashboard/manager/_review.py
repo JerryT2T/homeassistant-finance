@@ -18,8 +18,9 @@ from homeassistant.util import dt as dt_util
 
 from .. import review as rv
 from ..account_identity import account_key
-from ..counted import counted_transactions, net_counted
+from ..counted import MOVEMENT_PAYPAL, counted_transactions, movement_reasons, net_counted
 from ..household_summary import counted_transactions as _ct  # noqa: F401  (rule re-export)
+from ..labels import booking_key
 from ..merchants import merchant_key
 from ..ownership import account_kind, apply_owner_set
 from ._questions import QuestionError, require_writable
@@ -262,6 +263,31 @@ class ReviewMixin:
         state.setdefault("confirmed", {})[group_id] = dt_util.now().isoformat()
         await self._after_ownership_change(mem)
         return {"group_id": group_id, "kind": kind, "owner": owner, "confidence": rv.CONFIRMED_CONFIDENCE}
+
+    async def async_review_link(self, *, booking: Any, action: Any) -> dict[str, Any]:
+        """Undo (``reject``) or bring back (``restore``) the PayPal pair of one bank debit.
+
+        ``booking`` is the debit's ``"<account_key>|<ledger_id>"``. Rejected, the
+        debit and the PayPal line it was paired with both count.
+        """
+        mem = self._memory_or_raise()
+        if not isinstance(booking, str) or not booking or len(booking) > 160:
+            raise QuestionError("invalid_id")
+        if action not in ("reject", "restore"):
+            raise QuestionError("invalid_action")
+        if action == "reject":
+            tx = next((t for t in self._transactions if booking_key(t) == booking), None)
+            if tx is None:
+                raise QuestionError("unknown_booking")
+            if tx.get("_status", "booked") != "booked":
+                raise QuestionError("not_changeable", "a pending booking has no lasting id yet")
+            reason = movement_reasons(self._transactions, self._accounts).get(id(tx))
+            rejected = tx.get("_paypal_link_rejected") is True
+            if not rejected and reason != MOVEMENT_PAYPAL:
+                raise QuestionError("not_changeable", "the booking is no PayPal mirror")
+        if mem.set_paypal_link_rejected(booking, action == "reject"):
+            await self._after_ownership_change(mem)
+        return {"booking": booking, "action": action}
 
     def _review_set_account_owner(self, key: str, owner: str) -> None:
         """Write an account's owner set from the review (same rules as Settings).

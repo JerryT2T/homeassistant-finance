@@ -438,6 +438,8 @@ class BankMixin:
                 tx["_series_owner"] = _known(memory.series_owner(tx)) if memory else None
                 tx["_ai_tendency"] = memory.tendency(tx) if memory else None
                 tx["_household_categories"] = hh_categories
+                if memory and memory.paypal_link_rejected(tx):
+                    tx["_paypal_link_rejected"] = True  # counted: no PayPal mirror
             tx_by_account[uid] = txs
 
         flat = [tx for txs in tx_by_account.values() for tx in txs]

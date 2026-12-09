@@ -238,6 +238,7 @@ to the last 4 digits everywhere. `tests/test_docs_routes.py` fails when a regist
 | GET | `/review/report` | admin | cache | Review report |
 | POST | `/review/start` | admin | write | Store the before-snapshot |
 | POST | `/review/confirm` | admin | write | Confirm a group (writes the rule) |
+| POST | `/review/link` | admin | write | Undo or restore one automatic PayPal pair |
 | POST | `/review/ai` | admin | **AI** | AI review pass for the given groups |
 | POST | `/review/complete` | admin | write | Store `reviewed_at` and the seen groups |
 
@@ -367,7 +368,7 @@ Reconciliation review (`review.py`, `api/review.py`, admin only, cache only; `?d
 household and stores nothing):
 - `GET /review[?since=last]` -> `{steps: [acc, links, fixed, owner, cat, check], start_step, window, reviewed_at,
   threshold}`; a step is `{id, open_count, auto_count, new_count, open_amount, group_ids, groups}`; a group is
-  `{group_id "<kind>:<key>", kind series|merchant|category|account|chain|position|link, label, amount, count,
+  `{group_id "<kind>:<key>", kind series|merchant|category|account|chain|position|link|paypal, label, amount, count,
   owner, source, confidence, reason, auto (confidence >= 85), confirmed, category, bookings[<=20 with ledger_id,
   owner, owner_source, owner_confidence]}`. `check` carries `criteria` `accounts, open_ownership (>50 EUR),
   transfers, reconcile (difference to the cent + group ids), plan (shortfalls)` and `ok`.
@@ -376,6 +377,9 @@ household and stores nothing):
   booking owners) and marks the group done at 95; `POST /review/ai` `{group_ids}` runs the AI review pass for
   those groups' merchants (consent + monthly budget; `reason` when refused) and returns `{..., groups}`;
   `POST /review/complete` stores `reviewed_at` and the seen groups.
+- `POST /review/link` `{booking "<account_key>|<ledger_id>" of the bank debit, action reject|restore}` undoes one
+  automatic PayPal pair (kind `paypal`): rejected, the debit and its PayPal line both count. Stored in the merchant
+  memory, stamped `_paypal_link_rejected` when the ledger is derived.
 - `GET /review/report` -> `{hh_year, hh_cycle (plan vs actual per position), p_year, p_cycle (full detail for the
   viewer, totals for others), settle {cycle, year}, diff (before/after/delta), reviewed_at}`. "Year" is the same
   span everywhere in the review (groups, snapshots, `settle.year`, `diff`): the cycles the year view counts
