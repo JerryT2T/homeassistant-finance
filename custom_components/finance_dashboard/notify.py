@@ -25,6 +25,10 @@ Delivery
   kind + person, and the merchant only for shared items.
 * Each exception is delivered once (hashed id in the wizard store, pruned).
 
+Budget limits: ``finance_dashboard_budget_exceeded`` (``budget_limits.py``) is
+checked first, also with notifications off, because it is an automation
+trigger; once per category per cycle, deduped in the same store.
+
 Digest: ``finance_dashboard_weekly_digest`` event + persistent notification,
 once per ISO week; household level only (cycle status, top category changes
 week over week, open questions).
@@ -42,6 +46,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
+from .budget_limits import async_check_budget_limits
 from .const import CATEGORY_TRANSFERS, DOMAIN
 from .counted import counted_transactions
 from .cycle import (
@@ -388,11 +393,24 @@ async def _run(hass: HomeAssistant, manager: Any, now: datetime | None) -> None:
     if getattr(manager, "demo_mode", False):
         return
     state = await async_load_state(hass)
-    settings = state["notifications"]
-    if not settings.get("enabled"):
-        return
     now = now or dt_util.now()
     today = now.date()
+    cutoff = (today - timedelta(days=NOTIFIED_RETENTION_DAYS)).isoformat()
+    notified = {k: v for k, v in state["notified"].items() if str(v) >= cutoff}
+    state["notified"] = notified
+
+    # Automation trigger, not an in-app notification: runs with notifications off.
+    budget_fired = False
+    try:
+        budget_fired = await async_check_budget_limits(hass, manager, notified, today)
+    except Exception:  # noqa: BLE001 - a broken limit must not stop the exceptions
+        _LOGGER.exception("Budget limit check failed")
+
+    settings = state["notifications"]
+    if not settings.get("enabled"):
+        if budget_fired:
+            await async_save_state(hass, state)
+        return
     transactions = counted_transactions(
         manager._transactions,  # noqa: SLF001
         getattr(manager, "_accounts", None) or [],
@@ -402,15 +420,11 @@ async def _run(hass: HomeAssistant, manager: Any, now: datetime | None) -> None:
     if settings.get("consent_expiring"):
         found += consent_exceptions(manager.get_bank_status(), today)
 
-    notified = state["notified"]
-    cutoff = (today - timedelta(days=NOTIFIED_RETENTION_DAYS)).isoformat()
-    notified = {k: v for k, v in notified.items() if str(v) >= cutoff}
     for exc in found:
         if exc["id"] in notified:
             continue
         deliver_exception(hass, exc)
         notified[exc["id"]] = today.isoformat()
-    state["notified"] = notified
 
     # Contract notice deadlines ≤30 days away (fires once per deadline).
     from .contracts import async_fire_notice_due, own_account_names

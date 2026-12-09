@@ -1,10 +1,16 @@
 """Event firing for Finance automation triggers.
 
-4 events:
-- fd_transaction_new: New transaction detected
-- fd_balance_changed: Account balance changed significantly
-- fd_budget_exceeded: Category spending exceeds budget limit
-- fd_recurring_detected: New recurring payment pattern found
+Events of this module:
+- finance_dashboard_transaction_new: New transaction detected
+- finance_dashboard_balance_changed: Account balance changed significantly
+- finance_dashboard_budget_exceeded: Category spending in the current income
+  cycle exceeds its budget limit (once per category per cycle,
+  ``budget_limits.py``)
+- finance_dashboard_recurring_detected: New recurring payment pattern found
+
+Further events live next to their feature: ``finance_dashboard_exception`` and
+``finance_dashboard_weekly_digest`` (``notify.py``), ``finance_dashboard_notice_due``
+(``contracts.py``), ``finance_dashboard_points_awarded`` (``points_target.py``).
 """
 
 from __future__ import annotations
@@ -82,13 +88,8 @@ def fire_budget_exceeded(
             "overshoot_pct": round(overshoot_pct, 1),
         },
     )
-    _LOGGER.info(
-        "Budget exceeded for %s: %.2f / %.2f (%.1f%% over)",
-        category,
-        actual,
-        limit,
-        overshoot_pct,
-    )
+    # No amounts in the log: log files leave the house in bug reports.
+    _LOGGER.info("Budget exceeded for %s", category)
 
 
 def fire_recurring_detected(

@@ -9,14 +9,27 @@
  *
  * Usage:
  *   type: custom:fd-budget-config
- *   split_entity: select.fd_split_model        # optional, this is the default
- *   remainder_entity: select.fd_remainder_mode # optional, this is the default
+ *   split_entity: select.finance_dashboard_split_model        # optional
+ *   remainder_entity: select.finance_dashboard_remainder_mode # optional
+ *
+ * Without an entity in the config the card finds the integration's own select
+ * in the entity registry (platform + translation key), so a renamed entity
+ * keeps working; the generated id is only the last fallback.
  */
 
 const ROWS = [
-  { key: "split_entity", fallback: "select.fd_split_model", label: "Split-Modell" },
-  { key: "remainder_entity", fallback: "select.fd_remainder_mode", label: "Restgeld-Modus" },
+  { key: "split_entity", translationKey: "split_model",
+    fallback: "select.finance_dashboard_split_model", label: "Split-Modell" },
+  { key: "remainder_entity", translationKey: "remainder_mode",
+    fallback: "select.finance_dashboard_remainder_mode", label: "Restgeld-Modus" },
 ];
+
+function registryEntity(hass, translationKey) {
+  const entries = Object.values((hass && hass.entities) || {});
+  const hit = entries.find((e) => e && e.platform === "finance_dashboard"
+    && e.translation_key === translationKey && String(e.entity_id || "").startsWith("select."));
+  return hit ? hit.entity_id : null;
+}
 
 class FdBudgetConfig extends HTMLElement {
   setConfig(config) {
@@ -32,7 +45,7 @@ class FdBudgetConfig extends HTMLElement {
 
   _entityIds() {
     const c = this._config || {};
-    return ROWS.map((r) => c[r.key] || r.fallback);
+    return ROWS.map((r) => c[r.key] || registryEntity(this._hass, r.translationKey) || r.fallback);
   }
 
   _render() {

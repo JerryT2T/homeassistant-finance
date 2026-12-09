@@ -110,15 +110,15 @@
     },
     "set_budget_limit": {
       "name": "Budgetlimit festlegen",
-      "description": "Legt ein monatliches Budgetlimit für eine Ausgabenkategorie fest. Nur für Administratoren.",
+      "description": "Legt das Budgetlimit einer Ausgabenkategorie je Einkommenszyklus fest. Nur für Administratoren.",
       "fields": {
         "category": {
           "name": "Kategorie",
-          "description": "Die Ausgabenkategorie (z. B. housing, food, transport)."
+          "description": "Die Ausgabenkategorie."
         },
         "limit": {
           "name": "Limit",
-          "description": "Monatliches Budgetlimit in EUR."
+          "description": "Budgetlimit je Einkommenszyklus in EUR (0 = kein Limit)."
         }
       }
     },
@@ -326,6 +326,21 @@
           "none": "Nicht teilen (jeder behält seinen)",
           "equal_split": "Gleichmäßig verteilen"
         }
+      }
+    }
+  },
+  "selector": {
+    "budget_category": {
+      "options": {
+        "housing_cold": "Wohnen kalt",
+        "housing_warm": "Wohnen warm",
+        "groceries": "Lebensmittel & Haushalt",
+        "mobility": "Mobilität",
+        "health": "Gesundheit & Absicherung",
+        "leisure": "Freizeit",
+        "media": "Medien & Kommunikation",
+        "finance": "Finanzen & Verpflichtungen",
+        "other": "Sonstiges"
       }
     }
   }

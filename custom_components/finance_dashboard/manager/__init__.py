@@ -41,6 +41,7 @@ from ..account_identity import account_key, normalize_iban
 from ..budget_plan import BudgetPlan, BudgetPlanStore, CostPosition
 from ..const import (
     BENCHMARK_METRIC_SOURCES,
+    DEFAULT_CATEGORIES,
     DEFAULT_SPLIT_MODEL,
     DEFAULT_WATER_BENCHMARK,
     DOMAIN,
@@ -642,12 +643,6 @@ class FinanceDashboardManager(
         fixed_total = result["fixed"]
         variable_total = result["variable"]
 
-        # Budget exceeded check — must not crash the coordinator
-        try:
-            self._check_budget_limits(category_totals)
-        except Exception:
-            _LOGGER.exception("Budget limit check failed — skipping")
-
         return {
             "month": target_month,
             "year": target_year,
@@ -718,18 +713,42 @@ class FinanceDashboardManager(
         _LOGGER.info("Re-categorized %d transactions", len(self._transactions))
 
     async def async_set_budget_limit(self, category: str, limit: float) -> None:
-        """Set a budget limit for a category via the Number entity."""
-        entity_id = f"number.fd_budget_{category}"
-        state = self._hass.states.get(entity_id)
-        if state is not None:
-            await self._hass.services.async_call(
-                "number",
-                "set_value",
-                {"entity_id": entity_id, "value": limit},
-            )
-            _LOGGER.info("Budget limit for %s set to %.2f", category, limit)
-        else:
-            _LOGGER.warning("Budget entity %s not found", entity_id)
+        """Set a category's budget limit through its Number entity.
+
+        The entity is found by unique id: HA generates its entity id from the
+        device and translation name, and the user may rename it.
+        """
+        from homeassistant.exceptions import ServiceValidationError
+
+        from ..budget_limits import budget_limit_entity_id
+
+        entity_id = (
+            budget_limit_entity_id(self._hass, category)
+            if category in DEFAULT_CATEGORIES
+            else None
+        )
+        if entity_id is None:
+            raise ServiceValidationError(f"Unknown budget category: {category}")
+        await self._hass.services.async_call(
+            "number",
+            "set_value",
+            {"entity_id": entity_id, "value": limit},
+            blocking=True,
+        )
+        _LOGGER.info("Budget limit for %s set", category)
+
+    async def async_cycle_spending(self) -> tuple[str, dict[str, float]]:
+        """``(cycle_start, spent per category)`` of the current income cycle.
+
+        Cache only; the same figures the monthly summary shows (#169).
+        """
+        effective = await self._net_matched_refunds()
+        window, _month, _year, _period = self._period(effective)
+        result = figures(effective, window, self._classifier())
+        spent: dict[str, float] = {}
+        for (_owner, category), amount in result["categories"].items():
+            spent[category] = spent.get(category, 0.0) + amount
+        return window[0].isoformat(), spent
 
     async def async_export_csv(
         self,
@@ -1754,27 +1773,3 @@ class FinanceDashboardManager(
             "spielgeld_total": round(sum(r.spielgeld for r in results), 2),
             "source": "transactions",
         }
-
-    def _check_budget_limits(self, category_totals: dict[str, float]) -> None:
-        """Check if any category exceeds its budget limit and fire events."""
-        from ..events import fire_budget_exceeded
-
-        for category, amount in category_totals.items():
-            if amount >= 0:
-                continue  # Only check expense categories
-            actual = abs(amount)
-            entity_id = f"number.fd_budget_{category}"
-            state = self._hass.states.get(entity_id)
-            if state is None:
-                continue
-            try:
-                limit = float(state.state)
-            except (ValueError, TypeError):
-                continue
-            if limit > 0 and actual > limit:
-                fire_budget_exceeded(
-                    self._hass,
-                    category=category,
-                    limit=limit,
-                    actual=actual,
-                )

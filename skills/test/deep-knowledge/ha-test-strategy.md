@@ -30,10 +30,10 @@ AttributeError
 
 ### Event patterns
 ```
-fd_transaction_new
-fd_balance_changed
-fd_budget_exceeded
-fd_recurring_detected
+finance_dashboard_transaction_new
+finance_dashboard_balance_changed
+finance_dashboard_budget_exceeded
+finance_dashboard_recurring_detected
 ```
 
 ## Entity Naming Convention
@@ -42,8 +42,10 @@ fd_recurring_detected
 - Total balance: `sensor.fd_total_balance`
 - Monthly summary: `sensor.fd_monthly_summary`
 - Budget per person: `sensor.fd_budget_{person}`
-- Budget limit: `number.fd_budget_{category}`
-- Split model: `select.fd_split_model`
+- Budget limit: unique id `finance_dashboard_budget_{category}`; the entity id is generated
+  (`number.finance_dashboard_budget_{category}` by default) and may be renamed, so resolve it
+  through the registry (`budget_limits.budget_limit_entity_id`)
+- Split model: unique id `finance_dashboard_split_model` (default `select.finance_dashboard_split_model`)
 
 ## API Endpoints
 

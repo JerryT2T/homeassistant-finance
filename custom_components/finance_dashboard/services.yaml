@@ -91,23 +91,34 @@ categorize_transactions:
 
 set_budget_limit:
   name: Set Budget Limit
-  description: Set a monthly budget limit for a spending category. Admin only.
+  description: Set the budget limit of a spending category per income cycle. Admin only.
   fields:
     category:
       name: Category
-      description: The spending category (e.g., housing, food, transport).
+      description: The spending category.
       required: true
       selector:
-        text:
+        select:
+          translation_key: budget_category
+          options:
+            - housing_cold
+            - housing_warm
+            - groceries
+            - mobility
+            - health
+            - leisure
+            - media
+            - finance
+            - other
     limit:
       name: Limit
-      description: Monthly budget limit in EUR.
+      description: Budget limit per income cycle in EUR (0 = no limit).
       required: true
       selector:
         number:
           min: 0
-          max: 100000
-          step: 0.01
+          max: 10000
+          step: 10
           mode: box
 
 toggle_demo:

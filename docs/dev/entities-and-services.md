@@ -45,7 +45,19 @@ split, refresh errors as a count; `categories` and `last_refresh_stats` are not 
 ## Events
 
 `finance_dashboard_transaction_new`, `finance_dashboard_balance_changed`,
-`finance_dashboard_budget_exceeded`, `finance_dashboard_recurring_detected`.
+`finance_dashboard_budget_exceeded`, `finance_dashboard_recurring_detected` (`events.py`), plus
+`finance_dashboard_exception` and `finance_dashboard_weekly_digest` (`notify.py`),
+`finance_dashboard_notice_due` (`contracts.py`) and `finance_dashboard_points_awarded`
+(`points_target.py`).
+
+`budget_exceeded` (`budget_limits.py`) is checked once after the daily refresh, never from a
+summary, a GET or the coordinator, and also when in-app notifications are off. Spending is
+`household_summary.figures` over the current income cycle; it fires once per category per cycle
+(key `budget:{category}:{cycle_start}` in the notification store). The budget-limit numbers and
+`set_budget_limit` resolve the entity through the registry by unique id
+(`finance_dashboard_budget_{category}`), never by a built entity id: HA generates the id from the
+device and translation name, and the user may rename it. An unknown category is a
+`ServiceValidationError`.
 `transaction_new` carries amount, counterparty and account name, and the recorder stores events
 in plain text outside the Fernet boundary. To keep them out, add the event types to the recorder's
 `exclude: event_types`.
