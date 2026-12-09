@@ -163,6 +163,12 @@ def test_leaving_settings_with_an_unsaved_draft_asks_first() -> None:
     nav = re.search(r'addEventListener\("fd-navigate", (.*?)\n    \}\);', shell, re.S)
     assert nav is not None
     assert nav.group(1).index("_leaveSettingsOk") < nav.group(1).index("_openSub")
+    # the setup wizard reloads Settings when it closes
+    setup = _block(shell, r"^  _openSetup\(\) \{.*?^  \}$")
+    assert setup.index("if (!this._leaveSettingsOk()) return;") < setup.index("createElement")
+    # opening the page that is already open adds no second history entry
+    opened = _block(shell, r"^  _openSub\(target, detail, push\) \{.*?^  \}$")
+    assert re.search(r"if \(push && fresh\) \{\s*try \{ history\.pushState", opened)
     settings = _src("fd-settings.js")
     assert re.search(r"^  hasUnsaved\(\) \{", settings, re.M)
     de, en = _locale("de"), _locale("en")
@@ -555,7 +561,8 @@ const run = ({ dirty = true, stay = true, back = false, path = "/fin", hash = ""
 };
 console.log(JSON.stringify({
   stay: run({}), leave: run({ stay: false }), clean: run({ dirty: false }),
-  toReview: run({ hash: "#sub=review" }), otherPath: run({ path: "/lovelace" }),
+  toReview: run({ hash: "#sub=review" }), again: run({ hash: "#sub=settings" }),
+  otherPath: run({ path: "/lovelace" }),
   backStay: run({ back: true }), backLeave: run({ back: true, stay: false }),
 }));
 process.exit(0);
@@ -569,6 +576,8 @@ process.exit(0);
         "leave": [1, 1, "", ""],
         "clean": [0, 1, "", ""],
         "toReview": [1, 0, "", restored],
+        # Settings again (an HA dialog closed): no question, nothing reopened
+        "again": [0, 0, "", ""],
         # Home Assistant is leaving the panel: its history stays untouched
         "otherPath": [0, 1, "", ""],
         "backStay": [1, 0, "", ""],
@@ -631,26 +640,72 @@ const step = async (name, go) => {
     }
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
+def test_settings_draft_outlives_the_answer_of_another_section() -> None:
+    """Payday, region and notifications share a payload; only the saved one is overwritten."""
+    src = _src("fd-settings.js")
+    methods = (r"_initDraft\(key, saved = \"\"\)", r"_snap\(action\)", r"hasUnsaved\(\)")
+    harness = """
+const s = Object.assign(new S(), {
+  _d: {}, _base: {}, _dr: { payday: {}, region: {}, notif: {}, points: { q: "" } },
+});
+const setup = (names, postcode, enabled) => ({
+  persons: names.map((name) => ({ name, payday: 1 })),
+  region: { state: "BE", postcode }, notifications: { enabled },
+});
+const answer = (v, saved) => { s._d.setup = v; s._initDraft("setup", saved); };
+const now = () =>
+  [JSON.stringify(s._dr.payday), s._dr.region.postcode, s._dr.notif.enabled, s.hasUnsaved()];
+const out = {};
+answer(setup(["A", "B"], "10115", true));
+out.loaded = now();
+s._dr.region.postcode = "20095"; s._dr.payday.A = "5"; s._dr.payday.B = "6";
+// the persons section was saved without B, the notifications changed elsewhere
+answer(setup(["A"], "10115", false));
+out.refetched = now();
+answer(setup(["A"], "10115", false), "payday");
+out.otherSaved = now();
+answer(setup(["A"], "20095", false), "region");
+out.saved = now();
+console.log(JSON.stringify(out));
+"""
+    got = _run_node(
+        "class S {", *(_block(src, rf"^  {m} \{{.*?^  \}}$") for m in methods), "}", harness
+    )
+    assert got == {
+        "loaded": ['{"A":"1","B":"1"}', "10115", True, False],
+        "refetched": ['{"A":"5"}', "20095", False, True],
+        "otherSaved": ['{"A":"1"}', "20095", False, True],
+        "saved": ['{"A":"1"}', "20095", False, False],
+    }
+    # every section that shares the payload repaints after the persons were saved
+    save = _block(src, r"^  async _save\(\) \{.*?^  \}$")
+    assert '["payday", "region", "notifications", "goals"]' in save
+
+
 def test_search_fields_are_not_replaced_while_typing() -> None:
     """A rewritten input loses its caret and breaks IME and dead-key input (#150)."""
     q = _src("fd-questions.js")
-    wire = _block(q, r'^    const q = this\.shadowRoot\.getElementById\("rfq"\);.*?^    \}$')
-    assert "isComposing" in wire and "compositionend" in wire and "_keepRender" not in wire
+    # an Android keyboard composes the whole word: waiting for its end would not filter at all
+    assert "if (q) q.oninput = () => this._rfTyped(q.value);" in q
     typed = _block(q, r"^  _rfTyped\(q\) \{.*?^  \}$")
     assert 'getElementById("rfres")' in typed and "_keepRender" not in typed
     assert "_rfResHtml(c)" in _block(q, r"^  _refundCardHtml\(\) \{.*?^  \}$")
 
     st = _src("fd-settings.js")
     branch = _block(st, r'^        \} else if \(d\.b === "points\.q"\) \{.*?^        \}$')
-    assert "isComposing" in branch and "_renderSec" not in branch
+    assert "this._paintPointsList()" in branch and "_renderSec" not in branch
+    assert "isComposing" not in st
     assert "setSelectionRange" not in st
     assert '<div id="pt-list">' in st
 
     ct = _src("fd-contracts.js")
     search = _block(ct, r"^  _search\(q\) \{.*?^  \}$")
     assert search.count("this._paintBqHits(s)") == 2 and "_paintKeep" not in search
+    assert 'id === "f-bq" && this._sheet) return this._search(ev.target.value);' in ct
+    # the contracts search repaints the page around it: that one waits for the word
     ended = _block(ct, r'^    sh\.addEventListener\("compositionend".*?^    \}\);$')
-    assert '"f-q"' in ended and '"f-bq"' in ended
+    assert '"f-q"' in ended and '"f-bq"' not in ended
 
 
 def test_question_card_shows_the_saved_owner_rule() -> None:

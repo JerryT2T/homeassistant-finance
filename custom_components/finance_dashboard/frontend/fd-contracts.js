@@ -2287,7 +2287,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
       if (ev.target.dataset && ev.target.dataset.fa && this._fs) { this._fs[ev.target.dataset.fa] = ev.target.value; return; }
       const af = ev.target.dataset && ev.target.dataset.af;
       if (af && this._add && this._add.d) { this._add.d[af] = ev.target.value; return; }
-      if (ev.target.id === "f-bq" && this._sheet) return ev.isComposing ? undefined : this._search(ev.target.value);
+      if (ev.target.id === "f-bq" && this._sheet) return this._search(ev.target.value);
       if (ev.target.id === "f-merge" && this._sheet) { this._sheet.mergeWith = ev.target.value; return; }
       const f = ev.target.dataset && ev.target.dataset.f;
       if (f && this._sheet) {
@@ -2299,7 +2299,6 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
     });
     sh.addEventListener("compositionend", (ev) => {
       if (ev.target.id === "f-q") this._searchTyped(ev.target.value);
-      else if (ev.target.id === "f-bq" && this._sheet) this._search(ev.target.value);
     });
     sh.addEventListener("change", (ev) => {
       if (ev.target.id === "f-sort") this._setSpec({ sort: ev.target.value });

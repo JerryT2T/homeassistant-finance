@@ -702,9 +702,20 @@ class FdSettings extends HTMLElement {
       .finally(() => { delete pending[key]; });
   }
 
-  _initDraft(key) {
+  /**
+   * Fill a payload's drafts and their baselines. Payday, region and notifications
+   * share one payload: an unsaved edit in one of them outlives another one's
+   * answer. `saved` is the draft that was just saved and takes the server's values.
+   */
+  _initDraft(key, saved = "") {
     const v = this._d[key];
+    const edits = [];
     if (key === "setup") {
+      for (const a of ["payday", "region", "notif"]) {
+        if (a === saved || !this._base[a]) continue;
+        const old = JSON.parse(this._base[a]);
+        for (const [k, val] of Object.entries(this._dr[a])) if (val !== old[k]) edits.push([a, k, val]);
+      }
       const paydays = {};
       for (const p of v.persons || []) {
         const day = p.payday && typeof p.payday === "object" ? p.payday.day : p.payday;
@@ -728,6 +739,8 @@ class FdSettings extends HTMLElement {
     }
     const actions = { setup: ["payday", "region", "notif"], ai: ["ai"], hhcat: ["hhcat"], points: ["points"], split: ["split"] }[key] || [];
     for (const a of actions) this._base[a] = this._snap(a);
+    // A person can be gone by now; the other drafts have fixed fields.
+    for (const [a, k, val] of edits) if (a !== "payday" || k in this._dr.payday) this._dr[a][k] = val;
   }
 
   /** True while a section differs from what was loaded or saved: leaving would drop that draft. */
@@ -1444,8 +1457,7 @@ class FdSettings extends HTMLElement {
           const out = sh.querySelector(`[data-out="${d.b}"]`);
           if (out) out.textContent = String(v);
         } else if (d.b === "points.q") {
-          // IME / dead keys: compositionend repaints the hits
-          if (!ev.isComposing) this._paintPointsList();
+          this._paintPointsList();
         }
         return;
       }
@@ -1471,11 +1483,6 @@ class FdSettings extends HTMLElement {
       for (const k of Object.keys(this._draft.owners)) if (this._draft.owners[k] === old) this._draft.owners[k] = el.value;
       for (const rows of Object.values(this._draft.cards)) for (const c of rows) if (c.person === old) c.person = el.value;
       this._renderSec("accounts");
-    });
-    sh.addEventListener("compositionend", (ev) => {
-      if (ev.target.id !== "pt-q") return;
-      this._bindSet("points.q", ev.target.value);
-      this._paintPointsList();
     });
     // Registered last, so the draft is already updated: re-check which Save
     // buttons have something to save after every click or keystroke.
@@ -1531,7 +1538,7 @@ class FdSettings extends HTMLElement {
     if (!paydays.length) return true;
     try {
       this._d.setup = await this._put("setup", { paydays });
-      this._initDraft("setup");
+      this._initDraft("setup", "payday");
       this._renderSec("payday"); this._done("payday", this._d.setup);
       return true;
     } catch (e) { this._fail(this._errText(e), "payday"); return false; }
@@ -1543,7 +1550,7 @@ class FdSettings extends HTMLElement {
     if (!r.state) return true;
     try {
       this._d.setup = await this._put("setup", { region: { state: r.state, ...(r.postcode ? { postcode: r.postcode } : {}) } });
-      this._initDraft("setup");
+      this._initDraft("setup", "region");
       this._renderSec("region"); this._done("region", this._d.setup);
       return true;
     } catch (e) { this._fail(this._errText(e), "region"); return false; }
@@ -1552,7 +1559,7 @@ class FdSettings extends HTMLElement {
   async _saveNotif() {
     try {
       this._d.setup = await this._put("setup", { notifications: { ...this._dr.notif } });
-      this._initDraft("setup");
+      this._initDraft("setup", "notif");
       this._renderSec("notifications"); this._done("notifications", this._d.setup);
       return true;
     } catch (e) { this._fail(this._errText(e), "notifications"); return false; }
@@ -1675,7 +1682,7 @@ class FdSettings extends HTMLElement {
       this.dispatchEvent(new CustomEvent("fd-assignments-saved", { bubbles: true, composed: true, detail: { payload: resp } }));
       // Names changed: owner pickers elsewhere on the page show the nickname.
       this._stale.add("setup");
-      if (this._isPage) { this._ensure("payday"); this._ensure("goals"); }
+      if (this._isPage) for (const s of ["payday", "region", "notifications", "goals"]) this._ensure(s);
       return true;
     } catch (e) {
       this._saving = false;

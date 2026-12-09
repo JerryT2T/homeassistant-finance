@@ -319,7 +319,8 @@ ${SHARED_CSS}
     sh.getElementById("viewHome").hidden = true;
     host.hidden = false;
     this.toggleAttribute("sub", true);
-    if (push) {
+    // The page that is already open has its entry: a second one would make back do nothing.
+    if (push && fresh) {
       try { history.pushState({ fdSub: target }, "", `${location.pathname}${location.search}#sub=${target}`); }
       catch (_) { /* sandboxed iframe: the in-page back button still works */ }
     }
@@ -491,6 +492,9 @@ ${SHARED_CSS}
       try { history.pushState({ fdSub: "settings" }, "", `${location.pathname}${location.search}#sub=settings`); } catch (_) { /* ignore */ }
       return;
     }
+    // Settings is open already (an HA dialog over the panel popped its own entry):
+    // opening it again would reload it and drop the draft.
+    if (target === "settings" && this._sub === "settings" && this._subEl) return;
     if (target) this._openSub(target, {}, false);
     else this._closeSub();
   }
@@ -500,6 +504,7 @@ ${SHARED_CSS}
   _openSetup() {
     const sh = this.shadowRoot;
     if (sh.querySelector("fd-setup") || !this._hass) return;
+    if (!this._leaveSettingsOk()) return; // closing the wizard reloads Settings
     const wiz = document.createElement("fd-setup");
     wiz.hass = this._hass;
     const opener = this._opener();

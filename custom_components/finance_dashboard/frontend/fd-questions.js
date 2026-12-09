@@ -761,11 +761,7 @@ class FdQuestions extends HTMLElement {
     const card = this.shadowRoot.getElementById("card");
     if (!card) return;
     const q = this.shadowRoot.getElementById("rfq");
-    if (q) {
-      // IME / dead keys: compositionend runs the same filter
-      q.oninput = (ev) => { if (!ev.isComposing) this._rfTyped(q.value); };
-      q.addEventListener("compositionend", () => this._rfTyped(q.value));
-    }
+    if (q) q.oninput = () => this._rfTyped(q.value);
     let x0 = null, dx = 0;
     card.onpointerdown = (e) => { if (e.target.closest("button, input")) return; x0 = e.clientX; dx = 0; };
     card.onpointermove = (e) => {
