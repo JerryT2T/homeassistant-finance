@@ -20,7 +20,12 @@ from typing import Any
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
-from .text_norm import counterparty_name, is_processor_only, processor_merchant_text
+from .text_norm import (
+    counterparty_name,
+    is_processor_only,
+    processor_merchant_text,
+    remittance_text,
+)
 
 STORAGE_KEY_MERCHANTS = f"{DOMAIN}_merchants"
 STORAGE_VERSION = 1
@@ -71,14 +76,6 @@ def _clean(raw: str) -> list[str]:
 _counterparty = counterparty_name
 
 
-def _remittance(tx: dict[str, Any]) -> str:
-    remit = str(tx.get("remittanceInformationUnstructured") or "")
-    if not remit:
-        arr = tx.get("remittanceInformationUnstructuredArray") or []
-        remit = str(arr[0]) if arr else ""
-    return remit
-
-
 def merchant_key(tx: dict[str, Any]) -> str:
     """Stable merchant key of a transaction ('' when nothing usable).
 
@@ -88,12 +85,12 @@ def merchant_key(tx: dict[str, Any]) -> str:
     """
     counterparty = _counterparty(tx)
     if is_processor_only(counterparty):
-        merchant = processor_merchant_text(_remittance(tx))
-        tokens = _clean(merchant) if merchant else _clean(_remittance(tx))[:3]
+        merchant = processor_merchant_text(remittance_text(tx, first_line_only=True))
+        tokens = _clean(merchant) if merchant else _clean(remittance_text(tx, first_line_only=True))[:3]
         return " ".join(tokens[:4])
     tokens = _clean(counterparty)
     if not tokens:
-        tokens = _clean(_remittance(tx))[:3]
+        tokens = _clean(remittance_text(tx, first_line_only=True))[:3]
     return " ".join(tokens[:4])
 
 

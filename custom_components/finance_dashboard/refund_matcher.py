@@ -74,7 +74,8 @@ def ref_id(txn: dict[str, Any]) -> str:
     return booking_key(txn) or str(txn.get("transactionId") or "")
 
 
-def _amount(txn: dict[str, Any]) -> float:
+def amount_of(txn: dict[str, Any]) -> float:
+    """``transactionAmount.amount`` as a float in the bank sign; 0.0 when unusable."""
     try:
         return float((txn.get("transactionAmount") or {}).get("amount", 0) or 0)
     except (TypeError, ValueError):
@@ -89,7 +90,6 @@ def _text(txn: dict[str, Any]) -> str:
     return str(txn.get("remittanceInformationUnstructured") or "")
 
 
-amount_of = _amount
 
 
 def _currency(txn: dict[str, Any]) -> str:
@@ -102,7 +102,7 @@ def view_row(txn: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": ref_id(txn),
         "date": day.isoformat() if day else "",
-        "amount": _amount(txn),
+        "amount": amount_of(txn),
         "party": txn.get("creditorName") or txn.get("debtorName") or "",
         "description": txn.get("remittanceInformationUnstructured") or "",
     }
@@ -115,7 +115,7 @@ def candidates_for(refund: dict[str, Any], txns: list[dict[str, Any]]) -> list[d
     for t in txns:
         day = effective_day(t)
         if (
-            _amount(t) >= 0
+            amount_of(t) >= 0
             or t.get("_status", "booked") != "booked"
             or day is None
             or rday is None
@@ -150,7 +150,7 @@ def _days(txn: dict[str, Any]) -> set[date]:
 
 def is_refund_source(txn: dict[str, Any]) -> bool:
     """An incoming booking from an insurer / health fund."""
-    if _amount(txn) <= 0:
+    if amount_of(txn) <= 0:
         return False
     name, text = _payee(txn), _text(txn)
     if _NOT_A_REFUND.search(f"{name} {text}"):
@@ -162,7 +162,7 @@ def is_refund_source(txn: dict[str, Any]) -> bool:
 
 def is_medical_expense(txn: dict[str, Any], labels: dict[str, list[str]] | None = None) -> bool:
     """An outgoing booking that insurance may pay back."""
-    if _amount(txn) >= 0:
+    if amount_of(txn) >= 0:
         return False
     if LABEL_REFUNDABLE in ((labels or {}).get(ref_id(txn)) or ()):
         return True
@@ -206,8 +206,8 @@ def split_manual(
     """Amounts for a hand-picked set of expenses: oldest first, capped at what is open."""
     used = used or {}
     ordered = sorted(expenses, key=lambda t: (effective_day(t) or date.min, ref_id(t)))
-    caps = [(ref_id(t), max(0, -_cents(_amount(t)) - used.get(ref_id(t), 0))) for t in ordered]
-    return {k: v / 100 for k, v in _fill(_cents(_amount(refund)), caps).items()}
+    caps = [(ref_id(t), max(0, -_cents(amount_of(t)) - used.get(ref_id(t), 0))) for t in ordered]
+    return {k: v / 100 for k, v in _fill(_cents(amount_of(refund)), caps).items()}
 
 
 def _score_cited(allocated: int, amount_c: int, n_cited: int, n_hit: int) -> float:
@@ -228,7 +228,7 @@ def _match_one(
     open_c: dict[str, int],
 ) -> tuple[dict[str, int], float, str]:
     """Best allocation of one refund over ``pool``: ``(cents per expense, confidence, why)``."""
-    amount_c = _cents(_amount(refund))
+    amount_c = _cents(amount_of(refund))
     rday = effective_day(refund)
     if rday is None:
         return {}, 0.0, ""
@@ -301,17 +301,17 @@ def analyse(
         if t.get("_status", "booked") == "booked" and effective_day(t) is not None and ref_id(t)
     ]
     by_id = {ref_id(t): t for t in booked}
-    open_c = {ref_id(t): -_cents(_amount(t)) for t in booked if _amount(t) < 0}
+    open_c = {ref_id(t): -_cents(amount_of(t)) for t in booked if amount_of(t) < 0}
     allocations: dict[str, dict[str, float]] = {}
     confidence: dict[str, float] = {}
 
     # manual choices first: they use up expenses before the automatic pass
     for rid, eids in manual.items():
         refund = by_id.get(rid)
-        if refund is None or _amount(refund) <= 0:
+        if refund is None or amount_of(refund) <= 0:
             continue
-        picked = [by_id[e] for e in eids if e in by_id and _amount(by_id[e]) < 0]
-        alloc = split_manual(refund, picked, {k: -_cents(_amount(by_id[k])) - v
+        picked = [by_id[e] for e in eids if e in by_id and amount_of(by_id[e]) < 0]
+        alloc = split_manual(refund, picked, {k: -_cents(amount_of(by_id[k])) - v
                                               for k, v in open_c.items()})
         allocations[rid] = alloc
         confidence[rid] = 1.0
@@ -371,11 +371,11 @@ def open_claims(
     out = []
     for t in txns:
         rid = ref_id(t)
-        if _amount(t) >= 0 or t.get("_status", "booked") != "booked" or not rid:
+        if amount_of(t) >= 0 or t.get("_status", "booked") != "booked" or not rid:
             continue
         if LABEL_REFUNDABLE not in (labels.get(rid) or ()):
             continue
-        left = -_cents(_amount(t)) - paid.get(rid, 0)
+        left = -_cents(amount_of(t)) - paid.get(rid, 0)
         day = effective_day(t)
         if left > 0 and day is not None:
             out.append(
@@ -417,7 +417,7 @@ def refund_questions(
                     for e in prop["allocation"] if e in by_id]
         pool = [t for t in candidates_for(refund, txns)
                 if ref_id(t) not in prop["allocation"]
-                and -_cents(_amount(t)) > paid.get(ref_id(t), 0)]
+                and -_cents(amount_of(t)) > paid.get(ref_id(t), 0)]
         pool.sort(key=lambda t: not is_medical_expense(t, labels))  # stable: newest within each
         others = [_short(view_row(t)) for t in pool[:MAX_OTHERS]]
         row = view_row(refund)
@@ -465,18 +465,18 @@ def net_refunds(
     by_id = {ref_id(t): t for t in counted}
     for rid in list(keep_c):
         if rid in by_id:
-            keep_c[rid] += _cents(_amount(by_id[rid]))
+            keep_c[rid] += _cents(amount_of(by_id[rid]))
         else:
             del keep_c[rid]
     out: list[dict[str, Any]] = []
     for t in counted:
         rid = ref_id(t)
-        if rid in reduce_c and _amount(t) < 0:
-            left = max(0, -_cents(_amount(t)) - reduce_c[rid])
+        if rid in reduce_c and amount_of(t) < 0:
+            left = max(0, -_cents(amount_of(t)) - reduce_c[rid])
             if left <= 0:
                 continue
             t = _with_amount(t, -left / 100)
-        elif rid in keep_c and _amount(t) > 0:
+        elif rid in keep_c and amount_of(t) > 0:
             left = keep_c[rid]
             if left <= 0:
                 continue

@@ -12,7 +12,7 @@ Entities (all read the shared coordinator / manager cache — never the bank):
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, ClassVar
 
 from homeassistant.components.sensor import (
@@ -38,21 +38,12 @@ from .entity import (
 )
 from .freshness import public_refresh_stats
 from .runtime import get_runtime
+from .tx_dates import parse_utc
 
 _LOGGER = logging.getLogger(__name__)
 
 # Cache-only platform: no entity ever talks to the bank.
 PARALLEL_UPDATES = 0
-
-
-def _parse_dt(value: Any) -> datetime | None:
-    if not value:
-        return None
-    try:
-        dt = datetime.fromisoformat(str(value))
-    except ValueError:
-        return None
-    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
 def classify_error(error: str | None) -> str:
@@ -283,7 +274,7 @@ class AccountLastUpdateSensor(_AccountEntity):
     def _latest(self) -> datetime | None:
         manager = self.coordinator.manager
         points = manager.get_balance_history(self._key)
-        stamps = [d for d in (_parse_dt(p.get("at")) for p in points) if d]
+        stamps = [d for d in (parse_utc(p.get("at")) for p in points) if d]
         return max(stamps) if stamps else None
 
     @property
@@ -335,7 +326,7 @@ class BankConsentValidUntilSensor(_BankEntity):
     @property
     def native_value(self) -> datetime | None:
         status = self._status()
-        return _parse_dt(status.get("consent_valid_until")) if status else None
+        return parse_utc(status.get("consent_valid_until")) if status else None
 
 
 class BankConsentStateSensor(_BankEntity):
@@ -379,7 +370,7 @@ class BankBlockedUntilSensor(_BankEntity):
     @property
     def native_value(self) -> datetime | None:
         status = self._status()
-        return _parse_dt(status.get("blocked_until")) if status else None
+        return parse_utc(status.get("blocked_until")) if status else None
 
 
 class BankLastErrorSensor(_BankEntity):

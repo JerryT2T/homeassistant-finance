@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from .account_identity import normalize_iban
 from .text_norm import is_processor_only
 
 # Words that make a name a business: "Anna Muster Immobilien GmbH" carries the
@@ -104,10 +105,6 @@ def household_name_tokens(
             if len(word) >= 3 and word not in _PRODUCT_WORDS and word not in institutions:
                 tokens.add(word)
     return frozenset(tokens)
-
-
-def normalize_iban(value: Any) -> str:
-    return "".join(str(value or "").split()).upper()
 
 
 def own_ibans(accounts: list[dict[str, Any]]) -> frozenset[str]:

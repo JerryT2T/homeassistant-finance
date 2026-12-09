@@ -23,6 +23,7 @@ from .const import (
     CATEGORY_MEDIA,
 )
 from .life_areas import INSURER
+from .text_norm import remittance_text
 
 CANDIDATE_BELOW = 50
 REASON_OWN_NAME = "own_name"  # paid to an own account holder's name (#109)
@@ -60,13 +61,6 @@ _INSURANCE = INSURER
 _MONTH_BASED = ("monthly", "quarterly", "half_yearly", "yearly")
 
 
-def _remittance(txn: dict[str, Any]) -> str:
-    text = str(txn.get("remittanceInformationUnstructured") or "")
-    if not text:
-        text = " ".join(str(a) for a in txn.get("remittanceInformationUnstructuredArray") or [])
-    return text
-
-
 def score_series(
     rows: list[tuple[date, float, dict[str, Any]]],
     interval: str,
@@ -75,7 +69,7 @@ def score_series(
     pauses: int = 0,
 ) -> dict[str, Any]:
     """``{"score", "reasons"}`` for one series (``rows`` date-sorted)."""
-    texts = [_remittance(r[2]) for r in rows]
+    texts = [remittance_text(r[2]) for r in rows]
     mags = [abs(r[1]) for r in rows]
     score = 50
     reasons: list[str] = []

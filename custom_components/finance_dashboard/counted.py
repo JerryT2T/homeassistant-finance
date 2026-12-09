@@ -41,7 +41,7 @@ from .life_areas import (
     is_spending,
 )
 from .merchants import merchant_key
-from .refund_matcher import net_refunds, ref_id
+from .refund_matcher import amount_of, net_refunds, ref_id
 from .text_norm import canonical_name, processor_merchant_text
 from .tx_dates import effective_day
 
@@ -61,13 +61,6 @@ _PAY_LATER = re.compile(
 
 def is_spending_area(category: str | None) -> bool:
     return category != OTHER and is_spending(category)
-
-
-def amount_of(tx: dict[str, Any]) -> float:
-    try:
-        return float((tx.get("transactionAmount") or {}).get("amount", 0) or 0)
-    except (TypeError, ValueError):
-        return 0.0
 
 
 def is_paypal(text: str) -> bool:

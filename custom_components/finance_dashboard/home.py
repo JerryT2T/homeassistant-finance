@@ -69,6 +69,7 @@ from .pots import (
     week_status,
 )
 from .questions import merchant_history, select_questions  # noqa: E402
+from .text_norm import remittance_text
 from .tx_dates import effective_day
 
 HORIZONS = ("today", "week", "cycle", "year")
@@ -199,7 +200,7 @@ def _booking(
         "account_key": str(tx.get("_account_key") or ""),
         "counterparty": _counterparty_name(tx, amount),
         "counter_iban": _counter_iban_last4(tx, amount),
-        "text": _remittance(tx),
+        "text": " ".join(remittance_text(tx).split())[:140],
     }
 
 
@@ -214,13 +215,6 @@ def _counter_iban_last4(tx: dict[str, Any], amount: float) -> str:
     key = "creditorAccount" if amount < 0 else "debtorAccount"
     iban = str((tx.get(key) or {}).get("iban") or "").replace(" ", "")
     return iban[-4:] if len(iban) >= 4 else ""
-
-
-def _remittance(tx: dict[str, Any]) -> str:
-    text = str(tx.get("remittanceInformationUnstructured") or "")
-    if not text:
-        text = " ".join(str(x) for x in tx.get("remittanceInformationUnstructuredArray") or [])
-    return " ".join(text.split())[:140]
 
 
 def _incomes(bookings: list[dict[str, Any]], owner: str | None) -> list[tuple[date, float]]:

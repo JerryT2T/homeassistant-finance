@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from ..const import DOMAIN
+from ..tx_dates import parse_utc
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,18 +36,6 @@ def _get_manager(hass: HomeAssistant):
         if isinstance(val, FinanceDashboardManager):
             return val
     return None
-
-
-def _parse_utc_dt(ts: str) -> datetime:
-    """Parse an ISO timestamp as UTC-aware datetime.
-
-    If the parsed datetime is naive (no tzinfo), UTC is assumed.
-    This guards against mixed naive/aware comparisons (F3).
-    """
-    dt = datetime.fromisoformat(ts)
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=UTC)
-    return dt
 
 
 async def _get_setup_client(hass: HomeAssistant, *, enforce_rate_limit: bool = True):
@@ -86,17 +75,16 @@ async def _get_setup_client(hass: HomeAssistant, *, enforce_rate_limit: bool = T
         domain_data = hass.data.get(DOMAIN, {})
         global_rl = domain_data.get(_GLOBAL_RATE_LIMIT_KEY)
         if global_rl:
-            try:
-                rl_dt = _parse_utc_dt(global_rl)
-                now = datetime.now(UTC)
-                if rl_dt > now:
-                    raise RateLimitExceeded(
-                        f"API rate-limited until {rl_dt.isoformat()} "
-                        "— bitte morgen erneut versuchen."
-                    )
-            except (ValueError, TypeError):
+            # Naive timestamps count as UTC: no mixed naive/aware comparison (F3).
+            rl_dt = parse_utc(global_rl)
+            if rl_dt is None:
                 # Corrupt timestamp — clear it and proceed
                 domain_data.pop(_GLOBAL_RATE_LIMIT_KEY, None)
+            elif rl_dt > datetime.now(UTC):
+                raise RateLimitExceeded(
+                    f"API rate-limited until {rl_dt.isoformat()} "
+                    "— bitte morgen erneut versuchen."
+                )
 
     # --- Credentials ---
     from ..credential_manager import CredentialManager

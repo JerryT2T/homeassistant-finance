@@ -49,6 +49,22 @@ def canonical_name(name: str) -> str:
     return " ".join(tokens) or " ".join(text.split()) or repaired
 
 
+def remittance_text(tx: dict, *, first_line_only: bool = False) -> str:
+    """Purpose text of a booking: the unstructured field, else its array lines.
+
+    ``first_line_only`` keeps only the array's first line. Merchant keys were
+    always built from it; joining the other lines would re-key the merchant
+    memory and the per-merchant AI cache.
+    """
+    text = str(tx.get("remittanceInformationUnstructured") or "")
+    if text:
+        return text
+    lines = tx.get("remittanceInformationUnstructuredArray") or []
+    if first_line_only:
+        return str(lines[0]) if lines else ""
+    return " ".join(str(line) for line in lines)
+
+
 def counterparty_name(tx: dict) -> str:
     """Raw name of the other side of a booking ("" when the bank names none).
 

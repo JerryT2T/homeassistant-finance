@@ -33,6 +33,7 @@ from .const import (
     RATE_LIMIT_BACKOFF_HOURS,
     SCHEDULED_BACKGROUND_SHARE,
 )
+from .tx_dates import parse_utc
 
 
 @dataclass(frozen=True)
@@ -46,16 +47,6 @@ class Decision:
 def _utc(now: datetime | None) -> datetime:
     now = now or datetime.now(UTC)
     return now if now.tzinfo else now.replace(tzinfo=UTC)
-
-
-def _parse(value: Any) -> datetime | None:
-    if not value:
-        return None
-    try:
-        dt = datetime.fromisoformat(str(value))
-    except ValueError:
-        return None
-    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
 class FetchBudget:
@@ -127,7 +118,7 @@ class FetchBudget:
         return max(counts, default=0)
 
     def blocked_until(self, bank_id: str, now: datetime | None = None) -> datetime | None:
-        until = _parse(self._bank(bank_id)["blocked_until"])
+        until = parse_utc(self._bank(bank_id)["blocked_until"])
         return until if until and _utc(now) < until else None
 
     def decide(
@@ -141,7 +132,7 @@ class FetchBudget:
         """May a fetch of this bank start now?"""
         now = _utc(now)
         if attended:
-            last = _parse(self._bank(bank_id)["last_attended_at"])
+            last = parse_utc(self._bank(bank_id)["last_attended_at"])
             if last and (now - last).total_seconds() < self.debounce_seconds:
                 return Decision(False, "debounced")
             return Decision(True)

@@ -29,6 +29,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
+from .account_identity import normalize_iban
 from .const import (
     REFUND_KEYWORDS,
     TRANSFER_AMOUNT_TOLERANCE,
@@ -36,7 +37,7 @@ from .const import (
     TRANSFER_REFUND_WINDOW_DAYS,
     TRANSFER_TIME_WINDOW_DAYS,
 )
-from .own_accounts import OwnAccounts, normalize_iban
+from .own_accounts import OwnAccounts
 from .tx_dates import effective_day
 
 _LOGGER = logging.getLogger(__name__)
