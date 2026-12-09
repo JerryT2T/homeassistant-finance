@@ -364,7 +364,7 @@ input:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a500); o
 }
 @container home (max-width: 639px) {
   .hero .big { font-size: 28px; }
-  .strip:not(.blocker) { display: none; }
+  .strip:not(.blocker):not(.top) { display: none; }
 }
 @container home (min-width: 760px) {
   .layout { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: 16px; align-items: start; }
@@ -877,12 +877,16 @@ class FdHome extends HTMLElement {
 
   /**
    * Heute / Woche: the same one-line setup strip as Zyklus (#178). The full
-   * card stays only for the blocking case: no bank connected at all.
+   * card stays only for the blocking case: no bank connected at all. Members
+   * get no setup to-dos, so they keep the calm "setup not finished" note. The
+   * strip is the only setup entry on these horizons, so it stays visible on
+   * phones (`top`), unlike the Zyklus side-column strip.
    */
   _setupTop(d) {
     const st = d.setup || {};
     if (!this._demo && st.accounts_total === 0) return this._setupCard(d);
-    return this._strip(d);
+    if (!this._isAdmin) return this._wizardCard(d) || this._strip(d, true);
+    return this._strip(d, true);
   }
 
   /** Verdict pill next to a big number, the words of the Zyklus hero; none without a budget to judge by. */
@@ -1317,10 +1321,10 @@ class FdHome extends HTMLElement {
     return out;
   }
 
-  _strip(d) {
+  _strip(d, top = false) {
     const todos = this._todos(d);
     if (!todos.length) return "";
-    return `<div class="strip${todos.some((x) => x.blocker) ? " blocker" : ""}"><span>⚑ ${this._t("home.strip.title", { n: todos.length })}</span>
+    return `<div class="strip${todos.some((x) => x.blocker) ? " blocker" : ""}${top ? " top" : ""}"><span>⚑ ${this._t("home.strip.title", { n: todos.length })}</span>
       <button class="btn sm" data-act="setupopen">${this._t("home.strip.open")}</button></div>`;
   }
 
