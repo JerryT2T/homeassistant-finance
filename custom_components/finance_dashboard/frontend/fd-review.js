@@ -323,13 +323,6 @@ h3 { margin: 0 0 4px; font-size: 15px; font-weight: 500; }
 h4 { margin: 12px 0 4px; font-size: 12px; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; color: var(--fd-t2); }
 .muted { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .msg { padding: 28px 12px; text-align: center; color: var(--fd-t2); }
-.b { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--fd-touch); padding: 0 16px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: transparent; font-weight: 500; }
-.b:hover { border-color: var(--fd-a500); }
-.b.pri { background: var(--fd-a700); border-color: var(--fd-a700); color: var(--fd-on-accent); }
-.b.pri:hover { filter: brightness(1.08); }
-.b[disabled] { opacity: .55; cursor: default; }
-.b.sm { min-height: 36px; padding: 0 12px; font-size: 12.5px; }
-@media (pointer: coarse) { .b.sm { min-height: var(--fd-touch); } }
 
 /* stepper */
 .stepper { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
@@ -349,10 +342,10 @@ h4 { margin: 12px 0 4px; font-size: 12px; font-weight: 500; letter-spacing: .04e
 .sh .st { margin-top: 2px; color: var(--fd-t2); }
 .ai { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--fd-card); border: 1px solid var(--fd-a300); }
 .ai .tx { flex: 1 1 220px; min-width: 0; font-size: 12px; color: var(--fd-t2); }
-.ai .b { flex: none; }
+.ai .btn { flex: none; }
 .aimsg { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--fd-sunk); font-size: 12px; }
 .aimsg.warn { background: var(--fd-near-bg); }
-.aimsg .b { margin-top: 6px; }
+.aimsg .btn { margin-top: 6px; }
 
 /* groups */
 .grps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
@@ -376,7 +369,6 @@ h4 { margin: 12px 0 4px; font-size: 12px; font-weight: 500; letter-spacing: .04e
 .pick { margin-top: 8px; padding: 10px; border-radius: 10px; background: var(--fd-sunk); }
 .pick .q { font-size: 12px; font-weight: 500; margin-bottom: 6px; }
 .opts { display: flex; flex-wrap: wrap; gap: 6px; }
-.opts .b { min-height: 40px; }
 .bk { margin-top: 8px; border-top: 1px solid var(--fd-line); }
 .bk[hidden], .pick[hidden] { display: none; }
 .bk ul { list-style: none; margin: 0; padding: 0; }
@@ -400,8 +392,6 @@ details.autos > summary { cursor: pointer; min-height: var(--fd-touch); display:
 .crit li.bad .w { color: color-mix(in srgb, var(--fd-near) 72%, var(--fd-t1)); }
 .crit .why { font-size: 12px; color: var(--fd-t2); }
 .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
-.tabs .b { min-height: 36px; font-size: 12.5px; padding: 0 12px; }
-.tabs .b[aria-pressed="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); }
 .figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 6px 0; }
 .fig { padding: 8px 10px; border-radius: 10px; background: var(--fd-sunk); }
 .fig .v { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -560,7 +550,7 @@ class FdReview extends HTMLElement {
     let body;
     if (this._state === "loading") body = `<div class="msg" role="status">${e(tr("review.loading"))}</div>`;
     else if (this._state === "denied") body = `<div class="msg">${e(tr("review.denied"))}</div>`;
-    else if (this._state === "error") body = `<div class="msg">${e(tr("review.error"))}<br><br><button type="button" class="b pri" id="retry">${e(tr("review.retry"))}</button></div>`;
+    else if (this._state === "error") body = `<div class="msg">${e(tr("review.error"))}<br><br><button type="button" class="btn" id="retry">${e(tr("review.retry"))}</button></div>`;
     else body = this._body();
     const head = this.hasAttribute("embedded") ? "" : `<fd-subpage-header title="${e(tr("review.title"))}"></fd-subpage-header>`;
     // keep the scroll position through re-renders (a confirm must not jump the page)
@@ -599,15 +589,15 @@ class FdReview extends HTMLElement {
     const unclear = this._openGroups(step);
     const aiBox = AI_STEPS.has(id) ? this._aiBox(id, unclear.length) : "";
     const bulk = unclear.length > 1 && id !== "links" && unclear.every((g) => this._hasValue(id, g))
-      ? `<button type="button" class="b sm" data-all="${id}">${e(tr("review.confirm_all", { n: unclear.length }))}</button>` : "";
+      ? `<button type="button" class="btn ghost sm" data-all="${id}">${e(tr("review.confirm_all", { n: unclear.length }))}</button>` : "";
     const list = open.length ? `<ul class="grps">${open.map((g) => this._group(id, g)).join("")}</ul>` : `<p class="muted">${e(tr("review.empty"))}</p>`;
     const autoList = autos.length ? `<details class="autos"><summary>${e(tr("review.auto", { n: c.auto }))}</summary><ul class="grps">${autos.map((g) => this._group(id, g)).join("")}</ul></details>` : "";
     const last = this._i === STEPS.length - 1;
     return `<section class="card sh"><h2>${e(tr("review.step." + id))}</h2><p class="muted" style="margin:4px 0 0">${e(tr("review.hint." + id))}</p>
       <div class="rec">${e(rec)}</div><div class="st">${e(status)}</div>${aiBox}</section>
       ${bulk ? `<div class="act" style="margin:0 0 8px">${bulk}</div>` : ""}${list}${autoList}
-      <div class="nav"><button type="button" class="b" data-go="-1" ${this._i === 0 ? "disabled" : ""}>${e(tr("review.prev"))}</button>
-      <button type="button" class="b${c.open ? "" : " pri"}" data-go="1">${e(tr(c.open ? "review.next" : (open.length || autos.length ? "review.next" : "review.skip")))}${last ? "" : " ›"}</button></div>`;
+      <div class="nav"><button type="button" class="btn ghost" data-go="-1" ${this._i === 0 ? "disabled" : ""}>${e(tr("review.prev"))}</button>
+      <button type="button" class="btn${c.open ? " ghost" : ""}" data-go="1">${e(tr(c.open ? "review.next" : (open.length || autos.length ? "review.next" : "review.skip")))}${last ? "" : " ›"}</button></div>`;
   }
 
   _aiBox(id, n) {
@@ -615,10 +605,10 @@ class FdReview extends HTMLElement {
     let msg = "";
     if (this._ai && this._ai.step === id) {
       msg = `<div class="aimsg${this._ai.warn ? " warn" : ""}" role="status">${e(this._ai.text)}${this._ai.consent
-        ? `<br><button type="button" class="b sm" data-ai-settings>${e(tr("review.ai_settings"))}</button>` : ""}</div>`;
+        ? `<br><button type="button" class="btn ghost sm" data-ai-settings>${e(tr("review.ai_settings"))}</button>` : ""}</div>`;
     }
     return `<div class="ai"><div class="tx">${e(n ? tr("review.ai_sub", { n }) : tr("review.ai_none_open"))}</div>
-      <button type="button" class="b pri" data-ai="${id}" ${n && !this._aiBusy ? "" : "disabled"} ${this._aiBusy ? 'aria-busy="true"' : ""}>${this._aiBusy ? e(tr("review.ai_busy")) : "✦ " + e(tr("review.ai"))}</button></div>${msg}`;
+      <button type="button" class="btn" data-ai="${id}" ${n && !this._aiBusy ? "" : "disabled"} ${this._aiBusy ? 'aria-busy="true"' : ""}>${this._aiBusy ? e(tr("review.ai_busy")) : "✦ " + e(tr("review.ai"))}</button></div>${msg}`;
   }
 
   /** Whether the group already carries a value to confirm in one tap. */
@@ -661,24 +651,24 @@ class FdReview extends HTMLElement {
     if (id === "links" && g.kind === "link") {
       // counted by the fixed rule: acknowledge only, there is no "no"
       if (g.confirmed) return `<div class="act"><span class="muted">✓ ${e(tr("review.confirmed"))}</span></div>`;
-      return `<div class="act"><button type="button" class="b sm pri" data-link="${gid}" data-v="1" ${dis}>${e(tr("review.ok"))}</button></div>`;
+      return `<div class="act"><button type="button" class="btn sm" data-link="${gid}" data-v="1" ${dis}>${e(tr("review.ok"))}</button></div>`;
     }
     if (id === "links") {
       if (g.confirmed) {
         return `<div class="act"><span class="muted">${e(tr(g.is_transfer === false ? "review.transfer_isnt" : "review.transfer_is"))}</span>
-          <button type="button" class="b sm" data-link="${gid}" data-v="${g.is_transfer === false ? "1" : "0"}" ${dis}>${e(tr("review.change"))}</button></div>`;
+          <button type="button" class="btn ghost sm" data-link="${gid}" data-v="${g.is_transfer === false ? "1" : "0"}" ${dis}>${e(tr("review.change"))}</button></div>`;
       }
-      return `<div class="act"><button type="button" class="b sm pri" data-link="${gid}" data-v="1" ${dis}>${e(tr("review.transfer_yes"))}</button>
-        <button type="button" class="b sm" data-link="${gid}" data-v="0" ${dis}>${e(tr("review.transfer_no"))}</button></div>`;
+      return `<div class="act"><button type="button" class="btn sm" data-link="${gid}" data-v="1" ${dis}>${e(tr("review.transfer_yes"))}</button>
+        <button type="button" class="btn ghost sm" data-link="${gid}" data-v="0" ${dis}>${e(tr("review.transfer_no"))}</button></div>`;
     }
     const what = id === "cat" ? this._catLabel(g.suggested_category || g.category) : this._ownerLabel(g.owner);
     const susp = id === "fixed" && g.plan_position
-      ? `<button type="button" class="b sm" data-susp="${gid}" data-v="${g.suspended ? "0" : "1"}" ${dis}>${e(tr(g.suspended ? "review.unsuspend" : "review.suspend"))}</button>` : "";
+      ? `<button type="button" class="btn ghost sm" data-susp="${gid}" data-v="${g.suspended ? "0" : "1"}" ${dis}>${e(tr(g.suspended ? "review.unsuspend" : "review.suspend"))}</button>` : "";
     if (g.confirmed) {
-      return `<div class="act"><span class="muted">✓ ${e(tr("review.confirmed"))}</span><button type="button" class="b sm" data-change="${gid}">${e(tr("review.change"))}</button>${susp}</div>`;
+      return `<div class="act"><span class="muted">✓ ${e(tr("review.confirmed"))}</span><button type="button" class="btn ghost sm" data-change="${gid}">${e(tr("review.change"))}</button>${susp}</div>`;
     }
-    return `<div class="act"><button type="button" class="b sm pri" data-confirm="${gid}" ${dis}>${e(busy ? tr("review.saving") : tr("review.confirm_as", { what }))}</button>
-      <button type="button" class="b sm" data-change="${gid}" ${dis}>${e(tr("review.change"))}</button>${susp}</div>`;
+    return `<div class="act"><button type="button" class="btn sm" data-confirm="${gid}" ${dis}>${e(busy ? tr("review.saving") : tr("review.confirm_as", { what }))}</button>
+      <button type="button" class="btn ghost sm" data-change="${gid}" ${dis}>${e(tr("review.change"))}</button>${susp}</div>`;
   }
 
   _picker(id, g) {
@@ -687,11 +677,11 @@ class FdReview extends HTMLElement {
     if (id === "cat") {
       const cats = Object.keys(window._fd.CAT_COLORS || {}).filter((c) => !c.startsWith("income_") && c !== "transfers");
       return `<div class="q">${e(tr("review.pick_cat"))}</div><div class="opts">${cats.map((c) =>
-        `<button type="button" class="b sm" data-set-cat="${gid}" data-v="${e(c)}">${e(this._catLabel(c))}</button>`).join("")}</div>`;
+        `<button type="button" class="btn ghost sm" data-set-cat="${gid}" data-v="${e(c)}">${e(this._catLabel(c))}</button>`).join("")}</div>`;
     }
     const owners = [SHARED, ...this._persons.map((p) => p.name)];
     return `<div class="q">${e(tr("review.pick_owner"))}</div><div class="opts">${owners.map((o) =>
-      `<button type="button" class="b sm" data-set-owner="${gid}" data-v="${e(o)}"><span class="pill own" style="--c:${this._ownerColor(o)};background:transparent;padding:0"><span class="dot"></span></span>${e(this._ownerLabel(o))}</button>`).join("")}</div>`;
+      `<button type="button" class="btn ghost sm" data-set-owner="${gid}" data-v="${e(o)}"><span class="pill own" style="--c:${this._ownerColor(o)};background:transparent;padding:0"><span class="dot"></span></span>${e(this._ownerLabel(o))}</button>`).join("")}</div>`;
   }
 
   _bookings(g) {
@@ -734,7 +724,7 @@ class FdReview extends HTMLElement {
       why = tr(`review.crit.${c.id}_fail`, vars);
     }
     const target = { accounts: "acc", open_ownership: "owner", transfers: "links", reconcile: "owner", plan: "fixed" }[c.id];
-    const jump = !c.ok && target ? `<button type="button" class="b sm" data-jump="${target}" data-ids="${e((c.group_ids || []).join("|"))}">${e(tr("review.jump"))}</button>` : "";
+    const jump = !c.ok && target ? `<button type="button" class="btn ghost sm" data-jump="${target}" data-ids="${e((c.group_ids || []).join("|"))}">${e(tr("review.jump"))}</button>` : "";
     return `<li class="${c.ok ? "ok" : "bad"}"><span class="ic" aria-hidden="true">${c.ok ? "✓" : "✗"}</span>
       <div><div>${e(name)}</div>${why ? `<div class="why">${e(why)}</div>` : ""}${jump}</div>
       <span class="w">${e(tr(c.ok ? "review.crit_ok" : "review.crit_fail"))}</span></li>`;
@@ -753,9 +743,9 @@ class FdReview extends HTMLElement {
     else report = this._reportCard(rep);
     const finish = this._done
       ? `<section class="card done-card"><h3>${e(tr("review.completed", { date: this._fmtDate(this._done) }))}</h3>
-         <div class="act"><button type="button" class="b pri" data-close>${e(tr("review.close"))}</button></div></section>`
-      : `<div class="nav"><button type="button" class="b" data-go="-1">${e(tr("review.prev"))}</button>
-         <button type="button" class="b pri" data-complete ${this._busy.has("complete") ? "disabled" : ""}>${e(tr("review.complete"))}</button></div>
+         <div class="act"><button type="button" class="btn" data-close>${e(tr("review.close"))}</button></div></section>`
+      : `<div class="nav"><button type="button" class="btn ghost" data-go="-1">${e(tr("review.prev"))}</button>
+         <button type="button" class="btn" data-complete ${this._busy.has("complete") ? "disabled" : ""}>${e(tr("review.complete"))}</button></div>
          <p class="muted" style="margin-top:-12px">${e(tr("review.complete_hint"))}</p>`;
     return `<section class="card sh"><h2>${e(tr("review.step.check"))}</h2>
       <div class="rec">${e(tr(ok ? "review.check_ok" : "review.check_open"))}</div>
@@ -782,7 +772,7 @@ class FdReview extends HTMLElement {
   _reportCard(rep) {
     const e = window._fd.escHtml;
     const tabs = `<div class="tabs" role="group" aria-label="${e(tr("review.report"))}">${TABS.map((t) =>
-      `<button type="button" class="b" data-tab="${t}" aria-pressed="${this._tab === t}">${e(tr("review.tab." + t))}</button>`).join("")}</div>`;
+      `<button type="button" class="chip-btn" data-tab="${t}" aria-pressed="${this._tab === t}">${e(tr("review.tab." + t))}</button>`).join("")}</div>`;
     return `<section class="card"><h3>${e(tr("review.report"))}</h3>${tabs}${this._tabBody(rep)}</section>`;
   }
 

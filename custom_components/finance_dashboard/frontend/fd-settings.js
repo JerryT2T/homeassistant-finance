@@ -438,7 +438,7 @@ input[type=text], input[type=password], input[type=number] { box-sizing: border-
 .f { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; min-width: 0; }
 .f > label, .lbl { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
-.chips button { min-height: 36px; padding: 0 14px; border: 1px dashed var(--fd-a300); border-radius: var(--fd-r-pill); background: transparent; color: var(--fd-a700); }
+.chips .chip-btn { border-style: dashed; border-color: var(--fd-a300); color: var(--fd-a700); }
 details { margin-top: 8px; }
 summary { min-height: var(--fd-touch); display: flex; align-items: center; color: var(--fd-t2); cursor: pointer; }
 .acc { padding: 8px 0; min-width: 0; }
@@ -456,20 +456,18 @@ summary { min-height: var(--fd-touch); display: flex; align-items: center; color
 .cardrow .cardx { flex: none; min-width: var(--fd-touch); }
 .cardrow input:focus-visible, .cardrow select:focus-visible { outline: 2px solid var(--fd-a700); outline-offset: 2px; }
 .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.pill { min-height: 40px; padding: 0 12px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: transparent; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
-.pill[aria-pressed="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); font-weight: 500; }
-.pill .dflt { font-size: var(--fd-fs-cap); color: var(--fd-t2); }
+.pill .dflt { font-size: var(--fd-fs-cap); font-weight: 400; color: var(--fd-t2); }
+.pill[aria-pressed="true"] .dflt { color: inherit; opacity: .85; }
 .reask { margin: 8px 0; padding: 8px 12px; border-radius: 10px; border-left: 3px solid var(--fd-warn, var(--fd-a500)); background: var(--fd-sunk); font-size: 12.5px; display: flex; flex-direction: column; gap: 4px; }
 .acc .nm b { font-weight: 500; }
 .acc .nm span { display: block; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .seg { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; min-width: 0; }
-.seg button { flex: none; min-height: 40px; padding: 0 12px 0 6px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: transparent; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
+.seg .chip-btn { flex: none; padding: 0 12px 0 6px; }
 .seg .av { flex: none; width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--c, var(--fd-t3)); color: var(--fd-on-person); font-size: var(--fd-fs-cap); font-weight: 600; }
 .seg .lb { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.seg button[aria-checked="true"] { background: var(--fd-a50); border-color: var(--c, var(--fd-a500)); color: var(--fd-a900); font-weight: 500; }
+/* The avatar already marks the owner; the fill marks the choice. */
+.seg .chip-btn[aria-checked="true"]::before { content: none; }
 .opts { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
-.opts button { min-height: 40px; padding: 0 14px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: transparent; }
-.opts button[aria-checked="true"], .opts button[aria-pressed="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); font-weight: 500; }
 .states { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 8px 0; }
 @container (min-width: 520px) { .states { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .states button { min-height: var(--fd-touch); padding: 4px 10px; border: 1px solid var(--fd-line); border-radius: 12px; background: transparent; text-align: left; overflow-wrap: anywhere; }
@@ -498,8 +496,8 @@ input[type=range] { width: 100%; min-height: var(--fd-touch); accent-color: var(
 .nav { display: flex; gap: 6px; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding-inline: 0 16px; scrollbar-width: none; padding: 2px 16px 10px 0; margin: 0; list-style: none; min-width: 0; }
 .nav::-webkit-scrollbar { display: none; }
 .nav li { flex: none; scroll-snap-align: start; }
-.nav button { min-height: 40px; padding: 0 14px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: var(--fd-card); white-space: nowrap; }
-.nav button[aria-current="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); font-weight: 500; }
+.nav button { min-height: var(--fd-touch); padding: 0 14px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: var(--fd-card); font-weight: 500; white-space: nowrap; }
+.nav button[aria-current="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); }
 .page { display: block; min-width: 0; }
 @container settings (min-width: 760px) {
   .page { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -821,7 +819,7 @@ class FdSettings extends HTMLElement {
   <div>${main.map((u) => this._userRow(u)).join("")}</div>
   ${more.length ? `<details><summary>${escHtml(tr("settings.more_users", { n: more.length }))}</summary>${more.map((u) => this._userRow(u)).join("")}</details>` : ""}
   ${free.length ? `<h4>${escHtml(tr("settings.persons_free"))}</h4>${free.map((p) => this._freeRow(p)).join("")}` : ""}
-  <div class="chips"><button type="button" id="addp">+ ${escHtml(tr("settings.add_person"))}</button></div>
+  <div class="chips"><button type="button" class="chip-btn" id="addp">+ ${escHtml(tr("settings.add_person"))}</button></div>
   <p class="err" id="err-persons" role="alert">${escHtml(this._error)}</p>
   ${legacy ? "" : this._bar("assign")}`;
   }
@@ -869,7 +867,7 @@ class FdSettings extends HTMLElement {
     const rows = accounts.map((a) => {
       const cur = this._draft.owners[a.key] || "";
       const opt = (val, label, color, full) =>
-        `<button type="button" role="radio" aria-checked="${cur === val}" data-acc="${escHtml(a.key)}" data-owner="${escHtml(val)}" style="--c:${color}" aria-label="${escHtml(full || label)}"><span class="av" aria-hidden="true">${escHtml((label || "?").trim().charAt(0).toUpperCase())}</span><span class="lb">${escHtml(label)}</span></button>`;
+        `<button type="button" class="chip-btn" role="radio" aria-checked="${cur === val}" data-acc="${escHtml(a.key)}" data-owner="${escHtml(val)}" style="--c:${color}" aria-label="${escHtml(full || label)}"><span class="av" aria-hidden="true">${escHtml((label || "?").trim().charAt(0).toUpperCase())}</span><span class="lb">${escHtml(label)}</span></button>`;
       const opts = persons.map((p) => opt(p.name, this._dn(p), this._color(p.name), p.name))
         .concat(candidates.map((u, i) => opt(`user:${u.id}`, u.name, PERSON_COLORS[(persons.length + i) % PERSON_COLORS.length])))
         .concat([opt("shared", tr("settings.owner_shared"), "var(--fd-household)"), opt("", tr("settings.owner_none"), "var(--fd-t3)")]);
@@ -906,7 +904,7 @@ class FdSettings extends HTMLElement {
     if (this._embedded || !v || !Object.values(this._draft.households).some(Boolean)) return "";
     const sel = this._dr.hhcat || new Set();
     const defaults = new Set(v.defaults || []);
-    const chips = (v.available || []).map((c) => { const id = typeof c === "string" ? c : c.id; return `<button type="button" class="pill" aria-pressed="${sel.has(id)}" data-hhc="${escHtml(id)}">${escHtml(catLabel(id))}${defaults.has(id) ? `<span class="dflt">${escHtml(tr("settings.hhcat.default"))}</span>` : ""}</button>`; }).join("");
+    const chips = (v.available || []).map((c) => { const id = typeof c === "string" ? c : c.id; return `<button type="button" class="chip-btn pill" aria-pressed="${sel.has(id)}" data-hhc="${escHtml(id)}">${escHtml(catLabel(id))}${defaults.has(id) ? `<span class="dflt">${escHtml(tr("settings.hhcat.default"))}</span>` : ""}</button>`; }).join("");
     return `<h4 style="margin:18px 0 4px">${escHtml(tr("settings.hhcat.title"))}</h4><p class="muted">${escHtml(tr("settings.hhcat.hint"))}</p>
       <div class="pills" role="group" aria-label="${escHtml(tr("settings.hhcat.title"))}">${chips}</div>
       <div class="bar" style="gap:8px"><span class="unsaved" role="status" hidden>${escHtml(tr("settings.unsaved"))}</span><button type="button" class="btn ghost" data-hhreset="1">${escHtml(tr("settings.hhcat.reset"))}</button><button type="button" class="btn" data-save="hhcat">${escHtml(tr("settings.save"))}</button></div>`;
@@ -987,7 +985,7 @@ class FdSettings extends HTMLElement {
     const list = provs.length ? provs : Object.keys(AI_LABELS).map((id) => ({ id, needs_key: id !== "ha" }));
     const cur = list.find((p) => p.id === a.provider) || {};
     const label = (id) => (id === "ha" ? tr("settings.ai.ha") : AI_LABELS[id] || id);
-    const opts = list.map((p) => `<button type="button" role="radio" aria-checked="${a.provider === p.id}" data-c="ai.provider=${escHtml(p.id)}">${escHtml(label(p.id))}</button>`).join("");
+    const opts = list.map((p) => `<button type="button" class="chip-btn" role="radio" aria-checked="${a.provider === p.id}" data-c="ai.provider=${escHtml(p.id)}">${escHtml(label(p.id))}</button>`).join("");
     const b = v.budget || {};
     const hard = b.hard_cap || 1000;
     let prov;
@@ -1126,9 +1124,9 @@ class FdSettings extends HTMLElement {
           <button type="button" class="btn ghost sm" data-goal-rm="${escHtml(g.id)}" aria-label="${escHtml(tr("settings.goals.remove") + ": " + g.name)}">${escHtml(tr("settings.goals.remove"))}</button></div>`).join("")
       : `<p class="muted">${escHtml(tr("settings.goals.empty"))}</p>`;
     const g = this._dr.goal || (this._dr.goal = { kind: "target_by_date", name: "", owner: "shared" });
-    const kinds = GOAL_KINDS.map((k) => `<button type="button" role="radio" aria-checked="${g.kind === k}" data-c="goal.kind=${k}">${escHtml(tr("settings.goals.kind." + k))}</button>`).join("");
+    const kinds = GOAL_KINDS.map((k) => `<button type="button" class="chip-btn" role="radio" aria-checked="${g.kind === k}" data-c="goal.kind=${k}">${escHtml(tr("settings.goals.kind." + k))}</button>`).join("");
     const owners = [["shared", tr("settings.owner_shared")]].concat(persons.map((p) => [p.name, this._dn(p)]))
-      .map(([v, l]) => `<button type="button" role="radio" aria-checked="${g.owner === v}" data-c="goal.owner=${escHtml(v)}">${escHtml(l)}</button>`).join("");
+      .map(([v, l]) => `<button type="button" class="chip-btn" role="radio" aria-checked="${g.owner === v}" data-c="goal.owner=${escHtml(v)}">${escHtml(l)}</button>`).join("");
     const num = (k, extra = "") => `<div class="f"><label for="g-${k}">${escHtml(tr("settings.goals." + k))}</label>
       <input type="number" id="g-${k}" min="0" step="any" inputmode="decimal" data-b="goal.${k}" value="${escHtml(g[k] ?? "")}" ${extra}></div>`;
     const txt = (k, ph = "") => `<div class="f"><label for="g-${k}">${escHtml(tr("settings.goals." + k))}</label>
@@ -1136,7 +1134,7 @@ class FdSettings extends HTMLElement {
     const cats = window._fd.CAT_LABELS || {};
     const catField = Object.keys(cats).length
       ? `<div class="lbl" id="g-cat-l">${escHtml(tr("settings.goals.category"))}</div><div class="opts" role="radiogroup" aria-labelledby="g-cat-l">${Object.entries(cats).map(([k, l]) =>
-          `<button type="button" role="radio" aria-checked="${g.category === k}" data-c="goal.category=${escHtml(k)}">${escHtml(l)}</button>`).join("")}</div>`
+          `<button type="button" class="chip-btn" role="radio" aria-checked="${g.category === k}" data-c="goal.category=${escHtml(k)}">${escHtml(l)}</button>`).join("")}</div>`
       : txt("category", "groceries");
     const fields = {
       target_by_date: num("target_amount") + txt("target_date", "2027-06-30"),

@@ -240,10 +240,6 @@ h3.alt { margin: 18px 0 4px; font-size: 15px; font-weight: 500; }
 .pf + .pf { border-top: 1px solid var(--fd-line); }
 .pf .row { border-top: 0; }
 .pf .row input[type=number] { flex: 0 0 96px; }
-.own { display: flex; gap: 6px; overflow-x: auto; padding: 0 0 8px 62px; scroll-snap-type: x proximity; }
-.own button { flex: none; scroll-snap-align: start; min-height: 36px; padding: 0 12px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: transparent; max-width: 100%; }
-.own button[aria-checked="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); font-weight: 500; }
-.own .lb { display: block; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button:disabled { cursor: default; }
 .msg { text-align: center; padding: 40px 14px; color: var(--fd-t2); }
 `;

@@ -157,9 +157,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .dlg h3 { margin: 0 0 2px; font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
 .dlg .sec { margin: 12px 0 4px; font-size: 12px; color: var(--fd-t2); }
 .pick { display: flex; flex-wrap: wrap; gap: 6px; }
-.pick label { position: relative; display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); cursor: pointer; font-size: 12.5px; }
+.pick .chip-btn { font-size: var(--fd-fs-cap); }
 .pick input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
-.pick label:has(input:checked) { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); font-weight: 500; }
 .pick label:has(input:focus-visible) { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .newrow { display: flex; gap: 8px; margin-top: 8px; }
 .newrow select { flex: 1 1 auto; min-width: 0; min-height: var(--fd-touch); padding: 0 8px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
@@ -461,7 +460,7 @@ class FdTransactions extends HTMLElement {
     }
     const status = r.source === "manual" ? tr("rf.source_manual") : r.source === "auto" ? tr("rf.source_auto") : r.proposal ? tr("rf.proposal") : "";
     const pick = (r.candidates || []).length
-      ? r.candidates.map((c) => `<label><input type="checkbox" data-rf="${e(c.id)}"${d.rfSel.has(c.id) ? " checked" : ""}>${e(line(c))}</label>`).join("")
+      ? r.candidates.map((c) => `<label class="chip-btn"><input type="checkbox" data-rf="${e(c.id)}"${d.rfSel.has(c.id) ? " checked" : ""}>${e(line(c))}</label>`).join("")
       : `<span class="muted">${e(tr("rf.none"))}</span>`;
     return `<div class="sec" id="rfh">${e(tr("rf.title"))}</div>
   <div class="muted">${e(tr("rf.hint"))}${status ? " " + e(status) : ""}</div>
@@ -547,7 +546,7 @@ class FdTransactions extends HTMLElement {
   ${inh.length ? `<div class="sec">${e(tr("lb.from_contract"))}</div><div class="lcs">${labelChips(inh, this._labels, "inherited")}</div>` : ""}
   ${auto.length ? `<div class="sec">${e(tr("lb.auto"))}</div><div class="lcs">${labelChips(auto, this._labels, "auto")}</div>` : ""}
   <div class="sec" id="ownh">${e(tr("lb.own"))}</div>
-  <div class="pick" role="group" aria-labelledby="ownh">${pickable.length ? pickable.map((l) => `<label><input type="checkbox" data-lb="${e(l.id)}"${d.sel.has(l.id) ? " checked" : ""}>${e(labelName(l.id, this._labels))}</label>`).join("") : `<span class="muted">${e(tr("lb.none"))}</span>`}</div>
+  <div class="pick" role="group" aria-labelledby="ownh">${pickable.length ? pickable.map((l) => `<label class="chip-btn"><input type="checkbox" data-lb="${e(l.id)}"${d.sel.has(l.id) ? " checked" : ""}>${e(labelName(l.id, this._labels))}</label>`).join("") : `<span class="muted">${e(tr("lb.none"))}</span>`}</div>
   ${this._refundHtml(d)}
   <div class="sec"><label for="newlb">${e(tr("lb.new"))}</label></div>
   <div class="newrow"><input id="newlb" type="text" maxlength="40" autocomplete="off" placeholder="${e(tr("lb.new_ph"))}" value="${e(d.newName)}">
