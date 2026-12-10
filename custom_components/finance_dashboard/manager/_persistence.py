@@ -555,6 +555,34 @@ class PersistenceMixin:
         except Exception:  # noqa: BLE001 - kept in memory, repeated at the next start
             _LOGGER.warning("One-off answers not re-keyed on disk", exc_info=True)
 
+    async def _async_split_processor_rules(self) -> None:
+        """Rules learned for a payment processor go to the merchants behind it, once.
+
+        Like :meth:`_async_scope_booking_answers` it waits for a start that has
+        the ledger.
+        """
+        memory = getattr(self, "_memory", None)
+        if (
+            memory is None
+            or memory.processors_split
+            or not memory.writable
+            or not self._ledger_writable
+        ):
+            return
+        rows = [
+            (f"{akey}|{tx['_ledger_id']}", tx)
+            for akey in self._ledger.account_keys()
+            for tx in self._ledger.transactions(akey)
+            if tx.get("_ledger_id")
+        ]
+        if not rows:
+            return
+        memory.split_processor_rules(rows)
+        try:
+            await memory.async_save()
+        except Exception:  # noqa: BLE001 - kept in memory, repeated at the next start
+            _LOGGER.warning("Processor rules not split on disk", exc_info=True)
+
     async def _async_rename_booking_refs(self, renames: dict[str, dict[str, str]]) -> None:
         """One-off answers, series members, labels, manual refunds, assignments,
         hand-assigned settlements and transfer decisions follow a new ledger id.

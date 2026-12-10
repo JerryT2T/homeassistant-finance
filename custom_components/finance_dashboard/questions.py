@@ -2,6 +2,8 @@
 
 A question is a *merchant*, not a booking: all open "other" expenses of the
 cycle from one merchant collapse into one question with a count and total.
+A booking that names no merchant (a PayPal line with nothing but a number) is a
+question of its own: one answer for all of them would be wrong for most.
 Bookings inside a transfer chain never become questions.  At most
 ``WEEKLY_QUESTIONS`` are offered per calendar week (answered ones count
 against the quota), ordered by euro impact.  Each question carries its
@@ -29,6 +31,9 @@ from .recurring import (
 WEEKLY_QUESTIONS = 10
 SAMPLE_DATES = 3
 MAX_BOOKINGS = 8
+BOOKING_PREFIX = "booking:"  # id of a question about one booking without a merchant
+KIND_BOOKING = "booking"
+MAX_TITLE_TEXT = 60
 
 
 def merchant_history(bookings: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -54,6 +59,13 @@ def merchant_history(bookings: list[dict[str, Any]]) -> dict[str, dict[str, Any]
     }
 
 
+def _booking_title(c: dict[str, Any]) -> str:
+    """What stands in for the merchant's name on the card of a booking without one."""
+    text = str(c.get("text") or "")[:MAX_TITLE_TEXT].strip()
+    parts = [p for p in (str(c.get("counterparty") or ""), text) if p]
+    return " · ".join(parts) or str(c.get("account") or "")
+
+
 def select_questions(
     candidates: list[dict[str, Any]],
     *,
@@ -63,6 +75,9 @@ def select_questions(
 ) -> tuple[list[dict[str, Any]], int]:
     """Group candidates per merchant; return ``(visible, total_backlog)``.
 
+    A candidate without a merchant is a card of its own (``kind`` ``"booking"``,
+    id ``booking:<ref>``): only that booking can be answered.
+
     ``candidates``: dicts with ``merchant`` (key), ``display``, ``amount``
     (bank amount, expense negative), ``date`` and optional ``lid``, ``ref``
     (booking key; the card's ``booking_refs`` are what a one-off answer may change),
@@ -71,17 +86,20 @@ def select_questions(
     one, also when the booking has a one-off owner).  The question's ``owner`` is
     that rule, so the card shows it as the active choice.
     ``history`` comes from :func:`merchant_history`.
-    ``total_backlog`` is the number of merchants waiting overall.
+    ``total_backlog`` is the number of cards waiting overall.
     """
     groups: dict[str, dict[str, Any]] = {}
     for c in candidates:
-        key = c.get("merchant")
+        key, name, single = c.get("merchant"), c.get("display"), False
         if not key:
-            continue
+            if not c.get("ref"):
+                continue  # nothing an answer could be stored under
+            key, name, single = f"{BOOKING_PREFIX}{c['ref']}", _booking_title(c), True
         g = groups.setdefault(
             key,
-            {"id": key, "merchant": c.get("display") or key, "count": 0, "total": 0.0,
-             "owner": "", "dates": [], "booking_ids": [], "booking_refs": [], "bookings": []},
+            {"id": key, "merchant": name or key, "count": 0, "total": 0.0,
+             "owner": "", "dates": [], "booking_ids": [], "booking_refs": [], "bookings": [],
+             **({"kind": KIND_BOOKING} if single else {})},
         )
         g["owner"] = g["owner"] or c.get("owner_rule") or ""
         g["count"] += 1

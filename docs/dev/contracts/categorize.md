@@ -7,10 +7,20 @@ ids, counters; never amounts, IBANs or dates).
 ## Categorisation chain (per booking, derived from the ledger)
 
 1. one-off booking answer (`reach: "booking"`) ->
-2. learned merchant (`reach: "merchant"`) ->
-3. keyword rules (`const.CATEGORIZATION_RULES` + `categorizer.EXTRA_RULES`) ->
-4. positive amount -> `income` ->
-5. `other`.
+2. learned merchant (`reach: "merchant"`); a learned *expense* category steps back for a
+   credit whose own words are income ("Gehalt", "Krankengeld"), any other credit nets in it ->
+3. own account (`own_accounts`) -> `transfers` ->
+4. for a credit: income words, then a refund (`income_refund`) ->
+5. keyword rules (`const.CATEGORIZATION_RULES` + `categorizer.EXTRA_RULES`) ->
+6. "Umbuchung" / "Übertrag" / "Transfer" in the text -> `transfers`
+   (`categorizer._says_transfer`; the word alone does not decide) ->
+7. positive amount -> an income area ->
+8. `other`.
+
+Rules read the text through `text_norm.fold` (lower case, umlauts as digraphs); a card
+payment's "Name/City" is read without the city and with and without its dots. Keywords match
+inside German compounds on purpose; the ones that hit unrelated words have a pattern in
+`categorizer._PATTERNS`.
 
 New category ids produced only by keyword rules / answers: `shopping`, `health`,
 `leisure` (not in `DEFAULT_CATEGORIES`, so no budget-limit entities exist for
@@ -49,6 +59,10 @@ Household-cycle view. Response:
   "points": 1, "points_every": 30
 }
 ```
+
+A booking that names no merchant (a PayPal line with only a number) is a card of its own:
+`kind: "booking"`, `id: "booking:<account_key>|<ledger_id>"`, `merchant` its counterparty and
+text. It only takes `reach: "booking"`.
 
 `id` is the stable merchant key; `total` is the absolute euro sum of the open
 bookings; `dates` holds up to 3 newest booking dates; `suggested` is the top 3

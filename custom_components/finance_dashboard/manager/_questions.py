@@ -19,7 +19,12 @@ from ..const import CATEGORY_OTHER, DEFAULT_CATEGORIES, DOMAIN
 from ..labels import booking_key
 from ..merchants import POINT_EVERY, _counterparty, merchant_key
 from ..points_target import async_award, person_of_user
-from ..questions import MAX_CONTRACT_QUESTIONS, WEEKLY_QUESTIONS, contract_questions
+from ..questions import (
+    BOOKING_PREFIX,
+    MAX_CONTRACT_QUESTIONS,
+    WEEKLY_QUESTIONS,
+    contract_questions,
+)
 from ..refund_matcher import QUESTION_PREFIX, refund_questions
 from ..runtime import is_shut_down
 from ..storage_guard import StorageReadOnlyError, check_writable
@@ -360,7 +365,8 @@ class QuestionsMixin:
         """Apply an answer; returns counters. Raises :class:`QuestionError`.
 
         ``bookings``: for ``reach="booking"`` the card's ``booking_refs``, the
-        only bookings that answer may change.
+        only bookings that answer may change. A ``booking:<ref>`` question is
+        about that booking alone, whatever ``bookings`` says.
         """
         mem = getattr(self, "_memory", None)
         if mem is None or getattr(self, "_demo_mode", False):
@@ -369,11 +375,13 @@ class QuestionsMixin:
             return await self._answer_refund(mem, question_id, choice, expenses, user_id)
         if isinstance(question_id, str) and question_id.startswith(TRANSFER_PREFIX):
             return await self._answer_transfer(mem, question_id, choice, user_id)
-        if not isinstance(question_id, str) or not question_id or len(question_id) > _MAX_ID:
+        single = isinstance(question_id, str) and question_id.startswith(BOOKING_PREFIX)
+        limit = _MAX_ID * 2 if single else _MAX_ID  # account key + the bank's own booking id
+        if not isinstance(question_id, str) or not question_id or len(question_id) > limit:
             raise QuestionError("invalid_id")
         if not isinstance(category, str) or not _SLUG.match(category) or category == CATEGORY_OTHER:
             raise QuestionError("invalid_category")
-        if reach not in (REACH_BOOKING, REACH_MERCHANT):
+        if reach not in (REACH_BOOKING, REACH_MERCHANT) or (single and reach != REACH_BOOKING):
             raise QuestionError("invalid_reach")
         if owner not in (None, "") and (not isinstance(owner, str) or owner not in self._valid_owners()):
             raise QuestionError("invalid_owner")
@@ -389,6 +397,8 @@ class QuestionsMixin:
                 owner = (mem.known_merchants().get(question_id) or {}).get("owner")
             mem.learn_merchant(question_id, category, owner or None)
         else:
+            if single:
+                bookings = [question_id[len(BOOKING_PREFIX) :]]
             if (
                 not isinstance(bookings, list)
                 or not bookings
@@ -404,7 +414,7 @@ class QuestionsMixin:
                 if (ref := mem.booking_ref(tx)) in asked
                 and tx.get("category") == CATEGORY_OTHER
                 and not tx.get("_transfer_chain_id")
-                and merchant_key(tx) == question_id
+                and (single or merchant_key(tx) == question_id)
             ]
             if not refs:
                 raise QuestionError("unknown_question")

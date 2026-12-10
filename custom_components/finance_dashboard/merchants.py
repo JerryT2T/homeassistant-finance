@@ -14,6 +14,7 @@ bookings' ledger ids and counters -- never amounts, IBANs or dates.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from datetime import date
 from typing import Any
 
@@ -26,6 +27,7 @@ from .text_norm import (
     is_processor_only,
     processor_merchant_text,
     remittance_text,
+    without_paypal_reference,
 )
 
 STORAGE_KEY_MERCHANTS = f"{DOMAIN}_merchants"
@@ -73,6 +75,11 @@ def _clean(raw: str) -> list[str]:
     return out
 
 
+# What a PayPal line without a merchant leaves over ("Ihr Einkauf bei" and nothing
+# after it, "Zahlung an"): no merchant, so every such line is a question of its own.
+_BARE_MARKERS = {("ihr", "einkauf", "bei"), ("ihr", "einkauf"), ("einkauf", "bei"),
+                 ("purchase", "at"), ("an",)}
+
 # Sign-aware counterparty name; kept under its old name for existing callers.
 _counterparty = counterparty_name
 
@@ -87,13 +94,33 @@ def merchant_key(tx: dict[str, Any]) -> str:
     counterparty = _counterparty(tx)
     remit = remittance_text(tx, first_line_only=True)
     if is_processor_only(counterparty):
-        merchant = processor_merchant_text(remit)
-        tokens = _clean(merchant) if merchant else _clean(remit)[:3]
-        return " ".join(tokens[:4])
+        merchant = without_paypal_reference(processor_merchant_text(remit))
+        tokens = _clean(merchant) if merchant else _clean(without_paypal_reference(remit))[:3]
+        return "" if tuple(tokens) in _BARE_MARKERS else " ".join(tokens[:4])
+    return _named_key(counterparty, remit)
+
+
+def _named_key(counterparty: str, remit: str) -> str:
     tokens = _clean(counterparty)
     if not tokens:
         tokens = _clean(remit)[:3]
     return " ".join(tokens[:4])
+
+
+def former_merchant_key(tx: dict[str, Any]) -> str:
+    """The key a processor line was learned under before it was read for its merchant.
+
+    "Klarna Bank AB (publ)" was one merchant for every purchase, and so was
+    "Ihr Einkauf bei" of the PayPal lines that name none.
+    """
+    counterparty = _counterparty(tx)
+    if not is_processor_only(counterparty):
+        return merchant_key(tx)
+    remit = remittance_text(tx, first_line_only=True)
+    if not is_processor_only(counterparty, before_fillers=True):
+        return _named_key(counterparty, remit)
+    merchant = processor_merchant_text(remit)
+    return " ".join((_clean(merchant) if merchant else _clean(remit)[:3])[:4])
 
 
 def display_name(tx: dict[str, Any]) -> str:
@@ -123,7 +150,10 @@ class MerchantMemory:
         # One-off answers ("bookings") are keyed "<account_key>|<ledger_id>":
         # a ledger id is unique per account only.  ``bookings_scoped`` is False
         # while a file from before that still holds bare ledger ids.
+        # ``processors_split`` is False while a rule may still be keyed by a
+        # payment processor (see split_processor_rules).
         return {"merchants": {}, "bookings": {}, "bookings_scoped": True,
+                "processors_split": True,
                 "answered": 0, "points": 0,
                 "week": "", "week_answered": 0,
                 # answered questions per answerer (person name, "user:<id>" or "");
@@ -160,6 +190,8 @@ class MerchantMemory:
             if "bookings_scoped" not in data:
                 # a file from before: its one-off answers carry bare ledger ids
                 self._data["bookings_scoped"] = not self._data["bookings"]
+            if "processors_split" not in data:
+                self._data["processors_split"] = not self._data["merchants"]
         self._migrate_owner_only_bookings()
         self._migrate_other_merchants()
 
@@ -256,6 +288,47 @@ class MerchantMemory:
             scoped = dict(list(scoped.items())[excess:])
         self._data["bookings"] = scoped
         self._data["bookings_scoped"] = True
+        return True
+
+    @property
+    def processors_split(self) -> bool:
+        return bool(self._data.get("processors_split", True))
+
+    def split_processor_rules(self, rows: Iterable[tuple[str, dict[str, Any]]]) -> bool:
+        """Hand a rule learned for a payment processor down to the merchants behind it. Once.
+
+        ``rows``: ``(booking ref, booking)`` of the whole ledger. What the user
+        answered keeps applying to every booking it reached: under the
+        booking's merchant now, or as a one-off answer where the line names
+        none. A category the AI gave is not handed down: it was asked about one
+        of the merchants only, so the others are asked about on their own.
+        Nothing a merchant or a booking already has is replaced.
+        """
+        if self.processors_split:
+            return False
+        merchants, bookings = self._data["merchants"], self._data["bookings"]
+        before, current = dict(merchants), set()
+        replaced: set[str] = set()
+        for ref, tx in rows:
+            new, old = merchant_key(tx), former_merchant_key(tx)
+            current.add(new)
+            rule = before.get(old) if old != new else None
+            if not rule:
+                continue
+            replaced.add(old)
+            category = None if rule.get("source") == "ai" else rule.get("category")
+            owner = rule.get("owner")
+            if not category and not owner:
+                continue
+            handed = {"category": category, **({"owner": owner} if owner else {})}
+            if new:
+                merchants.setdefault(new, handed)
+            else:
+                own = {k: v for k, v in (bookings.get(ref) or {}).items() if v}
+                self._store_booking(ref, {**handed, **own})
+        for old in replaced - current:
+            merchants.pop(old, None)
+        self._data["processors_split"] = True
         return True
 
     # --- lookups (used inside the categorisation chain) -------------------

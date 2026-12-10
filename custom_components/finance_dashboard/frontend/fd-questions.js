@@ -421,7 +421,7 @@ class FdQuestions extends HTMLElement {
   }
 
   /** Fresh card; a saved owner rule of the merchant is the active choice, but only a click is ever sent. */
-  _resetCard() { this._reach = "merchant"; this._owner = (this._card && this._card.owner) || ""; this._ownerTouched = false; this._more = false; this._msg = ""; this._rfOther = false; this._rfPick = new Set(); this._rfQuery = ""; }
+  _resetCard() { this._reach = this._isBooking(this._card) ? "booking" : "merchant"; this._owner = (this._card && this._card.owner) || ""; this._ownerTouched = false; this._more = false; this._msg = ""; this._rfOther = false; this._rfPick = new Set(); this._rfQuery = ""; }
 
   /** Refund card (#119): "does this refund belong to <expense>?" with confirm / other / no. */
   _refundCardHtml() {
@@ -493,6 +493,9 @@ class FdQuestions extends HTMLElement {
   }
 
   get _card() { return this._q[this._i]; }
+
+  /** A booking that names no merchant: no rule can be learned from it, the answer is for this one only. */
+  _isBooking(c) { return !!c && c.kind === "booking"; }
 
   _cats(card) {
     const { CAT_LABELS } = window._fd;
@@ -622,11 +625,11 @@ class FdQuestions extends HTMLElement {
   <button class="cat own" data-own="1" ${this._busy ? "disabled" : ""}>${tr("questions.own_account")}</button>
   <button class="more" data-act="more" aria-expanded="${this._more}">${this._more ? tr("questions.other_hide") : tr("questions.other")}</button>
   ${this._more ? `<div class="picker">${rest.map((k) => this._catBtn(k)).join("")}</div>` : ""}
-  <div class="sub">${tr("questions.reach")}</div>
+  ${this._isBooking(c) ? "" : `<div class="sub">${tr("questions.reach")}</div>
   <div class="seg" role="group" aria-label="${tr("questions.reach")}">
     <button data-reach="merchant" aria-pressed="${this._reach === "merchant"}">${tr("questions.reach_merchant", { merchant: escHtml(c.merchant) })}</button>
     <button data-reach="booking" aria-pressed="${this._reach === "booking"}">${c.count > 1 ? tr("questions.reach_booking_n", { n: c.count }) : tr("questions.reach_booking")}</button>
-  </div>
+  </div>`}
   ${people.length ? `<div class="sub">${tr("questions.owner")}</div>
   <div class="seg" role="group" aria-label="${tr("questions.owner")}">
     <button data-owner="" aria-pressed="${!owners.includes(this._owner)}">${tr("questions.owner_none")}</button>
@@ -718,7 +721,7 @@ class FdQuestions extends HTMLElement {
     sh.addEventListener("click", (e) => {
       const t = e.target.closest("button");
       if (!t || t.disabled) return;
-      if (t.dataset.own) { this._reach = "merchant"; return this._answer("transfers"); }
+      if (t.dataset.own) { if (!this._isBooking(this._card)) this._reach = "merchant"; return this._answer("transfers"); }
       if (t.dataset.cat) return this._answer(t.dataset.cat);
       if (t.dataset.rfpick) {
         if (this._rfPick.has(t.dataset.rfpick)) this._rfPick.delete(t.dataset.rfpick); else this._rfPick.add(t.dataset.rfpick);

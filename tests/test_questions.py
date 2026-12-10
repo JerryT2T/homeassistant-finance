@@ -626,3 +626,33 @@ def test_digest_names_the_whole_queue() -> None:
     assert notify._with_question_queue(SimpleNamespace(), {"questions_open": 1}, []) == {
         "questions_open": 1}
     assert notify._with_question_queue(mgr, None, []) is None
+
+
+@pytest.mark.asyncio
+async def test_a_booking_without_a_merchant_is_answered_on_its_own() -> None:
+    paypal = "PayPal Europe S.a.r.l. et Cie S.C.A"
+    one, two = (
+        {**_tx(paypal, f"10401234567{n} . , Ihr Einkauf bei", amount=-n, lid=f"id:{n}"),
+         "_account_key": "k"}
+        for n in (10, 20)
+    )
+    m = _Mgr([one, two])
+    m._derive_from_ledger()
+    cards = m.get_questions()["questions"]
+    assert [c["id"] for c in cards] == ["booking:k|id:20", "booking:k|id:10"]
+    with patch("custom_components.finance_dashboard.manager._questions.dt_util") as du:
+        du.now.return_value = NOW
+        with pytest.raises(QuestionError) as err:
+            await m.async_answer_question(
+                question_id=cards[0]["id"], category="leisure", reach="merchant")
+        assert err.value.code == "invalid_reach"
+        await m.async_answer_question(
+            question_id=cards[0]["id"], category="leisure", reach="booking",
+            bookings=cards[0]["booking_refs"])
+        assert (two["category"], one["category"]) == ("leisure", "other")
+        with pytest.raises(QuestionError) as err:  # already answered
+            await m.async_answer_question(
+                question_id=cards[0]["id"], category="leisure", reach="booking")
+        assert err.value.code == "unknown_question"
+    assert m._memory.known_merchants() == {}
+    assert [c["id"] for c in m.get_questions()["questions"]] == ["booking:k|id:10"]

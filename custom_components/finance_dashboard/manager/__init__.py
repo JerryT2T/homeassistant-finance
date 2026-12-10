@@ -397,6 +397,7 @@ class FinanceDashboardManager(
 
         await self._async_migrate_ledger_ids()
         await self._async_scope_booking_answers()
+        await self._async_split_processor_rules()
 
         # Processing changed since the ledger was written -> rebuild it from
         # the raw archive (no bank call).  Failure keeps the old ledger.
