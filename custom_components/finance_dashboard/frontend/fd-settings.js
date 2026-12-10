@@ -674,6 +674,7 @@ class FdSettings extends HTMLElement {
       ai: [["ai", "setup/ai"], ["consents", "setup/ai/consents"]], points: [["points", "setup/points"]],
       split: [["split", "setup/split"]],
     }[sec] || [];
+    let failed = false;
     for (const [key, path] of need) {
       if (!this._pending[key]) {
         if (this._d[key] !== undefined && !this._stale.has(key)) continue;
@@ -684,8 +685,11 @@ class FdSettings extends HTMLElement {
       } catch (e) {
         console.warn(`fd-settings: ${path} failed:`, e);
         this._msg[sec] = tr("settings.load_error");
+        failed = true;
       }
     }
+    // a later fetch that came through retires the error an earlier one left
+    if (!failed && this._msg[sec] === tr("settings.load_error")) this._msg[sec] = "";
     this._renderSec(sec);
   }
 
