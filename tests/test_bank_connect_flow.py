@@ -20,6 +20,7 @@ import pytest
 from custom_components.finance_dashboard import config_flow, connect, repairs
 from custom_components.finance_dashboard.account_identity import identity_key
 from custom_components.finance_dashboard.enablebanking_client import RateLimitExceeded
+from custom_components.finance_dashboard.fetch_budget import FetchBudget
 
 IBAN = "DE89370400440532013000"
 
@@ -111,6 +112,44 @@ async def test_probe_accounts_rate_limit_does_not_block_linking():
     assert out[0]["identity_key"] == identity_key(
         {"institution_id": "Sparkasse", "iban": IBAN, "id": "uid-1"}
     )
+
+
+async def test_probe_passes_the_users_request_on():
+    client = _client()
+    accounts = [{"id": "uid-1", "iban": IBAN}]
+    await connect.async_probe_accounts(
+        client, "Sparkasse", accounts, psu_ip="192.0.2.10", psu_ua="Mozilla/5.0 (Test)"
+    )
+    client.async_get_account_details.assert_awaited_once_with(
+        "uid-1", psu_ip="192.0.2.10", psu_ua="Mozilla/5.0 (Test)"
+    )
+
+
+async def test_probe_without_a_request_is_background_and_booked():
+    budget = FetchBudget()
+    client = _client()
+    accounts = [{"id": "uid-1", "iban": IBAN}]
+    await connect.async_probe_account_records(
+        client, "Sparkasse", accounts, budget=budget, bank_id="SUB1"
+    )
+    client.async_get_account_details.assert_awaited_once_with("uid-1", psu_ip=None, psu_ua=None)
+    assert budget.used_today("SUB1") == 1 and budget.blocked_until("SUB1") is None
+
+    client.async_get_account_details = AsyncMock(side_effect=RateLimitExceeded("limit"))
+    await connect.async_probe_account_records(
+        client, "Sparkasse", accounts, budget=budget, bank_id="SUB1"
+    )
+    assert budget.used_today("SUB1") == 2 and budget.blocked_until("SUB1") is not None
+
+
+async def test_attended_probe_spends_and_debounces_nothing():
+    budget = FetchBudget()
+    await connect.async_probe_account_records(
+        _client(), "Sparkasse", [{"id": "uid-1", "iban": IBAN}],
+        psu_ip="192.0.2.10", budget=budget, bank_id="SUB1",
+    )
+    assert budget.used_today("SUB1") == 0
+    assert budget.decide("SUB1", attended=True).allowed  # the first import is not swallowed
 
 
 async def test_probe_accounts_failure_aborts():
@@ -232,6 +271,52 @@ async def test_new_bank_full_flow(flow_cls, cred):
     stored = f.hass.config_entries.async_update_entry.call_args.kwargs["data"]["accounts"]
     assert stored[0]["id"] == "uid-1" and stored[0]["iban"] == IBAN
     assert stored[0]["key"] == data["accounts"][0]["identity_key"]
+
+
+@pytest.mark.parametrize(
+    ("request_", "expected"),
+    [
+        (
+            SimpleNamespace(remote="192.0.2.10", headers={"User-Agent": "Mozilla/5.0 (Test)"}),
+            {"psu_ip": "192.0.2.10", "psu_ua": "Mozilla/5.0 (Test)"},
+        ),
+        (SimpleNamespace(remote="192.0.2.10", headers={}), {"psu_ip": "192.0.2.10", "psu_ua": None}),
+        (
+            SimpleNamespace(remote=None, headers={"User-Agent": "x"}),
+            {"psu_ip": None, "psu_ua": None},
+        ),
+        (None, {"psu_ip": None, "psu_ua": None}),  # nothing is invented
+    ],
+)
+async def test_link_test_call_carries_the_resuming_request(flow_cls, cred, request_, expected):
+    from homeassistant.helpers.http import current_request
+
+    client = _client()
+    f = _flow(flow_cls, client)
+    f._code, f._aspsp_name = "CODE", "ING"
+    token = current_request.set(request_)
+    try:
+        await f.async_step_finish()
+    finally:
+        current_request.reset(token)
+    client.async_get_account_details.assert_awaited_once_with("uid-1", **expected)
+
+
+async def test_relink_without_a_request_is_booked_and_kept(flow_cls, cred):
+    """The re-link reloads the entry, so the spent call must reach the store first."""
+    manager = SimpleNamespace(
+        _budget=FetchBudget(), _persist_transactions=AsyncMock(), get_bank_status=list
+    )
+    sub = SimpleNamespace(
+        subentry_id="SUB1", title="ING", data={"aspsp_name": "ING", "aspsp_country": "DE"}
+    )
+    f = _flow(flow_cls, _client(), reconf=sub)
+    f.hass.data["finance_dashboard"] = {"entry-1": manager}
+    await f.async_step_reconfigure()
+    await f.async_step_authorize({"state": {}, "code": "C"})
+    assert (await f.async_step_finish())["type"] == "update"
+    assert manager._budget.used_today("SUB1") == 1
+    manager._persist_transactions.assert_awaited_once()
 
 
 async def test_duplicate_bank_is_rejected(flow_cls):

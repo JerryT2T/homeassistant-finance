@@ -73,6 +73,8 @@ from .const import (
     SUBENTRY_TYPE_BANK,
 )
 from .credential_manager import CredentialManager
+from .psu import current_psu
+from .runtime import get_manager
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -327,6 +329,31 @@ class BankSubentryFlow(ConfigSubentryFlow):
             self._client = await async_build_client(self.hass)
         return self._client
 
+    async def _async_probe(
+        self, client: Any, accounts: list[dict[str, Any]]
+    ) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+        """Test the linked accounts, attended: the user resumed this flow over HTTP.
+
+        Without a request in context nothing is invented: the calls are
+        background, and a re-linked bank's fetch budget books them.
+        """
+        psu_ip, psu_ua = current_psu()
+        sub = self._reconfigure_subentry
+        manager = get_manager(self.hass) if sub is not None and not psu_ip else None
+        try:
+            return await async_probe_account_records(
+                client,
+                self._aspsp_name,
+                accounts,
+                psu_ip=psu_ip,
+                psu_ua=psu_ua,
+                budget=getattr(manager, "_budget", None),
+                bank_id=sub.subentry_id if sub is not None else "",
+            )
+        finally:
+            if manager is not None:  # the re-link reloads the entry: keep what was spent
+                await manager._persist_transactions()
+
     def _store_account_records(self, entry: Any, records: list[dict[str, Any]]) -> None:
         """Merge the linked accounts into the entry's ``accounts`` list.
 
@@ -450,9 +477,7 @@ class BankSubentryFlow(ConfigSubentryFlow):
         try:
             client = await self._async_client()
             session = await async_complete_session(client, self._code)
-            accounts, records = await async_probe_account_records(
-                client, self._aspsp_name, session["accounts"]
-            )
+            accounts, records = await self._async_probe(client, session["accounts"])
         except Exception as exc:
             return self.async_abort(reason=map_exception(exc).reason)
         finally:

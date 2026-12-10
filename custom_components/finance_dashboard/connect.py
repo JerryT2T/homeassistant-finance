@@ -204,15 +204,29 @@ async def async_complete_session(client: Any, code: str) -> dict[str, Any]:
 
 
 async def async_probe_accounts(
-    client: Any, aspsp_name: str, accounts: list[dict[str, Any]]
+    client: Any,
+    aspsp_name: str,
+    accounts: list[dict[str, Any]],
+    *,
+    psu_ip: str | None = None,
+    psu_ua: str | None = None,
 ) -> list[dict[str, str]]:
     """Test call per account; returns subentry-safe ``[{uid, identity_key}]``."""
-    refs, _records = await async_probe_account_records(client, aspsp_name, accounts)
+    refs, _records = await async_probe_account_records(
+        client, aspsp_name, accounts, psu_ip=psu_ip, psu_ua=psu_ua
+    )
     return refs
 
 
-async def async_probe_account_records(
-    client: Any, aspsp_name: str, accounts: list[dict[str, Any]]
+async def async_probe_account_records(  # noqa: PLR0913 - keyword-only call context
+    client: Any,
+    aspsp_name: str,
+    accounts: list[dict[str, Any]],
+    *,
+    psu_ip: str | None = None,
+    psu_ua: str | None = None,
+    budget: Any = None,
+    bank_id: str = "",
 ) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     """Test call per account; returns ``(subentry refs, full account records)``.
 
@@ -224,6 +238,12 @@ async def async_probe_account_records(
     A rate limit on the test call must not block linking (the session is
     already valid): it falls back to the IBAN from the session response.
     Any other failure aborts so a broken link is never persisted.
+
+    ``psu_ip`` / ``psu_ua`` come from the request that resumed the flow and
+    make the calls attended.  Without them the bank counts the calls as
+    background: they are booked in ``budget`` (the manager's fetch budget) when
+    ``bank_id`` names a bank that is linked already.  An attended test call is
+    not recorded: its stamp would debounce the user's first import.
     """
     from .enablebanking_client import RateLimitExceeded
 
@@ -232,10 +252,18 @@ async def async_probe_account_records(
     for raw in accounts:
         uid = raw.get("id", "")
         iban = raw.get("iban", "")
+        background = budget if not psu_ip and bank_id else None
+        if background is not None:
+            akey = identity_key({"id": uid, "iban": iban, "institution_id": aspsp_name})
+            background.record_attempt(bank_id, akey, attended=False)
         try:
-            details = await client.async_get_account_details(uid)
+            details = await client.async_get_account_details(uid, psu_ip=psu_ip, psu_ua=psu_ua)
             iban = (details.get("account") or {}).get("iban") or iban
-        except RateLimitExceeded:
+        except RateLimitExceeded as rle:
+            if background is not None:
+                background.block(
+                    bank_id, retry_after_seconds=rle.retry_after_seconds, attended=False
+                )
             _LOGGER.info("Account test call rate-limited; using session data for identity")
         except Exception as exc:
             raise map_exception(exc) from exc
