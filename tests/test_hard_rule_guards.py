@@ -160,12 +160,9 @@ RAW_OWNER_SITES: dict[str, set[Site]] = {
     "who paid, not whose cost: the cost's owner comes from the classifier": {
         ("household_settle.py", "settlement_balances"),
     },
-    "a series carries its account's owner for contracts._owner_of": {
+    "a series carries its account's owner; the contract's owner comes from the chain": {
         ("recurring.py", "_build_series"),
         ("contracts.py", "_manual_series"),
-    },
-    "known gap: a contract's owner ignores the chain (package contract-dates-and-figures)": {
-        ("contracts.py", "_owner_of"),
     },
 }
 

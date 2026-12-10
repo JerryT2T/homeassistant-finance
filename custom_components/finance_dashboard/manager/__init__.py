@@ -73,7 +73,12 @@ from ..household_summary import (
     scale_plan_to_span,
     window_of_month,
 )
-from ..labels import apply_contract_categories, contract_categories
+from ..labels import (
+    apply_contract_categories,
+    apply_contract_owners,
+    contract_categories,
+    contract_owners,
+)
 from ..ownership import account_kind, apply_owner_set, clean_card_owners, owner_set_label
 from ..plan_match import assign_positions
 from ..runtime import is_shut_down
@@ -189,6 +194,8 @@ class FinanceDashboardManager(
         self._transfer_override_store = Store(hass, 1, STORAGE_KEY_TRANSFER_OVERRIDES)
         self._transfer_overrides: dict[str, bool] = {}
         self._contract_categories: dict[str, str] = {}
+        # booking -> owner the user set on its contract, same lifecycle
+        self._contract_owners: dict[str, str] = {}
         self._memory = None  # MerchantMemory, created in async_initialize
         self._recurring_patterns: list[dict[str, Any]] = []
         self._previous_balances: dict[str, float] = {}
@@ -819,22 +826,30 @@ class FinanceDashboardManager(
         }
 
     def remember_contract_categories(self, contracts: list[dict[str, Any]]) -> None:
-        """Contract views changed: their categories are what the bookings count under.
+        """Contract views changed: what their bookings count under follows.
 
-        The categories are rewritten in place, so a change bumps
+        Their category, and the owner the user set on the contract. Both are
+        written onto the bookings in place, so a change bumps
         ``_contract_cat_rev`` (part of the data-version cache key). The same
-        map on the same ledger list changes nothing and is skipped.
+        maps on the same ledger list change nothing and are skipped.
         """
         categories = contract_categories(contracts)
+        owners = contract_owners(contracts)
+        if owners:  # a removed person owns nothing
+            valid = self._valid_owners()
+            owners = {key: owner for key, owner in owners.items() if owner in valid}
         txs = self._transactions
         if (
             categories == getattr(self, "_contract_categories", None)
+            and owners == (getattr(self, "_contract_owners", None) or {})
             and getattr(self, "_contract_cat_applied_to", None) is txs
         ):
             return
         self._contract_categories = categories
+        self._contract_owners = owners
         self._contract_cat_applied_to = txs
         apply_contract_categories(txs, categories)
+        apply_contract_owners(txs, owners)
         self._contract_cat_rev = getattr(self, "_contract_cat_rev", 0) + 1
 
     async def _async_refresh_contract_categories(self) -> None:

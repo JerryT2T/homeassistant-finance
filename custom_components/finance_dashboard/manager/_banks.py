@@ -382,7 +382,7 @@ class BankMixin:
         if getattr(self, "_demo_mode", False) is True:
             return list(self._transactions)
         from ..account_identity import account_key
-        from ..labels import apply_contract_categories
+        from ..labels import apply_contract_categories, apply_contract_owners
 
         # Data version: whatever is derived from the ledger changed (cache keys).
         self._derive_version = getattr(self, "_derive_version", 0) + 1
@@ -453,6 +453,8 @@ class BankMixin:
 
         # A contract's category is what its bookings count under (#177).
         apply_contract_categories(flat, getattr(self, "_contract_categories", None))
+        owners = getattr(self, "_contract_owners", None) or {}
+        apply_contract_owners(flat, {k: o for k, o in owners.items() if _known(o)})
         self._contract_cat_applied_to = flat  # remember_contract_categories skips a no-op
 
         self._tx_by_account = tx_by_account

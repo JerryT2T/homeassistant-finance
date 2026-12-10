@@ -37,7 +37,7 @@ from ..const import (
 from ..contracts import async_get_store as async_get_contract_store
 from ..contracts import build_contracts, own_account_names
 from ..household import validate_category_overrides
-from ..household_summary import counted_transactions, pending_debits
+from ..household_summary import counted_transactions, owner_lookup, pending_debits
 from ..life_areas import LIFE_AREAS
 from ..merchants import POINT_EVERY
 from ..pots import Pot
@@ -364,7 +364,10 @@ class FinanceDashboardPlanPrefillView(HomeAssistantView):
             txns = counted_transactions(manager._transactions, manager._accounts)  # noqa: SLF001
             txns += pending_debits(manager._transactions)  # noqa: SLF001
             contracts = build_contracts(
-                txns, store, own_names=own_account_names(manager._accounts)  # noqa: SLF001
+                txns,
+                store,
+                own_names=own_account_names(manager._accounts),  # noqa: SLF001
+                owner_of=owner_lookup(manager),
             )
             await store.async_save_if_changed()
         return prefill.propose_positions(contracts, manager.budget_plan.positions)

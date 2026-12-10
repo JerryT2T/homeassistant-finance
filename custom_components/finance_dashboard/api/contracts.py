@@ -32,7 +32,7 @@ from ..contracts import (
 from ..labels import booking_key
 from ..recurring import PLAN_MODE_FIXED
 from ..pots import pot_coverage
-from ..household_summary import counted_transactions, pending_debits
+from ..household_summary import counted_transactions, owner_lookup, pending_debits
 from ..manager._derived import DerivedMixin
 from ..storage_guard import StorageReadOnlyError, check_writable
 from ._helpers import _get_manager, is_admin, read_only_response
@@ -71,6 +71,7 @@ async def _contracts_for(request: web.Request, manager, dismissed: list | None =
             store,
             own_names=own_account_names(manager._accounts),  # noqa: SLF001
             dismissed=dismissed,
+            owner_of=owner_lookup(manager),
         )
         await store.async_save_if_changed()
     remember = getattr(manager, "remember_contract_categories", None)

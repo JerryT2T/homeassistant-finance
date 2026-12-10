@@ -26,6 +26,7 @@ from __future__ import annotations
 import calendar
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
@@ -37,6 +38,7 @@ from .account_identity import account_key
 from .const import DOMAIN, STORAGE_VERSION
 from .labels import LabelError, booking_key, clean_ids
 from .own_accounts import is_own_name, own_account_names  # noqa: F401 - re-exported
+from .ownership import SOURCE_AI
 from .tx_dates import effective_date_str
 from .contract_kind import CATEGORY_DEFAULTS as KIND_CATEGORY_DEFAULTS
 from .contract_kind import (
@@ -779,12 +781,49 @@ def special_termination_default(series: dict[str, Any]) -> bool:
     return differing < 2
 
 
-def _owner_of(series: dict[str, Any], contract: Contract) -> str:
+# tx -> ``household_summary.owner_fields`` (the one owner chain)
+OwnerLookup = Callable[[dict[str, Any]], dict[str, Any]]
+
+
+def _chain_without_plan() -> OwnerLookup:
+    from .household_summary import owner_lookup
+
+    return owner_lookup(None)
+
+
+def _owner_of(
+    series: dict[str, Any],
+    contract: Contract,
+    bookings: dict[str, dict[str, Any]],
+    owner_of: OwnerLookup,
+) -> tuple[str, str]:
+    """``(owner, private)`` of a contract; owner is "shared", a person or "" (open).
+
+    What the user set on the contract, else the owner of its newest payment
+    from the one chain: a correction, rule or plan position counts here as in
+    every total. ``private`` names the account's person while nothing but an
+    AI guess calls a contract on a personal account shared: until somebody
+    confirms it, only that person (and an admin) sees it.
+    """
     if contract.owner:
-        return contract.owner
-    if series.get("account_type") == "shared":
-        return "shared"
-    return str(series.get("account_person") or "")
+        return contract.owner, ""
+    own = [bookings[k] for k in series.get("ledger_ids") or () if k in bookings]
+    if not own:  # added by hand and nothing booked yet
+        return ("shared" if series.get("source") == SOURCE_MANUAL else ""), ""
+    newest = max(own, key=lambda t: (_amount_of(t) < 0, effective_date_str(t)))
+    # its stamp is this contract's own owner, set on an earlier read
+    newest = {**newest, "_contract_owner": None}
+    found = owner_of(newest)
+    if found["owner"] == "shared" and found["owner_source"] == SOURCE_AI:
+        return "shared", str(owner_of({**newest, "_ai_tendency": None})["owner"])
+    return str(found["owner"]), ""
+
+
+def _amount_of(txn: dict[str, Any]) -> float:
+    try:
+        return float((txn.get("transactionAmount") or {}).get("amount") or 0)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _live_merges(store: ContractStore, structure: Any) -> dict[str, list[str]] | None:
@@ -817,6 +856,7 @@ def build_contracts(
     today: date | None = None,
     own_names: set[str] | frozenset[str] = frozenset(),
     dismissed: list[dict[str, Any]] | None = None,
+    owner_of: OwnerLookup | None = None,
 ) -> list[dict[str, Any]]:
     """Expense series with contract fields and derived deadlines.
 
@@ -825,9 +865,17 @@ def build_contracts(
     names (normalised): a payment to one of them is an own transfer the
     chain detector missed, never a contract. A list passed as ``dismissed``
     collects the series answered "Kein Vertrag" (see ``dismissed_view``),
-    so they can be listed and restored (#158).
+    so they can be listed and restored (#158). ``owner_of`` resolves a
+    booking's owner (``household_summary.owner_lookup``); without it the chain
+    runs without the household plan.
     """
     today = today or date.today()
+    owner_of = owner_of or _chain_without_plan()
+    bookings = {key: t for t in transactions if (key := booking_key(t))}
+
+    def view(s: dict[str, Any], c: Contract) -> dict[str, Any]:
+        return _contract_view(s, c, today, _owner_of(s, c, bookings, owner_of))
+
     structure = getattr(store, "structure", None)
     series_list = detect_series(
         transactions,
@@ -867,7 +915,7 @@ def build_contracts(
             # confirmed, or edited by the user: a contract, whatever the score says.
             # An empty record (an answer taken back, #158) stays a candidate.
             s = {**s, "candidate": False}
-        out.append(_contract_view({**s, "source": SOURCE_DETECTED}, store.get(s["id"]), today))
+        out.append(view({**s, "source": SOURCE_DETECTED}, store.get(s["id"])))
     manual = getattr(store, "manual", {})
     by_manual: dict[str, list[dict[str, Any]]] = {}
     if manual and structure and structure.assignments:
@@ -878,7 +926,7 @@ def build_contracts(
                 by_manual.setdefault(mid, []).append(txn)
     for mid, rec in manual.items():
         s = _manual_series(mid, rec, store.get(mid), today, by_manual.get(mid) or [])
-        out.append(_contract_view(s, store.get(mid), today))
+        out.append(view(s, store.get(mid)))
     out.sort(key=lambda c: (c["next_deadline"] is None, c["next_deadline"] or ""))
     return out
 
@@ -1014,7 +1062,9 @@ def _with_interval(s: dict[str, Any], interval: str | None, today: date) -> dict
     return out
 
 
-def _contract_view(s: dict[str, Any], c: Contract, today: date) -> dict[str, Any]:
+def _contract_view(
+    s: dict[str, Any], c: Contract, today: date, owner: tuple[str, str]
+) -> dict[str, Any]:
     s = _with_interval(s, c.interval, today)
     category = c.category or s["category"]
     suggested = s.get("kind_suggested") or KIND_CONTRACT
@@ -1090,7 +1140,8 @@ def _contract_view(s: dict[str, Any], c: Contract, today: date) -> dict[str, Any
         "kind": kind,
         "kind_suggested": suggested,
         "kind_trait": trait,
-        "owner": _owner_of(s, c),
+        "owner": owner[0],
+        "owner_private": owner[1],  # see _owner_of; never sent to a member
         "contract": {
             "start": c.start,
             "min_term_months": eff("min_term_months"),
@@ -1196,7 +1247,12 @@ def aggregate_view(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def visible_to(item: dict[str, Any], person: str | None) -> bool:
-    return item["owner"] == "shared" or (bool(person) and item["owner"] == person)
+    """Whether a member sees the contract: shared, or their own.
+
+    One that only an AI guess calls shared stays with its person.
+    """
+    owner = item.get("owner_private") or item.get("owner")
+    return owner == "shared" or (bool(person) and owner == person)
 
 
 # ---------------------------------------------------------------------------
@@ -1267,6 +1323,7 @@ async def async_fire_contract_events(
     *,
     today: date | None = None,
     own_names: set[str] | frozenset[str] = frozenset(),
+    owner_of: OwnerLookup | None = None,
 ) -> dict[str, Any]:
     """Notice-due and recurring-detected events from one contract pass.
 
@@ -1276,7 +1333,9 @@ async def async_fire_contract_events(
     read them (price increases) without a second pass.
     """
     store = await async_get_store(hass)
-    contracts = build_contracts(transactions, store, today=today, own_names=own_names)
+    contracts = build_contracts(
+        transactions, store, today=today, own_names=own_names, owner_of=owner_of
+    )
     before = set(store.notified)
     notice = _fire_notice_due(hass, store, contracts)
     recurring = _fire_recurring_detected(hass, store, contracts)

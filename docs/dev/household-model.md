@@ -56,6 +56,7 @@ classification, so `figures` and `home.py` can never disagree. The chain:
 | source | confidence | applies on |
 |---|---|---|
 | `correction` (this booking) | 100 | every account |
+| `contract` (owner the user set on the contract it belongs to, stamped as `_contract_owner`) | 97 | every account |
 | `merchant_rule` ("für alle von X merken") | 95 | every account |
 | `plan` (matched plan position's owner) | 90 | every account |
 | `series` (a recurring series decided once) | 85 | `{P,H}` only |
@@ -66,6 +67,11 @@ classification, so `figures` and `home.py` can never disagree. The chain:
 A confidence of 85 or more counts as done without asking. The derive step stamps the inputs on each
 booking (`_account_household_use`, `_owner_override` + `_owner_scope` booking|merchant,
 `_series_owner`, `_ai_tendency`, `_household_categories`); the plan position is matched at read time.
+
+A contract's owner is the one set in its sheet, else the chain's owner of its newest payment
+(`contracts._owner_of`). The sheet's owner goes back to every booking of the contract
+(`labels.contract_owners`, applied like the contract's category). A contract on a `{P,H}` account that
+only the AI calls shared shows as shared to that person and admins (`owner_private`, `contracts.visible_to`).
 
 Settlement (`household_settle.settlement_balances`): from the counted, netted bookings, personal spend
 paid from a `{H}` account is owed to the household by that person; household spend paid from a `{P}` or

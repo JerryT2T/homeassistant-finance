@@ -11,15 +11,16 @@ ledger being derived again:
 
 - ``_derive_version``: bumped by every re-derivation from the ledger
   (ingest, reprocess, an answer, an owner or transfer override);
-- ``_contract_cat_rev``: bumped when contract categories rewrite booking
-  categories in place (``remember_contract_categories``);
+- ``_contract_cat_rev``: bumped when contract categories or owners rewrite
+  bookings in place (``remember_contract_categories``);
 - the label and refund stores' ``revision``: bumped inside their own saves,
   so no write path can skip it;
 - the ledger list's identity and length, the accounts and the transfer
   overrides, and the day (contract deadlines move with it).
 
 The contract list additionally keys on the contract store's state instead of
-a revision: an override is tried in memory before it is saved (``split``).
+a revision: an override is tried in memory before it is saved (``split``). It
+also keys on the household plan, which decides who owns a contract.
 Every key is read in the same synchronous step as the build it belongs to: an
 ``await`` in between could file old data under a newer key. Demo mode bypasses
 the cache. Cache only, never a bank call.
@@ -82,6 +83,15 @@ def contract_store_digest(store: Any) -> str:
     return hashlib.sha256(blob.encode()).hexdigest()
 
 
+def plan_digest(host: Any) -> str | None:
+    """The household plan: a position a contract pays decides who owns it."""
+    plan = getattr(host, "budget_plan", None)
+    if plan is None:
+        return None
+    blob = json.dumps(plan.to_dict(), sort_keys=True, default=str)
+    return hashlib.sha256(blob.encode()).hexdigest()
+
+
 class DerivedMixin:
     """``_derived`` (the cache) and the cached contract list."""
 
@@ -139,7 +149,7 @@ class DerivedMixin:
         The caller gets its own copy.
         """
         from ..contracts import async_get_store, build_contracts, own_account_names
-        from ..household_summary import counted_transactions, pending_debits
+        from ..household_summary import counted_transactions, owner_lookup, pending_debits
 
         store = await async_get_store(self._hass)
 
@@ -148,12 +158,16 @@ class DerivedMixin:
             txns = counted_transactions(self._transactions, self._accounts)
             txns += pending_debits(self._transactions)
             contracts = build_contracts(
-                txns, store, own_names=own_account_names(self._accounts), dismissed=found
+                txns,
+                store,
+                own_names=own_account_names(self._accounts),
+                dismissed=found,
+                owner_of=owner_lookup(self),
             )
             return contracts, found
 
         def key() -> tuple[Any, ...]:
-            return (self._data_key(), id(store), contract_store_digest(store))
+            return (self._data_key(), id(store), contract_store_digest(store), plan_digest(self))
 
         if getattr(self, "_demo_mode", False):
             contracts, found = build()

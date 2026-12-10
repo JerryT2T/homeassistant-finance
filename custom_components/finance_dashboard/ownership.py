@@ -13,7 +13,8 @@ Old configs have no ``household_use`` and read as ``False``: no meaning change.
 
 The chain (:func:`resolve_owner_detail`, the one resolver every view uses):
 
-* every account: correction (this booking) 100 > merchant rule 95 > plan position 90;
+* every account: correction (this booking) 100 > the owner set on the contract it
+  belongs to 97 > merchant rule 95 > plan position 90;
 * ``{P, H}`` then: series decision 85 > category default 70 > AI tendency 60 >
   the person, 50;
 * ``{P}``: the person, 100; ``{H}``: household, 100; ``open``: open, 0.
@@ -42,6 +43,7 @@ KIND_HOUSEHOLD = "household"
 KINDS = (KIND_OPEN, KIND_PERSON, KIND_PERSON_HOUSEHOLD, KIND_HOUSEHOLD)
 
 SOURCE_CORRECTION = "correction"
+SOURCE_CONTRACT = "contract"
 SOURCE_MERCHANT_RULE = "merchant_rule"
 SOURCE_PLAN = "plan"
 SOURCE_SERIES = "series"
@@ -52,6 +54,7 @@ SOURCE_CARD = "card"
 
 CONFIDENCE = {
     SOURCE_CORRECTION: 100,
+    SOURCE_CONTRACT: 97,
     SOURCE_MERCHANT_RULE: 95,
     SOURCE_PLAN: 90,
     SOURCE_SERIES: 85,
@@ -184,15 +187,18 @@ def resolve_owner_detail(  # noqa: PLR0911
     ``OWNER_SHARED`` or ``open``. See the module doc for the chain.
 
     Reads the stamps the derive step puts on the booking: ``_owner_override``
-    (+ ``_owner_scope``), ``_series_owner``, ``_ai_tendency``,
+    (+ ``_owner_scope``), ``_contract_owner``, ``_series_owner``, ``_ai_tendency``,
     ``_household_categories``, ``_account_type|person|household_use``.
     """
     if correction:
         return _norm(str(correction)), SOURCE_CORRECTION, CONFIDENCE[SOURCE_CORRECTION]
     override = str(tx.get("_owner_override") or "")
+    if override and tx.get("_owner_scope") == SCOPE_BOOKING:
+        return _norm(override), SOURCE_CORRECTION, CONFIDENCE[SOURCE_CORRECTION]
+    contract = str(tx.get("_contract_owner") or "")
+    if contract:
+        return _norm(contract), SOURCE_CONTRACT, CONFIDENCE[SOURCE_CONTRACT]
     if override:
-        if tx.get("_owner_scope") == SCOPE_BOOKING:
-            return _norm(override), SOURCE_CORRECTION, CONFIDENCE[SOURCE_CORRECTION]
         return _norm(override), SOURCE_MERCHANT_RULE, CONFIDENCE[SOURCE_MERCHANT_RULE]
     if position is not None:
         return _norm(str(position.owner or OWNER_SHARED)), SOURCE_PLAN, CONFIDENCE[SOURCE_PLAN]

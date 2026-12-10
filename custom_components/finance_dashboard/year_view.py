@@ -183,7 +183,7 @@ def fixed_year(contracts: list[dict[str, Any]] | None, view: str, person: str | 
 
     Person view: the person's own contracts; household view: shared ones only
     (a person's contract is private). Candidates and ended series never count.
-    Contracts spell the household ``"shared"`` (``contracts._owner_of``), not
+    Contracts spell the household ``"shared"`` (``owner_fields``), not
     ``OWNER_SHARED``; both are read, ``owner`` is the contracts filter token.
     """
     owner = person if view == "person" else CONTRACT_SHARED

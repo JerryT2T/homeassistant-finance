@@ -80,7 +80,7 @@ from .cycle import (
     typical_length,
 )
 from .entity import home_currency
-from .household_summary import Classifier, owner_fields, person_incomes
+from .household_summary import owner_lookup, person_incomes
 from .life_areas import is_income
 from .setup_wizard import (
     amount_of,
@@ -162,14 +162,8 @@ def _owner_resolver(manager: Any) -> Callable[[dict[str, Any]], str]:
     With the manager's plan when it has one; without it the booking's own
     corrections, rules and account still decide.
     """
-    clf = Classifier(None, None)
-    build = getattr(manager, "_classifier", None)
-    if build is not None:
-        try:
-            clf = build()
-        except Exception:  # no plan must not stop the checks
-            _LOGGER.exception("Owner lookup without the household plan")
-    return lambda tx: str(owner_fields(clf, tx)["owner"])
+    lookup = owner_lookup(manager)
+    return lambda tx: str(lookup(tx)["owner"])
 
 
 def detect_large_debits(
@@ -406,8 +400,10 @@ def detect_price_increases(
             continue
         last = round(abs(float(pc.get("last") or 0)), 2)
         exc = _exc(
-            # "" = nobody assigned yet: not shared, so its name stays out of the notice
-            "price_increase", f"{c['id']}:{last:.2f}", str(c.get("owner") or ""),
+            # "" = nobody assigned yet: not shared, so its name stays out of the notice;
+            # nor is one only the AI calls shared (``contracts.visible_to``)
+            "price_increase", f"{c['id']}:{last:.2f}",
+            str(c.get("owner_private") or c.get("owner") or ""),
             str(c.get("display_name") or c.get("creditor") or ""), last, day,
         )
         exc["previous"] = round(abs(float(pc.get("previous") or 0)), 2)
@@ -697,6 +693,7 @@ async def _contract_pass(
             counted_transactions(manager._transactions, accounts),  # noqa: SLF001
             today=today,
             own_names=own_account_names(accounts),
+            owner_of=owner_lookup(manager),
         )
     except Exception:  # noqa: BLE001 - a contract-store problem must not stop the rest
         _LOGGER.exception("Contract events failed")

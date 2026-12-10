@@ -266,6 +266,38 @@ def contract_categories(contracts: list[dict[str, Any]]) -> dict[str, str]:
     return out
 
 
+def contract_owners(contracts: list[dict[str, Any]]) -> dict[str, str]:
+    """Booking key -> the owner the user set on the contract the booking belongs to.
+
+    Only a choice made in the sheet of a detected contract: what a contract
+    shows without one comes from its bookings, and a contract added by hand
+    starts as "shared" without anybody choosing it.
+    """
+    out: dict[str, str] = {}
+    for item in contracts:
+        stored = (item.get("contract") or {}).get("stored") or {}
+        owner = stored.get("owner")
+        if not owner or item.get("candidate") or item.get("source") == "manual":
+            continue
+        for lid in item.get("ledger_ids") or []:
+            out[lid] = str(owner)
+    return out
+
+
+def apply_contract_owners(transactions: list[dict[str, Any]], owners: dict[str, str]) -> None:
+    """Stamp a contract's owner on its bookings, in place (``ownership`` reads it).
+
+    A booking that left its contract, or whose contract has no owner any more,
+    loses the stamp.
+    """
+    for txn in transactions:
+        owner = owners.get(booking_key(txn) or "")
+        if owner:
+            txn["_contract_owner"] = owner
+        else:
+            txn.pop("_contract_owner", None)
+
+
 def apply_contract_categories(
     transactions: list[dict[str, Any]], categories: dict[str, str] | None
 ) -> None:

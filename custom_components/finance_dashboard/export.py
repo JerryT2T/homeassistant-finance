@@ -230,7 +230,7 @@ async def _async_labels_of(
     """Inherited, own and automatic labels per booking; ``None`` when unavailable."""
     from .contracts import async_get_store, build_contracts, own_account_names
     from .counted import counted_transactions
-    from .household_summary import pending_debits
+    from .household_summary import owner_lookup, pending_debits
     from .labels import async_get_label_store, booking_key, resolve_bookings
 
     try:
@@ -242,7 +242,12 @@ async def _async_labels_of(
             ledger = manager._transactions  # noqa: SLF001
             accounts = manager._accounts  # noqa: SLF001
             txns = counted_transactions(ledger, accounts) + pending_debits(ledger)
-            contracts = build_contracts(txns, store, own_names=own_account_names(accounts))
+            contracts = build_contracts(
+                txns,
+                store,
+                own_names=own_account_names(accounts),
+                owner_of=owner_lookup(manager),
+            )
             await store.async_save_if_changed()
         resolved = resolve_bookings(transactions, contracts, labels.bookings)
         names = dict(labels.custom)

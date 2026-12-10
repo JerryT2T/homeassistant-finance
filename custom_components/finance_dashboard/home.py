@@ -44,7 +44,7 @@ from .const import (
     OWNER_SHARED,
     POSITION_KIND_FIXED,
 )
-from .contracts import is_own_name, own_account_names
+from .contracts import is_own_name, own_account_names, visible_to
 from .counted import (
     counted_transactions,
     income_payer,
@@ -962,6 +962,11 @@ def build_home(  # noqa: PLR0912, PLR0915
     transactions = pending + net_counted(booked, refund_allocations)
     plan_people = plan_persons(plan, accounts)
     user_mapped = bool(person)
+
+    def seen(rows: Any) -> list[dict[str, Any]]:
+        # an admin sees every contract, a member the ones of the contracts tab
+        return [c for c in rows or [] if include_recent or visible_to(c, viewer_person)]
+
     persons_cfg = persons
     banks = banks or []
     if horizon not in HORIZONS:
@@ -1298,7 +1303,7 @@ def build_home(  # noqa: PLR0912, PLR0915
 
     if view == "household" and horizon == "cycle" and insight_inputs is not None:
         out["insight"] = _insight(
-            insight_inputs, transactions,
+            {**insight_inputs, "contracts": seen(insight_inputs.get("contracts"))}, transactions,
             plan=plan, plan_people=plan_people, persons=persons_cfg, today=today,
         )
 
@@ -1333,7 +1338,7 @@ def build_home(  # noqa: PLR0912, PLR0915
             today=today,
             view=view,
             person=person,
-            contracts=extra.get("contracts"),
+            contracts=seen(extra.get("contracts")),
             is_admin=include_recent,
             ledger_earliest=extra.get("ledger_earliest"),
             split_options=extra.get("split_options") or split_options,
