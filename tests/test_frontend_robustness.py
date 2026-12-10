@@ -60,6 +60,7 @@ def test_every_locale_key_is_used() -> None:
     """A dead or misspelled key fails: each is a literal or starts like a built one."""
     paths = [*FRONTEND.glob("*.js"), *FRONTEND.parent.rglob("*.py")]
     src = "\n".join(p.read_text(encoding="utf-8") for p in paths)
+    src = re.sub(r"^const FB = \{.*?^\};$", "", src, flags=re.S | re.M)  # a fallback copy is no use
     literals = set(re.findall(r"""["'`]([a-z]\w*(?:\.\w+)+)["'`]""", src))
     # `prefix.${x}` and "prefix." + x
     built = tuple(set(re.findall(r"""["'`]([a-z]\w*\.[\w.]*)(?:\$\{|["']\s*\+)""", src)))
@@ -227,7 +228,7 @@ def test_setup_summary_escapes_person_names_once() -> None:
 
 def test_shared_focus_helpers_are_exported() -> None:
     src = _src("fd-shared-styles.js")
-    for name in ("isTextTarget", "deepActive", "focusables", "trapTab", "focusKey", "restoreFocus"):
+    for name in ("isTextTarget", "deepActive", "trapTab", "focusKey", "restoreFocus"):
         assert re.search(rf"^function {name}\(", src, re.M), name
         assert re.search(rf"^  {name},$", src, re.M), name
     assert "isContentEditable" in src

@@ -148,16 +148,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .tag { padding: 0 7px; border: 1px dashed var(--fd-t3); border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); color: var(--fd-t2); white-space: nowrap; }
 .more { display: flex; align-items: center; width: 100%; min-height: var(--fd-touch); margin-top: 2px; padding: 0; border: 0; border-top: 1px solid var(--fd-line); background: transparent; color: var(--fd-a-tx); text-align: left; }
 .link { min-height: var(--fd-touch); padding: 0 4px; border: 0; background: transparent; color: var(--fd-a-tx); font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }
-.tank { position: relative; height: 96px; margin-top: 10px; border-radius: 12px; background: var(--fd-a50); overflow: hidden; }
-.tank > i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--c); opacity: .85; }
-.tank > b { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px dashed var(--fd-a900); }
-.tank > .ta { position: absolute; right: 14px; bottom: 10px; max-width: calc(100% - 28px); text-align: right; font-size: 28px; font-weight: 500; line-height: 1.05; color: var(--fd-t1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tank > .ta small { display: block; font-size: var(--fd-fs-cap); font-weight: 400; color: var(--fd-t2); }
-.flip { animation: flipin var(--fd-dur-slow) var(--fd-ease); }
-@keyframes flipin { from { opacity: 0; transform: rotateY(60deg); } }
 .info { flex: none; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: var(--fd-touch); height: var(--fd-touch); margin: -10px 0 -10px -6px; border: 0; border-radius: 50%; background: transparent; color: var(--fd-a-tx); font-size: var(--fd-fs-sub); vertical-align: middle; }
-.verdict { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
-.verdict .chip { padding: 3px 12px; font-size: var(--fd-fs-sub); }
 .know { display: flex; gap: 10px; align-items: flex-start; border-left: 4px solid var(--fd-a500); }
 .know b { display: block; margin-bottom: 2px; font-size: var(--fd-fs-cap); letter-spacing: .06em; text-transform: uppercase; color: var(--fd-a-tx); }
 .cmp { height: 8px; margin: 4px 0; border-radius: 4px; background: var(--fd-sunk); overflow: hidden; }
@@ -1184,34 +1175,6 @@ class FdHome extends HTMLElement {
       ${this._srNote(sr)}
       <div class="tiles two"><div class="tile"><span>${this._t("home.week.per_day")}</span><b>${this._m(perDay, false)}</b></div>
       <div class="tile"><span>${this._srCaption(sr, d)}</span><b>${this._m(sr.remaining, false)}</b></div></div></section>`;
-  }
-
-  _cycleBlock(d) {
-    const cy = d.cycle || {};
-    const range = `${this._day(cy.start)} – ${this._day(cy.end)}`;
-    const infoLbl = this._flipped ? this._t("home.cycle.back") : this._t("home.cycle.info");
-    const head = (extra) => `<div class="h"><span>${this._t("home.cycle.title")} ${this._e(range)}<button class="info" data-act="flip" data-tip="${this._e(infoLbl)}" aria-label="${this._e(infoLbl)}" aria-pressed="${this._flipped}">${this._flipped ? "×" : "ⓘ"}</button></span><span class="sub">${extra}</span></div>`;
-    const dayTxt = this._t("home.cycle.day", { n: cy.day, total: cy.days });
-    if (this._flipped) {
-      const rule = this._t(`home.cycle.rule.${cy.rule || "calendar_fallback"}`, { name: this._e(cy.anchor || "") });
-      return `<section class="card flip">${head(dayTxt)}<p style="margin:6px 0 0">${rule}</p></section>`;
-    }
-    const sr = this._spielraum(d);
-    if (sr.kind === "loading" || sr.kind === "none") return `<section class="card">${head(dayTxt)}</section>${this._srEmpty(sr)}`;
-    const frac = sr.budget > 0 ? Math.min(1, Math.max(0, sr.spent / sr.budget)) : 0;
-    const soll = this._soll(d);
-    const delta = sr.budget * soll - sr.spent;
-    const verdictKey = sr.status === "over" ? "over" : sr.status === "knapp" ? "knapp" : "good";
-    return `<section class="card ${this._cls(sr.status)} flip">${head(dayTxt)}
-      <div class="verdict"><span class="chip">${this._t("home.cycle.verdict." + verdictKey)}</span>
-        ${sr.budget > 0 ? `<span class="muted">${this._t(delta >= 0 ? "home.cycle.ahead" : "home.cycle.behind", { amount: this._m(Math.abs(delta), false) })}</span>` : ""}</div>
-      <div class="tank" role="img" aria-label="${this._e(this._srCaption(sr, d))}: ${this._m(sr.remaining, false)}">
-        <i style="width:${(frac * 100).toFixed(1)}%"></i><b style="left:${(soll * 100).toFixed(1)}%" aria-hidden="true"></b>
-        <div class="ta">${this._m(sr.remaining, false)}<small>${this._srCaption(sr, d)}</small></div></div>
-      ${this._srNote(sr)}
-      <div class="tiles"><div class="tile"><span>${this._t(sr.kind === "pots" ? "home.cycle.budget" : "home.cycle.income")}</span><b>${this._m(sr.budget, false)}</b></div>
-        <div class="tile"><span>${this._t("home.cycle.spent")}</span><b>${this._m(sr.spent, false)}</b></div>
-        <div class="tile"><span>${this._t("home.cycle.per_day")}</span><b>${this._m(Math.max(0, sr.remaining) / this._daysLeft(d), false)}</b></div></div></section>`;
   }
 
   /** Household, phones: money on accounts nobody owns yet. Desktop names it in fd-cycle-detail. */

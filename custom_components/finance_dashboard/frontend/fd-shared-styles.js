@@ -69,8 +69,7 @@ export function escHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
-/** Category color mapping (life areas, issue #112). Unknown slugs: use CAT_FALLBACK_COLOR. */
-export const CAT_FALLBACK_COLOR = "#6b7280";
+/** Category color mapping (life areas, issue #112). */
 export const CAT_COLORS = {
   housing_cold: "#3b82f6",
   housing_warm: "#f97316",
@@ -176,12 +175,6 @@ export const CAT_ICONS = {
  *  Never a status hue, never the desktop purple, never the household neutral. */
 export const MEMBER_COLORS = [
   "var(--fd-person-a)", "var(--fd-person-b)", "var(--fd-person-c)", "var(--fd-person-d)",
-];
-
-/** German month names (abbreviated). */
-export const MONTH_NAMES = [
-  "Jan", "Feb", "Mär", "Apr", "Mai", "Jun",
-  "Jul", "Aug", "Sep", "Okt", "Nov", "Dez",
 ];
 
 /**
@@ -820,16 +813,13 @@ window._fd = {
   eur,
   money,
   numFmt,
-  numLocale,
   pct,
   CAT_COLORS,
   CAT_LABELS,
   CAT_ICONS,
-  CAT_FALLBACK_COLOR,
   catLabel,
   isIncomeCat,
   MEMBER_COLORS,
-  MONTH_NAMES,
   SHARED_CSS,
   t,
   tSync,
@@ -846,7 +836,6 @@ window._fd = {
   INTEGRATION_PATH,
   isTextTarget,
   deepActive,
-  focusables,
   trapTab,
   focusKey,
   keyOf,

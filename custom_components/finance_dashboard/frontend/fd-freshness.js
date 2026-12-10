@@ -26,7 +26,6 @@ const DOMAIN = "finance_dashboard";
 /*FB-START*/
 const FB = {
   de: {
-    "fr.back": "Zurück",
     "fr.title": "Aktualität",
     "fr.loading": "Wird geladen …",
     "fr.error": "Die Aktualität konnte nicht geladen werden.",
@@ -102,7 +101,6 @@ const FB = {
     "fr.ai.settings": "KI-Einstellungen",
   },
   en: {
-    "fr.back": "Back",
     "fr.title": "Freshness",
     "fr.loading": "Loading …",
     "fr.error": "Freshness could not be loaded.",
