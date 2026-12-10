@@ -134,7 +134,7 @@ h3 { margin: 0 0 4px; font-size: var(--fd-fs-sub); font-weight: 500; }
 .ct .nm { min-width: 0; display: flex; align-items: center; gap: 8px; font-weight: 500; }
 .ct .nm i { flex: none; font-style: normal; }
 .ct .nm span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ct .amt { flex: none; text-align: right; }
+.ct .amt { flex: none; margin-left: auto; text-align: right; }
 .ct .amt b { display: block; font-weight: 500; }
 .ct .l1 .chev { flex: none; margin-left: -2px; color: var(--fd-t3); font-size: var(--fd-fs-figure); line-height: 1; }
 .l2.sb { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 8px 0 0; }
