@@ -137,7 +137,7 @@ async def test_a_booking_label_pushes_unless_refused() -> None:
         assert res.status in (400, 404)
         push.assert_not_awaited()
         res = await view.put(env.request({"labels": ["refundable"]}), env.key(env.other))
-    assert res.status == 200 and res.data["labels"] == ["refundable"]
+    assert res.status == 200 and res.data["labels_own"] == ["refundable"]
     push.assert_awaited_once()
 
 

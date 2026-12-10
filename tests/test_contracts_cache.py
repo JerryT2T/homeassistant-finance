@@ -215,6 +215,7 @@ def _manager():
     hass = MagicMock()
     hass.data = {DOMAIN: {"_label_store": labels, "_refund_store": refunds}}
     mgr._hass = hass
+    mgr._entry = SimpleNamespace(data={})
     mgr._accounts = []
     mgr._transactions = [
         {"_account_key": "k", "_ledger_id": "E", "bookingDate": "2026-03-01",
