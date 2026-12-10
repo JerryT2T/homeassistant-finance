@@ -126,8 +126,10 @@ _NO_REFUND_CREDIT = (
     r"(?!\w*(?:(?:ü|ue)berweisungs?|dauerauftrags?|echtzeit|sepa|bank|konto|scheck"
     r"|gehalts?|lohn|renten?|pensions?|bez(?:ü|ue)ge|zins(?:en)?|dividenden?|ertrags?)gutschrift)"
 )
+# A loan paid back is no refund of something bought; a card's balance may be.
+_NO_REFUND_LOAN = r"(?!\w*(?:darlehen|kredit(?!karte))\w*r(?:ü|ue)ckzahlung)"
 _REFUND = _words(
-    r"\w*erstattung\w*", r"\w*r(?:ü|ue)ckzahlung\w*",
+    r"\w*erstattung\w*", _NO_REFUND_LOAN + r"\w*r(?:ü|ue)ckzahlung\w*",
     _NO_REFUND_CREDIT + r"\w*gutschrift\w*", r"\w*storno\w*",
     r"\w*retoure\w*", r"refund\w*", r"r(?:ü|ue)cklastschrift\w*",
     r"lastschriftr(?:ü|ue)ckgabe\w*", r"r(?:ü|ue)ckbuchung\w*",

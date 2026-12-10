@@ -104,6 +104,9 @@ def _category(name, text, amount):
         ("Musterbank AG", "Umbuchung", -10, "transfers"),
         ("Muster Gartenbau GmbH", "Umbuchung", -10, "other"),
         ("", "Umbuchung Pflegegeld", 300, "transfers"),
+        ("", "Umbuchung Reise 2027", -300, "transfers"),  # nobody named who would charge a fee
+        ("Lena Beispiel", "Übertrag Reise", -300, "transfers"),  # never a fee
+        ("Muster Reisebüro", "Umbuchung Reise", -30, "other"),
         # income from someone whose name is an expense keyword
         ("AOK Musterland", "Krankengeld", 1980, "income_state"),
         ("Techniker Krankenkasse", "Mutterschaftsgeld", 390, "income_state"),
@@ -120,6 +123,11 @@ def _category(name, text, amount):
         ("Acme", "Kostenerstattung", 120, "income_refund"),
         ("Acme", "Kautionsrückzahlung", 120, "income_refund"),
         ("Acme", "Rückbuchung", 120, "income_refund"),
+        ("Acme", "Kreditkartenrückzahlung", 120, "income_refund"),
+        # a loan paid back is none
+        ("Max Maler", "Darlehensrückzahlung", 500, "finance"),
+        ("Max Maler", "Kreditrueckzahlung", 500, "finance"),
+        ("Max Maler", "Privatdarlehensrückzahlung", 500, "finance"),
         ("Max", "Überweisungsgutschrift", 120, "income_private"),
         ("Max", "Warengutschrift 123", 120, "income_refund"),
         ("Max", "Teilstorno 123", 120, "income_refund"),
@@ -154,6 +162,9 @@ def test_transfer_to_a_member_of_the_household():
     cat.set_own_accounts(OwnAccounts(), [{"name": "Anna Muster"}])
     assert cat.categorize(_tx("ANNA MUSTER", "Transfer")) == "transfers"
     assert cat.categorize(_tx("Max Maler", "Transfer")) == "other"
+    # a travel fund is no rebooked journey
+    assert cat.categorize(_tx("Anna Muster", "Übertrag Reise")) == "transfers"
+    assert cat.categorize(_tx("Anna Muster", "Umbuchung Reise 2027")) == "transfers"
 
 
 # --- a learned merchant and money that comes in ------------------------------

@@ -224,6 +224,7 @@ _TRANSFER_SCHEME = re.compile(
 )
 # the banks' own vocabulary for it, also as the end of a compound ("Kontoübertrag")
 _TRANSFER_WORD = re.compile(r"(?:umbuchung(?:en)?|uebertrag(?:s|es)?)\b")
+_REBOOKING_WORD = re.compile(r"umbuchung(?:en)?\b")
 _TRANSFER_WEAK = re.compile(r"\btransfers?\b")
 # An "Umbuchung" of a journey or an appointment costs a fee ("Termingeld" is an account).
 _REBOOKING = re.compile(
@@ -368,12 +369,20 @@ class TransactionCategorizer:
         if _TRANSFER_WORD.search(text):
             name = _counterparty(transaction)
             business = is_business_name(name) and not _BANK_NAME.search(fold(name))
-            if not business and not _REBOOKING.search(text):
+            # a fee needs somebody to charge it: a company, not a member of the household
+            fee = (
+                not self._is_us(name)
+                and _REBOOKING.search(text)
+                and _REBOOKING_WORD.search(text)
+            )
+            if not business and not fee:
                 return True
-        if not _TRANSFER_WEAK.search(text):
-            return False
         # "Transfer" alone is said of any payment: only without a counterparty, or to a member
-        name = " ".join(_counterparty(transaction).lower().split())
+        return bool(_TRANSFER_WEAK.search(text)) and self._is_us(_counterparty(transaction))
+
+    def _is_us(self, name: str) -> bool:
+        """No counterparty named, or a member of the household."""
+        name = " ".join(name.lower().split())
         return not name or is_own_name(name, self._household)
 
     def _search_text(self, transaction: dict[str, Any], *, with_name: bool = True) -> str:
