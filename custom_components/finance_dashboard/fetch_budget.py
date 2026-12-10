@@ -181,6 +181,16 @@ class FetchBudget:
             rec["scheduled"] = int(rec.get("scheduled", 0)) + 1
         bank["used"][account_key] = rec
 
+    def restore_attended(self, bank_id: str, at: str | None) -> None:
+        """Put back the attended stamp of before a fetch that was cut off.
+
+        The debounce catches a double click, not the retry after an abort.
+        """
+        self._bank(bank_id)["last_attended_at"] = at
+
+    def last_attended_at(self, bank_id: str) -> str | None:
+        return self._bank(bank_id)["last_attended_at"]
+
     def record_success(
         self, bank_id: str, now: datetime | None = None, *, account_key: str = ""
     ) -> None:

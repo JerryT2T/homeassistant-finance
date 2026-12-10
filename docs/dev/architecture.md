@@ -84,7 +84,10 @@ The panel polls `GET /refresh_status` (cache only) until `import.running` is fal
 `import.outcome`; a panel opened meanwhile follows the same import, a second POST joins it. An unload (reload,
 disable) cancels a running import: `async_shutdown` stops the fetch, waits for it and for a rebuild
 or history import holding `_refresh_lock`, saves once and closes the ledger, so the next manager
-never shares the file; the run's outcome is `interrupted`, bookings already ingested are kept. The `refresh_transactions` service and the refresh button call
+never shares the file; the run's outcome is `interrupted`, bookings and balances already fetched are kept.
+New bookings wait in the ledger meta (`unannounced`) until a run gets to its end, which fires their
+`transaction_new`; the 60 s debounce of a bank the run did not finish is taken back, so the import can be
+repeated at once. The `refresh_transactions` service and the refresh button call
 the manager directly, without a request and so as background fetches. Cache-read endpoints (`/balances`, `/transactions`, `/summary`, `/refresh_status`)
 never hit the bank.
 

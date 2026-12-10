@@ -49,6 +49,10 @@ _GLOBAL_RATE_LIMIT_KEY = "_global_rate_limit_until"
 _OAUTH_STATES_MAX = 32
 _OAUTH_STATES_EVICT = 16
 
+# Ledger meta: bookings of an unfinished run, ``{account key: {ledger id: since}}``.
+# The run that gets to its end announces them all and drops the entry.
+UNANNOUNCED_META = "unannounced"
+
 # A pagination the client had to stop (``truncated_reason``) is a refresh error.
 _TRUNCATED_REASONS = ("pagination_loop", "page_limit")
 
@@ -129,6 +133,8 @@ class RefreshMixin:
             started = dt_util.now()
             t0 = time.monotonic()
             self._import_banks = []
+            self._run_balances = {}
+            self._run_open_banks = {}
             # A task of its own, so an unload stops the fetch, not its caller.
             self._refresh_task = asyncio.create_task(
                 self._do_refresh(
@@ -140,6 +146,7 @@ class RefreshMixin:
                 await self._record_import(scheduled, started, t0)
                 return result
             except asyncio.CancelledError:
+                self._keep_interrupted_run()
                 caller = asyncio.current_task()
                 if not is_shut_down(self) or (caller is not None and caller.cancelling()):
                     raise
@@ -157,6 +164,20 @@ class RefreshMixin:
             finally:
                 self._refresh_task = None
                 self._refresh_in_flight = False
+
+    def _keep_interrupted_run(self) -> None:
+        """Keep what a cancelled run brought beside its bookings.
+
+        The balances it fetched, and the debounce as it was for every bank it
+        did not finish: the panel asks the user to import again. New bookings
+        stay in ``UNANNOUNCED_META`` for the next run to announce.
+        """
+        balances: dict[str, Any] = self._run_balances
+        if balances:
+            self._fire_balance_events(balances)
+            self._balances = {**self._balances, **balances}
+        for bank_id, before in self._run_open_banks.items():
+            self._budget.restore_attended(bank_id, before)
 
     async def _record_import(self, scheduled: bool, started: datetime, t0: float) -> None:
         """Log this import (counts + bank titles only) unless it was debounced."""
@@ -532,9 +553,11 @@ class RefreshMixin:
 
         errors: list[dict[str, Any]] = []
         hit_uids: set[str] = set()
-        new_ids: set[str] = set()
         announce_from: dict[str, str | None] = {}  # per account key, before its fetch
+        # Read by _keep_interrupted_run when an unload cancels this run.
         fresh_balances: dict[str, Any] = {}
+        open_banks: dict[str, str | None] = {}  # attended, not finished: the stamp before
+        self._run_balances, self._run_open_banks = fresh_balances, open_banks
         skipped: dict[str, int] = {}
         rate_limited_round = False
         enriched = False
@@ -558,7 +581,10 @@ class RefreshMixin:
                 date_from=date_from,
                 truncated=bool(txns.get("truncated")),
             )
-            new_ids.update(f"{akey}|{t['_ledger_id']}" for t in new)
+            if new:  # in the ledger itself, so it outlives this run being cut off
+                found = self._ledger.meta.setdefault(UNANNOUNCED_META, {}).setdefault(akey, {})
+                for t in new:
+                    found.setdefault(t["_ledger_id"], announce_from.get(akey))
             if uid not in hit_uids:
                 hit_uids.add(uid)
                 self._import_banks.append(bank["title"] or "Bank")
@@ -599,6 +625,7 @@ class RefreshMixin:
             if attended:
                 # Stamp before the first call so a double click is debounced
                 # even while this fetch is still running.
+                open_banks[bank_id] = self._budget.last_attended_at(bank_id)
                 self._budget.record_attempt(bank_id, "", attended=True)
 
             self._budget.prune_errors(
@@ -718,6 +745,7 @@ class RefreshMixin:
                 else:
                     if truncated_reason not in _TRUNCATED_REASONS:
                         self._budget.record_success(bank_id, account_key=akey)
+            open_banks.pop(bank_id, None)
 
         accounts_hit = len(hit_uids)
         for bank_id in banks_ok:
@@ -754,16 +782,18 @@ class RefreshMixin:
         await self._async_refresh_contract_categories()
         if accounts_hit > 0:
             self.schedule_ai_categorization()
-        # ``new_ids`` comes from the ingest itself, per account key: it does
-        # not depend on ``self._transactions``, which a derive running outside
+        # The ids come from the ingest itself, per account key (an interrupted
+        # run's included): they do not depend on ``self._transactions``, which a derive running outside
         # the refresh lock (AI pass, answer, owner change) may already have
         # replaced, and an identical booking on another account cannot hide it.
+        unannounced: dict[str, dict[str, str | None]] = (
+            self._ledger.meta.get(UNANNOUNCED_META) or {}
+        )
         new_txns = [
             t
             for t in all_transactions
             if t.get("_status") == "booked"
-            and t.get("_ledger_id")
-            and f"{t.get('_account_key', '')}|{t['_ledger_id']}" in new_ids
+            and t.get("_ledger_id") in unannounced.get(t.get("_account_key", ""), {})
         ]
 
         if fresh_balances:
@@ -802,7 +832,7 @@ class RefreshMixin:
 
             for txn in new_txns:
                 akey = txn.get("_account_key", "")
-                since, day = announce_from.get(akey), effective_date_str(txn)
+                since, day = unannounced[akey][txn["_ledger_id"]], effective_date_str(txn)
                 if not since or day < since:
                     continue  # history the fetch opened (or a row without a date)
                 amount = float(txn.get("transactionAmount", {}).get("amount", 0))
@@ -818,6 +848,8 @@ class RefreshMixin:
                 )
         except Exception:
             _LOGGER.exception("Transaction event firing failed — skipping")
+        # Announced, so no later run may do it again: saved with the stats below.
+        self._ledger.meta.pop(UNANNOUNCED_META, None)
 
         try:
             await self.async_update_consent_issues()
@@ -851,6 +883,8 @@ class RefreshMixin:
             # A second attended click inside the debounce window, or a second
             # scheduled run on a day whose scheduled fetch already happened:
             # leave the previous result (and its stats) in place.
+            if unannounced:
+                await self._persist_transactions()
             return self._transactions
 
         self._last_refresh_stats = self._build_stats(

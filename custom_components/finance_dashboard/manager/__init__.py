@@ -227,6 +227,9 @@ class FinanceDashboardManager(
         self._refresh_in_flight: bool = False
         # The fetch in flight and the store writes under way (async_shutdown).
         self._refresh_task: asyncio.Task | None = None
+        # What the run in flight brought beside bookings (_keep_interrupted_run).
+        self._run_balances: dict[str, Any] = {}
+        self._run_open_banks: dict[str, str | None] = {}
         self._writes: set[asyncio.Task] = set()
         # OAuth state tokens: {state_str: created_iso} — one-time-use, 10min TTL
         self._oauth_states: dict[str, str] = {}
