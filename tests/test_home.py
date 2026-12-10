@@ -691,6 +691,36 @@ def test_remainder_pot_takes_a_booking_another_pot_refuses_by_account() -> None:
     assert rows["tg"]["spent"] == 40.0 and rows["fun"]["spent"] == 15.0
 
 
+def test_personal_pots_keep_shared_debits_in_the_household_week() -> None:
+    """Only a shared pot narrows the shared debits; a person's pot never owns one."""
+    rent = _tx("a3", -1150.0, "housing", 16, "Vermieter", status="pending")
+    max_tg = Pot("tg_max", "Taschengeld", "Max", 200.0, auto="remainder")
+    fun = Pot("fun", "Freizeit", "Max", 100.0, ["leisure"])
+    food = Pot("food", "Essen", "shared", 300.0, ["food"])
+
+    def upcoming(pots: list[Pot], admin: bool = True) -> dict:
+        return _pocket_home([rent], pots=pots, day=15, person=None, view="household",
+                            horizon="week", include_recent=admin)["week"]["upcoming"]
+
+    for pots in ([max_tg], [max_tg, fun]):
+        up = upcoming(pots)
+        assert (up["sum"], up["count"]) == (1150.0, 1)
+        assert [r["label"] for r in up["items"]] == ["Vermieter"]
+        member = upcoming(pots, admin=False)
+        assert (member["sum"], member["count"]) == (1150.0, 1)
+        assert member["items"][0]["label"] == ""
+    assert upcoming([max_tg, food])["sum"] == 0
+
+
+def test_remainder_pot_still_narrows_its_owners_week() -> None:
+    txs = [_tx("a1", -60.0, "leisure", 16, "Kino", status="pending"),
+           _tx("a1", -45.0, "travel", 16, "Bahn", status="pending")]
+    trip = Pot("trip", "Reise", "Anna", 100.0, ["travel"], kind="reserve")
+    out = _pocket_home(txs, pots=[trip], day=15, horizon="week", include_recent=True)
+    up = out["week"]["upcoming"]
+    assert [r["label"] for r in up["items"]] == ["Kino"] and up["sum"] == 60.0
+
+
 def test_remainder_pot_with_picked_categories_keeps_to_them() -> None:
     picked = Pot("tg2", "Taschengeld", "Max", 100.0, ["media"], auto="remainder")
     out = _pocket_home(

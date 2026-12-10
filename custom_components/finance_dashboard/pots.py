@@ -461,8 +461,17 @@ def pot_projection(
 def upcoming_items(
     bookings: list[dict[str, Any]], pots: list[Pot], start: date, end: date
 ) -> list[dict[str, Any]]:
-    """Pending bookings (and known upcoming ones) between ``start`` and ``end``."""
-    keyed = any(p.category_keys or is_catch_all(p) for p in pots)
+    """Pending bookings (and known upcoming ones) between ``start`` and ``end``.
+
+    Pots that say what they cover limit the list to it, each only for its own
+    owner: a person's pocket money says nothing about the shared rent.
+    """
+    limiting = [p for p in pots if p.category_keys or is_catch_all(p)]
+
+    def listed(b: dict[str, Any]) -> bool:
+        own = [p for p in limiting if b.get("owner", p.owner) == p.owner]
+        return not own or any(in_pot(p, b) for p in own)
+
     items = [
         {
             "date": b["date"].isoformat(),
@@ -474,7 +483,7 @@ def upcoming_items(
         for b in bookings
         if (b.get("pending") or b.get("upcoming"))
         and start <= b["date"] <= end
-        and (not keyed or any(in_pot(p, b) for p in pots))
+        and listed(b)
     ]
     items.sort(key=lambda i: (i["date"], i["label"]))
     return items
