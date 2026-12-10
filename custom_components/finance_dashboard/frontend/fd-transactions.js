@@ -34,20 +34,17 @@ const tr = (key, vars) => window._fd.tSync(key, vars);
 const CSS = `
 :host { display: block; min-width: 0; }
 .root { container: tx / inline-size; color: var(--fd-t1); font-size: var(--fd-fs-body); line-height: 1.4; min-width: 0; }
-button, input, select { font: inherit; color: inherit; }
-button { cursor: pointer; }
-button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
+input, select { font: inherit; color: inherit; }
 .muted { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .empty { padding: 24px 12px; text-align: center; color: var(--fd-t2); }
 .empty .btn { margin-top: 10px; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
-.filters input, .filters select { box-sizing: border-box; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); max-width: 100%; }
+.filters input, .filters select { box-sizing: border-box; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); background: var(--fd-page); color: var(--fd-t1); max-width: 100%; }
 .filters input { flex: 2 1 220px; min-width: 0; }
 .filters select { flex: 1 1 200px; min-width: 0; text-overflow: ellipsis; }
 .filters .btn { flex: 0 0 auto; }
 .exerr { flex: 1 0 100%; margin: 0; }
 .qf { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
-.qf .chip-btn { font-size: var(--fd-fs-cap); }
 .exerr:empty { display: none; }
 @media (max-width: 1023px) { #export, .exerr { display: none; } }
 /* Paging scrolls here: clear of the sticky page header. */
@@ -67,7 +64,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .row .d { color: var(--fd-t2); font-size: var(--fd-fs-cap); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .row .m { grid-column: 1 / -1; min-width: 0; color: var(--fd-t2); font-size: var(--fd-fs-cap); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .a { grid-column: 2; grid-row: 1; flex: none; text-align: right; white-space: nowrap; font-weight: 500; font-variant-numeric: tabular-nums; }
-.row .a.in { color: var(--fd-ok); }
+.row .a.in { color: var(--fd-ok-tx); }
 .chip { display: inline-flex; padding: 0 8px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-sunk); color: var(--fd-t2); white-space: nowrap; }
 @container tx (min-width: 760px) {
   .row { grid-template-columns: minmax(0, 1fr) minmax(0, 200px) auto; align-items: start; gap: 12px; }
@@ -87,25 +84,21 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .chip.pend { background: transparent; border: 1px dashed var(--fd-t3); }
 .pager { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 8px; border-top: 1px solid var(--fd-line); }
 .pager .btns { display: flex; gap: 6px; }
-.row[data-i] { cursor: pointer; border-radius: 8px; }
-.row[data-i]:hover { background: var(--fd-sunk); }
-.row[data-i]:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: -2px; }
+.row[data-i] { cursor: pointer; border-radius: var(--fd-r-sm); }
+.row[data-i]:focus-visible { outline-offset: -2px; }
 .row .cat { color: var(--fd-t2); font-size: var(--fd-fs-cap); overflow-wrap: anywhere; }
-.row .cat i { font-style: normal; opacity: .8; }
+.row .cat i { font-style: normal; }
 .row .lb { grid-column: 1 / -1; min-width: 0; }
 .row .lb:empty { display: none; }
 .scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: var(--fd-scrim); }
-.dlg { box-sizing: border-box; width: min(480px, 100%); max-height: 90dvh; overflow: auto; padding: 16px; border-radius: 18px 18px 0 0; background: var(--fd-card); box-shadow: var(--fd-sh2); }
-@media (min-width: 520px) { .scrim { align-items: center; } .dlg { border-radius: 18px; } }
+.dlg { box-sizing: border-box; width: min(480px, 100%); max-height: 90dvh; overflow: auto; padding: 16px; border-radius: var(--fd-r-xl) var(--fd-r-xl) 0 0; background: var(--fd-card); box-shadow: var(--fd-sh2); }
+@media (min-width: 520px) { .scrim { align-items: center; } .dlg { border-radius: var(--fd-r-xl); } }
 .dlg h3 { margin: 0 0 2px; font-size: var(--fd-fs-sub); font-weight: 500; overflow-wrap: anywhere; }
 .dlg .sec { margin: 12px 0 4px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .pick { display: flex; flex-wrap: wrap; gap: 6px; }
-.pick .chip-btn { font-size: var(--fd-fs-cap); }
-.pick input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
-.pick label:has(input:focus-visible) { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .newrow { display: flex; gap: 8px; margin-top: 8px; }
-.newrow select { flex: 1 1 auto; min-width: 0; min-height: var(--fd-touch); padding: 0 8px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
-.newrow input { flex: 1 1 auto; min-width: 0; box-sizing: border-box; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); }
+.newrow select { flex: 1 1 auto; min-width: 0; min-height: var(--fd-touch); padding: 0 8px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); background: var(--fd-page); color: var(--fd-t1); font: inherit; }
+.newrow input { flex: 1 1 auto; min-width: 0; box-sizing: border-box; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); background: var(--fd-page); color: var(--fd-t1); }
 .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .err { margin-top: 8px; color: var(--fd-danger-tx); font-size: var(--fd-fs-cap); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
@@ -152,7 +145,7 @@ class FdTransactions extends HTMLElement {
   async reload() {
     if (!this._hass) return;
     await window._fd.t("tx.title");
-    if (!this._built) { this._built = true; this._render(); }
+    if (!this._built) { this._built = true; this._status = "loading"; this._render(); }
     if (!this._isAdmin) { this._status = "admin"; this._render(); return; }
     try {
       const balances = await this._hass.callApi("GET", `${DOMAIN}/balances`);
@@ -324,7 +317,7 @@ class FdTransactions extends HTMLElement {
     const { escHtml: e, fmtDate } = window._fd;
     const t = this._tx;
     list.setAttribute("aria-busy", String(this._status === "loading")); // old rows stay, dimmed
-    if (this._status === "loading" && !t.items.length) { list.innerHTML = `<div class="empty">${e(tr("tx.loading"))}</div>`; return; }
+    if (this._status === "loading" && !t.items.length) { list.innerHTML = window._fd.skeleton(tr("tx.loading"), "ssssssss"); return; }
     if (this._status === "error") {
       list.innerHTML = `<div class="empty">${e(tr("tx.error"))}<br><button class="btn ghost" id="retry">${e(tr("tx.retry"))}</button></div>`;
       list.querySelector("#retry").addEventListener("click", () => this._load(t.offset));
@@ -484,7 +477,7 @@ class FdTransactions extends HTMLElement {
     const d = this._dlg;
     this._dlg = null;
     const host = this.shadowRoot.getElementById("dlg");
-    if (host) host.innerHTML = "";
+    if (host) window._fd.leaveLayer(host.firstElementChild, host);
     if (d && d.opener && d.opener.isConnected) d.opener.focus();
   }
 
@@ -520,8 +513,13 @@ class FdTransactions extends HTMLElement {
     }
     const inhSet = new Set(inh);
     const pickable = (this._labels || []).filter((l) => l.kind !== "auto" && !inhSet.has(l.id));
-    host.innerHTML = `<div class="scrim" data-act="scrim"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt">
-  <h3 id="dlgt">${e(tr("tx.booking"))}: ${e(party)}</h3>
+    // the scrim and the box stay across repaints, so only opening moves them
+    if (!host.firstElementChild) {
+      host.innerHTML = `<div class="scrim" data-act="scrim"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt"></div></div>`;
+    }
+    const box = host.firstElementChild.firstElementChild;
+    const top = box.scrollTop;
+    box.innerHTML = `<h3 id="dlgt">${e(tr("tx.booking"))}: ${e(party)}</h3>
   <div class="muted">${e(fmtDate(x.date))}${x.account_name ? " · " + e(x.account_name) : ""}</div>
   ${catLine ? `<div class="sec">${e(tr("tx.category"))}</div><div>${catLine}</div>` : ""}
   ${this._dlgContractHtml(d)}
@@ -535,8 +533,8 @@ class FdTransactions extends HTMLElement {
     <button type="button" class="btn ghost" data-act="add">${e(tr("lb.add"))}</button></div>
   <div class="err" role="alert">${e(d.error)}</div>
   <div class="acts"><button type="button" class="btn ghost" data-act="cancel">${e(tr("tx.cancel"))}</button>
-    <button type="button" class="btn" data-act="save" ${d.saving ? "disabled" : ""}>${e(tr(d.saving ? "tx.saving" : "tx.save"))}</button></div>
-</div></div>`;
+    <button type="button" class="btn" data-act="save" ${d.saving ? "disabled" : ""}>${e(tr(d.saving ? "tx.saving" : "tx.save"))}</button></div>`;
+    box.scrollTop = top;
   }
 
   // ---- "Vertrag zuordnen" (#117 F): self-contained, acts right away ---------

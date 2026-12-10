@@ -24,22 +24,21 @@ const MAX_BYTES = 5 * 1024 * 1024;
 const CSS = `
 :host { display: block; min-width: 0; }
 .root { color: var(--fd-t1); font-size: var(--fd-fs-body); line-height: 1.4; min-width: 0; }
-button, select { font: inherit; color: inherit; cursor: pointer; }
+select { font: inherit; color: inherit; cursor: pointer; }
 .muted { color: var(--fd-t2); font-size: var(--fd-fs-cap); margin: 0 0 8px; overflow-wrap: anywhere; }
-.note { padding: 12px; border-radius: 10px; background: var(--fd-sunk); color: var(--fd-t2); font-size: var(--fd-fs-cap); margin: 8px 0; overflow-wrap: anywhere; }
+.note { padding: 12px; border-radius: var(--fd-r-md); background: var(--fd-sunk); color: var(--fd-t2); font-size: var(--fd-fs-cap); margin: 8px 0; overflow-wrap: anywhere; }
 .note h4 { margin: 0 0 4px; color: var(--fd-t1); font-size: var(--fd-fs-body); }
 .note ul { margin: 4px 0 0; padding-left: 18px; }
 .f { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; min-width: 0; }
 .f > label { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
-select { box-sizing: border-box; min-height: var(--fd-touch); padding: 0 10px; border-radius: 10px; border: 1px solid var(--fd-line); background: var(--fd-card); max-width: 100%; }
-.btn:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a700); outline-offset: 2px; }
+select { box-sizing: border-box; min-height: var(--fd-touch); padding: 0 10px; border-radius: var(--fd-r-md); border: 1px solid var(--fd-line); background: var(--fd-card); max-width: 100%; }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
 .err { color: var(--fd-danger-tx); font-size: var(--fd-fs-cap); overflow-wrap: anywhere; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .chip { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-a50); color: var(--fd-a900); }
 .chip.warn { background: var(--fd-sunk); color: var(--fd-over-tx); }
-.scroll { max-height: 340px; overflow: auto; border: 1px solid var(--fd-line); border-radius: 10px; }
+.scroll { max-height: 340px; overflow: auto; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); }
 table { border-collapse: collapse; width: 100%; font-size: var(--fd-fs-cap); }
 th, td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--fd-line); vertical-align: top; }
 th { position: sticky; top: 0; background: var(--fd-card); color: var(--fd-t2); font-weight: 500; }
@@ -192,7 +191,7 @@ class FdHistoryImport extends HTMLElement {
     let body;
     if (this._loadFailed) body = `<p class="err" role="alert">${escHtml(tr("hist.load_error"))}</p>
       <div class="acts"><button type="button" class="btn" data-retry>${escHtml(tr("hist.retry"))}</button></div>`;
-    else if (!this._info) body = `<p class="muted" role="status">${escHtml(tr("hist.busy"))}</p>`;
+    else if (!this._info) body = window._fd.skeleton(tr("hist.busy"), "ss");
     else body = this._body();
     const focus = this._focusKey();
     this._rendering = true;

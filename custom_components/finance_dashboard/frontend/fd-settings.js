@@ -61,10 +61,12 @@ const tr = (key, vars) => window._fd.tSync(key, vars);
 // Person colours come from the one list (#154/#180), so a person has the same colour on every page.
 const PERSON_COLORS = window._fd.MEMBER_COLORS;
 
+/** Placeholder blocks of a section that is still loading, see skeleton(). */
+const LOADING = { payday: "sss", region: "ll", notifications: "ssssss", ai: "llm", points: "ssss", goals: "ssss", split: "mmm" };
+
 const CSS = `
 :host { display: block; min-width: 0; }
 .root { color: var(--fd-t1); font-size: var(--fd-fs-body); line-height: 1.4; min-width: 0; container: settings / inline-size; }
-button { font: inherit; color: inherit; cursor: pointer; }
 .card { box-sizing: border-box; margin: 0; padding: 14px; }
 .card + .card { margin-top: 12px; }
 h3 { margin: 0 0 2px; font-size: var(--fd-fs-title); font-weight: 500; }
@@ -75,19 +77,13 @@ h4 { margin: 18px 0 2px; font-size: var(--fd-fs-sub); font-weight: 500; }
 .row .who { flex: 1 1 140px; min-width: 0; display: flex; flex-direction: column; }
 .row .who b { font-weight: 500; overflow-wrap: anywhere; }
 .row .who span { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
-.row .who span.ok { color: var(--fd-ok); font-weight: 500; }
+.row .who span.ok { color: var(--fd-ok-tx); font-weight: 500; }
 .row .who span.warn { color: var(--fd-over-tx); font-weight: 500; }
 .chip { display: inline-flex; align-items: center; padding: 1px 9px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-a50); color: var(--fd-a900); margin-left: 6px; }
-.hit { flex: none; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 52px; min-width: 52px; min-height: var(--fd-touch); }
-.sw { box-sizing: border-box; flex: none; position: relative; width: 52px; min-width: 52px; max-width: 52px; height: 32px; border-radius: 16px; border: 1px solid var(--fd-line); background: var(--fd-sunk); padding: 0; margin: 0; }
-.sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: var(--fd-t3); transition: transform .15s, background .15s; }
-.sw[aria-checked="true"] { background: var(--fd-a-fill); border-color: var(--fd-a-fill); }
-.sw[aria-checked="true"]::after { transform: translateX(20px); background: var(--fd-on-accent); }
-input[type=text], input[type=password], input[type=number] { box-sizing: border-box; flex: 1 1 160px; min-width: 0; width: 100%; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
+input[type=text], input[type=password], input[type=number] { box-sizing: border-box; flex: 1 1 160px; min-width: 0; width: 100%; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); background: var(--fd-page); color: var(--fd-t1); font: inherit; }
 .f { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; min-width: 0; }
 .f > label, .lbl { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
-.chips .chip-btn { border-style: dashed; border-color: var(--fd-a300); color: var(--fd-a-tx); }
 details { margin-top: 8px; }
 summary { min-height: var(--fd-touch); display: flex; align-items: center; color: var(--fd-t2); cursor: pointer; }
 .acc { padding: 8px 0; min-width: 0; }
@@ -101,40 +97,41 @@ summary { min-height: var(--fd-touch); display: flex; align-items: center; color
 .cards .who span { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .cardrow { display: flex; gap: 8px; align-items: center; width: 100%; min-width: 0; }
 .cardrow input { flex: 0 0 96px; width: 96px; min-width: 0; }
-.cardrow select { flex: 1 1 0; min-width: 0; min-height: var(--fd-touch); padding: 0 8px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
+.cardrow select { flex: 1 1 0; min-width: 0; min-height: var(--fd-touch); padding: 0 8px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); background: var(--fd-page); color: var(--fd-t1); font: inherit; }
 .cardrow .cardx { flex: none; min-width: var(--fd-touch); }
-.cardrow input:focus-visible, .cardrow select:focus-visible { outline: 2px solid var(--fd-a700); outline-offset: 2px; }
 .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .pill .dflt { font-size: var(--fd-fs-cap); font-weight: 400; color: var(--fd-t2); }
-.pill[aria-pressed="true"] .dflt { color: inherit; opacity: .85; }
-.reask { margin: 8px 0; padding: 8px 12px; border-radius: 10px; border-left: 3px solid var(--fd-warn, var(--fd-a500)); background: var(--fd-sunk); font-size: var(--fd-fs-cap); display: flex; flex-direction: column; gap: 4px; }
+.pill[aria-pressed="true"] .dflt { color: inherit; }
+.reask { margin: 8px 0; padding: 8px 12px; border-radius: var(--fd-r-md); border-left: 3px solid var(--fd-attn); background: var(--fd-sunk); font-size: var(--fd-fs-cap); display: flex; flex-direction: column; gap: 4px; }
 .acc .nm b { font-weight: 500; }
 .acc .nm span { display: block; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
-.seg { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; min-width: 0; }
-.seg .chip-btn { flex: none; padding: 0 12px 0 6px; }
-.seg .av { flex: none; width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--c, var(--fd-t3)) 75%, #000); color: var(--fd-on-person); font-size: var(--fd-fs-cap); font-weight: 600; }
-.seg .lb { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.owners { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; min-width: 0; }
+.owners .chip-btn { flex: none; padding: 0 12px 0 6px; }
+.owners .av { flex: none; width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--c, var(--fd-t3)) 75%, #000); color: var(--fd-on-person); font-size: var(--fd-fs-cap); font-weight: 600; }
+.owners .lb { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The avatar already marks the owner; the fill marks the choice. */
-.seg .chip-btn[aria-checked="true"]::before { content: none; }
+.owners .chip-btn[aria-checked="true"]::before { content: none; }
 .opts { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 .states { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 8px 0; }
 @container (min-width: 520px) { .states { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-.states button { min-height: var(--fd-touch); padding: 4px 10px; border: 1px solid var(--fd-line); border-radius: 12px; background: transparent; text-align: left; overflow-wrap: anywhere; }
-.states button[aria-checked="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); box-shadow: inset 0 0 0 1px var(--fd-a500); }
+.states .chip-btn { justify-content: flex-start; width: 100%; border-radius: var(--fd-r-md); overflow-wrap: anywhere; }
 .cons { padding: 6px 0 10px; border-top: 1px solid var(--fd-line); }
 .cons ul.pc { margin: 2px 0 8px; padding-left: 18px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .cons ul.pc li { margin: 2px 0; }
 .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 16px; }
 .bar .unsaved { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .err { margin-right: auto; color: var(--fd-danger-tx); font-size: var(--fd-fs-cap); min-width: 0; overflow-wrap: anywhere; }
-.ok { color: var(--fd-ok); font-size: var(--fd-fs-cap); }
-.note { padding: 12px; border-radius: 10px; background: var(--fd-sunk); color: var(--fd-t2); font-size: var(--fd-fs-cap); margin: 8px 0; overflow-wrap: anywhere; }
-code { font-size: var(--fd-fs-cap); background: var(--fd-sunk); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+.ok { color: var(--fd-ok-tx); font-size: var(--fd-fs-cap); }
+.note { padding: 12px; border-radius: var(--fd-r-md); background: var(--fd-sunk); color: var(--fd-t2); font-size: var(--fd-fs-cap); margin: 8px 0; overflow-wrap: anywhere; }
+code { font-size: var(--fd-fs-cap); background: var(--fd-sunk); padding: 1px 5px; border-radius: var(--fd-r-xs); overflow-wrap: anywhere; }
 input[type=range] { width: 100%; min-height: var(--fd-touch); accent-color: var(--fd-a700); margin: 0; }
 .rng { display: flex; align-items: center; gap: 12px; }
 .rng output { flex: none; min-width: 3ch; text-align: right; font-weight: 500; }
-.pick { max-height: 220px; overflow-y: auto; border: 1px solid var(--fd-line); border-radius: 10px; margin-top: 6px; }
+.pick { max-height: 220px; overflow-y: auto; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); margin-top: 6px; }
 .pick button { display: flex; flex-direction: column; align-items: flex-start; width: 100%; min-height: var(--fd-touch); padding: 4px 12px; border: 0; background: transparent; text-align: left; overflow-wrap: anywhere; }
+/* the list scrolls and clips: draw the ring inside (#153) */
+.pick button:focus-visible { outline-offset: -2px; }
+.pick button[aria-pressed="true"] b::before { content: "✓ "; }
 .pick button + button { border-top: 1px solid var(--fd-line); }
 .pick button span { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .goal { display: flex; align-items: center; gap: 10px; padding: 8px 0; min-width: 0; }
@@ -142,27 +139,24 @@ input[type=range] { width: 100%; min-height: var(--fd-touch); accent-color: var(
 .goal .who { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .goal .who b { font-weight: 500; overflow-wrap: anywhere; }
 .goal .who span { color: var(--fd-t2); font-size: var(--fd-fs-cap); overflow-wrap: anywhere; }
-.nav { display: flex; gap: 6px; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding-inline: 0 16px; scrollbar-width: none; padding: 2px 16px 10px 0; margin: 0; list-style: none; min-width: 0; }
+.nav { display: flex; gap: 6px; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding-inline: 4px 16px; scrollbar-width: none; padding: 4px 16px 10px 4px; margin: 0 -4px; list-style: none; min-width: 0; }
 .nav::-webkit-scrollbar { display: none; }
 .nav li { flex: none; scroll-snap-align: start; }
-.nav button { min-height: var(--fd-touch); padding: 0 14px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: var(--fd-card); font-weight: 500; white-space: nowrap; }
-.nav button[aria-current="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); }
+.nav .chip-btn { white-space: nowrap; }
 .page { display: block; min-width: 0; }
 @container settings (min-width: 760px) {
   .page { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 16px; align-items: start; }
-  .nav { position: sticky; top: 8px; flex-direction: column; overflow: visible; padding: 0; }
-  .nav button { width: 100%; text-align: left; border-radius: 12px; }
-  .nav button:not([aria-current="true"]) { border-color: transparent; background: transparent; }
+  .nav { position: sticky; top: 8px; flex-direction: column; overflow: visible; margin: 0; padding: 0; }
+  .nav .chip-btn { justify-content: flex-start; width: 100%; border-radius: var(--fd-r-md); }
+  .nav .chip-btn:not([aria-current="true"]) { border-color: transparent; }
 }
-button:focus-visible, input:focus-visible, summary:focus-visible, a:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
-[hidden] { display: none !important; }
 .flds { flex: 1 1 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 10px; min-width: 0; }
 .f > label { display: flex; flex-direction: column; gap: 4px; }
 .f input[type=text], .f input[type=password], .f input[type=number], .flds input { flex: none; }
 @container (min-width: 520px) { .flds { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @container (min-width: 760px) {
   .acc { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-  .acc .seg { margin-top: 0; justify-content: flex-end; }
+  .acc .owners { margin-top: 0; justify-content: flex-end; }
 }
 `;
 
@@ -244,6 +238,7 @@ class FdSettings extends HTMLElement {
   async load() {
     if (!this._hass || !this._isAdmin) return this._render();
     await window._fd.t("settings.title");
+    if (!this._draft) { this._loadFailed = false; this._render(); } // blocks while it loads
     try {
       this.data = await this._hass.callApi("GET", `${DOMAIN}/assignments`);
       this._loadFailed = false;
@@ -443,9 +438,9 @@ class FdSettings extends HTMLElement {
     const { escHtml } = window._fd;
     const head = `<style>${window._fd.SHARED_CSS}${CSS}</style>`;
     if (this._needsAssign && !this._draft) {
-      sh.innerHTML = `${head}<div class="root"><div class="card">
-        <h3>${escHtml(tr("settings.title"))}</h3>
-        ${this._loadFailed ? `<p class="muted">${escHtml(tr("settings.load_error"))}</p>` : ""}</div></div>`;
+      sh.innerHTML = this._loadFailed
+        ? `${head}<div class="root"><div class="card"><h3>${escHtml(tr("settings.title"))}</h3><p class="muted">${escHtml(tr("settings.load_error"))}</p></div></div>`
+        : `${head}<div class="root">${window._fd.skeleton(tr("home.loading"), this._isPage ? "slll" : "sss")}</div>`;
       return;
     }
     const secs = this._sections;
@@ -454,7 +449,7 @@ class FdSettings extends HTMLElement {
     let body;
     if (this._isPage) {
       const nav = `<ul class="nav" role="list" aria-label="${escHtml(tr("settings.nav"))}">${ALL.map((s) =>
-        `<li><button type="button" data-nav="${s}">${escHtml(tr("settings.sec." + s))}</button></li>`).join("")}</ul>`;
+        `<li><button type="button" class="chip-btn" data-nav="${s}">${escHtml(tr("settings.sec." + s))}</button></li>`).join("")}</ul>`;
       body = `<div class="page">${nav}<div class="secs">${secs.map(card).join("")}</div></div>`;
     } else if (legacy) {
       body = `<div class="card"><h3>${escHtml(tr("settings.title"))}</h3><p class="muted">${escHtml(tr("settings.intro"))}</p>
@@ -511,7 +506,7 @@ class FdSettings extends HTMLElement {
 
   _sw(id, on, label) {
     const { escHtml } = window._fd;
-    return `<div class="row"><div class="who"><b>${escHtml(label)}</b></div><span class="hit"><button type="button" class="sw" role="switch" aria-checked="${on}" data-t="${id}" aria-label="${escHtml(label)}"></button></span></div>`;
+    return `<div class="row"><div class="who"><b>${escHtml(label)}</b></div><button type="button" class="sw" role="switch" aria-checked="${on}" data-t="${id}" aria-label="${escHtml(label)}"></button></div>`;
   }
 
   // ---- sections ---------------------------------------------------------
@@ -527,7 +522,7 @@ class FdSettings extends HTMLElement {
   <div>${main.map((u) => this._userRow(u)).join("")}</div>
   ${more.length ? `<details><summary>${escHtml(tr("settings.more_users", { n: more.length }))}</summary>${more.map((u) => this._userRow(u)).join("")}</details>` : ""}
   ${free.length ? `<h4>${escHtml(tr("settings.persons_free"))}</h4>${free.map((p) => this._freeRow(p)).join("")}` : ""}
-  <div class="chips"><button type="button" class="chip-btn" id="addp">+ ${escHtml(tr("settings.add_person"))}</button></div>
+  <div class="chips"><button type="button" class="chip-btn add" id="addp">+ ${escHtml(tr("settings.add_person"))}</button></div>
   <p class="err" id="err-persons" role="alert">${escHtml(this._error)}</p>
   ${legacy ? "" : this._bar("assign")}`;
   }
@@ -547,8 +542,8 @@ class FdSettings extends HTMLElement {
     return `<div class="row" data-user="${escHtml(u.id)}">
   <div class="who"><b>${escHtml(u.name)}${u.is_admin ? `<span class="chip">${escHtml(tr("settings.admin"))}</span>` : ""}</b>
     <span>${escHtml(u.suggested ? tr("settings.suggested") + " · " : "")}${escHtml(reason)}</span></div>
-  <span class="hit"><button type="button" class="sw" role="switch" aria-checked="${on}" data-sw="${escHtml(u.id)}"
-    aria-label="${escHtml(tr("settings.user_toggle") + ": " + u.name)}"></button></span>
+  <button type="button" class="sw" role="switch" aria-checked="${on}" data-sw="${escHtml(u.id)}"
+    aria-label="${escHtml(tr("settings.user_toggle") + ": " + u.name)}"></button>
   ${on ? `<div class="flds">${this._nick(p, `data-nick-user="${escHtml(u.id)}"`)}</div>` : ""}
 </div>`;
   }
@@ -584,9 +579,9 @@ class FdSettings extends HTMLElement {
       const meta = [a.institution || "", kind, since].filter(Boolean).join(" · ");
       const isPerson = cur && cur !== "shared";
       const hhOn = isPerson && !!this._draft.households[a.key];
-      const hh = isPerson ? `<div class="hhrow"><div class="who"><b>${escHtml(tr("settings.owner_household_too"))}</b>${hhOn ? `<span>${escHtml(tr("settings.owner_household_hint"))}</span>` : ""}</div><span class="hit"><button type="button" class="sw" role="switch" aria-checked="${hhOn}" data-hh="${escHtml(a.key)}" aria-label="${escHtml(tr("settings.owner_household_too") + ": " + a.name)}"></button></span></div>` : "";
+      const hh = isPerson ? `<div class="hhrow"><div class="who"><b>${escHtml(tr("settings.owner_household_too"))}</b>${hhOn ? `<span>${escHtml(tr("settings.owner_household_hint"))}</span>` : ""}</div><button type="button" class="sw" role="switch" aria-checked="${hhOn}" data-hh="${escHtml(a.key)}" aria-label="${escHtml(tr("settings.owner_household_too") + ": " + a.name)}"></button></div>` : "";
       return `<div class="acc"><div class="nm"><b>${escHtml(a.name)}</b><span>${escHtml(meta)}${a.iban_last4 ? ` · ••${escHtml(a.iban_last4)}` : ""}</span></div>
-  <div class="seg" role="radiogroup" aria-label="${escHtml(a.name)}">${opts.join("")}</div>${hh}${cur === "shared" ? this._cardsHtml(a) : ""}</div>`;
+  <div class="owners" role="radiogroup" aria-label="${escHtml(a.name)}">${opts.join("")}</div>${hh}${cur === "shared" ? this._cardsHtml(a) : ""}</div>`;
     }).join("");
     return `${head}<p class="muted">${escHtml(tr("settings.owner_rule"))}</p>${note}${rows}${this._bar("assign")}${this._hhcatHtml()}`;
   }
@@ -639,8 +634,8 @@ class FdSettings extends HTMLElement {
   }
 
   _loading(sec) {
-    const { escHtml } = window._fd;
-    return `<p class="muted">${escHtml(this._msg[sec] || "…")}</p>`;
+    const { escHtml, skeleton } = window._fd;
+    return this._msg[sec] ? `<p class="muted">${escHtml(this._msg[sec])}</p>` : skeleton(tr("home.loading"), LOADING[sec] || "ss");
   }
 
   _s_payday() {
@@ -657,7 +652,7 @@ class FdSettings extends HTMLElement {
     const { escHtml } = window._fd;
     if (!this._d.setup) return this._loading("region");
     const r = this._dr.region;
-    const chips = STATES.map(([code, name]) => `<button type="button" role="radio" aria-checked="${r.state === code}" data-state="${code}">${escHtml(name)}</button>`).join("");
+    const chips = STATES.map(([code, name]) => `<button type="button" class="chip-btn" role="radio" aria-checked="${r.state === code}" data-state="${code}">${escHtml(name)}</button>`).join("");
     return `<p class="muted">${escHtml(tr("settings.region_hint"))}</p>
       <div class="states" role="radiogroup" aria-label="${escHtml(tr("settings.sec.region"))}">${chips}</div>
       <div class="f"><label for="pc">${escHtml(tr("settings.postcode"))}</label>
@@ -750,7 +745,7 @@ class FdSettings extends HTMLElement {
         st.used_at ? tr("settings.ai.used", { date: fmtDate(st.used_at, true) }) : tr("settings.ai.used_never")].join(" · ");
       const pros = (info.pros || []).slice(0, 3), risks = (info.risks || []).slice(0, 3);
       return `<div class="cons"><div class="row" style="border:0"><div class="who"><b>${escHtml(title)}${mode ? `<span class="chip">${escHtml(tr("ai.mode." + mode))}</span>` : ""}</b><span>${escHtml(meta)}</span></div>
-          <span class="hit"><button type="button" class="sw" role="switch" aria-checked="${on}" data-consent="${escHtml(id)}" aria-label="${escHtml(title)}"></button></span></div>
+          <button type="button" class="sw" role="switch" aria-checked="${on}" data-consent="${escHtml(id)}" aria-label="${escHtml(title)}"></button></div>
         ${re ? `<div class="reask" role="status"><span>${escHtml(tr("settings.ai.reconsent"))}</span><button type="button" class="btn sm" data-reconsent="${escHtml(id)}">${escHtml(tr("settings.ai.reconsent_btn"))}</button></div>` : ""}
         ${pros.length ? `<div class="lbl">${escHtml(tr("settings.ai.pros"))}</div><ul class="pc">${pros.map((k) => line(k, id)).join("")}</ul>` : ""}
         ${risks.length ? `<div class="lbl">${escHtml(tr("settings.ai.risks"))}</div><ul class="pc">${risks.map((k) => line(k, id)).join("")}</ul>` : ""}</div>`;
@@ -795,7 +790,7 @@ class FdSettings extends HTMLElement {
       .sort().slice(0, 8);
     return matches.length
       ? `<div class="pick" role="group" aria-label="${escHtml(tr("settings.points.entity"))}">${matches.map((id) =>
-          `<button type="button" data-pt="${escHtml(id)}" aria-pressed="${p.entity_id === id}"><b>${escHtml((states[id].attributes || {}).friendly_name || id)}</b><span>${escHtml(id)}</span></button>`).join("")}</div>`
+          `<button type="button" class="tap" data-pt="${escHtml(id)}" aria-pressed="${p.entity_id === id}"><b>${escHtml((states[id].attributes || {}).friendly_name || id)}</b><span>${escHtml(id)}</span></button>`).join("")}</div>`
       : `<p class="muted">${escHtml(tr("settings.points.none"))}</p>`;
   }
 
@@ -895,7 +890,7 @@ class FdSettings extends HTMLElement {
     const custom = dr[SPLIT_ALL] ? `<p class="muted">${escHtml(tr("settings.split.custom_hint"))}</p>${row(SPLIT_ALL)}` : "";
     const free = (v.categories || []).filter((c) => !(c in dr));
     const add = free.length ? `<h4>${escHtml(tr("settings.split.add"))}</h4><div class="opts">${free.map((c) =>
-      `<button type="button" class="chip-btn" data-spadd="${escHtml(c)}">+ ${escHtml(catLabel(c))}</button>`).join("")}</div>` : "";
+      `<button type="button" class="chip-btn add" data-spadd="${escHtml(c)}">+ ${escHtml(catLabel(c))}</button>`).join("")}</div>` : "";
     return `${custom}${intro}${rows || `<p class="muted">${escHtml(tr("settings.split.empty"))}</p>`}${add}${this._bar("split")}`;
   }
 

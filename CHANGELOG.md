@@ -2,6 +2,23 @@
 
 All notable changes to the Finance will be documented in this file.
 
+## [0.50.0] — 2026-12-10
+
+### Added
+- Setup hints share one strip on the start page that can be folded and hidden for the session
+- Pages show loading blocks instead of jumping when the data arrives
+
+### Changed
+- Subpages, sheets and dialogs open and close smoothly; reduced motion is respected everywhere
+- Buttons, chips, segments and switches look and react the same on every page and are easy to hit on a phone
+- One scale for text sizes and corner radii, with readable captions in light and dark themes
+- All pages share one width
+
+### Fixed
+- Empty cards on the start page explain themselves or stay hidden, and members are not offered actions they cannot use
+- Contract amounts line up at the right edge of their row
+- The transaction list no longer says "nothing found" while it is still loading, and settings are no longer blank
+
 ## [0.49.0] — 2026-12-10
 
 ### Added

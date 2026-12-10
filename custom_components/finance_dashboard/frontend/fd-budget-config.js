@@ -85,16 +85,17 @@ class FdBudgetConfig extends HTMLElement {
     this.innerHTML = `
 <ha-card header="${escHtml(tSync("bc.title"))}">
 <style>
-  .bcc { padding: 0 16px 12px; font-size: 14px; }
+  fd-budget-config {${window._fd.SCALE_TOKENS}}
+  .bcc { padding: 0 16px 12px; font-size: var(--fd-fs-sub); }
   .bcc-row { display: flex; justify-content: space-between; align-items: center; gap: 12px;
     padding: 10px 0; border-bottom: 1px solid var(--divider-color); }
   .bcc-row:last-child { border-bottom: none; }
-  .bcc-label { color: var(--secondary-text-color); font-size: 13px; flex: 0 0 auto; }
+  .bcc-label { color: var(--secondary-text-color); font-size: var(--fd-fs-body); flex: 0 0 auto; }
   .bcc-select { min-width: 0; max-width: 60%; background: var(--card-background-color);
     color: var(--primary-text-color); border: 1px solid var(--divider-color);
-    border-radius: 8px; padding: 6px 10px; font-size: 13px; }
-  @media (pointer: coarse) { .bcc-select { min-height: 44px; } }
-  .bcc-missing { color: var(--warning-color); font-size: 12px; overflow-wrap: anywhere; }
+    border-radius: var(--fd-r-sm); min-height: 44px; padding: 6px 10px; font-size: var(--fd-fs-body); }
+  @media (hover: hover) { .bcc-select:hover { border-color: var(--primary-color); } }
+  .bcc-missing { color: color-mix(in srgb, var(--warning-color, #ffa000) 50%, var(--primary-text-color)); font-size: var(--fd-fs-cap); overflow-wrap: anywhere; }
 </style>
 <div class="bcc">${rows}</div>
 </ha-card>`;

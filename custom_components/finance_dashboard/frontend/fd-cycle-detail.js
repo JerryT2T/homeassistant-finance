@@ -42,38 +42,30 @@ const tr = (key, vars) => window._fd.tSync(key, vars);
 const CSS = `
 :host { display: block; min-width: 0; }
 .root { container: cd / inline-size; color: var(--fd-t1); font-size: var(--fd-fs-body); line-height: 1.4; min-width: 0; overflow-wrap: anywhere; }
-button { font: inherit; color: inherit; cursor: pointer; }
-button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .head { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .head h3 { margin: 0; font-size: var(--fd-fs-sub); font-weight: 500; }
 .sub, .lab { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
-.seg { display: inline-flex; max-width: 100%; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); overflow: hidden; }
-.seg button { min-height: 36px; padding: 0 12px; border: 0; background: transparent; white-space: nowrap; }
-.seg button:hover:not([aria-checked="true"]) { background: var(--fd-sunk); }
-.seg button[aria-checked="true"] { background: var(--fd-a50); color: var(--fd-a900); font-weight: 500; }
-.seg button:disabled { opacity: .5; cursor: default; background: transparent; }
+.head .seg > button { flex: 1 1 auto; white-space: nowrap; }
 .strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.cell { min-width: 0; padding: 8px 10px; border-radius: 10px; background: var(--fd-sunk); }
-.cell .val { margin: 2px 0; font-size: clamp(13px, 4.7cqw, 24px); font-weight: 500; line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.cell .val.ok { color: var(--fd-ok); }
+.cell { min-width: 0; padding: 8px 10px; border-radius: var(--fd-r-md); background: var(--fd-sunk); }
+.cell .val { margin: 2px 0; font-size: clamp(var(--fd-fs-body), 4.7cqw, var(--fd-fs-figure)); font-weight: 500; line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.cell .val.ok { color: var(--fd-ok-tx); }
 .cell .dl { color: var(--fd-t2); font-size: var(--fd-fs-cap); line-height: 1.3; overflow-wrap: anywhere; }
 /* Strip layout (phones, under the Start hero): a list, not a second row of tiles. */
 :host([layout="strip"]) .strip { grid-template-columns: minmax(0, 1fr); gap: 0; }
 :host([layout="strip"]) .cell { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0 12px; padding: 8px 0; border-radius: 0; background: transparent; }
 :host([layout="strip"]) .cell + .cell { border-top: 1px solid var(--fd-line); }
-:host([layout="strip"]) .cell .lab { font-size: var(--fd-fs-body, 14px); color: var(--fd-t1); }
+:host([layout="strip"]) .cell .lab { font-size: var(--fd-fs-body); color: var(--fd-t1); }
 :host([layout="strip"]) .cell .val { grid-row: 1 / span 2; grid-column: 2; margin: 0; font-size: var(--fd-fs-title); text-align: right; }
 :host([layout="strip"]) .cell .dl { grid-column: 1; }
 .quiet { margin: 8px 0 0; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
-.link { display: inline-flex; align-items: center; min-height: var(--fd-touch); padding: 0 4px; border: 0; background: transparent; color: var(--fd-a-tx); font-weight: 500; }
 .dtag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-desktop-bg); color: var(--fd-desktop-tx); white-space: nowrap; }
 .dtag::before { content: "\\25C6"; font-size: var(--fd-fs-cap); }
 .dsk { display: none; }
 @media (min-width: 1024px) { :host(:not([layout="strip"])) .dsk { display: block; } }
 :host([layout="full"]) .dsk { display: block; }
-.dsk .card { border: 1px dashed var(--fd-desktop); box-shadow: none; }
 .dsk h4 { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 0 0 8px; font-size: var(--fd-fs-sub); font-weight: 500; }
-.bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--fd-sunk); }
+.bar { display: flex; height: 12px; border-radius: var(--fd-r-pill); overflow: hidden; background: var(--fd-sunk); }
 .bar div { height: 100%; }
 .leg { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; }
 .leg span { display: inline-flex; align-items: center; gap: 6px; }
@@ -83,14 +75,13 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .own .nm { flex: 1 1 120px; min-width: 0; font-weight: 500; }
 .own .big { font-variant-numeric: tabular-nums; font-weight: 500; }
 .own .sm { flex: 1 1 100%; color: var(--fd-t2); font-size: var(--fd-fs-cap); display: flex; flex-wrap: wrap; gap: 2px 12px; }
-.act { display: flex; align-items: center; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; margin-top: 8px; padding: 6px 12px; border-radius: 10px; background: var(--fd-near-bg); }
+.act { display: flex; align-items: center; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; margin-top: 8px; padding: 6px 12px; border-radius: var(--fd-r-md); background: var(--fd-near-bg); }
 .cat { padding: 8px 0; }
 .cat + .cat { border-top: 1px solid var(--fd-line); }
 .cat .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .cat .top b { font-weight: 500; min-width: 0; }
 .cat .top span { flex: none; font-variant-numeric: tabular-nums; }
-.cmp { position: relative; height: 8px; margin-top: 6px; border-radius: 4px; background: var(--fd-sunk); }
-.cmp > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--c); }
+.cmp { position: relative; height: 8px; margin-top: 6px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); }
 .cmp > b { position: absolute; top: -3px; width: 2px; height: 14px; margin-left: -1px; background: var(--fd-t1); }
 .st-ok { --c: var(--fd-ok); --ct: var(--fd-ok-tx); }
 .st-near { --c: var(--fd-near); --ct: var(--fd-near-tx); }
@@ -114,6 +105,7 @@ class FdCycleDetail extends HTMLElement {
     this._state = "loading"; // loading | ok | nc | error
     this._seq = 0;
     this._built = false;
+    this._fills = new Map(); // bar values already shown (window._fd.playFills)
   }
 
   set hass(h) {
@@ -146,12 +138,11 @@ class FdCycleDetail extends HTMLElement {
     const person = this._view === "person";
     const call = (p) => this._hass.callApi("GET", `${DOMAIN}/${p}`);
     try {
-      const [sum, pva, plan, gate] = await Promise.all([
+      const [sum, pva, plan] = await Promise.all([
         call(`household_summary?cycle=${this._cycle}${person ? "&view=person" : ""}`),
         // The same cycle as the summary: the server picks the period, never the client.
         person ? Promise.resolve(null) : call(`plan_vs_actual?cycle=${this._cycle}`).catch(() => null),
         call("budget_plan").catch(() => null),
-        window._fd.planGate(this._hass),
       ]);
       if (seq !== this._seq) return;
       // No cycle before the first salary: the backend answers with the current one.
@@ -159,7 +150,6 @@ class FdCycleDetail extends HTMLElement {
       this._sum = sum;
       this._pva = pva;
       this._plan = plan;
-      this._gate = gate;
       this._state = "ok";
     } catch (e) {
       if (seq !== this._seq) return;
@@ -176,7 +166,6 @@ class FdCycleDetail extends HTMLElement {
       const nav = (detail) => this.dispatchEvent(new CustomEvent("fd-navigate", { bubbles: true, composed: true, detail }));
       switch (t.dataset.act) {
         case "setup": nav({ target: "setup" }); break;
-        case "planwizard": this.dispatchEvent(new CustomEvent("fd-open-plan-wizard", { bubbles: true, composed: true })); break;
         case "assign": nav({ target: "settings", section: "accounts" }); break;
         case "freshness": nav({ target: "freshness" }); break;
         case "retry": this.reload(); break;
@@ -191,21 +180,24 @@ class FdCycleDetail extends HTMLElement {
     return tr("cd.vs_prev", { delta: `${line.delta > 0 ? "+" : "−"}${window._fd.eur(Math.abs(line.delta))}` });
   }
 
+  get _isAdmin() { return !!(this._hass && this._hass.user && this._hass.user.is_admin); }
+
   _lang() { return window._fd.lang(this._hass); }
 
   _render() {
     if (!this._built) return;
     const { SHARED_CSS } = window._fd;
     let body;
-    if (this._state === "loading") body = `<div class="card"><p class="quiet" style="margin:0">${tr("cd.loading")}</p></div>`;
+    if (this._state === "loading") body = `<div style="margin:0 0 12px">${window._fd.skeleton(tr("cd.loading"), "l")}</div>`;
     else if (this._state === "nc") {
       body = `<div class="card"><p class="quiet" style="margin:0">${tr("cd.nc")}</p>
-        <button class="link" data-act="setup">${tr("cd.nc.action")}</button></div>`;
+        ${this._isAdmin ? `<button class="lnk" data-act="setup">${tr("cd.nc.action")}</button>` : ""}</div>`;
     } else if (this._state === "error") {
       body = `<div class="card"><p class="quiet" style="margin:0">${tr("cd.error")}</p>
-        <button class="link" data-act="retry">${tr("cd.retry")}</button></div>`;
+        <button class="lnk" data-act="retry">${tr("cd.retry")}</button></div>`;
     } else body = this._body(this._sum || {});
     this.shadowRoot.innerHTML = `<style>${SHARED_CSS}${CSS}</style><div class="root">${body}</div>`;
+    window._fd.playFills(this.shadowRoot, this._fills);
   }
 
   _body(s) {
@@ -226,9 +218,9 @@ class FdCycleDetail extends HTMLElement {
     const head = `<div class="head">
   <div><h3>${e(titleTxt)}</h3>
     <div class="sub">${e(tr(isPerson ? "cd.scope.person" : "cd.scope.household"))} · ${e(tr("cd.cycle"))} ${e(range)}${isCur && c.day ? ` · ${e(tr("cd.day", { current: c.day, total: c.days }))}` : ""}</div></div>
-  <div class="seg" role="radiogroup" aria-label="${e(tr("cd.cycle"))}">
-    <button role="radio" data-cycle="current" aria-checked="${this._cycle === "current"}">${e(tr("cd.cycle.current"))}</button>
-    <button role="radio" data-cycle="previous" aria-checked="${this._cycle === "previous"}"${noPrev ? ` disabled title="${e(tr("cd.no_prev_cycle"))}"` : ""}>${e(tr("cd.cycle.previous"))}</button>
+  <div class="seg" role="group" aria-label="${e(tr("cd.cycle"))}">
+    <button type="button" data-cycle="current" aria-pressed="${this._cycle === "current"}">${e(tr("cd.cycle.current"))}</button>
+    <button type="button" data-cycle="previous" aria-pressed="${this._cycle === "previous"}"${noPrev ? ` disabled title="${e(tr("cd.no_prev_cycle"))}"` : ""}>${e(tr("cd.cycle.previous"))}</button>
   </div>
 </div>`;
 
@@ -244,7 +236,7 @@ class FdCycleDetail extends HTMLElement {
   ${cell(tr("cd.expenses"), money(expenses), this._delta(L.expenses))}
   ${cell(tr("cd.surplus"), money(surplus), this._delta(L.surplus), surplus >= 0 ? "ok" : "")}
 </div>
-${empty ? `<p class="quiet">${e(tr("cd.empty"))} <button class="link" data-act="freshness">${e(tr("cd.empty.action"))}</button></p>` : ""}`;
+${empty ? `<p class="quiet">${e(tr("cd.empty"))} <button class="lnk inline" data-act="freshness">${e(tr("cd.empty.action"))}</button></p>` : ""}`;
 
     // nostrip: the host already shows these figures for the same scope (Start hero).
     const top = this.hasAttribute("nostrip") ? "" : `<section class="card">${head}${strip}</section>`;
@@ -263,14 +255,13 @@ ${empty ? `<p class="quiet">${e(tr("cd.empty"))} <button class="link" data-act="
     // Savings rate: never a number without income. The API always sends a fraction.
     const sav = s.savings_rate != null ? `${Math.round(s.savings_rate * 100)} %` : null;
 
-    // Fixed vs. variable (own figures; hidden when the API withholds the split).
-    if (fixed != null && variable != null) {
-      const tot = fixed + variable;
-      const fp = tot > 0 ? (fixed / tot) * 100 : 0;
-      parts.push(`<section class="card"><h4><span>${e(tr("cd.fixvar"))}</span>${sav ? `<span class="sub">${e(tr("cd.savings"))} ${e(sav)}</span>` : ""}</h4>
-  ${tot > 0 ? `<div class="bar" role="img" aria-label="${e(tr("cd.fixvar"))}"><div style="width:${fp}%;background:var(--fd-a700)"></div><div style="width:${100 - fp}%;background:var(--fd-a300)"></div></div>
-  <div class="leg"><span><i style="background:var(--fd-a700)"></i>${e(tr("cd.fixed"))} <b>${e(eur(fixed))}</b></span><span><i style="background:var(--fd-a300)"></i>${e(tr("cd.variable"))} <b>${e(eur(variable))}</b></span></div>`
-    : `<p class="quiet" style="margin:0">${e(tr("cd.fixvar.none"))}</p>`}</section>`);
+    // Fixed vs. variable (own figures; hidden while nothing is spent or when the API withholds the split).
+    const tot = (fixed || 0) + (variable || 0);
+    if (fixed != null && variable != null && tot > 0) {
+      const fp = (fixed / tot) * 100;
+      parts.push(`<section class="card dcard"><h4><span>${e(tr("cd.fixvar"))}</span>${sav ? `<span class="sub">${e(tr("cd.savings"))} ${e(sav)}</span>` : ""}</h4>
+  <div class="bar" role="img" aria-label="${e(tr("cd.fixvar"))}"><div style="width:${fp}%;background:var(--fd-a700)"></div><div style="width:${100 - fp}%;background:var(--fd-a300)"></div></div>
+  <div class="leg"><span><i style="background:var(--fd-a700)"></i>${e(tr("cd.fixed"))} <b>${e(eur(fixed))}</b></span><span><i style="background:var(--fd-a300)"></i>${e(tr("cd.variable"))} <b>${e(eur(variable))}</b></span></div></section>`);
     }
 
     // Owner split (household view only; the person view is one's own row).
@@ -290,48 +281,30 @@ ${empty ? `<p class="quiet">${e(tr("cd.empty"))} <button class="link" data-act="
       });
       const sum = (k) => owners.filter((o) => o.kind === k).reduce((a, o) => a + (o.expenses || 0), 0);
       const openExp = sum("open");
-      parts.push(`<section class="card"><h4><span>${e(tr("cd.owners"))}</span></h4>${rows.join("")}
+      parts.push(`<section class="card dcard"><h4><span>${e(tr("cd.owners"))}</span></h4>${rows.join("")}
   ${expenses > 0 ? `<p class="quiet">${e(tr("cd.owners.say", { shared: eur(sum("shared")), persons: eur(sum("person")) }))}</p>` : ""}
-  ${openExp > 0 ? `<div class="act"><span>${e(tr("cd.open.say", { amount: eur(openExp) }))}</span><button class="link" data-act="assign">${e(tr("cd.open.action"))}</button></div>` : ""}
+  ${openExp > 0 ? `<div class="act"><span>${e(tr("cd.open.say", { amount: eur(openExp) }))}</span>${this._isAdmin ? `<button class="lnk" data-act="assign">${e(tr("cd.open.action"))}</button>` : ""}</div>` : ""}
   ${restricted ? `<p class="quiet">${e(tr("cd.restricted"))}</p>` : ""}</section>`);
     }
 
     parts.push(this._planBlock());
+    if (!parts.some(Boolean)) return "";
     const mark = `<p class="sub" style="margin:0 0 8px"><span class="dtag">${window._fd.escHtml(tr("cd.desktop"))}</span> ${window._fd.escHtml(tr("cd.analysis"))}</p>`;
     return `<div class="dsk">${mark}${parts.join("")}</div>`;
   }
 
-  /** Plan vs. actual; an empty plan is one quiet line, not an empty box. */
+  /** Plan vs. actual; hidden while there is nothing to compare (no plan yet: the host's setup strip offers it). */
   _planBlock() {
     const { eur, escHtml: e, CAT_LABELS } = window._fd;
-    if (this._view === "person") return "";
-    const plan = this._plan;
     const pva = this._pva;
-    const planKnown = plan != null;
-    if (!planKnown || plan.is_empty) {
-      if (!planKnown && !pva) return "";
-      // The plan wizard is admin-only: its gate answers 403 (null) for everyone else.
-      if (!(this._hass && this._hass.user && this._hass.user.is_admin)) {
-        return `<p class="quiet">${e(tr("cd.plan.empty"))}</p>`;
-      }
-      const g = this._gate;
-      if (g && !g.ready) {
-        return `<p class="quiet">${e(tr("cd.plan.empty"))} ${e(g.ready_from ? tr("cd.plan.gate", { date: window._fd.fmtDate(g.ready_from) }) : tr("cd.plan.gate_nodata"))}</p>`;
-      }
-      return `<p class="quiet">${e(tr("cd.plan.empty"))} <button class="link" data-act="planwizard">${e(tr("cd.plan.action"))}</button></p>`;
-    }
-    const month = pva && pva.month
+    if (this._view === "person" || !this._plan || this._plan.is_empty) return "";
+    if (!pva || pva.restricted || !pva.has_actuals) return "";
+    const cats = (pva.categories || []).filter((x) => x.category !== "transfers" && !window._fd.isIncomeCat(x.category) && ((x.planned || 0) > 0 || (x.actual || 0) > 0));
+    if (!cats.length) return "";
+    const month = pva.month
       ? new Date(pva.year || new Date().getFullYear(), pva.month - 1, 1).toLocaleDateString(this._lang(), { month: "long" })
       : "";
     const title = `<h4><span>${e(tr("cd.pva"))}</span><span class="sub">${e(month ? tr("cd.pva.sub", { month }) : "")}</span></h4>`;
-    if (!pva) return "";
-    if (pva.restricted) {
-      return `<section class="card">${title}<p class="quiet" style="margin:0">${e(tr("cd.pva.restricted"))}</p></section>`;
-    }
-    const cats = (pva.categories || []).filter((x) => x.category !== "transfers" && !window._fd.isIncomeCat(x.category) && ((x.planned || 0) > 0 || (x.actual || 0) > 0));
-    if (!cats.length || !pva.has_actuals) {
-      return `<section class="card">${title}<p class="quiet" style="margin:0">${e(tr("cd.pva.none"))}</p></section>`;
-    }
     cats.sort((a, b) => Math.max(b.planned || 0, b.actual || 0) - Math.max(a.planned || 0, a.actual || 0));
     const planTot = cats.reduce((a, x) => a + (x.planned || 0), 0);
     const actTot = cats.reduce((a, x) => a + (x.actual || 0), 0);
@@ -346,11 +319,11 @@ ${empty ? `<p class="quiet">${e(tr("cd.empty"))} <button class="link" data-act="
       const st = status(p, a);
       const label = CAT_LABELS[x.category] || x.category;
       return `<div class="cat st-${st}"><div class="top"><b>${e(label)}</b><span>${e(eur(a))} / ${e(eur(p))}</span></div>
-  <div class="cmp" role="img" aria-label="${e(label)}: ${e(tr(`cd.pva.${st}`))}"><i style="width:${(a / mx) * 100}%"></i><b style="left:${(p / mx) * 100}%"></b></div>
+  <div class="cmp" role="img" aria-label="${e(label)}: ${e(tr(`cd.pva.${st}`))}">${window._fd.fillBar(x.category, a / mx, "var(--c)")}<b style="left:${(p / mx) * 100}%"></b></div>
   <span class="chip">${e(tr(`cd.pva.${st}`))}</span></div>`;
     };
     const un = pva.unmatched_positions || 0;
-    return `<section class="card">${title}
+    return `<section class="card dcard">${title}
   <p class="quiet" style="margin:0 0 4px">${e(tr(pva.period && pva.period.selected === "previous" ? "cd.pva.total_closed" : "cd.pva.total", { plan: eur(planTot), actual: eur(actTot) }))}</p>
   ${cats.map(row).join("")}
   ${un > 0 ? `<p class="quiet">${e(tr("cd.pva.unmatched", { n: un }))}</p>` : ""}</section>`;

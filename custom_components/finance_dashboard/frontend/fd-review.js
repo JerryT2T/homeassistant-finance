@@ -34,8 +34,6 @@ const tr = (key, vars) => window._fd.tSync(key, vars);
 const CSS = `
 :host { display: block; }
 .root { container: rv / inline-size; overflow-wrap: anywhere; color: var(--fd-t1); font-size: var(--fd-fs-body); line-height: 1.4; }
-button { font: inherit; color: inherit; cursor: pointer; }
-button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 h2 { margin: 0; font-size: var(--fd-fs-title); font-weight: 500; }
 h3 { margin: 0 0 4px; font-size: var(--fd-fs-sub); font-weight: 500; }
 h4 { margin: 12px 0 4px; font-size: var(--fd-fs-cap); font-weight: 500; letter-spacing: .04em; text-transform: uppercase; color: var(--fd-t2); }
@@ -45,38 +43,35 @@ h4 { margin: 12px 0 4px; font-size: var(--fd-fs-cap); font-weight: 500; letter-s
 /* stepper */
 .stepper { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .stepper li { display: contents; }
-.stp { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px 0 6px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: var(--fd-card); font-size: var(--fd-fs-cap); }
-.stp .n { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: var(--fd-sunk); font-size: var(--fd-fs-cap); font-weight: 600; }
-.stp.cur { border-color: var(--fd-a500); background: var(--fd-a50); color: var(--fd-a900); font-weight: 500; }
-.stp.cur .n { background: var(--fd-a-fill); color: var(--fd-on-accent); }
+.stp { justify-content: center; min-width: var(--fd-touch); padding: 0 12px 0 6px; }
+.stp .n { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: var(--fd-sunk); color: var(--fd-t1); font-size: var(--fd-fs-cap); font-weight: 600; }
 .stp.done .n { background: var(--fd-ok-bg); color: color-mix(in srgb, var(--fd-ok) 72%, var(--fd-t1)); }
 .stp .k { min-width: 18px; padding: 0 5px; border-radius: var(--fd-r-pill); background: var(--fd-near-bg); color: color-mix(in srgb, var(--fd-near) 72%, var(--fd-t1)); font-size: var(--fd-fs-cap); font-weight: 600; text-align: center; }
-@media (max-width: 519px) { .stp .t { display: none; } .stp.cur .t { display: inline; } .stp { padding-right: 8px; } .stp.cur { padding-right: 12px; } }
+@media (max-width: 519px) { .stp .t { display: none; } .stp.cur .t { display: inline; } .stp { padding: 0 8px; } .stp.cur { padding: 0 12px 0 8px; } }
 .progress { margin: 0 0 4px; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 
 /* step header */
 .sh { background: linear-gradient(135deg, var(--fd-a50), var(--fd-card) 70%); border-left: 4px solid var(--fd-a500); }
 .sh .rec { margin-top: 6px; font-weight: 500; color: var(--fd-a900); }
 .sh .st { margin-top: 2px; color: var(--fd-t2); }
-.ai { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--fd-card); border: 1px solid var(--fd-a300); }
-.ai .tx { flex: 1 1 220px; min-width: 0; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
-.ai .btn { flex: none; }
-.aimsg { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--fd-sunk); font-size: var(--fd-fs-cap); }
+.card.ai { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 10px 0 0; padding: 10px 12px; }
+.card.ai .tx { flex: 1 1 220px; min-width: 0; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
+.card.ai .btn { flex: none; }
+.aimsg { margin-top: 8px; padding: 8px 10px; border-radius: var(--fd-r-sm); background: var(--fd-sunk); font-size: var(--fd-fs-cap); }
 .aimsg.warn { background: var(--fd-near-bg); }
 .aimsg .btn { margin-top: 6px; }
 
 /* groups */
 .grps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.grp { padding: 10px 12px; border: 1px solid var(--fd-line); border-radius: 12px; background: var(--fd-card); }
+.grp { margin: 0; padding: 10px 12px; }
 .grp.done { background: var(--fd-ok-bg); border-color: transparent; }
 .grp[aria-busy="true"] .act, .grp[aria-busy="true"] .pick { opacity: .6; pointer-events: none; }
 .btn[aria-busy="true"] { opacity: .5; cursor: progress; }
 .grp.hl { border-color: var(--fd-near); box-shadow: 0 0 0 2px var(--fd-near-bg); }
-.gh { all: unset; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; width: 100%; cursor: pointer; border-radius: 8px; }
-.gh:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
+.gh { all: unset; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; min-height: var(--fd-touch); justify-content: space-between; gap: 2px 10px; width: 100%; cursor: pointer; border-radius: var(--fd-r-sm); }
 .gh .nm { font-weight: 500; font-size: var(--fd-fs-sub); min-width: 0; }
 .gh .am { font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.gh .chev { color: var(--fd-t3); margin-left: 6px; display: inline-block; transition: transform .15s; }
+.gh .chev { color: var(--fd-t3); margin-left: 6px; display: inline-block; transition: transform var(--fd-dur-fast) var(--fd-ease); }
 .gh[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 4px; }
 .pill { display: inline-flex; align-items: center; gap: 5px; min-height: 22px; padding: 0 8px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-sunk); color: var(--fd-t2); }
@@ -84,9 +79,9 @@ h4 { margin: 12px 0 4px; font-size: var(--fd-fs-cap); font-weight: 500; letter-s
 .pill.own { color: var(--fd-t1); }
 .pill.conf { background: var(--fd-near-bg); color: color-mix(in srgb, var(--fd-near) 72%, var(--fd-t1)); }
 .pill.conf.hi { background: var(--fd-ok-bg); color: color-mix(in srgb, var(--fd-ok) 72%, var(--fd-t1)); }
-.pill.ai { display: inline-flex; margin: 0; padding: 0 8px; border: 0; background: var(--fd-a100); color: var(--fd-a900); }
+.pill.ai { background: var(--fd-a100); color: var(--fd-a900); }
 .act { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.pick { margin-top: 8px; padding: 10px; border-radius: 10px; background: var(--fd-sunk); }
+.pick { margin-top: 8px; padding: 10px; border-radius: var(--fd-r-md); background: var(--fd-sunk); }
 .pick .q { font-size: var(--fd-fs-cap); font-weight: 500; margin-bottom: 6px; }
 .opts { display: flex; flex-wrap: wrap; gap: 6px; }
 .bk { margin-top: 8px; border-top: 1px solid var(--fd-line); }
@@ -103,7 +98,7 @@ details.autos > summary { cursor: pointer; min-height: var(--fd-touch); display:
 
 /* check */
 .crit { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
-.crit li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 4px 10px; padding: 8px 10px; border-radius: 10px; background: var(--fd-sunk); }
+.crit li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 4px 10px; padding: 8px 10px; border-radius: var(--fd-r-md); background: var(--fd-sunk); }
 .crit .ic { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: var(--fd-fs-body); }
 .crit .ok .ic, .crit li.ok .ic { background: var(--fd-ok); color: var(--fd-on-status); }
 .crit li.bad .ic { background: var(--fd-near); color: var(--fd-on-status); }
@@ -113,7 +108,7 @@ details.autos > summary { cursor: pointer; min-height: var(--fd-touch); display:
 .crit .why { font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
 .figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 6px 0; }
-.fig { padding: 8px 10px; border-radius: 10px; background: var(--fd-sunk); }
+.fig { padding: 8px 10px; border-radius: var(--fd-r-md); background: var(--fd-sunk); }
 .fig .v { font-size: var(--fd-fs-title); font-weight: 600; font-variant-numeric: tabular-nums; }
 .fig .k { font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .tbl { width: 100%; border-collapse: collapse; font-size: var(--fd-fs-cap); }
@@ -125,7 +120,6 @@ details.autos > summary { cursor: pointer; min-height: var(--fd-touch); display:
 .neg { color: var(--fd-ok-tx); }
 .done-card { border-left: 4px solid var(--fd-ok); }
 @container rv (min-width: 760px) { .stp .t { display: inline !important; } .grps { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; } }
-@media (prefers-reduced-motion: reduce) { .gh .chev { transition: none; } }
 `;
 
 class FdReview extends HTMLElement {
@@ -306,7 +300,7 @@ class FdReview extends HTMLElement {
   _paint() {
     const e = window._fd.escHtml;
     let body;
-    if (this._state === "loading") body = `<div class="msg" role="status">${e(tr("review.loading"))}</div>`;
+    if (this._state === "loading") body = window._fd.skeleton(tr("review.loading"), "smmm");
     else if (this._state === "denied") body = `<div class="msg">${e(tr("review.denied"))}</div>`;
     else if (this._state === "error") body = `<div class="msg">${e(tr("review.error"))}<br><br><button type="button" class="btn" id="retry">${e(tr("review.retry"))}</button></div>`;
     else body = this._body();
@@ -366,7 +360,7 @@ class FdReview extends HTMLElement {
       const cur = k === this._i;
       const c = sid === "check" ? 0 : openCount(sid);
       const done = sid !== "check" && c === 0 && k !== this._i;
-      return `<li><button type="button" class="stp${cur ? " cur" : ""}${done ? " done" : ""}" data-step="${k}" ${cur ? 'aria-current="step"' : ""}>
+      return `<li><button type="button" class="chip-btn stp${cur ? " cur" : ""}${done ? " done" : ""}" data-step="${k}" ${cur ? 'aria-current="step"' : ""}>
         <span class="n" aria-hidden="true">${done ? "✓" : k + 1}</span><span class="t">${e(tr("review.step." + sid))}</span>${c ? `<span class="k" aria-label="${e(tr("review.open_n", { n: c, amount: this._eur(this._counts(this._stepData(sid)).amount) }))}">${c}</span>` : ""}</button></li>`;
     }).join("")}</ol>`;
   }
@@ -427,7 +421,7 @@ class FdReview extends HTMLElement {
 
   _aiBar(id, n) {
     const e = window._fd.escHtml;
-    return `<div class="ai"><div class="tx">${e(n ? tr("review.ai_sub", { n }) : tr("review.ai_none_open"))}</div>
+    return `<div class="card ai"><div class="tx">${e(n ? tr("review.ai_sub", { n }) : tr("review.ai_none_open"))}</div>
       <button type="button" class="btn" data-ai="${id}" ${n ? "" : "disabled"} ${this._aiBusy ? 'aria-busy="true"' : ""}>${this._aiBusy ? e(tr("review.ai_busy")) : "✦ " + e(tr("review.ai"))}</button></div>`;
   }
 
@@ -457,8 +451,8 @@ class FdReview extends HTMLElement {
     if (conf != null) metas.push(`<span class="pill conf${g.auto || g.confirmed ? " hi" : ""}">${e(tr("review.conf", { pct: conf }))}</span>`);
     metas.push(`<span class="muted">${e(g.source === "ai" || g.reason === "ai" ? tr("review.reason.ai") : this._reason(g))}</span>`);
     const bcount = !g.count ? tr("review.no_booking") : g.count === 1 ? tr("review.bookings_one") : tr("review.bookings", { n: g.count });
-    return `<li class="grp${g.confirmed ? " done" : ""}${this._hl.has(g.group_id) ? " hl" : ""}" data-g="${gid}"${busy ? ' aria-busy="true"' : ""}>
-      <button type="button" class="gh" data-toggle="${gid}" aria-expanded="${expanded}" aria-controls="bk-${gid}">
+    return `<li class="card grp${g.confirmed ? " done" : ""}${this._hl.has(g.group_id) ? " hl" : ""}" data-g="${gid}"${busy ? ' aria-busy="true"' : ""}>
+      <button type="button" class="gh tap" data-toggle="${gid}" aria-expanded="${expanded}" aria-controls="bk-${gid}">
         <span class="nm">${e(g.label || g.key)} <span class="muted">· ${e(bcount)}</span></span>
         <span><span class="am">${e(this._eur(g.amount))}</span><span class="chev" aria-hidden="true">›</span></span></button>
       <div class="meta">${metas.join("")}</div>
@@ -569,7 +563,7 @@ class FdReview extends HTMLElement {
     const rep = this._report;
     let report;
     if (this._done) report = "";
-    else if (!rep) report = `<div class="msg" role="status">${e(tr("review.loading"))}</div>`;
+    else if (!rep) report = window._fd.skeleton(tr("review.loading"), "m");
     else if (rep.error) report = `<div class="msg">${e(tr("review.error"))}</div>`;
     else report = this._reportCard(rep);
     const finish = this._done

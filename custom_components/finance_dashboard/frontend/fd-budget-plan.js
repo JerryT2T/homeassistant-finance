@@ -66,15 +66,14 @@ function status(plan, actual) {
 const EDIT_CSS = `
 .h .sub .btn { margin-left: 8px; }
 tr.ed { cursor: pointer; }
-@media (hover: hover) { tr.ed:hover td { background: var(--fd-sunk); } }
-.rowbtn { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.rowbtn:focus-visible, .sheet button:focus-visible, .sheet input:focus-visible, .sheet select:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
+tr.ed td { padding-top: 0; padding-bottom: 0; } /* the 44px name button sets the height */
+.rowbtn { padding: 0; border: 0; background: none; text-align: left; --fd-hover: transparent; }
 .scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: var(--fd-scrim); }
-.sheet { box-sizing: border-box; width: min(480px, 100%); max-height: 90dvh; overflow: auto; padding: 16px; border-radius: 18px 18px 0 0; background: var(--fd-card); color: var(--fd-t1); box-shadow: var(--fd-sh2); font-size: var(--fd-fs-body); }
+.sheet { box-sizing: border-box; width: min(480px, 100%); max-height: 90dvh; overflow: auto; padding: 16px; border-radius: var(--fd-r-xl) var(--fd-r-xl) 0 0; background: var(--fd-card); color: var(--fd-t1); box-shadow: var(--fd-sh2); font-size: var(--fd-fs-body); }
 .sheet:focus { outline: none; }
 .sheet h3 { margin: 0 0 4px; font-size: var(--fd-fs-title); font-weight: 500; }
 .sheet label, .sheet .lbl { display: block; margin: 12px 0 4px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
-.sheet input[type=text], .sheet input[type=number], .sheet input[type=month], .sheet select { box-sizing: border-box; width: 100%; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
+.sheet input[type=text], .sheet input[type=number], .sheet input[type=month], .sheet select { box-sizing: border-box; width: 100%; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); background: var(--fd-page); color: var(--fd-t1); font: inherit; }
 .sheet input[aria-invalid=true] { border-color: var(--fd-danger); }
 .sheet .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .sheet .two label { margin-top: 12px; }
@@ -86,9 +85,9 @@ tr.ed { cursor: pointer; }
 .sheet .err:empty { display: none; }
 .sheet .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .sheet .acts .grow { margin-right: auto; }
-.sheet .cfm { display: grid; gap: 4px; margin: 12px 0 0; padding: 12px; border-radius: 12px; background: var(--fd-sunk); }
+.sheet .cfm { display: grid; gap: 4px; margin: 12px 0 0; padding: 12px; border-radius: var(--fd-r-md); background: var(--fd-sunk); }
 .sheet .cfm .acts { margin-top: 4px; }
-@media (min-width: 520px) { .scrim { align-items: center; } .sheet { border-radius: 18px; } }
+@media (min-width: 520px) { .scrim { align-items: center; } .sheet { border-radius: var(--fd-r-xl); } }
 `;
 
 class FdBudgetPlan extends HTMLElement {
@@ -103,6 +102,7 @@ class FdBudgetPlan extends HTMLElement {
     this._loaded = false;
     this._data = null;
     this._onActual = () => this._render();
+    this._fills = new Map(); // the bars as last painted, see playFills()
     this._edit = null; // open sheet: {type: "position"|"income", ...}
   }
 
@@ -163,7 +163,7 @@ class FdBudgetPlan extends HTMLElement {
       const when = g.ready_from ? window._fd.fmtDate(g.ready_from) : "";
       return `<span class="muted" role="status">${when ? tr("home.plan.gate", { date: when }) : tr("home.plan.gate_nodata", { required: g.required || 3 })}</span>`;
     }
-    return `<button type="button" data-act="planwizard" style="min-height:var(--fd-touch);padding:0 16px;border:0;border-radius:var(--fd-r-pill);background:var(--fd-a-fill);color:var(--fd-on-accent);font:inherit;font-weight:500;cursor:pointer">${tr("hh.plan.cta")}</button>`;
+    return `<button type="button" class="btn" data-act="planwizard">${tr("hh.plan.cta")}</button>`;
   }
 
   /**
@@ -321,18 +321,17 @@ class FdBudgetPlan extends HTMLElement {
 .hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
 .big { font-size: var(--fd-fs-hero); font-weight: 500; line-height: 1.05; color: var(--cfg, var(--fd-t1)); }
 .cap { margin-top: 4px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
-.meter { position: relative; height: 12px; margin: 14px 0 4px; border-radius: 6px; background: var(--fd-sunk); }
-.meter > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 6px; background: var(--c); }
-.meter > b { position: absolute; top: -5px; width: 3px; height: 22px; margin-left: -1.5px; border-radius: 2px; background: var(--fd-t1); box-shadow: 0 0 0 2px var(--fd-card); }
+.meter { position: relative; height: 12px; margin: 14px 0 4px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); }
+.meter > b { position: absolute; top: -5px; width: 3px; height: 22px; margin-left: -1.5px; border-radius: var(--fd-r-pill); background: var(--fd-t1); box-shadow: 0 0 0 2px var(--fd-card); }
 .scale { display: flex; justify-content: space-between; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
-.tile { padding: 8px 10px; border-radius: 10px; background: var(--fd-sunk); }
+.tile { padding: 8px 10px; border-radius: var(--fd-r-md); background: var(--fd-sunk); }
 .tile span.l { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .tile b { display: block; margin-top: 2px; font-size: var(--fd-fs-title); font-weight: 500; }
 .tile small { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .orow { display: grid; grid-template-columns: 6px 1fr auto; align-items: center; column-gap: 10px; padding: 9px 0; }
 .orow + .orow { border-top: 1px solid var(--fd-line); }
-.orow > i { align-self: stretch; border-radius: 3px; background: var(--oc); }
+.orow > i { align-self: stretch; border-radius: var(--fd-r-pill); background: var(--oc); }
 .orow > span { display: flex; flex-direction: column; min-width: 0; }
 .orow > span b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orow > div { display: flex; align-items: center; gap: 8px; }
@@ -343,8 +342,7 @@ class FdBudgetPlan extends HTMLElement {
 .cat .top b { font-weight: 500; }
 .cat .nums { white-space: nowrap; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .cat .nums strong { color: var(--cfg, var(--fd-t1)); font-weight: 500; }
-.cmp { position: relative; height: 8px; margin-top: 6px; border-radius: 4px; background: var(--fd-sunk); }
-.cmp > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--c, var(--fd-a500)); }
+.cmp { position: relative; height: 8px; margin-top: 6px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); }
 .cmp > b { position: absolute; top: -3px; width: 2px; height: 14px; margin-left: -1px; background: var(--fd-t1); }
 .cat.extra { display: none; }
 .ins { display: grid; grid-template-columns: 8px 1fr auto; gap: 4px 10px; align-items: start; padding: 8px 0; }
@@ -355,9 +353,8 @@ class FdBudgetPlan extends HTMLElement {
 .pos + .prow { border-top: 1px solid var(--fd-line); }
 .prow span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .prow span:last-child { white-space: nowrap; }
-.dnote { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px dashed var(--fd-desktop); border-radius: var(--fd-r-card); background: var(--fd-desktop-bg); color: var(--fd-desktop-tx); font-size: var(--fd-fs-cap); margin-bottom: 12px; }
+.dnote { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px dashed var(--fd-desktop); border-radius: var(--fd-r-lg); background: var(--fd-desktop-bg); color: var(--fd-desktop-tx); font-size: var(--fd-fs-cap); margin-bottom: 12px; }
 .dsk { display: none; }
-.dcard { border: 1px dashed var(--fd-desktop); background: var(--fd-card); }
 .dcard > .h { color: var(--fd-t1); }
 table { width: 100%; border-collapse: collapse; font-size: var(--fd-fs-body); }
 th, td { padding: 7px 10px; text-align: right; white-space: nowrap; }
@@ -370,13 +367,13 @@ tbody tr + tr td { border-top: 1px solid var(--fd-line); }
 .badge.ok { background: var(--fd-ok-bg); color: var(--fd-ok-tx); }
 .badge.warn { background: var(--fd-near-bg); color: var(--fd-near-tx); }
 .pockets { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
-.pocket { padding: 10px 12px; border-radius: 10px; background: var(--fd-sunk); }
+.pocket { padding: 10px 12px; border-radius: var(--fd-r-md); background: var(--fd-sunk); }
 .pocket .who { display: flex; align-items: center; gap: 6px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .pocket .dot { width: 8px; height: 8px; border-radius: 50%; }
-.pocket .amt { margin-top: 2px; font-size: 20px; font-weight: 500; }
+.pocket .amt { margin-top: 2px; font-size: var(--fd-fs-figure); font-weight: 500; }
 .pocket .brk { margin-top: 4px; font-size: var(--fd-fs-cap); color: var(--fd-t2); line-height: 1.5; }
 .empty { padding: 4px 0; color: var(--fd-t2); line-height: 1.6; }
-.empty code { display: block; margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--fd-sunk); font-size: var(--fd-fs-cap); white-space: pre-wrap; word-break: break-word; color: var(--fd-t1); }
+.empty code { display: block; margin-top: 10px; padding: 10px 12px; border-radius: var(--fd-r-sm); background: var(--fd-sunk); font-size: var(--fd-fs-cap); white-space: pre-wrap; word-break: break-word; color: var(--fd-t1); }
 @container bp (min-width: 640px) {
   .tiles { grid-template-columns: repeat(2, 1fr); }
   .cat.extra { display: block; }
@@ -384,7 +381,7 @@ tbody tr + tr td { border-top: 1px solid var(--fd-line); }
 @container bp (min-width: 760px) {
   .dsk { display: block; }
   .mob { display: none; }
-  .big { font-size: 40px; }
+  .big { font-size: var(--fd-fs-display); }
   .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
   .cols > .card { margin-bottom: 0; }
   .cols { margin-bottom: 12px; }
@@ -399,7 +396,9 @@ tbody tr + tr td { border-top: 1px solid var(--fd-line); }
       if (!this.shadowRoot.getElementById("main")) {
         this.shadowRoot.innerHTML = `<style>${SHARED_CSS}${LOCAL_CSS}${EDIT_CSS}</style><div id="main"></div><div id="sheet"></div>`;
       }
-      this.shadowRoot.getElementById("main").innerHTML = `<div class="root">${head}${inner}</div>`;
+      const main = this.shadowRoot.getElementById("main");
+      main.innerHTML = `<div class="root">${head}${inner}</div>`;
+      window._fd.playFills(main, this._fills);
     };
 
     if (this._error) {
@@ -407,7 +406,7 @@ tbody tr + tr td { border-top: 1px solid var(--fd-line); }
       return;
     }
     if (!this._loaded) {
-      wrap(`<div class="card"><div class="empty">${tr("hh.plan.loading")}</div></div>`);
+      wrap(window._fd.skeleton(tr("hh.plan.loading"), "lml"));
       return;
     }
 
@@ -503,7 +502,7 @@ ${this._renderTransfer(escHtml)}
 <div class="hero"><div><div class="big">${eur(m.actTotal)}</div>
 <div class="cap">${tr("hh.verdict.of", { p: eur(m.planTotal) })} · ${escHtml(verdict)}</div></div>
 <span class="chip">${stLabel(st)}</span></div>
-<div class="meter" role="img" aria-label="${title}"><i style="width:${Math.min(100, m.actTotal / max * 100)}%"></i><b style="left:${m.planTotal / max * 100}%"></b></div>
+<div class="meter" role="img" aria-label="${title}">${window._fd.fillBar("total", m.actTotal / max, "var(--c)")}<b style="left:${m.planTotal / max * 100}%"></b></div>
 <div class="scale"><span>${tr("hh.actual.word")}</span><span>${tr("hh.plan.word")} ${eur(m.planTotal)}</span></div>
 <div class="tiles">${tile(tr("hh.fixed"), m.planFixed, m.actFixed)}${tile(tr("hh.variable"), m.planVar, m.actVar)}</div>
 </div>
@@ -541,7 +540,7 @@ ${this._renderTransfer(escHtml)}
         : `${eur(c.plan)}`;
       return `<div class="cat st-${s}${i >= 5 ? " extra" : ""}">
 <div class="top"><b>${escHtml(CAT_LABELS[c.key] || c.key)}${kind}</b><span class="nums">${nums}</span></div>
-<div class="cmp"><i style="width:${Math.min(100, (m.hasActual ? c.act : c.plan) / max * 100)}%"></i><b style="left:${c.plan / max * 100}%"></b></div></div>`;
+<div class="cmp">${window._fd.fillBar(`cat:${c.key}`, (m.hasActual ? c.act : c.plan) / max, "var(--c, var(--fd-a500))")}<b style="left:${c.plan / max * 100}%"></b></div></div>`;
     }).join("");
     return `<div class="card"><div class="h">${tr("hh.cats.title")}
 <span class="sub">${m.hasActual ? tr("hh.cats.sub") : tr("hh.plan.word")}</span></div>${items}</div>`;
@@ -586,7 +585,7 @@ ${this._renderTransfer(escHtml)}
     const pct = (v) => `${(v || 0).toFixed(1)} %`;
     const admin = this._isAdmin;
     const rows = (plan.income || []).map((e) => `
-<tr${admin ? ` class="ed" data-inc="${escHtml(e.person)}"` : ""}><td>${admin ? `<button type="button" class="rowbtn" data-inc="${escHtml(e.person)}" aria-label="${escHtml(tr("hh.income.edit", { n: e.person }))}">${escHtml(e.person)}</button>` : escHtml(e.person)}</td><td>${eur(e.deposit)}</td><td>${eur(e.insurance_mandatory)}</td><td>${eur(e.tax_adjustment)}</td><td><strong>${eur(e.net)}</strong></td><td class="muted">${pct(e.share)}</td></tr>`).join("");
+<tr${admin ? ` class="ed tap" data-inc="${escHtml(e.person)}"` : ""}><td>${admin ? `<button type="button" class="rowbtn" data-inc="${escHtml(e.person)}" aria-label="${escHtml(tr("hh.income.edit", { n: e.person }))}">${escHtml(e.person)}</button>` : escHtml(e.person)}</td><td>${eur(e.deposit)}</td><td>${eur(e.insurance_mandatory)}</td><td>${eur(e.tax_adjustment)}</td><td><strong>${eur(e.net)}</strong></td><td class="muted">${pct(e.share)}</td></tr>`).join("");
     return `<div class="card dcard"><div class="h"><span>${tr("hh.income.title")} <span class="dtag">${tr("hh.desktop")}</span></span>
 <span class="sub">${eur(plan.income_net_total)} ${tr("hh.income.net_total")}</span></div>
 <div class="scroll"><table><thead><tr><th>${tr("hh.income.person")}</th><th>${tr("hh.income.deposit")}</th><th>${tr("hh.income.insurance")}</th><th>${tr("hh.income.tax")}</th><th>${tr("hh.income.net")}</th><th>${tr("hh.income.share")}</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
@@ -628,7 +627,7 @@ ${this._renderTransfer(escHtml)}
             ? `<button type="button" class="rowbtn" data-pos="${escHtml(p.id)}" aria-label="${escHtml(tr("hh.edit.open", { n: p.name }))}">${escHtml(p.name)}</button>`
             : escHtml(p.name);
           const cat = this._catKey(p.category);
-          return `<tr${admin ? ` class="ed" data-pos="${escHtml(p.id)}"` : ""}><td>${name}${tags.join("")}</td><td class="muted">${escHtml(window._fd.CAT_LABELS[cat] || p.category || "")}</td><td>${eur(p.effective_amount)}</td></tr>`;
+          return `<tr${admin ? ` class="ed tap" data-pos="${escHtml(p.id)}"` : ""}><td>${name}${tags.join("")}</td><td class="muted">${escHtml(window._fd.CAT_LABELS[cat] || p.category || "")}</td><td>${eur(p.effective_amount)}</td></tr>`;
         }).join("") || `<tr><td class="muted" colspan="3">${tr("hh.edit.empty_owner")}</td></tr>`;
         const add = admin
           ? `<button type="button" class="btn ghost sm" data-add="${escHtml(owner)}">${tr("hh.edit.add")}</button>`
@@ -718,7 +717,7 @@ ${this._renderTransfer(escHtml)}
     const back = this._edit && this._edit.back;
     this._edit = null;
     const host = this.shadowRoot.getElementById("sheet");
-    if (host) host.innerHTML = "";
+    if (host) window._fd.leaveLayer(host.firstElementChild, host);
     if (back) this._focusBack(back);
   }
 
@@ -823,7 +822,7 @@ ${amount}
 <label for="e-cat">${tr("hh.edit.category")}</label><select id="e-cat" data-f="category">${this._catChoices(d.category).map((k) => opt(k, window._fd.CAT_LABELS[k] || k, d.category)).join("")}</select>
 <div class="two"><div><label for="e-from">${tr("hh.edit.valid_from")}</label><input id="e-from" type="month" data-f="valid_from" value="${val(d.valid_from)}"></div>
 <div><label for="e-until">${tr("hh.edit.valid_until")}</label><input id="e-until" type="month" data-f="valid_until" value="${val(d.valid_until)}"></div></div>
-<label class="chk"><input type="checkbox" data-f="suspended"${d.suspended ? " checked" : ""}>${tr("hh.edit.suspended")}</label>
+<label class="chk tap"><input type="checkbox" data-f="suspended"${d.suspended ? " checked" : ""}>${tr("hh.edit.suspended")}</label>
 <label for="e-note">${tr("hh.edit.note")}</label><input id="e-note" type="text" maxlength="200" data-f="note" value="${val(d.note)}">
 <div class="err" role="alert">${e(s.error)}</div>
 ${confirm}

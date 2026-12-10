@@ -33,9 +33,7 @@ const tr = (key, vars) => window._fd.tSync(key, vars);
 const CSS = `
 :host { display: block; position: sticky; top: 0; z-index: 5; background: var(--fd-page); }
 .bar { display: flex; align-items: center; gap: 4px; min-height: var(--fd-touch); padding: 4px 0; box-sizing: border-box; max-width: 100%; }
-button { font: inherit; color: inherit; cursor: pointer; }
-.back { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--fd-touch); height: var(--fd-touch); margin-left: -8px; padding: 0; border: 0; border-radius: var(--fd-r-pill); background: transparent; color: var(--fd-t1); }
-.back:hover { background: var(--fd-sunk); }
+.back { margin-left: -8px; color: var(--fd-t1); }
 /* the button sits 8px into the gutter: draw its ring inside so no parent clips it (#153) */
 .back:focus-visible { outline-offset: -2px; }
 .back svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -122,7 +120,7 @@ class FdSubpageHeader extends HTMLElement {
     const label = this.getAttribute("back-label") || tr("sph.back");
     this.shadowRoot.innerHTML = `<style>${SHARED_CSS}${CSS}</style>
 <div class="bar">
-  <button class="back" type="button" aria-label="${escHtml(label)}" data-tip="${escHtml(label)} (Esc)">
+  <button class="ib back" type="button" aria-label="${escHtml(label)}" data-tip="${escHtml(label)} (Esc)">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
   </button>
   <div class="ttl"><h1 tabindex="-1">${escHtml(this._title)}</h1></div>

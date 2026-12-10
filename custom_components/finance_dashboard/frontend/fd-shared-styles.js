@@ -189,7 +189,7 @@ export const MEMBER_COLORS = [
  *   ----------------------  -------------------------  --------------------------------------------
  *   accent                  --fd-a500 / --fd-a700      selected tab, bar fill, focus ring, lines
  *   accent text             --fd-a-tx                  links, ghost buttons: accent as text
- *   accent fill             --fd-a-fill                primary actions (.btn), selected chips: the
+ *   accent fill             --fd-a-fill                primary actions (.btn), selected chips, segments and switches: the
  *                                                      fill behind --fd-on-accent text
  *   good                    --fd-ok / --fd-ok-bg       on-plan verdict, credits, 'Aktuell' chip
  *   near                    --fd-near / --fd-near-bg   tight verdict ('knapp'), stale data
@@ -201,11 +201,60 @@ export const MEMBER_COLORS = [
  *
  * Type floor (parity P11): no text below 12px; captions use --fd-t2.
  */
+/**
+ * Type and radius scale (#181, #154): the only place a text size or a corner radius is a
+ * number. SHARED_CSS carries it for the panel; a Lovelace card, which has no SHARED_CSS,
+ * puts it on its own element (window._fd.SCALE_TOKENS). tests/test_design_system.py guards both.
+ */
+export const SCALE_TOKENS = `
+  /* Type: caption is the floor, nothing smaller. figure = amounts and icon glyphs,
+     hero / display = the one big number of a page (phone / wide), glyph = emoji art. */
+  --fd-fs-cap: 12px;
+  --fd-fs-body: 13px;
+  --fd-fs-sub: 14px;
+  --fd-fs-title: 16px;
+  --fd-fs-figure: 20px;
+  --fd-fs-hero: 30px;
+  --fd-fs-display: 40px;
+  --fd-fs-glyph: 64px;
+  /* Radius: xs = legend swatches and key caps, sm = rows, md = fields and tiles,
+     lg = cards and notes, xl = sheets and dialogs, pill = chips, switches, bars. */
+  --fd-r-xs: 3px;
+  --fd-r-sm: 8px;
+  --fd-r-md: 10px;
+  --fd-r-lg: 14px;
+  --fd-r-xl: 18px;
+  --fd-r-pill: 999px;
+`;
+
+/**
+ * Motion (#152): the only place a duration, a delay or an easing is a number. Like
+ * SCALE_TOKENS it travels with SHARED_CSS, and a Lovelace card that moves puts it on its
+ * own element. fast = feedback and leaving, dur = something arrives, slow = a bar fills;
+ * the rest has one job each. tests/test_design_system.py fails on a literal.
+ */
+export const MOTION_TOKENS = `
+  --fd-dur-fast: .12s;
+  --fd-dur: .2s;
+  --fd-dur-slow: .3s;
+  --fd-dur-spin: .8s;
+  --fd-dur-shimmer: 1.4s;
+  --fd-dur-pop: .5s;
+  --fd-dur-star: 1.1s;
+  --fd-dur-confetti: 2.2s;
+  --fd-delay-busy: .2s;
+  --fd-delay-hint: .4s;
+  --fd-delay-tip: .5s;
+  --fd-delay-info: 1.5s;
+  --fd-ease: cubic-bezier(.2, 0, 0, 1);
+  --fd-ease-pop: cubic-bezier(.2, 1.4, .4, 1);
+`;
+
 export const SHARED_CSS = `
 .lc { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 8px; border: 1px solid transparent; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lc-own { background: var(--fd-a50); color: var(--fd-a900); }
 .lc-inherited { background: var(--fd-sunk); color: var(--fd-t2); }
-.lc-inherited .lc-pre { opacity: .75; font-weight: 400; }
+.lc-inherited .lc-pre { font-weight: 400; }
 .lc-inherited .lc-pre::after { content: ":"; }
 .lc-auto { background: transparent; color: var(--fd-t2); border-color: var(--fd-line); }
 .lcs { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
@@ -231,7 +280,7 @@ export const SHARED_CSS = `
        over            --fd-over (+ -bg)              over budget, urgent deadline      buttons, identity, progress
        status text     --fd-ok-tx/-near-tx/-over-tx   the same statuses as body text    bars, borders, fills
                        --fd-danger-tx                 error messages, destructive label
-       attention       --fd-attn                      something waits for the user      progress, identity
+       attention       --fd-attn (+ -bg, -tx)         something waits for the user      progress, identity
                                                       (open questions, stale data)
        danger          --fd-danger                    destructive buttons (delete)      status
        reward          --fd-gold                      the finished-questions star       progress bars
@@ -248,18 +297,21 @@ export const SHARED_CSS = `
   --fd-sunk: color-mix(in srgb, var(--fd-t1) 6%, var(--fd-card));
   --fd-line: var(--divider-color, #e6e9ed);
   --fd-t1: var(--primary-text-color, #1b1f24);
-  --fd-t2: var(--secondary-text-color, #5b6470);
+  /* Caption text: HA's secondary colour alone is only 4.3:1 on --fd-sunk and --fd-a50 in the
+     light theme; mixed towards the text colour it holds >= 4.5:1 on every surface and tint. */
+  --fd-t2: color-mix(in srgb, var(--secondary-text-color, #5b6470) 75%, var(--fd-t1));
+  /* Decoration only (chevrons, dots, dashes), never text. */
   --fd-t3: color-mix(in srgb, var(--fd-t2) 70%, var(--fd-card));
   --fd-a500: var(--primary-color, #03a9f4);
   --fd-a700: color-mix(in srgb, var(--fd-a500) 78%, var(--fd-t1));
-  --fd-a900: color-mix(in srgb, var(--fd-a500) 55%, var(--fd-t1));
+  --fd-a900: color-mix(in srgb, var(--fd-a500) 52%, var(--fd-t1));
   --fd-a300: color-mix(in srgb, var(--fd-a500) 60%, var(--fd-card));
   --fd-a100: color-mix(in srgb, var(--fd-a500) 28%, var(--fd-card));
   --fd-a50: color-mix(in srgb, var(--fd-a500) 12%, var(--fd-card));
   /* Accent as text: --fd-a700 is a line colour; as 12-14px text it measured 3.8:1 on the
      card in HA's default light theme (#03a9f4). Mixed further towards the text colour it
      holds >= 4.5:1 on the card, --fd-a50 and --fd-sunk in light and dark themes. */
-  --fd-a-tx: color-mix(in srgb, var(--fd-a500) 58%, var(--fd-t1));
+  --fd-a-tx: color-mix(in srgb, var(--fd-a500) 56%, var(--fd-t1));
   /* Accent fill: the background behind --fd-on-accent text. --fd-a700 mixes towards the
      text colour, which lightens it on dark themes (white on it measured 2.3:1); the fill
      mixes away from the on-accent text instead, so it stays >= 6:1 with white on light
@@ -285,6 +337,8 @@ export const SHARED_CSS = `
   --fd-near-tx: color-mix(in srgb, #7cb342 55%, var(--fd-t1));
   --fd-over-tx: color-mix(in srgb, #ef6c00 55%, var(--fd-t1));
   --fd-attn: var(--warning-color, #ffa000);
+  --fd-attn-bg: color-mix(in srgb, var(--fd-attn) 18%, var(--fd-card));
+  --fd-attn-tx: color-mix(in srgb, var(--fd-attn) 48%, var(--fd-t1));
   --fd-danger: var(--error-color, #db4437);
   --fd-danger-tx: color-mix(in srgb, var(--fd-danger) 70%, var(--fd-t1));
   --fd-gold: #f9a825;
@@ -307,10 +361,9 @@ export const SHARED_CSS = `
   --fd-desktop-bg: color-mix(in srgb, var(--fd-desktop) 14%, var(--fd-card));
   /* The chip's text: the raw purple is 2.9:1 on its tint in the dark theme. */
   --fd-desktop-tx: color-mix(in srgb, var(--fd-desktop) 70%, var(--fd-t1));
-  --fd-r-card: 14px;
   /* One card (#154): the panel's .card follows a theme's ha-card settings when it sets them. */
   --fd-card-bg: var(--ha-card-background, var(--fd-card));
-  --fd-card-r: var(--ha-card-border-radius, var(--fd-r-card));
+  --fd-card-r: var(--ha-card-border-radius, var(--fd-r-lg));
   --fd-card-sh: var(--ha-card-box-shadow, var(--fd-sh1));
   --fd-card-bw: var(--ha-card-border-width, 1px);
   --fd-card-bc: var(--ha-card-border-color, var(--fd-line));
@@ -324,7 +377,6 @@ export const SHARED_CSS = `
        760px     two columns: side column, centred dialogs, desktop cards
        900px     Start "Jahr" grid
        1024px    viewport: desktop-only analysis (purple marker) */
-  --fd-r-pill: 999px;
   --fd-sh1: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
   --fd-sh2: 0 8px 24px rgba(16,24,40,.16);
   --fd-touch: 44px;
@@ -339,21 +391,11 @@ export const SHARED_CSS = `
   --fd-on-person: #fff;
   /* Modal backdrop behind sheets and dialogs (#154). */
   --fd-scrim: rgba(0, 0, 0, .4);
-  /* Type scale (#181): caption is the floor, nothing smaller. */
-  --fd-fs-cap: 12px;
-  --fd-fs-body: 13px;
-  --fd-fs-sub: 14px;
-  --fd-fs-title: 16px;
-  --fd-fs-hero: 30px;
-  /* Radius scale (#154). */
-  --fd-r-sm: 8px;
-  --fd-r-md: 10px;
-  --fd-r-lg: 14px;
-  /* Motion (#152): one set of durations and one easing. */
-  --fd-dur-fast: .12s;
-  --fd-dur: .2s;
-  --fd-dur-slow: .3s;
-  --fd-ease: cubic-bezier(.2, 0, 0, 1);
+${SCALE_TOKENS}${MOTION_TOKENS}  /* State of a control (#153): the tint on hover and while pressed, and how far a press dips.
+     currentColor resolves where the token is used, so the tint is the control's own text colour. */
+  --fd-hover: color-mix(in srgb, currentColor 8%, transparent);
+  --fd-press: color-mix(in srgb, currentColor 14%, transparent);
+  --fd-dip: .98;
   display: block;
   /* The Home Assistant font, so the panel matches the rest of HA (#154). */
   font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, Roboto, system-ui, sans-serif));
@@ -364,15 +406,22 @@ export const SHARED_CSS = `
 @supports (color: rgb(from red calc(255 - r) calc(255 - g) calc(255 - b))) {
   :host { --fd-a-away: rgb(from var(--fd-on-accent) calc(255 - r) calc(255 - g) calc(255 - b)); }
 }
-.pos { color: var(--fd-ok); }
+.pos { color: var(--fd-ok-tx); }
 .neg { color: var(--fd-over-tx); }
 .neu { color: var(--fd-t2); }
-/* The one card (#154). Components only override spacing where they differ. */
+/* The browser shrinks <small> below the caption floor (#181). */
+small { font-size: var(--fd-fs-cap); }
+/* The hidden attribute wins over every class that sets a display (.btn, .ib, .chip-btn, ...). */
+[hidden] { display: none !important; }
+/* The one card (#154). A component only overrides spacing and may add one accent (a left
+   border or a tint); border, radius, background and shadow come from here. */
 .card {
   min-width: 0; margin: 0 0 12px; padding: 12px 14px;
   border: var(--fd-card-bw) solid var(--fd-card-bc); border-radius: var(--fd-card-r);
   background: var(--fd-card-bg); box-shadow: var(--fd-card-sh);
 }
+/* A card only the desktop shows: the dashed outline of the colour-role table. */
+.card.dcard { border: 1px dashed var(--fd-desktop); box-shadow: none; }
 .card-h {
   padding: 14px 18px;
   border-bottom: 1px solid var(--fd-line);
@@ -386,6 +435,7 @@ export const SHARED_CSS = `
    inside the dashboard panel. Removes the dotted browser default in favour
    of a clear, theme-tinted ring. */
 button:focus-visible,
+summary:focus-visible,
 a:focus-visible,
 [tabindex]:focus-visible,
 input:focus-visible,
@@ -397,13 +447,47 @@ textarea:focus-visible,
   /* no border-radius here: the outline follows the element's own shape, so pills,
      chips and switches keep their form while focused (#153) */
 }
-/* Buttons (#153): the one definition; a component only adds what differs. */
+/* ---- Controls (#153): buttons, chips, segments, switches, links. Each is defined here and
+   nowhere else (tests/test_design_system.py); a component adds layout or a modifier. ----
+   44px is the default target of every control: :where() has no weight, so a component's own
+   size still wins. A control that has to look smaller takes .hit. */
+:where(button, select, summary, textarea, input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"])) {
+  box-sizing: border-box; min-height: var(--fd-touch);
+}
+:where(button) { font: inherit; color: inherit; cursor: pointer; }
+:where(button, select, summary, label, a[href], [role="button"], .tap) { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+/* A smaller look with a 44px target. It is ::before (a tooltip is ::after), so the element
+   itself must not clip. */
+.hit, .lnk.inline { position: relative; }
+.hit::before, .lnk.inline::before {
+  content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: max(100%, var(--fd-touch)); height: max(100%, var(--fd-touch));
+}
+/* Feedback for everything that can be clicked: a tint of the control's own text colour over
+   whatever background it has, stronger while pressed, and a small dip. .tap marks a whole row,
+   card or banner that acts as one button: it tints, but a wide surface does not shrink. The
+   !important keeps a component's background shorthand from wiping the tint. */
+:where(button, summary, a[href], [role="button"], .chip-btn, .tap) {
+  transition: background-color var(--fd-dur-fast) var(--fd-ease), border-color var(--fd-dur-fast) var(--fd-ease),
+    color var(--fd-dur-fast) var(--fd-ease), scale var(--fd-dur-fast) var(--fd-ease);
+}
+.tap, summary, [role="button"] { --fd-dip: 1; }
+@media (hover: hover) {
+  :is(button, summary, a[href], [role="button"], .chip-btn, .tap):not(:disabled, [aria-disabled="true"]):hover {
+    background-image: linear-gradient(var(--fd-hover), var(--fd-hover)) !important;
+  }
+  :is(select, textarea, input):not(:disabled, :focus):hover { border-color: var(--fd-a300); }
+}
+:is(button, summary, a[href], [role="button"], .chip-btn, .tap):not(:disabled, [aria-disabled="true"]):active:not(:has(:is(button, a, label, select, fd-owner-chip):active)) {
+  background-image: linear-gradient(var(--fd-press), var(--fd-press)) !important;
+  scale: var(--fd-dip);
+}
+/* Buttons: a component only adds what differs. */
 .btn {
   box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   min-height: var(--fd-touch); padding: 0 16px; border: 1px solid transparent; border-radius: var(--fd-r-pill);
   background: var(--fd-a-fill); color: var(--fd-on-accent); font: inherit; font-weight: 500;
   text-decoration: none; cursor: pointer;
-  transition: background-color var(--fd-dur-fast) var(--fd-ease), border-color var(--fd-dur-fast) var(--fd-ease), transform var(--fd-dur-fast) var(--fd-ease);
 }
 .btn.ghost { background: transparent; color: var(--fd-a-tx); border-color: var(--fd-a100); }
 .btn.text { background: transparent; color: var(--fd-t2); padding: 0 12px; }
@@ -412,47 +496,116 @@ textarea:focus-visible,
 /* A small button keeps the 44px target where the pointer is a finger. */
 @media (pointer: coarse) { .btn.sm { min-height: var(--fd-touch); } }
 .btn:disabled { opacity: .5; cursor: default; }
-/* A page that re-reads what it shows (see refreshing()): the content stays, dimmed when it takes a moment. */
-:host([aria-busy="true"]) .root { opacity: .6; transition: opacity var(--fd-dur-fast) var(--fd-ease) .2s; }
-@media (hover: hover) {
-  .btn:not(:disabled):hover { background: var(--fd-a-fill-hi); }
-  .btn.ghost:not(:disabled):hover, .btn.text:not(:disabled):hover, .btn.danger:not(:disabled):hover {
-    background: color-mix(in srgb, currentColor 8%, transparent);
-  }
+/* Icon button: a bare glyph on a round 44px target (back, close, settings, info, add). */
+.ib {
+  flex: none; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
+  min-width: var(--fd-touch); min-height: var(--fd-touch); padding: 0; border: 0; border-radius: var(--fd-r-pill);
+  background: transparent; cursor: pointer;
 }
-.btn:not(:disabled):active { transform: scale(.98); }
-@media (prefers-reduced-motion: reduce) {
-  .btn { transition: none; }
-  .btn:not(:disabled):active { transform: none; }
+/* Text link as a control. .inline sits in running text: the line keeps its height, the finger its target. */
+.lnk {
+  display: inline-flex; align-items: center; min-height: var(--fd-touch); padding: 0 4px;
+  border: 0; border-radius: var(--fd-r-sm); background: transparent; color: var(--fd-a-tx); font: inherit; font-weight: 500;
+  text-align: left; text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
 }
-/* Choice chips (#153): the one definition for pick-one / pick-many buttons (and a
-   <label> wrapping a checkbox). A 44px target, one font weight so a selection never
-   reflows the row, and selected = filled + check, never a faint tint alone. */
+.lnk.inline { min-height: 0; padding: 0; }
+/* Choice chips: the one definition for pick-one / pick-many buttons (and a <label>
+   wrapping a checkbox). A 44px target, one font weight so a selection never reflows the
+   row, and selected = filled + check, never a faint tint alone. */
 .chip-btn {
-  box-sizing: border-box; position: relative; display: inline-flex; align-items: center; gap: 6px;
-  max-width: 100%; min-height: var(--fd-touch); padding: 0 14px;
+  box-sizing: border-box; position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-width: var(--fd-touch); max-width: 100%; min-height: var(--fd-touch); padding: 0 14px;
   border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill);
-  background: transparent; color: var(--fd-t1); font: inherit; font-weight: 500; text-align: left;
+  background: transparent; color: var(--fd-t1); font: inherit; font-size: var(--fd-fs-body); font-weight: 500; text-align: left;
   cursor: pointer;
-  transition: background-color var(--fd-dur-fast) var(--fd-ease), border-color var(--fd-dur-fast) var(--fd-ease), transform var(--fd-dur-fast) var(--fd-ease);
 }
-.chip-btn[aria-pressed="true"], .chip-btn[aria-checked="true"], .chip-btn:has(> input:checked) {
+.chip-btn:is([aria-pressed="true"], [aria-checked="true"], [aria-current="true"], [aria-current="step"], :has(> input:checked)) {
   background: var(--fd-a-fill); border-color: var(--fd-a-fill); color: var(--fd-on-accent);
 }
-.chip-btn[aria-pressed="true"]::before, .chip-btn[aria-checked="true"]::before, .chip-btn:has(> input:checked)::before {
-  content: "✓"; flex: none;
-}
+.chip-btn:is([aria-pressed="true"], [aria-checked="true"], :has(> input:checked))::before { content: "✓"; flex: none; }
+/* A chip that adds something (a person, a pot) instead of selecting it. */
+.chip-btn.add { border-style: dashed; border-color: var(--fd-a300); color: var(--fd-a-tx); }
 .chip-btn:disabled { opacity: .5; cursor: default; }
+.chip-btn > input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.chip-btn:has(> input:focus-visible) { outline: 2px solid var(--fd-a700); outline-offset: 2px; }
+/* Segmented control: 2-4 short options of which exactly one is on (views, periods, tabs).
+   The selected segment is filled; weight never changes, so nothing moves. State comes from
+   the role: aria-selected on tabs, aria-checked on radios, aria-pressed on plain buttons. */
+.seg {
+  box-sizing: border-box; display: flex; gap: 2px; min-width: 0; max-width: 100%; padding: 3px;
+  border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: var(--fd-sunk);
+}
+.seg > button {
+  flex: 1 1 0; box-sizing: border-box; min-width: 0; min-height: var(--fd-touch); padding: 4px 12px;
+  border: 0; border-radius: var(--fd-r-pill); background: transparent; color: var(--fd-t1);
+  font: inherit; font-weight: 500; line-height: 1.2; text-align: center; cursor: pointer;
+}
+.seg > button:is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"]) { background: var(--fd-a-fill); color: var(--fd-on-accent); }
+.seg > button:disabled { opacity: .5; cursor: default; }
+/* Switch (role="switch"): a 52x32 track centred in a 44px target. */
+.sw {
+  flex: none; box-sizing: border-box; position: relative; width: 52px; min-width: 52px; height: var(--fd-touch); min-height: var(--fd-touch);
+  margin: 0; padding: 0; border: 0; border-radius: var(--fd-r-pill); background: transparent; cursor: pointer;
+  --fd-hover: transparent; --fd-press: transparent;
+}
+.sw::before {
+  content: ""; box-sizing: border-box; position: absolute; left: 0; right: 0; top: calc(50% - 16px); height: 32px;
+  border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: var(--fd-sunk);
+  transition: background-color var(--fd-dur-fast) var(--fd-ease), border-color var(--fd-dur-fast) var(--fd-ease);
+}
+.sw::after {
+  content: ""; position: absolute; left: 4px; top: calc(50% - 12px); width: 24px; height: 24px; border-radius: 50%;
+  background: var(--fd-t3); transition: transform var(--fd-dur-fast) var(--fd-ease), background-color var(--fd-dur-fast) var(--fd-ease);
+}
+.sw[aria-checked="true"]::before { background: var(--fd-a-fill); border-color: var(--fd-a-fill); }
+.sw[aria-checked="true"]::after { transform: translateX(20px); background: var(--fd-on-accent); }
+.sw:disabled { opacity: .5; cursor: default; }
+.sw:focus-visible { outline: none; }
+.sw:focus-visible::before { outline: 2px solid var(--fd-a700); outline-offset: 2px; }
+@media (hover: hover) { .sw:not(:disabled):hover::before { border-color: var(--fd-a500); } }
+.sw:not(:disabled):active::before { border-color: var(--fd-a700); }
+/* On an accent fill the state deepens the fill: a tint of the text would fade it. */
+.btn:not(.ghost, .text, .danger), .chip-btn:is([aria-pressed="true"], [aria-checked="true"], [aria-current="true"], [aria-current="step"], :has(> input:checked)),
+.seg > button:is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"]) {
+  --fd-hover: transparent; --fd-press: color-mix(in srgb, var(--fd-a-away) 18%, transparent);
+}
 @media (hover: hover) {
-  .chip-btn:not(:disabled):hover { background: color-mix(in srgb, var(--fd-t1) 6%, transparent); }
-  .chip-btn[aria-pressed="true"]:not(:disabled):hover, .chip-btn[aria-checked="true"]:not(:disabled):hover,
-  .chip-btn:has(> input:checked):hover { background: var(--fd-a-fill-hi); }
+  .btn:not(.ghost, .text, .danger):not(:disabled):hover { background: var(--fd-a-fill-hi); }
+  .chip-btn:is([aria-pressed="true"], [aria-checked="true"], [aria-current="true"], [aria-current="step"], :has(> input:checked)):not(:disabled):hover { background: var(--fd-a-fill-hi); }
+  .seg > button:is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"]):not(:disabled):hover { background: var(--fd-a-fill-hi); }
 }
-.chip-btn:not(:disabled):active { transform: scale(.98); }
-@media (prefers-reduced-motion: reduce) {
-  .chip-btn { transition: none; }
-  .chip-btn:not(:disabled):active { transform: none; }
+/* A page that re-reads what it shows (see refreshing()): the content stays, dimmed when it takes a moment. */
+:host([aria-busy="true"]) .root { opacity: .6; transition: opacity var(--fd-dur-fast) var(--fd-ease) var(--fd-delay-busy); }
+/* ---- Motion (#152) ----
+   Layers: a scrim fades in and the box on it rises, once per node - a component that repaints
+   an open layer keeps the node, or marks the new one .still. leaveLayer() takes a closed layer
+   out of the way (.leaving) and removes it when it has faded. */
+@keyframes fd-fade { from { opacity: 0; } }
+@keyframes fd-rise { from { opacity: 0; transform: translateY(16px); } }
+@keyframes fd-out { to { opacity: 0; } }
+@keyframes fd-sink { to { transform: translateY(16px); } }
+.scrim { animation: fd-fade var(--fd-dur) var(--fd-ease); }
+.scrim > :is(.sheet, .dlg), .pop { animation: fd-rise var(--fd-dur) var(--fd-ease); }
+.still, .still > * { animation: none !important; }
+.leaving { pointer-events: none; animation: fd-out var(--fd-dur-fast) var(--fd-ease) forwards; }
+.leaving > :is(.sheet, .dlg) { animation: fd-sink var(--fd-dur-fast) var(--fd-ease) forwards; }
+/* Bar fills (markup from fillBar(), grown by playFills()): the layer clips to the track's
+   rounded ends, so the bar inside scales without distorting them, and a marker on the track
+   may still overhang it. */
+.fill { position: absolute; inset: 0; overflow: hidden; border-radius: var(--fd-r-pill); }
+.fill > i { display: block; width: 100%; height: 100%; background: var(--fd-a500); transform: scaleX(var(--v, 0)); transform-origin: 0 50%; }
+/* Loading (markup from skeleton()): blocks of the size of what is coming, so the page does not
+   jump when it arrives. The text is for screen readers only. */
+.skels { display: grid; gap: 12px; }
+.skels > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skel {
+  display: block; height: 76px; border-radius: var(--fd-card-r);
+  background: linear-gradient(90deg, var(--fd-sunk) 30%, var(--fd-line) 50%, var(--fd-sunk) 70%) 100% 0 / 300% 100%;
+  animation: fd-shimmer var(--fd-dur-shimmer) linear infinite;
 }
+.skel.s { height: 44px; }
+.skel.l { height: 168px; }
+@keyframes fd-shimmer { to { background-position: 0 0; } }
 /* Suppress the legacy :focus ring when :focus-visible is supported to avoid
    a doubled outline on mouse clicks. */
 button:focus:not(:focus-visible),
@@ -475,25 +628,26 @@ a:focus:not(:focus-visible),
   content: attr(data-tip) attr(data-tip-info);
   position: absolute; left: 50%; top: calc(100% + 6px); transform: translateX(calc(-50% + var(--fd-tip-dx, 0px)));
   z-index: 30; width: max-content; max-width: 240px; padding: 5px 9px;
-  border-radius: 8px; font-size: var(--fd-fs-cap); font-weight: 400; line-height: 1.3;
+  border-radius: var(--fd-r-sm); font-size: var(--fd-fs-cap); font-weight: 400; line-height: 1.3;
   white-space: normal; text-align: left; pointer-events: none;
   background: var(--fd-card); color: var(--fd-t1);
   border: 1px solid var(--fd-line); border-left: 3px solid var(--fd-a500);
   box-shadow: var(--fd-sh2); opacity: 0; visibility: hidden;
-  transition: opacity .12s;
+  transition: opacity var(--fd-dur-fast) var(--fd-ease);
 }
 /* A hidden tooltip still counts as scrollable overflow: near a right edge it
    made the whole page scroll sideways on phones. Collapse it while hidden. */
 [data-tip]:not(:hover):not(:focus-visible)::after,
 [data-tip-info]:not(:hover):not(:focus-visible)::after { transform: scale(0); }
 @media (hover: hover) {
-  [data-tip]:hover::after { opacity: 1; visibility: visible; transition-delay: .5s; }
-  [data-tip-info]:hover::after { opacity: 1; visibility: visible; transition-delay: 1.5s; }
+  [data-tip]:hover::after { opacity: 1; visibility: visible; transition-delay: var(--fd-delay-tip); }
+  [data-tip-info]:hover::after { opacity: 1; visibility: visible; transition-delay: var(--fd-delay-info); }
   [data-tip]:focus-visible::after, [data-tip-info]:focus-visible::after {
-    opacity: 1; visibility: visible; transition-delay: .5s;
+    opacity: 1; visibility: visible; transition-delay: var(--fd-delay-tip);
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  :host { --fd-dip: 1; }
   *,
   *::before,
   *::after {
@@ -648,7 +802,7 @@ function layerToast(el, message, type) {
     box.id = "wtoast";
     box.setAttribute("role", "status");
     box.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:5;"
-      + "max-width:min(360px,calc(100vw - 32px));padding:10px 16px;border-radius:12px;"
+      + "max-width:min(360px,calc(100vw - 32px));padding:10px 16px;border-radius:var(--fd-r-md);"
       + "background:var(--fd-t1);color:var(--fd-card);font-size:var(--fd-fs-sub);box-shadow:var(--fd-sh2);";
     el.shadowRoot.appendChild(box);
   }
@@ -732,6 +886,8 @@ function _tipTarget(ev) {
 }
 if (!window.__fdTipClamp && typeof document !== "undefined") {
   window.__fdTipClamp = true;
+  // iOS WebKit applies :active only where a touch listener exists: the pressed state (#153).
+  document.addEventListener("touchstart", () => {}, { passive: true });
   for (const type of ["pointerover", "focusin"]) {
     document.addEventListener(type, (ev) => { const el = _tipTarget(ev); if (el) clampTip(el); }, true);
   }
@@ -838,6 +994,75 @@ async function refreshing(el, load) {
   finally { if (!--el._refreshes) el.removeAttribute("aria-busy"); }
 }
 
+// ---- motion (#152) ----
+
+/** True when the user asked for less motion. */
+function calm() {
+  return !!window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/**
+ * Remove a layer that has just been closed. It stays for one short fade, but only as a
+ * picture: inert, hidden from assistive tech, no longer clickable and without the ids and
+ * data attributes a component looks its nodes up by. `slot` is the container the component
+ * refills: the picture moves behind it (into it, when it is a shadow root), so neither a
+ * repaint nor a layer opened meanwhile touches it.
+ */
+function leaveLayer(el, slot) {
+  if (!el || el.classList.contains("leaving")) return;
+  if (calm()) { el.remove(); return; }
+  const tops = [el, ...el.children].map((n) => [n, n.scrollTop]);
+  el.inert = true;
+  el.setAttribute("aria-hidden", "true");
+  el.classList.remove("still");
+  for (const n of [el, ...el.querySelectorAll("*")]) {
+    for (const a of [...n.attributes]) if (a.name === "id" || a.name.startsWith("data-")) n.removeAttribute(a.name);
+  }
+  el.classList.add("leaving");
+  if (slot) {
+    if (slot.host) slot.append(el); else slot.after(el);
+    for (const [n, y] of tops) if (y) n.scrollTop = y;
+  }
+  el.addEventListener("animationend", (ev) => { if (ev.target === el) el.remove(); });
+  setTimeout(() => el.remove(), 400); // a hidden tab never ends an animation
+}
+
+/**
+ * The fill of a bar whose track is positioned: `ratio` 0..1, `key` names the bar within its
+ * component, `color` any CSS colour. playFills() animates it after the paint.
+ */
+function fillBar(key, ratio, color) {
+  const v = Math.max(0, Math.min(1, Number(ratio) || 0));
+  return `<span class="fill" data-fill="${escHtml(key)}" style="--v:${v.toFixed(4)}"><i${color ? ` style="background:${color}"` : ""}></i></span>`;
+}
+
+/**
+ * Grow the bars under root to their new value: from the value they had before this paint, or
+ * from zero the first time. A bar whose value did not change does not move. `seen` is the
+ * component's own Map, kept across its repaints.
+ */
+function playFills(root, seen) {
+  const still = calm();
+  let css = null;
+  for (const el of root.querySelectorAll("[data-fill]")) {
+    const to = Number(el.style.getPropertyValue("--v")) || 0;
+    const from = seen.get(el.dataset.fill) || 0;
+    seen.set(el.dataset.fill, to);
+    if (still || from === to || !el.firstElementChild?.animate) continue;
+    css = css || getComputedStyle(el);
+    el.firstElementChild.animate([{ transform: `scaleX(${from})` }, { transform: `scaleX(${to})` }], {
+      duration: (parseFloat(css.getPropertyValue("--fd-dur-slow")) || 0) * 1000,
+      easing: css.getPropertyValue("--fd-ease").trim() || "ease",
+    });
+  }
+}
+
+/** Placeholder while a page loads: one block per letter of shape (s row, m card, l tall card). */
+function skeleton(text, shape) {
+  const blocks = [...shape].map((c) => `<i class="skel ${c}"></i>`).join("");
+  return `<div class="skels" role="status"><span>${escHtml(text)}</span>${blocks}</div>`;
+}
+
 /** Focus the control behind key again; a gone or disabled one falls back to fallbackSel. */
 function restoreFocus(root, key, fallbackSel) {
   if (!root || !key) return false;
@@ -868,6 +1093,8 @@ window._fd = {
   isIncomeCat,
   MEMBER_COLORS,
   SHARED_CSS,
+  SCALE_TOKENS,
+  MOTION_TOKENS,
   t,
   tSync,
   fill,
@@ -888,6 +1115,11 @@ window._fd = {
   keyOf,
   restoreFocus,
   refreshing,
+  calm,
+  leaveLayer,
+  fillBar,
+  playFills,
+  skeleton,
   lang,
   displayName,
   errDetail,

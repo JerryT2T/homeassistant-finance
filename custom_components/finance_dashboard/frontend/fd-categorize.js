@@ -26,36 +26,40 @@ const LIMIT = 500; // the API's page maximum
 const tr = (key, vars) => window._fd.tSync(key, vars);
 
 const CSS = `
-.fdc { padding: 16px; font-size: 13px; color: var(--primary-text-color); }
-.fdc-info { color: var(--secondary-text-color); font-size: 12px; margin: 0 0 14px; padding: 10px; background: var(--primary-background-color); border-radius: 8px; }
+.fdc { padding: 16px; font-size: var(--fd-fs-body); color: var(--primary-text-color); }
+.fdc-info { color: var(--secondary-text-color); font-size: var(--fd-fs-cap); margin: 0 0 14px; padding: 10px; background: var(--primary-background-color); border-radius: var(--fd-r-sm); }
 .fdc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (max-width: 519px) { .fdc-grid { grid-template-columns: 1fr; } }
 .fdc-txns { max-height: 480px; overflow-y: auto; }
 .fdc-cats { display: flex; flex-direction: column; gap: 6px; }
-.fdc-txn { padding: 10px 12px; background: var(--primary-background-color); border: 1px solid var(--divider-color); border-radius: 8px; margin-bottom: 6px; }
+.fdc-txn { padding: 10px 12px; background: var(--primary-background-color); border: 1px solid var(--divider-color); border-radius: var(--fd-r-sm); margin-bottom: 6px; }
 .fdc-txn[draggable="true"] { cursor: grab; }
 .fdc-txn[draggable="true"]:active { cursor: grabbing; }
 .fdc-txn.busy { opacity: .55; }
 .fdc-txn .top { display: flex; justify-content: space-between; gap: 8px; }
 .fdc-txn .name { font-weight: 500; overflow-wrap: anywhere; }
 .fdc-txn .amt { font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.fdc-txn .meta { font-size: 12px; color: var(--secondary-text-color); margin: 2px 0 6px; overflow-wrap: anywhere; }
+.fdc-txn .meta { font-size: var(--fd-fs-cap); color: var(--secondary-text-color); margin: 2px 0 6px; overflow-wrap: anywhere; }
 .fdc-txn .pick { display: flex; gap: 8px; align-items: center; }
 .fdc-txn .pick .fdc-btn { margin-top: 0; flex: none; }
 .fdc-btn:disabled { opacity: .5; cursor: default; }
-.fdc-txn select { flex: 1 1 auto; width: 100%; min-width: 0; min-height: 40px; padding: 0 8px; border: 1px solid var(--divider-color); border-radius: 8px; background: var(--card-background-color); color: var(--primary-text-color); font: inherit; }
-.fdc-cat { padding: 10px 12px; border: 2px dashed var(--divider-color); border-radius: 10px; min-height: 44px; box-sizing: border-box; transition: border-color .2s, background .2s; }
+.fdc-txn select { flex: 1 1 auto; width: 100%; min-width: 0; min-height: 44px; padding: 0 8px; border: 1px solid var(--divider-color); border-radius: var(--fd-r-sm); background: var(--card-background-color); color: var(--primary-text-color); font: inherit; }
+.fdc-cat { padding: 10px 12px; border: 2px dashed var(--divider-color); border-radius: var(--fd-r-md); min-height: 44px; box-sizing: border-box; transition: border-color var(--fd-dur) var(--fd-ease), background-color var(--fd-dur) var(--fd-ease); }
 .fdc-cat.over { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 8%, transparent); }
-.fdc-cat .cat-label { font-weight: 600; font-size: 12px; display: flex; align-items: center; gap: 6px; }
-.fdc-cat .cat-dot { width: 8px; height: 8px; border-radius: 2px; flex: none; }
-.fdc-cat .cat-count { font-size: 12px; color: var(--secondary-text-color); }
-.fdc-status { min-height: 18px; margin: 10px 0 0; font-size: 12px; }
+.fdc-cat .cat-label { font-weight: 600; font-size: var(--fd-fs-cap); display: flex; align-items: center; gap: 6px; }
+.fdc-cat .cat-dot { width: 8px; height: 8px; border-radius: var(--fd-r-xs); flex: none; }
+.fdc-cat .cat-count { font-size: var(--fd-fs-cap); color: var(--secondary-text-color); }
+.fdc-status { min-height: 18px; margin: 10px 0 0; font-size: var(--fd-fs-cap); }
 .fdc-status.err { color: var(--error-color, #db4437); }
-.fdc-learned { margin-top: 12px; padding: 12px; background: var(--primary-background-color); border-radius: 8px; }
-.fdc-learned h4 { margin: 0 0 6px; font-size: 12px; }
-.fdc-rule { font-size: 12px; color: var(--secondary-text-color); padding: 2px 0; }
-.fdc-none { color: var(--secondary-text-color); font-size: 12px; text-align: center; padding: 20px; }
-.fdc-btn { min-height: 40px; margin-top: 8px; padding: 0 16px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--primary-color) 62%, #000); color: var(--text-primary-color, #fff); font: inherit; cursor: pointer; }
+.fdc-learned { margin-top: 12px; padding: 12px; background: var(--primary-background-color); border-radius: var(--fd-r-sm); }
+.fdc-learned h4 { margin: 0 0 6px; font-size: var(--fd-fs-cap); }
+.fdc-rule { font-size: var(--fd-fs-cap); color: var(--secondary-text-color); padding: 2px 0; }
+.fdc-none { color: var(--secondary-text-color); font-size: var(--fd-fs-cap); text-align: center; padding: 20px; }
+.fdc-btn { min-height: 44px; margin-top: 8px; padding: 0 16px; border: 0; border-radius: var(--fd-r-pill); background: color-mix(in srgb, var(--primary-color) 62%, #000); color: var(--text-primary-color, #fff); font: inherit; cursor: pointer; }
+/* hover and pressed (#153), here because a Lovelace card has no SHARED_CSS */
+@media (hover: hover) { .fdc-btn:not(:disabled):hover { background: color-mix(in srgb, var(--primary-color) 53%, #000); } }
+.fdc-btn:not(:disabled):active { background: color-mix(in srgb, var(--primary-color) 45%, #000); scale: .98; }
+@media (prefers-reduced-motion: reduce) { .fdc-cat { transition: none; } .fdc-btn:not(:disabled):active { scale: none; } }
 `;
 
 class FdCategorize extends HTMLElement {
@@ -77,7 +81,7 @@ class FdCategorize extends HTMLElement {
   _e(s) { return window._fd.escHtml(s == null ? "" : String(s)); }
 
   _render() {
-    this.innerHTML = `<ha-card header="${this._e(tr("cz.title"))}"><style>${CSS}</style>
+    this.innerHTML = `<ha-card header="${this._e(tr("cz.title"))}"><style>fd-categorize {${window._fd.SCALE_TOKENS}${window._fd.MOTION_TOKENS}}${CSS}</style>
 <div class="fdc" id="fdc">
   <p class="fdc-info">${this._e(tr("cz.say"))}</p>
   <div id="body"><div class="fdc-none" role="status">${this._e(tr("cz.loading"))}</div></div>

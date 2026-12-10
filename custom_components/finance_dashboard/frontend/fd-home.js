@@ -35,6 +35,7 @@ const HORIZONS = ["today", "week", "cycle", "year"];
 const DISMISS_KEY = "fd_home_dismissed_suggestions";
 const INSIGHT_KEY = "fd_home_dismissed_insights";
 const INSIGHT_KEEP = 50;
+const STRIP_KEY = "fd_home_strip_off";
 const SUGGEST_SKIP = { has: (k) => k === "other" || k === "transfers" || String(k).startsWith("income") };
 const CONTRACT_CATS = new Set(["housing_cold", "housing_warm", "media", "finance", "health"]);
 // What identifies a control across a repaint (window._fd.focusKey): a repaint
@@ -47,15 +48,12 @@ const PERSON_COLORS = window._fd.MEMBER_COLORS;
 const CSS = `
 :host { display: block; }
 .root { container: home / inline-size; position: relative; min-width: 0; color: var(--fd-t1); font-size: var(--fd-fs-body); line-height: 1.4; }
-button { font: inherit; color: inherit; cursor: pointer; }
 .top { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); grid-template-areas: "tl tc tr" "seg seg seg"; align-items: center; gap: 6px; padding: 4px 0 0; }
 .tl { grid-area: tl; } .tc { grid-area: tc; } .tr { grid-area: tr; } .top > .seg { grid-area: seg; }
 .tl, .tr { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .tr { justify-content: flex-end; }
 .tc { min-width: 0; display: flex; justify-content: center; }
-.ib { display: inline-flex; align-items: center; justify-content: center; min-width: var(--fd-touch); min-height: var(--fd-touch); border: 0; background: transparent; border-radius: var(--fd-r-pill); padding: 0; }
-.ib:hover { background: var(--fd-sunk); }
-.fresh { gap: 6px; padding: 0 10px 0 8px; min-width: 0; max-width: 100%; }
+.fresh { flex: 0 1 auto; gap: 6px; padding: 0 10px 0 8px; min-width: 0; max-width: 100%; }
 .fresh i { flex: none; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; font-style: normal; font-size: var(--fd-fs-body); background: var(--fd-ok-bg); color: var(--fd-ok-tx); }
 .fresh.stale i { background: var(--fd-near-bg); color: var(--fd-near-tx); }
 .fresh.error i { background: var(--fd-over-bg); color: var(--fd-over-tx); }
@@ -69,20 +67,18 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .ask .qt { display: none; }
 .ask .ring { display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; box-sizing: border-box; padding: 3px; border-radius: 50%; background: conic-gradient(var(--fd-a500) 0 var(--p, 0%), var(--fd-sunk) 0); }
 .ask .ring span { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 50%; font-size: var(--fd-fs-sub); background: var(--fd-card); color: var(--fd-a-tx); }
-.ask b { position: absolute; top: 0; right: 0; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; font-size: var(--fd-fs-cap); line-height: 18px; text-align: center; background: var(--fd-a-fill); color: var(--fd-on-accent); }
+.ask b { position: absolute; top: 0; right: 0; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); line-height: 18px; text-align: center; background: var(--fd-a-fill); color: var(--fd-on-accent); }
 .gear svg { width: 22px; height: 22px; fill: var(--fd-t2); }
-.gear:hover svg { fill: var(--fd-a700); }
 .tr [data-tip]::after { left: auto; right: 0; transform: none; }
-.panel { margin: 0 0 12px; padding: 8px; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh2); }
-.alert { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-left: 4px solid var(--fd-a500); border-radius: 8px; }
+.panel { padding: 8px; }
+.alert { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-left: 4px solid var(--fd-a500); border-radius: var(--fd-r-sm); }
 .alert > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .alert.warn { border-left-color: var(--fd-attn); }
 .alert + .alert { margin-top: 6px; }
-.seg { display: flex; gap: 2px; margin: 0 0 12px; border-bottom: 1px solid var(--fd-line); }
-.seg button { flex: 1 1 0; min-width: 0; min-height: var(--fd-touch); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; padding: 4px 2px; border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px; background: transparent; color: var(--fd-t2); font-size: var(--fd-fs-sub); line-height: 1.2; }
-.seg button small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
-.seg button[aria-selected="true"] { color: var(--fd-a900); font-weight: 500; border-bottom-color: var(--fd-a500); }
-.seg button[aria-selected="true"] small { color: var(--fd-t2); font-weight: 400; }
+.top > .seg { margin: 0 0 12px; }
+.seg > button { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 4px 2px; font-size: var(--fd-fs-sub); }
+.seg > button small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+.seg > button:not([aria-selected="true"]) small { color: var(--fd-t2); }
 .seg .wide { display: none; }
 .layout { display: block; }
 .side { display: none; }
@@ -101,39 +97,35 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .st-near { --c: var(--fd-near); --cbg: var(--fd-near-bg); --cfg: color-mix(in srgb, var(--fd-near) 72%, var(--fd-t1)); }
 .st-over { --c: var(--fd-over); --cbg: var(--fd-over-bg); --cfg: color-mix(in srgb, var(--fd-over) 72%, var(--fd-t1)); }
 .chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 9px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; white-space: nowrap; background: var(--cbg); color: var(--cfg); }
-.big { font-size: 40px; font-weight: 500; line-height: 1.05; color: var(--cfg, var(--fd-t1)); overflow-wrap: anywhere; }
+.big { font-size: var(--fd-fs-display); font-weight: 500; line-height: 1.05; color: var(--cfg, var(--fd-t1)); overflow-wrap: anywhere; }
 .cap { margin-top: 4px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
-.meter { position: relative; height: 12px; margin: 14px 0 6px; border-radius: 6px; background: var(--fd-sunk); overflow: hidden; }
-.meter > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 6px; background: var(--c); }
+.meter { position: relative; height: 12px; margin: 14px 0 6px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); overflow: hidden; }
 .pot { display: grid; grid-template-columns: 4px minmax(0, 1fr) auto; align-items: center; column-gap: 10px; padding: 9px 0; }
 .pot + .pot { border-top: 1px solid var(--fd-line); }
-.pot > i { align-self: stretch; border-radius: 2px; background: var(--c); }
+.pot > i { align-self: stretch; border-radius: var(--fd-r-pill); background: var(--c); }
 .pot > span { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .pot > span b { font-weight: 500; overflow-wrap: anywhere; }
 .pot > em { font-style: normal; font-size: var(--fd-fs-title); font-weight: 500; color: var(--cfg); white-space: nowrap; }
-.add { flex: none; width: var(--fd-touch); height: var(--fd-touch); margin: -10px -10px -10px 0; border: 0; border-radius: 50%; background: transparent; color: var(--fd-t2); font-size: 22px; line-height: 1; }
-.add:hover { background: var(--fd-sunk); color: var(--fd-a-tx); }
+.h > .add { margin: -10px -10px -10px 0; color: var(--fd-t2); font-size: var(--fd-fs-figure); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.sgc { min-height: var(--fd-touch); padding: 0 14px; border: 1px dashed var(--fd-a300); border-radius: var(--fd-r-pill); background: transparent; color: var(--fd-a-tx); font-size: var(--fd-fs-cap); }
-.band { margin: -12px -14px 12px; padding: 14px; border-radius: var(--fd-r-card) var(--fd-r-card) 0 0; background: var(--cbg); }
+.band { margin: -12px -14px 12px; padding: 14px; border-radius: var(--fd-card-r) var(--fd-card-r) 0 0; background: var(--cbg); }
 .band .big { font-size: var(--fd-fs-hero); }
 .vrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .sugd > summary { display: flex; align-items: center; min-height: var(--fd-touch); margin-top: 8px; font-size: var(--fd-fs-sub); font-weight: 500; cursor: pointer; }
-.sugd > summary:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
-.carry { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 8px 10px; border-radius: 10px; background: var(--fd-a50); color: var(--fd-a900); font-size: var(--fd-fs-cap); }
+.carry { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 8px 10px; border-radius: var(--fd-r-md); background: var(--fd-a50); color: var(--fd-a900); font-size: var(--fd-fs-cap); }
 .carry b { flex: none; padding: 3px 9px; border-radius: var(--fd-r-pill); background: var(--fd-card); }
-.chart { position: relative; height: 130px; border-radius: 10px; background: var(--fd-sunk); }
+.chart { position: relative; height: 130px; border-radius: var(--fd-r-md); background: var(--fd-sunk); }
 .chart svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-top: 6px; text-align: center; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .days b { display: block; font-weight: 500; color: var(--fd-t1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .days .today { color: var(--fd-a900); font-weight: 600; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
-.legend i { display: inline-block; width: 14px; height: 8px; margin-right: 4px; border-radius: 2px; background: var(--fd-ok); vertical-align: 0; }
+.legend i { display: inline-block; width: 14px; height: 8px; margin-right: 4px; border-radius: var(--fd-r-xs); background: var(--fd-ok); vertical-align: 0; }
 .legend i.l1 { height: 0; border-top: 2px solid var(--fd-a900); border-radius: 0; background: none; vertical-align: 3px; }
 .legend i.l2 { height: 0; border-top: 1px dashed var(--fd-t3); border-radius: 0; background: none; vertical-align: 3px; }
 .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
 .tiles.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.tile { min-width: 0; padding: 8px 10px; border-radius: 10px; background: var(--fd-sunk); }
+.tile { min-width: 0; padding: 8px 10px; border-radius: var(--fd-r-md); background: var(--fd-sunk); }
 .tile span { display: block; font-size: var(--fd-fs-cap); color: var(--fd-t2); overflow-wrap: anywhere; }
 .tile b { display: block; font-size: var(--fd-fs-title); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nx { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 2px 10px; padding: 7px 0; }
@@ -147,39 +139,35 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .row .amt { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tag { padding: 0 7px; border: 1px dashed var(--fd-t3); border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); color: var(--fd-t2); white-space: nowrap; }
 .more { display: flex; align-items: center; width: 100%; min-height: var(--fd-touch); margin-top: 2px; padding: 0; border: 0; border-top: 1px solid var(--fd-line); background: transparent; color: var(--fd-a-tx); text-align: left; }
-.link { min-height: var(--fd-touch); padding: 0 4px; border: 0; background: transparent; color: var(--fd-a-tx); font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }
-.info { flex: none; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: var(--fd-touch); height: var(--fd-touch); margin: -10px 0 -10px -6px; border: 0; border-radius: 50%; background: transparent; color: var(--fd-a-tx); font-size: var(--fd-fs-sub); vertical-align: middle; }
+.info { margin: -10px 0 -10px -6px; color: var(--fd-a-tx); font-size: var(--fd-fs-sub); vertical-align: middle; }
 .know { display: flex; gap: 10px; align-items: flex-start; border-left: 4px solid var(--fd-a500); }
 .know b { display: block; margin-bottom: 2px; font-size: var(--fd-fs-cap); letter-spacing: .06em; text-transform: uppercase; color: var(--fd-a-tx); }
-.cmp { height: 8px; margin: 4px 0; border-radius: 4px; background: var(--fd-sunk); overflow: hidden; }
-.cmp i { display: block; height: 100%; border-radius: 4px; background: var(--fd-a500); }
-.cmp.prev i { background: var(--fd-t3); }
+.cmp { position: relative; height: 8px; margin: 4px 0; border-radius: var(--fd-r-pill); background: var(--fd-sunk); }
 .ygrid { display: block; }
 .yrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .ycap { font-size: var(--fd-fs-cap); color: var(--fd-t2); margin: -2px 0 4px; }
-.big.sm { font-size: 28px; }
+.big.sm { font-size: var(--fd-fs-hero); }
 .vpill { display: inline-flex; align-items: center; padding: 3px 12px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-body); font-weight: 500; background: var(--cbg, var(--fd-sunk)); color: var(--cfg, var(--fd-t1)); }
 .yhero { background: linear-gradient(180deg, var(--cbg), var(--fd-card) 70%); }
 .tiles.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .tiles.five > .tile:first-child { grid-column: 1 / -1; }
 .tiles.four .tile { background: color-mix(in srgb, var(--fd-card) 70%, transparent); border: 1px solid var(--fd-line); }
-.split2 { display: flex; gap: 2px; height: 10px; margin-top: 12px; border-radius: 5px; overflow: hidden; background: var(--fd-sunk); }
+.split2 { display: flex; gap: 2px; height: 10px; margin-top: 12px; border-radius: var(--fd-r-pill); overflow: hidden; background: var(--fd-sunk); }
 .split2.tall { height: 14px; margin: 4px 0 8px; }
 .split2 i { display: block; height: 100%; min-width: 2px; }
 .s-fix { background: var(--fd-a700); } .s-var { background: var(--fd-a300); }
-.legend i.s-fix, .legend i.s-var, .legend i.s-ok, .legend i.s-near, .legend i.s-over, .legend i.s-now, .legend i.s-prev { display: inline-block; width: 12px; height: 8px; border-radius: 2px; }
+.legend i.s-fix, .legend i.s-var, .legend i.s-ok, .legend i.s-near, .legend i.s-over, .legend i.s-now, .legend i.s-prev { display: inline-block; width: 12px; height: 8px; border-radius: var(--fd-r-xs); }
 .legend i.s-fix { background: var(--fd-a700); } .legend i.s-var { background: var(--fd-a300); }
 .legend i.s-ok { background: var(--fd-ok); } .legend i.s-near { background: var(--fd-near); } .legend i.s-over { background: var(--fd-over); }
 .legend i.s-now { background: var(--fd-a500); } .legend i.s-prev { background: var(--fd-t3); }
-.legend i.s-fut { display: inline-block; width: 12px; height: 8px; border-radius: 2px; border: 1px dashed var(--fd-t3); background: transparent; }
+.legend i.s-fut { display: inline-block; width: 12px; height: 8px; border-radius: var(--fd-r-xs); border: 1px dashed var(--fd-t3); background: transparent; }
 .ycyc { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 3px; margin-top: 4px; }
-.yc { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; padding: 2px 0; border: 0; border-radius: 8px; background: transparent; color: var(--fd-t2); }
-.yc:hover, .yc.on { background: var(--fd-sunk); }
-.yc:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 1px; }
+.yc { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; padding: 2px 0; border: 0; border-radius: var(--fd-r-sm); background: transparent; color: var(--fd-t2); }
+.yc.on { background: var(--fd-sunk); }
 .yc em { height: 14px; font-style: normal; font-size: var(--fd-fs-cap); line-height: 14px; color: var(--ct, var(--fd-t2)); font-weight: 700; }
 .yc.st-ok { --c: var(--fd-ok); --ct: var(--fd-ok-tx); } .yc.st-near { --c: var(--fd-near); --ct: var(--fd-near-tx); } .yc.st-over { --c: var(--fd-over); --ct: var(--fd-over-tx); }
-.yc .col { position: relative; display: flex; align-items: flex-end; width: 100%; max-width: 26px; height: 120px; border-radius: 6px 6px 3px 3px; background: var(--fd-sunk); }
-.yc .col i { display: block; width: 100%; border-radius: 6px 6px 3px 3px; background: var(--c, var(--fd-a500)); }
+.yc .col { position: relative; display: flex; align-items: flex-end; width: 100%; max-width: 26px; height: 120px; border-radius: var(--fd-r-sm) var(--fd-r-sm) var(--fd-r-xs) var(--fd-r-xs); background: var(--fd-sunk); }
+.yc .col i { display: block; width: 100%; border-radius: var(--fd-r-sm) var(--fd-r-sm) var(--fd-r-xs) var(--fd-r-xs); background: var(--c, var(--fd-a500)); }
 .yc .tick { position: absolute; left: -3px; right: -3px; height: 0; border-top: 2px solid var(--fd-t1); pointer-events: none; }
 .yc.run .col i { background: repeating-linear-gradient(135deg, var(--fd-a500) 0 4px, var(--fd-a300) 4px 8px); }
 /* Household view: the running cycle is drawn in the household neutral, never a status-like hue (#180). */
@@ -212,14 +200,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .om { margin-top: 2px; flex-wrap: wrap; }
 .ol { min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
 .oh .amt { flex: none; font-variant-numeric: tabular-nums; }
-.ybm { display: block; width: 100%; border: 0; text-align: left; color: inherit; font: inherit; cursor: pointer; }
-.ybm:hover { box-shadow: var(--fd-sh2); }
-.ybm:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
+.ybm { display: block; width: 100%; text-align: left; color: inherit; font: inherit; cursor: pointer; }
 .ybm .h { margin-bottom: 2px; }
 .bmr { padding: 8px 0 2px; }
 .bmr .row { padding: 0; }
 .bmt { position: relative; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 2px; height: 10px; margin: 6px 0 2px; }
-.bmt i { display: block; background: var(--fd-sunk); border-radius: 5px; }
+.bmt i { display: block; background: var(--fd-sunk); border-radius: var(--fd-r-pill); }
 .bmt i.mid { background: var(--fd-a100); }
 .bmt b { position: absolute; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; border: 3px solid var(--fd-card); box-shadow: var(--fd-sh1); }
 .bml { display: grid; grid-template-columns: 1fr 1fr 1fr; font-size: var(--fd-fs-cap); color: var(--fd-t2); text-align: center; }
@@ -236,14 +222,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .tiles.five > .tile:first-child { grid-column: auto; }
   .yc .col { height: 150px; }
 }
-.entry { display: flex; align-items: center; gap: 10px; width: 100%; min-height: var(--fd-touch); margin: 0 0 12px; padding: 10px 14px; border: 0; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh1); text-align: left; }
-.entry > i { flex: none; display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 10px; font-style: normal; background: var(--fd-a50); color: var(--fd-a-tx); }
+.entry { display: flex; align-items: center; gap: 10px; width: 100%; min-height: var(--fd-touch); padding: 10px 14px; text-align: left; }
+.entry > i { flex: none; display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: var(--fd-r-md); font-style: normal; background: var(--fd-a50); color: var(--fd-a-tx); }
 .entry > span { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .dtag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-desktop-bg); color: var(--fd-desktop-tx); white-space: nowrap; }
 .dtag::before { content: "\\25C6"; font-size: var(--fd-fs-cap); line-height: 1; }
-.btn.dsk { background: var(--fd-a-fill); color: var(--fd-on-accent); }
-.btn.dsk.ghost { background: transparent; color: var(--fd-a-tx); border: 1px solid var(--fd-a100); }
-.btn:disabled { cursor: not-allowed; }
 .setup h3 { margin: 0 0 6px; font-size: var(--fd-fs-title); font-weight: 600; }
 .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .msg { padding: 32px 12px; text-align: center; color: var(--fd-t2); }
@@ -253,40 +236,35 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .nav[hidden] { display: none; }
 .toggle { pointer-events: auto; display: inline-flex; gap: 2px; max-width: 100%; padding: 4px; box-sizing: border-box; border-radius: var(--fd-r-pill); background: var(--fd-card); box-shadow: var(--fd-sh2); border: 1px solid var(--fd-line); }
 .toggle button { display: inline-flex; align-items: center; gap: 8px; min-width: 0; min-height: var(--fd-touch); padding: 4px 16px 4px 6px; border: 0; border-radius: var(--fd-r-pill); background: transparent; color: var(--fd-t2); text-align: left; }
-.toggle button > i { flex: none; display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 50%; font-style: normal; font-size: var(--fd-fs-body); font-weight: 600; background: color-mix(in srgb, var(--pc) 16%, var(--fd-card)); color: var(--pc); }
+.toggle button > i { flex: none; display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 50%; font-style: normal; font-size: var(--fd-fs-body); font-weight: 600; background: color-mix(in srgb, var(--pc) 16%, var(--fd-card)); color: color-mix(in srgb, var(--pc) 75%, var(--fd-t1)); }
 .toggle button > span { display: flex; flex-direction: column; min-width: 0; line-height: 1.15; }
 .toggle button b { max-width: 12ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.toggle button small { font-size: var(--fd-fs-cap); white-space: nowrap; opacity: .85; }
+.toggle button small { font-size: var(--fd-fs-cap); white-space: nowrap; }
 .toggle button[aria-checked="true"] { background: var(--pc-fill, var(--pc)); color: var(--fd-on-person); }
 .toggle button[aria-checked="true"] > i { background: var(--fd-on-person); color: var(--pc-fill, var(--pc)); }
-.toggle button[aria-checked="true"] small { opacity: 1; }
 .toggle [data-tip]::after { top: auto; bottom: calc(100% + 10px); }
 .live { position: fixed; left: 50%; bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--fd-nav-h) + 16px); transform: translateX(-50%); z-index: 40; max-width: calc(100vw - 24px); padding: 8px 14px; border-radius: var(--fd-r-pill); background: var(--fd-card); border: 1px solid var(--fd-line); box-shadow: var(--fd-sh2); }
 .scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: var(--fd-scrim); }
-.sheet { box-sizing: border-box; width: min(480px, 100%); max-height: 90dvh; overflow: auto; padding: 16px; border-radius: 18px 18px 0 0; background: var(--fd-card); box-shadow: var(--fd-sh2); }
+.sheet { box-sizing: border-box; width: min(480px, 100%); max-height: 90dvh; overflow: auto; padding: 16px; border-radius: var(--fd-r-xl) var(--fd-r-xl) 0 0; background: var(--fd-card); box-shadow: var(--fd-sh2); }
 .sheet label, .lbl { display: block; margin: 12px 0 4px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
-input[type=text], input[type=number], select { box-sizing: border-box; width: 100%; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
+input[type=text], input[type=number], select { box-sizing: border-box; width: 100%; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); background: var(--fd-page); color: var(--fd-t1); font: inherit; }
 select { appearance: none; -webkit-appearance: none; padding-right: 32px; background-image: linear-gradient(45deg, transparent 50%, var(--fd-t2) 50%), linear-gradient(135deg, var(--fd-t2) 50%, transparent 50%); background-position: calc(100% - 17px) 50%, calc(100% - 12px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
-input:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 1px; }
 .opts { display: flex; flex-wrap: wrap; gap: 6px; }
-.opts button { min-height: var(--fd-touch); padding: 0 14px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: transparent; }
-.opts button[aria-pressed="true"], .opts button[aria-checked="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); font-weight: 500; }
 .err { margin-top: 8px; color: var(--fd-danger-tx); font-size: var(--fd-fs-cap); }
 .mg { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; }
 .mg + .mg { border-top: 1px solid var(--fd-line); }
 .mg > span { min-width: 0; display: flex; flex-direction: column; }
 .mg > span b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .mg .btns { display: flex; gap: 6px; flex: none; }
-.sug { padding: 8px 10px; border: 1px dashed var(--fd-a300); border-radius: 10px; background: var(--fd-a50); }
+.sug { padding: 8px 10px; border: 1px dashed var(--fd-a300); border-radius: var(--fd-r-md); background: var(--fd-a50); }
 .sug + .sug { margin-top: 6px; }
 .hrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; padding: 8px 0; }
 .hrow + .hrow { border-top: 1px solid var(--fd-line); }
 .hrow .hn { min-width: 0; overflow-wrap: anywhere; }
 .hist { width: 84px; height: 28px; overflow: visible; }
 .hist .hb { fill: var(--fd-a500); }
-.hist .hb.over { fill: var(--fd-over, #c0392b); }
+.hist .hb.over { fill: var(--fd-over); }
 .hist .hl { stroke: var(--fd-t3); stroke-width: 1; stroke-dasharray: 2 2; }
-.hist-none { font-size: var(--fd-fs-cap); }
 .hcarry { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; font-size: var(--fd-fs-cap); min-width: 0; }
 .hcarry > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .hcarry .btns { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -317,8 +295,7 @@ input:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a500); o
 .hgap { font-size: var(--fd-fs-cap); color: var(--fd-t2); white-space: nowrap; }
 .hchart { display: flex; align-items: center; gap: 8px; margin: 32px 0 30px; }
 .hchart > .ax { flex: none; font-size: var(--fd-fs-cap); color: var(--fd-t2); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.hbar { position: relative; flex: 1; min-width: 0; height: 10px; border-radius: 5px; background: var(--fd-sunk); }
-.hbar > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 5px; background: var(--bar, var(--fd-a500)); }
+.hbar { position: relative; flex: 1; min-width: 0; height: 10px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); }
 .hbar > .tg { position: absolute; top: -8px; bottom: -8px; width: 0; margin-left: -1px; border-left: 2px dashed var(--fd-t1); }
 .hbar .lbl { position: absolute; margin: 0; font-size: var(--fd-fs-cap); color: var(--fd-t1); white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* Labels sit at the line but never leave the bar: anchored left early in the cycle, right late. */
@@ -329,66 +306,63 @@ input:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a500); o
 .kside { min-width: 0; }
 .hrule { margin: 8px 0 0; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.kpi { min-width: 0; padding: 8px 10px; border-radius: 10px; background: var(--fd-sunk); }
+.kpi { min-width: 0; padding: 8px 10px; border-radius: var(--fd-r-md); background: var(--fd-sunk); }
 .kpi span { display: block; font-size: var(--fd-fs-cap); color: var(--fd-t2); overflow-wrap: anywhere; }
 .kpi b { display: block; font-size: var(--fd-fs-title); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hl-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
 .hl-side { min-width: 0; }
+.hl-grid.one { grid-template-columns: minmax(0, 1fr); }
 .moreset { grid-column: 1 / -1; margin-bottom: 12px; }
-.moreset > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: var(--fd-touch); padding: 0 14px; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh1); color: var(--fd-t1); font-weight: 500; cursor: pointer; list-style: none; }
-.moreset > summary::-webkit-details-marker { display: none; }
-.moreset > summary::after { content: "\\25B8"; color: var(--fd-t2); transition: transform var(--fd-dur-fast) var(--fd-ease); }
+.moreset > summary, .strip > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: var(--fd-touch); margin: 0; padding: 0 14px; font-weight: 500; cursor: pointer; list-style: none; }
+.moreset > summary::-webkit-details-marker, .strip > summary::-webkit-details-marker { display: none; }
+.moreset > summary::after, .strip > summary::after { content: "\\25B8"; color: var(--fd-t2); transition: transform var(--fd-dur-fast) var(--fd-ease); }
 .moreset[open] > summary { margin-bottom: 12px; }
-.moreset[open] > summary::after { transform: rotate(90deg); }
-.moreset > summary:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
+:is(.moreset, .strip)[open] > summary::after { transform: rotate(90deg); }
 .more-in { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; align-items: start; }
 .lday { margin: 14px 0 4px; font-size: var(--fd-fs-cap); letter-spacing: .06em; text-transform: uppercase; color: var(--fd-t2); }
 .lday:first-child { margin-top: 0; }
-.lcard { margin: 0 0 4px; padding: 2px 14px; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh1); }
+.lcard { margin: 0 0 4px; padding: 2px 14px; }
 .lrow { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 0; }
 .lrow + .lrow { border-top: 1px solid var(--fd-line); }
 .lrow > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .lrow .lc2 { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .lrow .tag { margin-left: 6px; font-size: var(--fd-fs-cap); }
 .lrow .amt { flex: none; min-width: 84px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.lrow .amt.in { color: var(--fd-ok); }
+.lrow .amt.in { color: var(--fd-ok-tx); }
 .lmore { display: flex; align-items: center; justify-content: center; width: 100%; min-height: var(--fd-touch); border: 0; background: transparent; color: var(--fd-a-tx); font-weight: 500; }
-.strip { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 11px 14px; border: 1px dashed var(--fd-line); border-radius: 12px; color: var(--fd-t2); }
-.strip > span:first-child { flex: 1; min-width: 0; }
-.strip .btn { min-height: 36px; background: transparent; color: var(--fd-a-tx); border-color: var(--fd-a500); }
+.strip { margin: 0 0 12px; border: 1px dashed var(--fd-line); border-radius: var(--fd-r-md); color: var(--fd-t2); }
+.strip-in { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 2px 14px 12px; }
+.strip-in p { flex: 1 1 100%; margin: 0; }
 .hl .side { margin-top: 4px; }
 @container home (min-width: 640px) {
   .hero-in { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 18px; }
   .hl-grid { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); }
 }
-@container home (max-width: 639px) {
-  .hero .big { font-size: 28px; }
-  .strip:not(.blocker):not(.top) { display: none; }
-}
 @container home (min-width: 760px) {
   .layout { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: 16px; align-items: start; }
   .side { display: block; min-width: 0; padding-bottom: calc(var(--fd-nav-h) + 32px); }
   .scrim { align-items: center; }
-  .sheet { border-radius: 18px; }
+  .sheet { border-radius: var(--fd-r-xl); }
   .fresh .t { display: inline; }
   .seg .wide { display: inline; }
   .seg .narrow { display: none; }
-  .layout.hl { display: block; }
+  .layout.hl, .layout.solo { display: block; }
+  .layout.solo .side { display: none; }
+  .layout.hl .main { min-height: 0; padding-bottom: 0; } /* the side column follows below and keeps clear of the pill */
   .layout.hl .side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; align-items: start; }
   .layout.hl .side #cdslot { grid-column: 1 / -1; }
   .top { grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "tl seg tc tr"; gap: 10px; padding-bottom: 12px; }
   .tc { justify-content: flex-end; }
-  .top > .seg { margin: 0; padding: 4px; gap: 4px; border: 0; border-radius: var(--fd-r-pill); background: var(--fd-sunk); width: max-content; }
-  .top > .seg button { flex: none; flex-direction: row; min-height: 36px; padding: 0 16px; margin: 0; border: 0; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-body); }
-  .top > .seg button small { display: none; }
-  .top > .seg button[aria-selected="true"] { background: var(--fd-a-fill); color: var(--fd-on-accent); }
-  .fresh { background: var(--cbg, var(--fd-sunk)); color: var(--cfg, var(--fd-t2)); min-height: 36px; }
+  .top > .seg { margin: 0; width: max-content; }
+  .top > .seg > button { flex: none; padding: 0 16px; font-size: var(--fd-fs-body); }
+  .top > .seg > button small { display: none; }
+  .fresh { background: var(--cbg, var(--fd-sunk)); color: var(--cfg, var(--fd-t2)); }
   .fresh i { background: transparent; color: inherit; }
   .fresh .t, .fresh .tm { color: inherit; }
   .fresh.ok { --cbg: var(--fd-ok-bg); --cfg: color-mix(in srgb, var(--fd-ok) 72%, var(--fd-t1)); }
   .fresh.stale { --cbg: var(--fd-near-bg); --cfg: color-mix(in srgb, var(--fd-near) 72%, var(--fd-t1)); }
   .fresh.error { --cbg: var(--fd-over-bg); --cfg: color-mix(in srgb, var(--fd-over) 72%, var(--fd-t1)); }
-  .ask { width: auto; height: 36px; padding: 0 14px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); }
+  .ask { width: auto; padding: 0 14px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); }
   .ask .ring, .ask b { display: none; }
   .hhchip { display: inline-flex; }
   .ask .qt { display: inline; font-size: var(--fd-fs-cap); font-weight: 500; color: var(--fd-t2); }
@@ -428,6 +402,10 @@ class FdHome extends HTMLElement {
     this._cd = null;          // fd-cycle-detail instance
     this._cdGen = -1;
     this._cdKey = "";
+    this._fills = new Map();  // bar values already shown (window._fd.playFills)
+    this._stripOpen = false;
+    this._stripOff = [];      // setup to-dos hidden for this session
+    try { this._stripOff = JSON.parse(sessionStorage.getItem(STRIP_KEY) || "[]"); } catch (_) { /* this page only */ }
   }
 
   set hass(h) {
@@ -734,12 +712,15 @@ class FdHome extends HTMLElement {
     let body;
     if (this._err === "nc" && !d) body = this._notConfigured();
     else if (this._err && !d) body = `<div class="msg">${this._t("home.error")}<br><button class="btn" data-act="retry">${this._t("home.retry")}</button></div>`;
-    else if (!d) body = `<div class="msg">${this._t("home.loading")}</div>`;
+    else if (!d) body = window._fd.skeleton(this._t("home.loading"), "lmm");
     else body = this._body(d);
     main.innerHTML = body;
+    const strip = sh.getElementById("strip");
+    strip?.addEventListener("toggle", () => { this._stripOpen = strip.open; });
     this._hydrateChips();
     this._paintSide();
     this._paintToggle();
+    window._fd.playFills(main, this._fills);
     if (keep && !sh.activeElement) window._fd.restoreFocus(sh, keep);
   }
 
@@ -747,7 +728,10 @@ class FdHome extends HTMLElement {
     const side = this.shadowRoot.getElementById("side");
     if (!side) return;
     const d = this._current();
-    side.innerHTML = d && !this._err ? this._sideHtml(d) : "";
+    const html = d && !this._err ? this._sideHtml(d) : "";
+    side.innerHTML = html;
+    // Every card in it may be empty for a member: an empty column must not squeeze the page.
+    this.shadowRoot.getElementById("layout").classList.toggle("solo", !!d && !html);
     const more = side.querySelector("#more");
     if (more) more.addEventListener("toggle", () => { this._moreOpen = more.open; });
     const sugd = side.querySelector("#sugd");
@@ -860,7 +844,7 @@ class FdHome extends HTMLElement {
   _panelsHtml() {
     const d = this._data || {};
     if (!this._alertsOpen || !(d.alerts || []).length) return "";
-    return `<div class="panel" role="region" aria-label="${this._t("home.alert.open")}">${d.alerts.map((a) => {
+    return `<div class="card panel" role="region" aria-label="${this._t("home.alert.open")}">${d.alerts.map((a) => {
       const btns = (a.actions || []).map((x) => this._alertAction(x)).join("");
       const until = a.kind === "bank_limit" && a.until ? window._fd.fmtDate(a.until, true) : "";
       const title = this._e(this._alertTitle(a)) + (until ? `<br><small class="muted">${this._e(this._t("home.alert.bank_limit_until", { time: until }))}</small>` : "");
@@ -916,15 +900,13 @@ class FdHome extends HTMLElement {
   /**
    * Heute / Woche: the same one-line setup strip as Zyklus (#178). The full
    * card stays only for the blocking case: no bank connected at all. Members
-   * get no setup to-dos, so they keep the calm "setup not finished" note. The
-   * strip is the only setup entry on these horizons, so it stays visible on
-   * phones (`top`), unlike the Zyklus side-column strip.
+   * cannot finish the setup, so they keep the calm "setup not finished" note.
    */
   _setupTop(d) {
     const st = d.setup || {};
     if (!this._demo && st.accounts_total === 0) return this._setupCard(d);
-    if (!this._isAdmin) return this._wizardCard(d) || this._strip(d, true);
-    return this._strip(d, true);
+    if (!this._isAdmin) return this._wizardCard(d) || this._strip(d);
+    return this._strip(d);
   }
 
   /** Verdict pill next to a big number, the words of the Zyklus hero; none without a budget to judge by.
@@ -943,10 +925,6 @@ class FdHome extends HTMLElement {
     if (!this._demo && st.accounts_total === 0) {
       return `<section class="card setup"><h3>${this._t("home.setup.bank_title")}</h3><p class="muted">${this._t("home.setup.bank_body")}</p>
   <div class="acts">${this._isAdmin ? `<button class="btn" data-act="connect">${this._t("home.nc.connect")}</button>` : ""}${this._demoBtn()}</div></section>`;
-    }
-    if (st.persons === 0 || (st.accounts_total || 0) > (st.accounts_assigned || 0)) {
-      return `<section class="card setup"><h3>${this._t("home.setup.assign_title")}</h3><p class="muted">${this._t("home.setup.assign_body")}</p>
-  <div class="acts"><button class="btn" data-act="settings" data-section="accounts">${this._t("home.setup.assign_cta")}</button></div></section>`;
     }
     return "";
   }
@@ -1046,9 +1024,27 @@ class FdHome extends HTMLElement {
   }
 
   _srEmpty(sr) {
-    if (sr.kind === "loading") return `<section class="card"><div class="muted">${this._t("home.loading")}</div></section>`;
-    return `<section class="card"><div class="h"><span>${this._t("home.sr.none_title")}</span></div><p class="muted" style="margin:0">${this._t("home.sr.none_body")}</p></section>`;
+    if (sr.kind === "loading") return `<div style="margin:0 0 12px">${window._fd.skeleton(this._t("home.loading"), "l")}</div>`;
+    return `<section class="card"><div class="h"><span>${this._t("home.sr.none_title")}</span></div><p class="muted" style="margin:0">${this._t("home.sr.none_body")}</p>${this._emptyAct(this._accountsAct())}</section>`;
   }
+
+  /** The one action of an empty card; none when there is none this user may take. */
+  _emptyAct(btn) {
+    return btn ? `<div class="acts" style="justify-content:flex-start">${btn}</div>` : "";
+  }
+
+  /** Where accounts come from: connect a bank, then say whose account is whose (both admin only). */
+  _accountsAct() {
+    if (!this._isAdmin) return "";
+    const st = (this._data && this._data.setup) || {};
+    return st.accounts_total === 0
+      ? `<button class="btn ghost sm" data-act="connect">${this._t("home.nc.connect")}</button>`
+      : `<button class="btn ghost sm" data-act="settings" data-section="accounts">${this._t("home.setup.assign_cta")}</button>`;
+  }
+
+  /** Pots (see POST /pots): an admin edits every pot, a member only their own personal ones. */
+  _mayEditPot(p) { return this._isAdmin || (!!this._me && p.owner === this._ownerKey()); }
+  _mayAddPot(d) { return this._isAdmin || (d.view === "person" && !!this._me); }
 
   _today(d) {
     const sr = this._spielraum(d);
@@ -1056,13 +1052,12 @@ class FdHome extends HTMLElement {
     const c = this._cls(sr.status);
     const t = d.today || {};
     const left = Math.max(0, sr.remaining);
-    const pctFill = sr.budget > 0 ? Math.min(100, (left / sr.budget) * 100) : 0;
     const daily = sr.kind === "pots" && t.daily_budget > 0 ? t.daily_budget : left / this._daysLeft(d);
     const days = sr.kind === "pots" && t.daily_budget > 0 ? Math.floor(left / t.daily_budget) : null;
     const end = d.cycle && d.cycle.end ? this._day(d.cycle.end) : "";
     return `<section class="card ${c}">
   <div class="vrow"><div class="big">${this._m(sr.remaining, false)}</div>${this._vpill(sr.status, sr.budget, sr.remaining, sr.kind === "own" && sr.noIncome)}</div><div class="cap">${this._srCaption(sr, d)}${end ? ` · ${this._t("home.today.until", { date: this._e(end) })}` : ""}</div>
-  ${sr.budget > 0 ? `<div class="meter" role="img" aria-label="${this._e(this._t("home.today.bar"))}: ${this._m(left, false)} / ${this._m(sr.budget, false)}"><i style="width:${pctFill.toFixed(1)}%"></i></div>
+  ${sr.budget > 0 ? `<div class="meter" role="img" aria-label="${this._e(this._t("home.today.bar"))}: ${this._m(left, false)} / ${this._m(sr.budget, false)}">${window._fd.fillBar("today", left / sr.budget, "var(--c)")}</div>
     <div class="muted">${this._t("home.today.bar_of", { amount: this._m(sr.budget, false) })}</div>` : ""}
   ${this._srNote(sr)}
   <div class="tiles two">
@@ -1080,20 +1075,22 @@ class FdHome extends HTMLElement {
   _potsCard(d) {
     const hh = d.view === "household";
     const pots = d.pots || [];
+    const may = this._mayAddPot(d);
+    if (!pots.length && !may && !(hh && (d.persons || []).length)) return "";
     const persons = hh ? (d.persons || []) : [];
     const personRows = persons.map((p) => `<div class="pot ${this._cls(p.status)}"><i></i>
       <span><b>${this._e(p.display_name || p.name)}</b><small class="muted">${this._t("home.persons.left")}</small></span>
       <em>${this._m(p.balance, false)}</em></div>`).join("");
     let empty = "";
-    if (!pots.length) {
+    if (!pots.length && may) {
       const sug = this._suggestions(d).slice(0, 2);
       const cats = window._fd.CAT_LABELS || {};
       empty = `<div class="muted">${this._t(hh ? "home.pots.empty_household" : "home.pots.empty")} ${this._t("home.pots.explain")}</div>
-        ${sug.length ? `<div class="chips">${sug.map((k) => `<button class="sgc" data-act="sugcreate" data-k="${this._e(k)}">+ ${this._e(cats[k] || k)}</button>`).join("")}</div>`
+        ${sug.length ? `<div class="chips">${sug.map((k) => `<button class="chip-btn add" data-act="sugcreate" data-k="${this._e(k)}">+ ${this._e(cats[k] || k)}</button>`).join("")}</div>`
           : `<div class="acts" style="justify-content:flex-start"><button class="btn ghost sm" data-act="addpot">+ ${this._t("home.pot.new")}</button></div>`}`;
     }
     return `<section class="card"><div class="h"><span>${this._t(hh ? "home.pots.household" : "home.pots.person")}</span>
-      <button class="add" data-act="addpot" data-tip="${this._t("home.pots.add")}" aria-label="${this._t("home.pots.add")}">+</button></div>
+      ${may ? `<button class="ib add" data-act="addpot" data-tip="${this._t("home.pots.add")}" aria-label="${this._t("home.pots.add")}">+</button>` : ""}</div>
       ${pots.length ? this._potRows(pots) : empty}
       ${persons.length ? `<div class="h" style="margin-top:10px"><span class="muted">${this._t("home.persons.title")}</span></div>${personRows}` : ""}</section>`;
   }
@@ -1107,7 +1104,7 @@ class FdHome extends HTMLElement {
 
   _upcoming(items, title, sum, tail) {
     return `<section class="card"><div class="h"><span>${title}</span>${sum !== undefined ? `<span class="sub">${this._m(sum, true)}</span>` : ""}</div>
-      ${this._nextRows(items) || `<div class="muted">${this._t("home.upcoming.none")}</div>`}${tail || ""}</section>`;
+      ${this._nextRows(items) || `<div class="muted">${this._t("home.upcoming.none")}</div>${this._emptyAct(`<button class="btn ghost sm" data-act="nav" data-target="contracts">${this._t("home.upcoming.open")}</button>`)}`}${tail || ""}</section>`;
   }
 
   _week(d) {
@@ -1180,27 +1177,11 @@ class FdHome extends HTMLElement {
     const u = d.unassigned;
     if (this._wide || d.view !== "household" || !u || !(u.expenses || u.income)) return "";
     const text = this._t("home.cycle.unassigned", { expenses: this._m(u.expenses, false), income: this._m(u.income, false) });
-    const link = this._isAdmin ? ` <button class="link" data-act="settings" data-section="accounts">${this._t("home.setup.assign_cta")}</button>` : "";
-    return `<div style="margin:0 0 12px" class="muted">${text}${link}</div>`;
-  }
-
-  /** "Haushaltsplan erstellen" while the plan gate is open (or unknown); else the expected date.
-   *  Nothing for non-admins: the plan wizard and its gate are admin-only (403 there is no "unknown"). */
-  _planCta(cls) {
-    if (!this._isAdmin) return "";
-    const g = this._gate;
-    if (g && !g.ready) {
-      const when = g.ready_from ? window._fd.fmtDate(g.ready_from) : "";
-      // Older bookings close the gate sooner than waiting: link the history import.
-      return `<span class="muted" role="status">${when ? this._t("home.plan.gate", { date: when }) : this._t("home.plan.gate_nodata", { required: g.required || 3 })}</span> <button class="${cls}" data-act="settings" data-section="history">${this._t("home.plan.history")}</button>`;
-    }
-    return `<button class="${cls}" data-act="planwizard">${this._t("home.cycle.plan_create")}</button>`;
+    return `<div style="margin:0 0 12px" class="muted">${text}</div>`; // the strip has the action
   }
 
   _fixed(d) {
-    if (d.fixed_costs_covered === null || d.fixed_costs_covered === undefined) {
-      return `<div style="margin:0 0 12px" class="muted">${this._t("home.cycle.fixed_noplan")} ${this._planCta("link")}</div>`;
-    }
+    if (d.fixed_costs_covered === null || d.fixed_costs_covered === undefined) return ""; // no plan yet: see _todos
     return `<div style="margin:0 0 12px"><span class="chip ${d.fixed_costs_covered ? "st-ok" : "st-near"}">${d.fixed_costs_covered ? "✓ " : ""}${this._t(d.fixed_costs_covered ? "home.cycle.fixed_ok" : "home.cycle.fixed_no")}</span></div>`;
   }
 
@@ -1277,13 +1258,14 @@ class FdHome extends HTMLElement {
     const items = this._moreNext ? all : (d.next || []).slice(0, 3);
     const hidden = Math.max(0, total - items.length);
     const toggle = hidden > 0
-      ? `<button class="more" data-act="more">${this._t("home.next.more", { n: hidden })}</button>`
-      : (this._moreNext && total > 3 ? `<button class="more" data-act="more">${this._t("home.next.less")}</button>` : "");
+      ? `<button class="more tap" data-act="more">${this._t("home.next.more", { n: hidden })}</button>`
+      : (this._moreNext && total > 3 ? `<button class="more tap" data-act="more">${this._t("home.next.less")}</button>` : "");
     return this._upcoming(items, this._t("home.next.title"), undefined, toggle);
   }
 
   _reserves(d) {
     const r = d.reserves || [];
+    if (!r.length && !this._mayAddPot(d)) return "";
     return `<section class="card"><div class="h"><span>${this._t("home.reserves.title")}</span></div>
       ${r.length ? r.map((p) => `<div class="pot st-ok"><i></i><span><b>${this._e(p.name)}</b><small class="muted">${this._t("home.pots.per_day", { amount: this._m(p.per_day, true) })}</small></span><em style="color:var(--fd-t1)">${this._m(p.balance, false)}</em></div>`).join("")
         : `<div class="muted">${this._t("home.reserves.empty_body")}</div>
@@ -1293,8 +1275,9 @@ class FdHome extends HTMLElement {
   _cycle_(d) {
     // H1 · Held oben, Kassenbuch darunter: hero, then ledger | Als Nächstes + Einrichten.
     // fd-cycle-detail sits under the grid on mobile (desktop: analysis cards below, see _sideHtml).
+    const ledger = this._ledger(d);
     return this._hero(d) + this._unassigned(d) + this._insight(d) + this._settle(d) + this._fixed(d) + this._goals(d)
-      + `<div class="hl-grid"><div class="hl-main">${this._ledger(d)}</div><div class="hl-side">${this._next(d)}${this._strip(d)}</div></div>`
+      + `<div class="hl-grid${ledger ? "" : " one"}">${ledger ? `<div class="hl-main">${ledger}</div>` : ""}<div class="hl-side">${this._next(d)}${this._strip(d)}</div></div>`
       + (this._wide ? "" : `<div id="cdslot"></div>`);
   }
 
@@ -1348,11 +1331,11 @@ class FdHome extends HTMLElement {
       ? `<span class="hgap">${Math.abs(gap) < 0.5 ? this._t("home.hero.on_target") : this._t(gap > 0 ? "home.hero.under" : "home.hero.over", { amount: money(Math.abs(gap)) })}</span>` : "";
     const aria = `${cap}: ${money(free)}. ${this._t("home.hero.kpi_spent")} ${money(sr.spent)} / ${money(sr.budget)}. ${day}, ${this._t("home.hero.target")} ${money(target)}.`;
     const chart = sr.budget > 0 ? `<div class="hchart" role="img" aria-label="${this._e(aria)}"><span class="ax" aria-hidden="true">${money(0)}</span>
-        <div class="hbar" style="--bar:${bar};--x:${x}" aria-hidden="true"><i style="width:${(frac * 100).toFixed(1)}%"></i>
+        <div class="hbar" style="--x:${x}" aria-hidden="true">${window._fd.fillBar("hero", frac, bar)}
         <b class="tg" style="left:${x}"></b><span class="lbl lt ${anc}">${this._e(day)}</span><span class="lbl lb ${anc}">${this._t("home.hero.target")}: ${money(target)}</span></div>
         <span class="ax" aria-hidden="true">${money(sr.budget)}</span></div>` : "";
     return `<section class="card hero ${this._cls(isOver ? "over" : sr.status)}"><div class="hero-in"><div>
-      <div class="hcap"><span>${cap}</span><button class="info" data-act="flip" data-tip="${this._e(infoLbl)}" aria-label="${this._e(infoLbl)}" aria-pressed="${this._flipped}">${this._flipped ? "×" : "ⓘ"}</button></div>${rule}
+      <div class="hcap"><span>${cap}</span><button class="ib info" data-act="flip" data-tip="${this._e(infoLbl)}" aria-label="${this._e(infoLbl)}" aria-pressed="${this._flipped}">${this._flipped ? "×" : "ⓘ"}</button></div>${rule}
       <div class="hbig"><span class="big">${money(free)}</span><span class="vpill">${this._t("home.cycle.verdict." + vkey)}</span>${gapTxt}</div>
       ${chart}${sr.kind === "own" && sr.noIncome ? this._srNote(sr) : ""}</div>
       <div class="kside"><div class="kscope">${this._e(this._heroScope(d, sr))}</div><div class="kpis">${tiles}</div></div></div></section>`;
@@ -1382,10 +1365,10 @@ class FdHome extends HTMLElement {
   /** Recent bookings by day (admin only: the API sends no rows to anyone else). */
   _ledger(d) {
     const head = `<div class="h"><span>${this._t("home.ledger.title")}</span></div>`;
-    if (d.recent === undefined || !this._isAdmin) {
-      return `<section class="card">${head}<div class="muted">${this._t(this._isAdmin ? "home.ledger.none" : "home.ledger.admin_only")}</div></section>`;
+    if (!this._isAdmin) return "";
+    if (!(d.recent || []).length) {
+      return `<section class="card">${head}<div class="muted">${this._t("home.ledger.none")}</div>${this._emptyAct(`<button class="btn ghost sm" data-act="fresh">${this._t("home.fresh.open")}</button>`)}</section>`;
     }
-    if (!d.recent.length) return `<section class="card">${head}<div class="muted">${this._t("home.ledger.none")}</div></section>`;
     const now = new Date();
     const key = (dt) => `${dt.getFullYear()}-${dt.getMonth()}-${dt.getDate()}`;
     const yest = new Date(now); yest.setDate(now.getDate() - 1);
@@ -1402,39 +1385,59 @@ class FdHome extends HTMLElement {
       if (g && g.date === r.date) g.rows.push(r); else groups.push({ date: r.date, rows: [r] });
     }
     const amt = (v) => `${v > 0 ? "+" : ""}${this._m(v, true)}`.replace("-", "−");
-    return groups.map((g) => `<div class="lday">${this._e(dayName(g.date))}</div><div class="lcard">${g.rows.map((r) => `
+    return groups.map((g) => `<div class="lday">${this._e(dayName(g.date))}</div><div class="card lcard">${g.rows.map((r) => `
       <div class="lrow"><span>${this._e(r.label)}${r.category ? ` <span class="lc2">· ${this._e(cat(r.category))}</span>` : ""}${r.pending ? `<span class="tag">${this._t("home.pending")}</span>` : ""}</span>
         <span class="amt${r.amount > 0 ? " in" : ""}">${amt(r.amount)}</span></div>`).join("")}</div>`).join("")
-      + `<button class="lmore" data-act="nav" data-target="transactions">${this._t("home.ledger.all")} ▸</button>`;
+      + `<button class="lmore tap" data-act="nav" data-target="transactions">${this._t("home.ledger.all")} ▸</button>`;
   }
 
-  /** What is still open to set up (blockers first). One strip instead of the pot / suggestion / accounts cards. */
+  /**
+   * What is still open to set up, most urgent first: {id, btn, note?}. The strip is the only
+   * place for setup hints, so nothing here is offered to a user who may not do it.
+   */
   _todos(d) {
     const st = d.setup || {};
     const admin = this._isAdmin;
     const out = [];
+    const add = (id, attrs, label, note) =>
+      out.push({ id, note, btn: `<button class="btn ghost sm" ${attrs}>${this._t(label)}</button>` });
     if (admin && this._wizard === undefined) this._loadWizard();
-    if (admin && this._wizard && !this._wizard.completed) out.push({ act: "wizard", blocker: true });
-    if (admin && !this._demo && st.accounts_total === 0) out.push({ act: "connect", blocker: true });
-    else if (admin && (st.persons === 0 || (st.accounts_total || 0) > (st.accounts_assigned || 0))) out.push({ act: "assign" });
-    if (!(d.pots || []).length && !(d.reserves || []).length) out.push({ act: "addpot" });
-    return out;
+    if (admin && this._wizard && !this._wizard.completed) {
+      const started = Object.values(this._wizard.steps || {}).some((s) => s && s !== "pending");
+      add("wizard", 'data-act="wizard"', started ? "home.setup.resume_cta" : "home.setup.start_cta");
+    }
+    if (admin && !this._demo && st.accounts_total === 0) add("connect", 'data-act="connect"', "home.nc.connect");
+    else if (admin && (st.persons === 0 || (st.accounts_total || 0) > (st.accounts_assigned || 0))) {
+      add("assign", 'data-act="settings" data-section="accounts"', "home.setup.assign_cta");
+    }
+    if (this._mayAddPot(d) && !this._allPots(d).length) add("pot", 'data-act="addpot"', "home.pots.add");
+    // Only the Zyklus payload says whether there is a plan: null = none. Its wizard is admin-only.
+    if (admin && d.fixed_costs_covered === null) {
+      const g = this._gate;
+      if (g && !g.ready) {
+        // Older bookings open the gate sooner than waiting: the history import.
+        const when = g.ready_from ? window._fd.fmtDate(g.ready_from) : "";
+        add("history", 'data-act="settings" data-section="history"', "home.plan.history",
+          when ? this._t("home.plan.gate", { date: when }) : this._t("home.plan.gate_nodata", { required: g.required || 3 }));
+      } else add("plan", 'data-act="planwizard"', "home.cycle.plan_create");
+    }
+    return out.filter((x) => !this._stripOff.includes(x.id));
   }
 
-  _strip(d, top = false) {
+  /** "Einrichten · N offen": folded to one line; hidden for the session on request. */
+  _strip(d) {
     const todos = this._todos(d);
     if (!todos.length) return "";
-    return `<div class="strip${todos.some((x) => x.blocker) ? " blocker" : ""}${top ? " top" : ""}"><span>⚑ ${this._t("home.strip.title", { n: todos.length })}</span>
-      <button class="btn sm" data-act="setupopen">${this._t("home.strip.open")}</button></div>`;
+    const notes = todos.map((x) => x.note).filter(Boolean).map((n) => `<p class="muted">${this._e(n)}</p>`).join("");
+    return `<details class="strip" id="strip"${this._stripOpen ? " open" : ""}><summary id="stripsum"><span>⚑ ${this._t("home.strip.title", { n: todos.length })}</span></summary>
+      <div class="strip-in">${todos.map((x) => x.btn).join("")}<button class="btn text sm" data-act="stripoff" data-ids="${todos.map((x) => x.id).join()}">${this._t("home.strip.dismiss")}</button>${notes}</div></details>`;
   }
 
-  _openSetup() {
-    const first = this._todos(this._data || {})[0];
-    if (!first) return;
-    if (first.act === "wizard") this._nav("setup");
-    else if (first.act === "connect" && this._isAdmin) window._fd.navigate(window._fd.INTEGRATION_PATH);
-    else if (first.act === "assign") this._nav("settings", { section: "accounts" });
-    else this._openSheet(null);
+  _hideStrip(ids) {
+    this._stripOff = [...new Set([...this._stripOff, ...ids])];
+    try { sessionStorage.setItem(STRIP_KEY, JSON.stringify(this._stripOff)); } catch (_) { /* this page only */ }
+    this._paint();
+    this.shadowRoot.querySelector('#seg [aria-selected="true"]')?.focus({ preventScroll: true });
   }
 
   // ---- Jahr (Haushalt → Jahr, Person → Jahr) ------------------------------
@@ -1449,7 +1452,7 @@ class FdHome extends HTMLElement {
       this._yHero(y), this._settle(d), this._yCycles(y, hh), this._yVs(y), this._yCats(y), this._yFixed(y),
       this._ySplit(y, hh), this._yOutliers(y), this._yBench(y),
     ];
-    const entry = (target, icon, title, sub) => `<button class="entry" data-act="nav" data-target="${target}"><i aria-hidden="true">${icon}</i><span><b>${this._t(title)}</b><small class="muted">${this._t(sub)}</small></span><span aria-hidden="true">›</span></button>`;
+    const entry = (target, icon, title, sub) => `<button class="card entry tap" data-act="nav" data-target="${target}"><i aria-hidden="true">${icon}</i><span><b>${this._t(title)}</b><small class="muted">${this._t(sub)}</small></span><span aria-hidden="true">›</span></button>`;
     const rv = y.reviewed_at ? new Date(y.reviewed_at) : null;
     const reviewed = rv && !isNaN(rv) ? `<p class="reviewed muted">${this._t("home.year.reviewed", { date: this._e(rv.toLocaleDateString(this._lang(), { day: "numeric", month: "long", year: "numeric" })) })}</p>` : "";
     return `${this._hintChip(y.review_hint)}<div class="ygrid">${blocks.join("")}</div>
@@ -1461,7 +1464,7 @@ class FdHome extends HTMLElement {
   _yHero(y) {
     const b = y.balance;
     if (!b || !b.cycles_counted) {
-      return `<section class="card yfull"><div class="h"><span>${this._t("home.year.title", { year: y.year || new Date().getFullYear() })}</span></div><div class="muted">${this._t("home.year.nobal")}</div></section>`;
+      return `<section class="card yfull"><div class="h"><span>${this._t("home.year.title", { year: y.year || new Date().getFullYear() })}</span></div><div class="muted">${this._t("home.year.nobal")}</div>${this._emptyAct(`<button class="btn ghost sm" data-h="cycle">${this._t("home.year.nobal_cta")}</button>`)}</section>`;
     }
     const neg = b.saved < 0;
     const rate = b.savings_rate == null ? null : Math.round(b.savings_rate * 100);
@@ -1516,8 +1519,8 @@ class FdHome extends HTMLElement {
     const metric = (k, now, prev) => {
       const m = mx(now, prev);
       return `<div class="vsm"><span class="vsl">${this._t("home.year.vs_" + k)}</span>
-        <div class="vsb"><div class="cmp"><i style="width:${(Math.abs(now) / m) * 100}%"></i></div><b>${this._m(now, false)}</b></div>
-        <div class="vsb prev"><div class="cmp prev"><i style="width:${(Math.abs(prev) / m) * 100}%"></i></div><span>${this._m(prev, false)}</span></div></div>`;
+        <div class="vsb"><div class="cmp">${window._fd.fillBar(`vs:${k}`, Math.abs(now) / m)}</div><b>${this._m(now, false)}</b></div>
+        <div class="vsb prev"><div class="cmp">${window._fd.fillBar(`vsprev:${k}`, Math.abs(prev) / m, "var(--fd-t3)")}</div><span>${this._m(prev, false)}</span></div></div>`;
     };
     const less = v.delta <= 0;
     return `<section class="card"><div class="h"><span>${this._t("home.year.vs")}</span><span class="sub">${this._t("home.year.vs_through", { date: this._e(this._day(v.through)) })}</span></div>
@@ -1536,7 +1539,7 @@ class FdHome extends HTMLElement {
       const delta = typeof dv === "number" && Math.abs(dv) >= 0.5
         ? `<small class="dl ${dv > 0 ? "up" : "down"}">${dv > 0 ? "▲" : "▼"} ${this._t(dv > 0 ? "home.year.delta_up" : "home.year.delta_down", { amount: this._m(Math.abs(dv), false) })}</small>` : "";
       return `<div class="crow"><div class="row"><span>${this._e(lab(c.category))}</span><span class="amt">${this._m(c.amount, false)}</span></div>
-        <div class="cmp" role="img" aria-label="${Math.round((c.share || 0) * 100)} %"><i style="width:${(((c.share || 0) / mx) * 100).toFixed(1)}%"></i></div>${delta}</div>`;
+        <div class="cmp" role="img" aria-label="${Math.round((c.share || 0) * 100)} %">${window._fd.fillBar(`cat:${c.category}`, (c.share || 0) / mx)}</div>${delta}</div>`;
     }).join("");
     return `<section class="card"><div class="h"><span>${this._t("home.year.cats")}</span><span class="sub">${this._t(y.categories_scope === "own" ? "home.year.cats_own" : "home.year.cats_all")}</span></div>${rows}</section>`;
   }
@@ -1552,7 +1555,7 @@ class FdHome extends HTMLElement {
     return `<section class="card"><div class="h"><span>${this._t(title)}</span></div>
       <div class="yrow"><span class="big sm">${this._m(f.yearly, false)}</span></div>
       <div class="cap">${this._plural("home.year.fixed_sub", f.count || 0, { monthly: this._m(f.monthly, false) })}</div>${items}
-      <button class="more" data-act="nav" data-target="${this._e(f.link || "contracts")}"${owner}>${this._t("home.year.fixed_open")} ›</button></section>`;
+      <button class="more tap" data-act="nav" data-target="${this._e(f.link || "contracts")}"${owner}>${this._t("home.year.fixed_open")} ›</button></section>`;
   }
 
   /** Shared first, then each person as a total; the bar shows the proportions. */
@@ -1587,7 +1590,7 @@ class FdHome extends HTMLElement {
   _yBench(y) {
     const rows = (y.benchmark_teaser || []).filter(Boolean).slice(0, 3);
     const head = `<div class="h"><span>${this._t("home.year.benchmark")}</span><span aria-hidden="true">›</span></div><div class="cap" style="margin:-4px 0 8px">${this._t("home.year.benchmark_sub")}</div>`;
-    if (!rows.length) return `<button class="card ybm" data-act="nav" data-target="benchmark">${head}</button>`;
+    if (!rows.length) return `<button class="card ybm tap" data-act="nav" data-target="benchmark">${head}</button>`;
     const POS = { below: 0.17, typical: 0.5, above: 0.83 };
     const body = rows.map((r) => {
       const band = POS[r.band] != null ? r.band : "typical";
@@ -1599,7 +1602,7 @@ class FdHome extends HTMLElement {
         <div class="bmt" role="img" aria-label="${this._e(`${r.label}: ${word} ${pct}`)}"><i></i><i class="mid"></i><i></i><b style="left:${(pos * 100).toFixed(1)}%;background:${col}"></b></div>
         <div class="bml"><span>${this._t("home.year.bm_below")}</span><span>${this._t("home.year.bm_typical")}</span><span>${this._t("home.year.bm_above")}</span></div></div>`;
     }).join("");
-    return `<button class="card ybm" data-act="nav" data-target="benchmark" aria-label="${this._e(this._t("home.year.benchmark"))}">${head}${body}<span class="more2">${this._t("home.year.bm_more")} ›</span></button>`;
+    return `<button class="card ybm tap" data-act="nav" data-target="benchmark" aria-label="${this._e(this._t("home.year.benchmark"))}">${head}${body}<span class="more2">${this._t("home.year.bm_more")} ›</span></button>`;
   }
 
   /** Review hint (G7): new unreviewed groups; opens the review route. Admin only. */
@@ -1671,7 +1674,8 @@ class FdHome extends HTMLElement {
   _sideHtml(d) {
     let h = "";
     if (this._horizon === "cycle") {
-      return `<div id="cdslot"></div><details class="moreset" id="more"${this._moreOpen ? " open" : ""}><summary>${this._t("home.more.title")}</summary><div class="more-in">${this._optimise(d, false)}${this._history(d)}${this._accounts(d)}${this._manage(d)}</div></details>`;
+      const more = this._optimise(d, false) + this._history(d) + this._accounts(d) + this._manage(d);
+      return `<div id="cdslot"></div>${more ? `<details class="moreset" id="more"${this._moreOpen ? " open" : ""}><summary class="card">${this._t("home.more.title")}</summary><div class="more-in">${more}</div></details>` : ""}`;
     }
     else if (this._horizon === "week") h += this._adjust(d);
     else if (this._horizon === "year") h += this._optimise(d, true);
@@ -1684,7 +1688,9 @@ class FdHome extends HTMLElement {
     if (!pots.length) return "";
     const rows = pots.map((p) => {
       const h = p.history || [];
-      let chart = `<span class="muted hist-none">${this._t("home.hist.none")}</span>`;
+      let chart = "";
+      const carry = this._carryAction(p);
+      if (!h.length && !carry) return ""; // nothing to show for this pot yet
       if (h.length) {
         const top = Math.max(1, ...h.map((c) => Math.max(c.spent || 0, c.budget || 0)));
         const w = 8, gap = 4, H = 28;
@@ -1700,8 +1706,9 @@ class FdHome extends HTMLElement {
         });
         chart = `<svg class="hist" viewBox="0 0 ${h.length * (w + gap)} ${H}" role="img" aria-label="${this._e(label)}" preserveAspectRatio="xMinYMax meet"><line x1="0" x2="${h.length * (w + gap)}" y1="${line}" y2="${line}" class="hl"/>${bars}</svg>`;
       }
-      return `<div class="hrow"><span class="hn"><b>${this._e(p.name)}</b></span>${chart}${this._carryAction(p)}</div>`;
+      return `<div class="hrow"><span class="hn"><b>${this._e(p.name)}</b></span>${chart}${carry}</div>`;
     }).join("");
+    if (!rows) return "";
     return `<section class="card">${this._dhead("home.hist.title")}${rows}</section>`;
   }
 
@@ -1716,8 +1723,8 @@ class FdHome extends HTMLElement {
       const txt = this._t(dec === "drop" ? "home.carry.dropped" : "home.carry.accepted", { amount: amt });
       return `<div class="hcarry"><span>${txt}</span>${this._isAdmin ? `<button class="btn sm ghost" data-act="carry" data-id="${this._e(p.id)}" data-do="${other}">${this._t(other === "drop" ? "home.carry.drop" : "home.carry.accept")}</button>` : ""}</div>`;
     }
-    return `<div class="hcarry"><span>${this._t("home.carry.line", { amount: amt })}</span>${this._isAdmin ? `<span class="btns"><button class="btn sm dsk" data-act="carry" data-id="${this._e(p.id)}" data-do="accept">${this._t("home.carry.accept")}</button>
-      <button class="btn sm dsk ghost" data-act="carry" data-id="${this._e(p.id)}" data-do="drop">${this._t("home.carry.drop")}</button></span>` : ""}</div>`;
+    return `<div class="hcarry"><span>${this._t("home.carry.line", { amount: amt })}</span>${this._isAdmin ? `<span class="btns"><button class="btn sm" data-act="carry" data-id="${this._e(p.id)}" data-do="accept">${this._t("home.carry.accept")}</button>
+      <button class="btn sm ghost" data-act="carry" data-id="${this._e(p.id)}" data-do="drop">${this._t("home.carry.drop")}</button></span>` : ""}</div>`;
   }
 
   async _doCarry(id, action) {
@@ -1735,10 +1742,12 @@ class FdHome extends HTMLElement {
     const pots = (d.pots || []).filter((p) => (p.cycle_budget || 0) > 0);
     const soll = this._soll(d);
     let body;
-    if (!pots.length) {
+    if (!pots.length && !this._mayAddPot(d)) {
+      if (!light) return "";
+      body = "";
+    } else if (!pots.length) {
       body = `<p class="muted" style="margin:0">${this._t("home.opt.no_pots")}</p>
-        <div class="acts" style="justify-content:flex-start"><button class="btn sm dsk" data-act="addpot">+ ${this._t("home.pot.new")}</button>
-        ${d.fixed_costs_covered === null || d.fixed_costs_covered === undefined ? this._planCta("btn sm dsk ghost") : ""}</div>`;
+        ${this._emptyAct(`<button class="btn ghost sm" data-act="addpot">+ ${this._t("home.pot.new")}</button>`)}`;
     } else {
       const ranked = pots.map((p) => {
         const linear = (p.cycle_budget || 0) * soll;
@@ -1753,9 +1762,9 @@ class FdHome extends HTMLElement {
           ? this._t("home.opt.over", { amount: this._m(dev, false), proj: this._m(Math.max(0, proj), false) })
           : this._t("home.opt.under", { amount: this._m(Math.abs(dev), false) });
         const acts = light ? "" : `<div class="acts">
-          <button class="btn sm dsk ghost" data-act="editpot" data-id="${this._e(p.id)}">${this._t("home.opt.adjust")}</button>
-          ${over && this._isAdmin ? `<button class="btn sm dsk ghost" data-act="nav" data-target="questions">${this._t("home.opt.rule")}</button>` : ""}
-          ${cats.some((c) => CONTRACT_CATS.has(c)) ? `<button class="btn sm dsk ghost" data-act="nav" data-target="contracts">${this._t("home.opt.contract")}</button>` : ""}</div>`;
+          ${this._mayEditPot(p) ? `<button class="btn sm ghost" data-act="editpot" data-id="${this._e(p.id)}">${this._t("home.opt.adjust")}</button>` : ""}
+          ${over && this._isAdmin ? `<button class="btn sm ghost" data-act="nav" data-target="questions">${this._t("home.opt.rule")}</button>` : ""}
+          ${cats.some((c) => CONTRACT_CATS.has(c)) ? `<button class="btn sm ghost" data-act="nav" data-target="contracts">${this._t("home.opt.contract")}</button>` : ""}</div>`;
         return `<div class="opt ${this._cls(p.status)}"><div class="row"><span><b>${this._e(p.name)}</b></span><span class="amt">${this._m(p.spent, false)} / ${this._m(p.cycle_budget, false)}</span></div>
           <p><span class="chip">${over ? "+" : "−"}${this._m(Math.abs(dev), false)}</span> ${reading}</p>${acts}</div>`;
       }).join("");
@@ -1766,8 +1775,8 @@ class FdHome extends HTMLElement {
 
   /** Budget anpassen: move cycle budget from one spend pot to another (two PUT /pots). */
   _adjust(d) {
-    const pots = (d.pots || []).filter((p) => p.kind !== "reserve");
-    if (pots.length < 2) return `<section class="card">${this._dhead("home.adj.title")}<p class="muted" style="margin:0">${this._t("home.adj.need_two")}</p></section>`;
+    const pots = (d.pots || []).filter((p) => p.kind !== "reserve" && this._mayEditPot(p));
+    if (pots.length < 2) return ""; // it takes two pots to move budget between
     const a = this._adj || {};
     const opt = (sel) => pots.map((p) => `<option value="${this._e(p.id)}" ${sel === p.id ? "selected" : ""}>${this._e(p.name)} · ${this._m(p.cycle_budget, false)}</option>`).join("");
     const from = a.from || pots[0].id, to = a.to || pots[1].id;
@@ -1777,7 +1786,7 @@ class FdHome extends HTMLElement {
       <div><label class="lbl" for="adjTo">${this._t("home.adj.to")}</label><select id="adjTo" data-adj="to">${opt(to)}</select></div></div>
       <label class="lbl" for="adjAmt">${this._t("home.adj.amount")}</label><input id="adjAmt" type="number" inputmode="decimal" min="1" step="1" value="${this._e(String(a.amount || ""))}">
       <div class="err" role="alert">${this._e(a.error || "")}</div>
-      <div class="acts"><button class="btn sm dsk" data-act="adjust">${this._t("home.adj.move")}</button></div></section>`;
+      <div class="acts"><button class="btn sm" data-act="adjust">${this._t("home.adj.move")}</button></div></section>`;
   }
 
   async _doAdjust() {
@@ -1823,8 +1832,9 @@ class FdHome extends HTMLElement {
   _accounts(d) {
     const head = this._dhead("home.acc.title");
     const a = this._acc;
-    if (a === undefined || a === null) return `<section class="card">${head}<div class="muted">${this._t("home.loading")}</div></section>`;
-    if (!a.accounts.length) return `<section class="card">${head}<div class="muted">${this._t("home.acc.empty")}</div></section>`;
+    if (a === undefined || a === null) return `<section class="card">${head}${window._fd.skeleton(this._t("home.loading"), "ss")}</section>`;
+    const none = (key) => (this._isAdmin ? `<section class="card">${head}<div class="muted">${this._t(key)}</div>${this._emptyAct(this._accountsAct())}</section>` : "");
+    if (!a.accounts.length) return none("home.acc.empty");
     const sum = (list) => list.reduce((s, x) => { const v = x.booked ? parseFloat(x.booked.amount) : NaN; return isNaN(v) ? s : s + v; }, 0);
     const rows = (list) => list.map((x) => {
       const v = x.booked ? parseFloat(x.booked.amount) : NaN;
@@ -1857,21 +1867,23 @@ class FdHome extends HTMLElement {
       const open = mine("");
       if (open.length) html += group("var(--fd-t3)", this._t("home.acc.open"), open, true);
     }
-    return `<section class="card">${head}${html || `<div class="muted">${this._t("home.acc.empty")}</div>`}</section>`;
+    return html ? `<section class="card">${head}${html}</section>` : none("home.acc.none_yours");
   }
 
   _manage(d) {
     const pots = this._allPots(d);
-    const sug = this._suggestions(d);
+    const may = this._mayAddPot(d);
+    if (!pots.length && !may) return "";
+    const sug = may ? this._suggestions(d) : [];
     const cats = window._fd.CAT_LABELS || {};
     return `<section class="card">${this._dhead("home.desk.manage")}
       ${pots.length ? pots.map((p) => this._confirmId === p.id ? `<div class="mg" role="alertdialog" aria-label="${this._e(this._t("home.pot.delete_confirm", { name: p.name }))}"><span>${this._e(this._t("home.pot.delete_confirm", { name: p.name }))}</span>
         <span class="btns"><button class="btn ghost sm" data-act="delno">${this._t("home.pot.cancel")}</button>
         <button class="btn danger sm" data-act="delyes" data-id="${this._e(p.id)}">${this._t("home.pot.delete")}</button></span></div>` : `<div class="mg"><span><b>${this._e(p.name)}</b><small class="muted">${this._m(p.cycle_budget, false)} · ${p.owner === "shared" ? this._t("home.pot.owner.shared") : this._e(p.owner)}</small></span>
-        <span class="btns"><button class="btn ghost sm" data-act="editpot" data-id="${this._e(p.id)}">${this._t("home.pot.edit_btn")}</button>
-        <button class="btn danger sm" data-act="delpot" data-id="${this._e(p.id)}">${this._t("home.pot.delete")}</button></span></div>`).join("")
+        ${this._mayEditPot(p) ? `<span class="btns"><button class="btn ghost sm" data-act="editpot" data-id="${this._e(p.id)}">${this._t("home.pot.edit_btn")}</button>
+        <button class="btn danger sm" data-act="delpot" data-id="${this._e(p.id)}">${this._t("home.pot.delete")}</button></span>` : ""}</div>`).join("")
         : `<div class="muted">${this._t("home.pots.none")} ${this._t("home.pots.explain")}</div>`}
-      <div class="acts"><button class="btn dsk" data-act="addpot">+ ${this._t("home.pot.new")}</button></div>
+      ${may ? `<div class="acts"><button class="btn" data-act="addpot">+ ${this._t("home.pot.new")}</button></div>` : ""}
       ${sug.length ? `<details class="sugd" id="sugd"${this._sugOpen ? " open" : ""}><summary>${this._t("home.desk.suggest_count", { n: sug.length })}</summary>
       ${sug.map((k) => `<div class="sug"><div>${this._t("home.desk.suggest_text", { category: this._e(cats[k] || k) })}</div>
         <div class="acts" style="margin-top:6px"><button class="btn ghost sm" data-act="sugdismiss" data-k="${this._e(k)}">${this._t("home.desk.suggest_dismiss")}</button>
@@ -1893,33 +1905,41 @@ class FdHome extends HTMLElement {
 
   _closeSheet() {
     this._sheet = null;
-    this.shadowRoot.getElementById("sheet").innerHTML = "";
+    const host = this.shadowRoot.getElementById("sheet");
+    window._fd.leaveLayer(host.firstElementChild, host);
     if (this._returnFocus && this._returnFocus.focus) this._returnFocus.focus();
   }
 
+  /** Scrim and form stay across repaints, so opening animates once and nothing scrolls or loses focus. */
   _paintSheet() {
     const s = this._sheet;
     const host = this.shadowRoot.getElementById("sheet");
-    if (!s) { host.innerHTML = ""; return; }
-    const owners = [["shared", this._t("home.pot.owner.shared")]];
+    let form = host.querySelector("[data-form]");
+    const opened = !form;
+    if (opened) {
+      host.innerHTML = `<div class="scrim" data-act="scrim"><form class="sheet" role="dialog" aria-modal="true" data-form></form></div>`;
+      form = host.querySelector("[data-form]");
+      form.addEventListener("submit", (e) => { e.preventDefault(); this._savePot(); });
+      form.addEventListener("input", () => {
+        if (!this._sheet) return;
+        this._sheet.name = form.querySelector("#pn").value;
+        this._sheet.budget = form.querySelector("#pb").value;
+      });
+    }
+    const keep = opened ? "#pn" : window._fd.focusKey(this.shadowRoot, ["data-kind", "data-owner", "data-cat"]);
+    const owners = this._isAdmin || s.owner === "shared" ? [["shared", this._t("home.pot.owner.shared")]] : [];
     if (this._me) owners.unshift([this._ownerKey(), this._shortName(this._me)]);
     const cats = Object.entries(window._fd.CAT_LABELS || {}).filter(([k]) => !SUGGEST_SKIP.has(k));
-    host.innerHTML = `<div class="scrim" data-act="scrim"><form class="sheet" role="dialog" aria-modal="true" aria-label="${this._t(s.id ? "home.pot.edit" : "home.pot.new")}" data-form>
-      <div class="h"><span>${this._t(s.id ? "home.pot.edit" : "home.pot.new")}</span></div>
+    form.setAttribute("aria-label", this._t(s.id ? "home.pot.edit" : "home.pot.new"));
+    form.innerHTML = `<div class="h"><span>${this._t(s.id ? "home.pot.edit" : "home.pot.new")}</span></div>
       <label for="pn">${this._t("home.pot.name")}</label><input id="pn" type="text" maxlength="60" value="${this._e(s.name)}" autocomplete="off">
       <label for="pb">${this._t("home.pot.budget")}</label><input id="pb" type="number" inputmode="decimal" min="0" step="1" value="${this._e(String(s.budget))}">
-      <div class="lbl">${this._t("home.pot.kind")}</div><div class="opts" role="radiogroup">${["spend", "reserve"].map((k) => `<button type="button" role="radio" data-kind="${k}" aria-checked="${s.kind === k}">${this._t("home.pot.kind." + k)}</button>`).join("")}</div>
-      <div class="lbl">${this._t("home.pot.owner")}</div><div class="opts" role="radiogroup">${owners.map(([v, l]) => `<button type="button" role="radio" data-owner="${this._e(v)}" aria-checked="${s.owner === v}">${this._e(l)}</button>`).join("")}</div>
-      <div class="lbl">${this._t("home.pot.categories")}</div><div class="opts">${cats.map(([k, l]) => `<button type="button" data-cat="${k}" aria-pressed="${s.cats.includes(k)}">${this._e(l)}</button>`).join("")}</div>
+      <div class="lbl">${this._t("home.pot.kind")}</div><div class="opts" role="radiogroup">${["spend", "reserve"].map((k) => `<button type="button" class="chip-btn" role="radio" data-kind="${k}" aria-checked="${s.kind === k}">${this._t("home.pot.kind." + k)}</button>`).join("")}</div>
+      <div class="lbl">${this._t("home.pot.owner")}</div><div class="opts" role="radiogroup">${owners.map(([v, l]) => `<button type="button" class="chip-btn" role="radio" data-owner="${this._e(v)}" aria-checked="${s.owner === v}">${this._e(l)}</button>`).join("")}</div>
+      <div class="lbl">${this._t("home.pot.categories")}</div><div class="opts">${cats.map(([k, l]) => `<button type="button" class="chip-btn" data-cat="${k}" aria-pressed="${s.cats.includes(k)}">${this._e(l)}</button>`).join("")}</div>
       <div class="err" id="sheeterr" role="alert">${this._e(s.error)}</div>
-      <div class="acts"><button type="button" class="btn ghost" data-act="cancel">${this._t("home.pot.cancel")}</button><button type="submit" class="btn">${this._t("home.pot.save")}</button></div></form></div>`;
-    const form = host.querySelector("[data-form]");
-    form.addEventListener("submit", (e) => { e.preventDefault(); this._savePot(); });
-    form.addEventListener("input", () => {
-      s.name = host.querySelector("#pn").value;
-      s.budget = host.querySelector("#pb").value;
-    });
-    host.querySelector("#pn")?.focus();
+      <div class="acts"><button type="button" class="btn ghost" data-act="cancel">${this._t("home.pot.cancel")}</button><button type="submit" class="btn">${this._t("home.pot.save")}</button></div>`;
+    window._fd.restoreFocus(form, keep);
   }
 
   async _savePot() {
@@ -1999,7 +2019,7 @@ class FdHome extends HTMLElement {
       case "more": this._moreNext = !this._moreNext; this._paint(); break;
       case "addpot": this._openSheet(null, t.dataset.kind ? { kind: t.dataset.kind } : undefined); break;
       case "wizard": this._nav("setup"); break;
-      case "setupopen": this._openSetup(); break;
+      case "stripoff": this._hideStrip(t.dataset.ids.split(",")); break;
       case "planwizard": this.dispatchEvent(new CustomEvent("fd-open-plan-wizard", { bubbles: true, composed: true })); break;
       case "editpot": this._openSheet(pot(t.dataset.id)); break;
       case "delpot": this._confirmId = t.dataset.id; this._paintSide(); break;

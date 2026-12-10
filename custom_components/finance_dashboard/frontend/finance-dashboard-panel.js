@@ -180,24 +180,29 @@ ${SHARED_CSS}
 @media (max-width: 519px) { .fd { padding: 4px 8px 16px; } }
 /* Subpages have no bottom pill: the toast sits at the bottom edge there (#154). */
 :host([sub]) { --fd-nav-h: 0px; }
-[hidden] { display: none !important; }
 #menu { display: block; color: var(--fd-t1); }
 #viewSub { min-width: 0; }
 /* A subpage fades up on a user's open (#152) instead of a hard cut. */
 #viewSub.enter { animation: fd-sub-in var(--fd-dur) var(--fd-ease); }
 @keyframes fd-sub-in { from { opacity: 0; transform: translateY(12px); } }
+/* ... and fades out over Start, which is there at once (_closeSub): a picture, nothing to click. */
+#viewSub.leave { position: fixed; bottom: 0; z-index: 40; overflow: hidden; background: var(--fd-page); pointer-events: none; animation: fd-out var(--fd-dur-fast) var(--fd-ease) forwards; }
+/* Full-screen layers fade; the categorise dialog is a scrim with a box like every other dialog. */
+fd-setup, fd-plan-wizard { animation: fd-fade var(--fd-dur) var(--fd-ease); }
+:is(fd-setup, fd-plan-wizard).leaving { animation: fd-out var(--fd-dur-fast) var(--fd-ease) forwards; }
+.scrim { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 12px; background: var(--fd-scrim); }
+.scrim > .dlg { width: min(720px, 100%); max-height: 90dvh; overflow: auto; border-radius: var(--fd-r-lg); background: var(--fd-card); }
+.dlg > .btn { display: flex; margin: 8px 8px 0 auto; }
 /* Reserve the body's height so the loading -> content swap does not shift the page. */
 .subbody { min-width: 0; min-height: 60vh; }
 /* Store link: a quiet footer for desktop pointers only - a phone never sees it. */
-.foot { display: none; margin-top: 48px; text-align: right; font-size: var(--fd-fs-cap); color: var(--fd-t2); opacity: .45; }
-.foot:hover, .foot:focus-within { opacity: 1; }
-.foot a { color: inherit; text-decoration: none; }
-.foot a:hover { color: var(--fd-a-tx); text-decoration: underline; }
+.foot { display: none; margin-top: 48px; text-align: right; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
+.foot a { color: var(--fd-t2); font-weight: 400; text-decoration: none; }
 @media (hover: hover) and (pointer: fine) and (min-width: 900px) { .foot { display: block; } }
 /* Toast host: one for the whole panel, above the bottom pill. */
 .toast { position: fixed; left: 50%; bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--fd-nav-h) + 16px); z-index: 70;
   box-sizing: border-box; max-width: min(480px, calc(100vw - 24px)); padding: 10px 16px;
-  border: 1px solid var(--fd-line); border-left: 4px solid var(--fd-a500); border-radius: 12px;
+  border: 1px solid var(--fd-line); border-left: 4px solid var(--fd-a500); border-radius: var(--fd-r-md);
   background: var(--fd-card); color: var(--fd-t1); box-shadow: var(--fd-sh2); font-size: var(--fd-fs-body);
   overflow-wrap: anywhere; opacity: 0; visibility: hidden; transform: translate(-50%, 8px);
   transition: opacity var(--fd-dur) var(--fd-ease), transform var(--fd-dur) var(--fd-ease), visibility var(--fd-dur); }
@@ -207,7 +212,7 @@ ${SHARED_CSS}
 .toast.error { border-left-color: var(--fd-danger); }
 /* Demo marker: stays visible on every view while sample data is shown. */
 .demo { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 12px; padding: 8px 12px;
-  border: 1px solid var(--fd-a100); border-left: 4px solid var(--fd-attn); border-radius: 12px;
+  border: 1px solid var(--fd-a100); border-left: 4px solid var(--fd-attn); border-radius: var(--fd-r-md);
   background: var(--fd-a50); color: var(--fd-t1); font-size: var(--fd-fs-cap); }
 .demo b { font-weight: 600; }
 .demo span { flex: 1 1 200px; min-width: 0; color: var(--fd-t2); }
@@ -216,7 +221,7 @@ ${SHARED_CSS}
   <div class="demo" id="demoBar" role="status" hidden><b>${tSync("shell.demo.badge")}</b><span>${tSync("shell.demo.body")}</span><button type="button" class="btn ghost sm" id="demoStop">${tSync("shell.demo.stop")}</button></div>
   <div id="viewHome"><fd-home><ha-menu-button id="menu" slot="menu" hidden></ha-menu-button></fd-home></div>
   <div id="viewSub" role="region" hidden></div>
-  <div class="foot">Finance ${VERSION ? `v${VERSION} · ` : ""}<a id="storeLink" href="${HACS_REPO_PATH}" data-tip="${tSync("panel.footer.store_title")}">${tSync("panel.footer.store")}</a></div>
+  <div class="foot">Finance ${VERSION ? `v${VERSION} · ` : ""}<a class="lnk" id="storeLink" href="${HACS_REPO_PATH}" data-tip="${tSync("panel.footer.store_title")}">${tSync("panel.footer.store")}</a></div>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>`;
 
@@ -264,6 +269,9 @@ ${SHARED_CSS}
       if (this._sub === "plan" && this._subEl) this._feedPlanActuals(this._subEl);
     });
     sh.addEventListener("fd-demo-toggle", () => this._toggleDemo());
+    sh.getElementById("viewSub").addEventListener("animationend", (e) => {
+      if (e.animationName === "fd-out") this._endLeave();
+    });
     sh.getElementById("viewSub").addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
@@ -284,6 +292,7 @@ ${SHARED_CSS}
     const sh = this.shadowRoot;
     const { tSync } = window._fd;
     const host = sh.getElementById("viewSub");
+    this._endLeave(); // the last subpage may still be fading out
     // Leaving Start: remember where it was scrolled, _closeSub() returns there (#152).
     if (!this._sub) this._homeScroll = window.scrollY || 0;
     const fresh = this._sub !== target || !this._subEl;
@@ -409,16 +418,44 @@ ${SHARED_CSS}
     this._sub = null;
     this._subEl = null;
     const host = sh.getElementById("viewSub");
-    host.innerHTML = "";
-    host.hidden = true;
-    this.toggleAttribute("sub", false);
     host.classList.remove("enter");
+    // Measured while it still stands in the page: it fades from where it was (#152).
+    const box = window._fd.calm() ? null : host.getBoundingClientRect();
+    this.toggleAttribute("sub", false);
     sh.getElementById("viewHome").hidden = false;
+    if (box) {
+      host.inert = true;
+      host.setAttribute("aria-hidden", "true");
+      host.style.cssText = `top:${box.top}px;left:${box.left}px;width:${box.width}px`;
+      host.classList.add("leave");
+      this._leaveTimer = setTimeout(() => this._endLeave(), 400); // a hidden tab never ends an animation
+    } else {
+      this._clearSub();
+    }
     sh.querySelector("fd-home")?.reload?.();
-    // Back to where Start was scrolled, once it has painted again (#152).
+    // Back to where Start was scrolled: at once, and again once it has painted (#152).
     const y = this._homeScroll || 0;
     this._homeScroll = 0;
-    if (y) requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo?.({ top: y })));
+    window.scrollTo?.({ top: y });
+    if (y) requestAnimationFrame(() => requestAnimationFrame(() => { if (!this._sub) window.scrollTo?.({ top: y }); }));
+  }
+
+  /** The closed subpage has faded out, or is needed again before that. */
+  _endLeave() {
+    const host = this.shadowRoot.getElementById("viewSub");
+    if (!host.classList.contains("leave")) return;
+    clearTimeout(this._leaveTimer);
+    host.classList.remove("leave");
+    host.removeAttribute("style");
+    host.removeAttribute("aria-hidden");
+    host.inert = false;
+    this._clearSub();
+  }
+
+  _clearSub() {
+    const host = this.shadowRoot.getElementById("viewSub");
+    host.innerHTML = "";
+    host.hidden = true;
   }
 
   /**
@@ -503,13 +540,14 @@ ${SHARED_CSS}
 
   _openSetup() {
     const sh = this.shadowRoot;
-    if (sh.querySelector("fd-setup") || !this._hass) return;
+    if (sh.querySelector("fd-setup:not(.leaving)") || !this._hass) return;
     if (!this._leaveSettingsOk()) return; // closing the wizard reloads Settings
     const wiz = document.createElement("fd-setup");
     wiz.hass = this._hass;
     const opener = this._opener();
     wiz.addEventListener("fd-setup-close", () => {
-      wiz.remove();
+      if (wiz.classList.contains("leaving")) return;
+      window._fd.leaveLayer(wiz);
       window._fd.invalidatePersons?.(); // the wizard can add or rename persons
       const home = sh.querySelector("fd-home");
       if (home) home._wizard = undefined;
@@ -523,12 +561,13 @@ ${SHARED_CSS}
   /** "Haushaltsplan erstellen": full-screen overlay like the setup; Start reloads afterwards. */
   _openPlanWizard() {
     const sh = this.shadowRoot;
-    if (sh.querySelector("fd-plan-wizard") || !this._hass) return;
+    if (sh.querySelector("fd-plan-wizard:not(.leaving)") || !this._hass) return;
     const wiz = document.createElement("fd-plan-wizard");
     wiz.hass = this._hass;
     const opener = this._opener();
     wiz.addEventListener("fd-plan-wizard-close", () => {
-      wiz.remove();
+      if (wiz.classList.contains("leaving")) return;
+      window._fd.leaveLayer(wiz);
       const home = sh.querySelector("fd-home");
       this._returnFocus(opener, Promise.allSettled([home?.reload?.(), this._reloadSub()]));
     });
@@ -546,17 +585,18 @@ ${SHARED_CSS}
     wrap.setAttribute("role", "dialog");
     wrap.setAttribute("aria-modal", "true");
     wrap.setAttribute("aria-label", tSync("home.categorize.title"));
-    wrap.style.cssText = "position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:var(--fd-scrim, rgba(0,0,0,.4));padding:12px;";
+    wrap.className = "scrim";
     const box = document.createElement("div");
-    box.style.cssText = "width:min(720px,100%);max-height:90dvh;overflow:auto;border-radius:16px;background:var(--fd-card);";
+    box.className = "dlg";
     const close = document.createElement("button");
     close.textContent = tSync("home.alert.close");
-    close.style.cssText = "display:block;margin:8px 8px 0 auto;min-height:44px;padding:0 16px;border:0;border-radius:999px;background:transparent;color:var(--fd-a-tx);font:inherit;cursor:pointer;";
+    close.type = "button";
+    close.className = "btn text";
     const card = document.createElement("fd-categorize");
     card.setConfig?.({});
     card.hass = this._hass;
     const opener = this._opener();
-    const done = () => { wrap.remove(); this._returnFocus(opener, this._reloadSub()); };
+    const done = () => { window._fd.leaveLayer(wrap); this._returnFocus(opener, this._reloadSub()); };
     close.addEventListener("click", done);
     wrap.addEventListener("click", (e) => { if (e.target === wrap) done(); });
     wrap.addEventListener("keydown", (e) => {

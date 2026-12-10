@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Fail on a text font size outside the type scale (#181).
+"""Fail on a text size or corner radius outside the scales (#181, #154).
 
-Every panel component that includes SHARED_CSS gets the scale tokens
-``--fd-fs-cap/body/sub/title/hero`` (12/13/14/16/30 px). A literal pixel size
-below 20 px in such a file is a text size and must use a token instead; sizes
-of 20 px and up are display numbers, emoji or illustrations and may stay
-literal. A glyph that is sized like text (a chevron, a close cross) keeps its
-literal size when its line carries ``/* icon */``. Nothing is ever below 12 px.
+``SCALE_TOKENS`` in ``fd-shared-styles.js`` is the only place where a text size
+(``--fd-fs-*``) or a radius (``--fd-r-*``) is a number. Every other ``font-size``,
+``font:`` shorthand, ``font-size="…"`` attribute and ``border-radius`` in
+``frontend/*.js`` has to use a token; ``0`` and ``50%`` are fine as radius.
+A token that is used but not defined, and a text token below 12 px, fail too.
 
 Usage: python scripts/check_type_scale.py   (exit 1 and a list on violations)
 """
@@ -19,26 +18,44 @@ from pathlib import Path
 
 FRONTEND = Path(__file__).resolve().parent.parent / "custom_components" / "finance_dashboard"
 FRONTEND = FRONTEND / "frontend"
-_RE_SIZE = re.compile(r"font-size:\s*(\d+(?:\.\d+)?)px")
-DISPLAY_MIN = 20.0
+SHARED = "fd-shared-styles.js"
 FLOOR = 12.0
+_SIZE = r"\d*\.?\d+(?:px|r?em|pt|%)"
+_CHECKS = (
+    ("--fd-fs-", re.compile(r"\bfont(?:-size)?\s*:\s*([^;{}\"`]*)")),
+    ("--fd-fs-", re.compile(r"\bfont-?size\s*=\s*([\"'][^\"']*[\"']|[^;]*)", re.I)),
+    ("--fd-r-", re.compile(r"\bborder(?:-\w+)*-radius\s*:\s*([^;{}\"`]*)")),
+    ("--fd-r-", re.compile(r"\bborder\w*Radius\s*=\s*([^;]*)")),
+)
+_LITERAL = re.compile(_SIZE)
+_USED = re.compile(r"var\((--fd-(?:fs|r)-[\w-]+)")
+_DEFINED = re.compile(r"^\s*(--fd-(?:fs|r)-[\w-]+):\s*(\d+)px;", re.M)
+
+
+def tokens(root: Path = FRONTEND) -> dict[str, float]:
+    """The scale tokens and their pixel values."""
+    src = (root / SHARED).read_text(encoding="utf-8")
+    block = re.search(r"SCALE_TOKENS = `(.*?)`;", src, re.S)
+    return {k: float(v) for k, v in _DEFINED.findall(block.group(1))} if block else {}
 
 
 def violations(root: Path = FRONTEND) -> list[str]:
-    """Every literal text size in a component that has the tokens, as ``file:line: size``."""
-    out: list[str] = []
+    """Every literal size, unknown token and too small text token, as ``file:line: …``."""
+    known = tokens(root)
+    out = [
+        f"{SHARED}: {name} is {px:g}px, below the {FLOOR:g}px floor"
+        for name, px in known.items()
+        if name.startswith("--fd-fs-") and px < FLOOR
+    ]
     for path in sorted(root.glob("*.js")):
-        if not path.name.startswith(("fd-", "finance-")):
-            continue
-        src = path.read_text(encoding="utf-8")
-        has_tokens = "SHARED_CSS" in src
-        for no, line in enumerate(src.splitlines(), 1):
-            for m in _RE_SIZE.finditer(line):
-                px = float(m.group(1))
-                if px < FLOOR:
-                    out.append(f"{path.name}:{no}: {m.group(0)} is below the {FLOOR:g}px floor")
-                elif has_tokens and px < DISPLAY_MIN and "/* icon */" not in line:
-                    out.append(f"{path.name}:{no}: {m.group(0)} - use var(--fd-fs-…)")
+        for no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            for prefix, rule in _CHECKS:
+                for m in rule.finditer(line):
+                    if any(lit != "50%" for lit in _LITERAL.findall(m.group(1))):
+                        out.append(f"{path.name}:{no}: {m.group(0).strip()} - use var({prefix}…)")
+            for name in _USED.findall(line):
+                if name not in known:
+                    out.append(f"{path.name}:{no}: {name} is not in SCALE_TOKENS")
     return out
 
 
