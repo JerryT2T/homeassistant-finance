@@ -48,6 +48,7 @@ from .counted import (
 from .cycle import calendar_cycle, household_cycle, household_starts, typical_length
 from .ownership import resolve_owner_detail
 from .plan_match import ActivePositions, best_position
+from .recurring import pattern_alive
 from .text_norm import counterparty_name
 from .tx_dates import effective_day
 
@@ -591,6 +592,8 @@ def _income_pending(
                 continue
             dom = int(p.get("expected_day", 0))
         except (TypeError, ValueError):
+            continue
+        if not pattern_alive(p, today):  # a former employer pays nothing more
             continue
         name = " ".join(str(p.get("creditor") or "").lower().split())
         if name in seen or not 1 <= dom <= 31:
