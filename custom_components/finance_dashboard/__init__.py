@@ -39,7 +39,7 @@ from .const import (
     SERVICE_SET_BUDGET_LIMIT,
     SERVICE_TOGGLE_DEMO,
 )
-from .runtime import FinanceDashboardData
+from .runtime import FinanceDashboardData, is_shut_down
 
 PLATFORMS: list[Platform] = [
     Platform.BUTTON,
@@ -379,6 +379,8 @@ def _register_daily_refresh(
         # inside the refresh, the others still run.
         try:
             await manager.async_refresh_transactions(scheduled=True)
+            if is_shut_down(manager):
+                return  # the entry was unloaded meanwhile
             stats = manager.last_refresh_stats
             await coordinator.async_refresh()
             await manager.async_update_consent_issues()
@@ -600,6 +602,8 @@ async def _async_register_services(hass: HomeAssistant) -> None:
             await manager.async_refresh_transactions(days=int(days))
         else:
             await manager.async_refresh_transactions()
+        if is_shut_down(manager):  # the entry was unloaded meanwhile
+            return manager.get_refresh_status()
         # Push fresh data to all entities via coordinator
         await coordinator.async_refresh()
         from .notify import async_after_refresh

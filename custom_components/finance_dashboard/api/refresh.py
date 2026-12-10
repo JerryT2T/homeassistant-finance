@@ -21,6 +21,7 @@ from homeassistant.components.http import HomeAssistantView
 from ..const import DOMAIN, EXPLICIT_IMPORT_TRIGGER
 from ..freshness import public_refresh_stats
 from ..psu import request_psu
+from ..runtime import is_shut_down
 from ._helpers import _get_manager, is_admin
 
 _LOGGER = logging.getLogger(__name__)
@@ -67,6 +68,10 @@ async def _run_import(
     try:
         before = (manager.get_refresh_status().get("stats") or {}).get("started_at")
         await manager.async_refresh_transactions(psu_ip=psu_ip, psu_ua=psu_ua)
+        if is_shut_down(manager):
+            # Unloaded meanwhile: this manager's data is not what is shown.
+            outcome = "interrupted"
+            return
         stats = manager.get_refresh_status().get("stats") or {}
         # A debounced run leaves the previous run's stats in place.
         fresh = stats.get("started_at") != before

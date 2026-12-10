@@ -22,7 +22,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import DOMAIN
 from .coordinator import FinanceDashboardCoordinator
 from .entity import AdminGatedEntityMixin, FinanceMainEntity
-from .runtime import get_runtime
+from .runtime import get_runtime, is_shut_down
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -67,6 +67,8 @@ class RefreshButton(AdminGatedEntityMixin, FinanceMainEntity, ButtonEntity):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="refresh_failed"
             ) from err
+        if is_shut_down(manager):
+            return  # the entry was unloaded meanwhile
         await self.coordinator.async_refresh()
         from .notify import async_after_refresh
 

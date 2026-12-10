@@ -9,7 +9,9 @@ Handles:
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import Coroutine
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -116,9 +118,23 @@ class PersistenceMixin:
         meta["bank_budget"] = self._budget.to_dict()
         meta["consent_errors"] = dict(self._consent_errors)
         try:
-            await self._ledger.async_save()
+            await self._async_finish_write(self._ledger.async_save())
         except Exception:
             _LOGGER.exception("Ledger write failed — data stays in memory only")
+
+    async def _async_finish_write(self, write: Coroutine[Any, Any, Any]) -> None:
+        """Await a store write that runs to its end even when the caller is cancelled.
+
+        A cancelled save would leave its executor job behind, whose older
+        content could reach the disk after ``async_shutdown``'s final save.
+        """
+        writes = getattr(self, "_writes", None)
+        if writes is None:
+            writes = self._writes = set()
+        task = asyncio.create_task(write)
+        writes.add(task)
+        task.add_done_callback(writes.discard)
+        await asyncio.shield(task)
 
     async def async_reprocess(self, *, force: bool = False) -> dict:
         """Rebuild the ledger from the raw archive and log the run (no bank call)."""

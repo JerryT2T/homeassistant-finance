@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from contextlib import nullcontext
 from datetime import date, datetime
 from typing import Any
 
@@ -74,6 +75,7 @@ from ..household_summary import (
 from ..labels import apply_contract_categories, contract_categories
 from ..ownership import account_kind, apply_owner_set, clean_card_owners, owner_set_label
 from ..plan_match import assign_positions
+from ..runtime import is_shut_down
 from ..storage_guard import check_writable
 from ..tx_dates import effective_date_str, effective_day
 from ..transfer_detector import (
@@ -202,6 +204,9 @@ class FinanceDashboardManager(
         # ``is_refreshing`` so the frontend can poll for completion.
         self._refresh_lock = asyncio.Lock()
         self._refresh_in_flight: bool = False
+        # The fetch in flight and the store writes under way (async_shutdown).
+        self._refresh_task: asyncio.Task | None = None
+        self._writes: set[asyncio.Task] = set()
         # OAuth state tokens: {state_str: created_iso} — one-time-use, 10min TTL
         self._oauth_states: dict[str, str] = {}
         # The PLAN side: the migrated household spreadsheet (cost positions +
@@ -508,15 +513,30 @@ class FinanceDashboardManager(
         self._previous_balances = previous
 
     async def async_shutdown(self) -> None:
-        """Clean shutdown — persist cache, clear sensitive data from memory."""
+        """Clean shutdown — stop the fetch, persist once, clear sensitive data.
+
+        HA awaits the unload before it sets the entry up again, so the next
+        manager loads a finished ledger: no bank call and no ledger write of
+        this one happens after it returned.
+        """
         self._shut_down = True
         # HA cancels the entry-owned AI task on unload; cancel it here as well.
         ai_task = getattr(self, "_ai_task", None)
         if ai_task is not None and not ai_task.done():
             ai_task.cancel()
-        # Only persist real transactions — never overwrite cache with demo data
-        if not self._demo_mode:
-            await self._persist_transactions()
+        refresh = getattr(self, "_refresh_task", None)
+        if refresh is not None and not refresh.done():
+            refresh.cancel()
+            await asyncio.wait({refresh})
+        await asyncio.gather(*getattr(self, "_writes", ()), return_exceptions=True)
+        # The lock is free once the interrupted refresh, a rebuild or a history
+        # import in flight has finished; a refresh queued on it returns at once.
+        async with getattr(self, "_refresh_lock", None) or nullcontext():
+            # Only persist real transactions — never overwrite cache with demo data
+            if not self._demo_mode:
+                await self._async_flush_raw()
+                await self._persist_transactions()
+            self._ledger_writable = False  # closed: the next manager owns the file
         self._banking_client = None
         self._balances.clear()
         _LOGGER.info("Finance Manager shut down")
@@ -533,6 +553,8 @@ class FinanceDashboardManager(
         """
         if not isinstance(accounts, list):
             raise TypeError(f"async_set_accounts: expected list, got {type(accounts).__name__}")
+        if is_shut_down(self):
+            return  # the next manager owns the entry's accounts
         self._accounts = accounts
         # Mirror to config-entry data so accounts survive HA restart
         try:
@@ -585,6 +607,8 @@ class FinanceDashboardManager(
                 acc_id = account.get("id")
                 if not acc_id:
                     continue
+                if is_shut_down(self):
+                    return self._accounts  # unloaded: no further bank call
                 akey = account_key(account)
                 self._budget.record_attempt(bank_id, akey, attended=False)
                 try:

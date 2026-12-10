@@ -771,6 +771,7 @@
   "shell.toast.import_debounced": "Just imported – please wait a moment.",
   "shell.toast.import_rate_limited": "The bank does not allow a fetch right now. Please try again later.",
   "shell.toast.import_running": "The import keeps running in the background.",
+  "shell.toast.import_interrupted": "Import stopped because Finance was reloaded – please import again.",
   "shell.toast.import_error": "Import failed.",
   "shell.err.no_credentials": "The Enable Banking credentials are missing or invalid – please re-authenticate the integration.",
   "shell.err.app_key_rejected": "Enable Banking rejected the application key – please re-authenticate the integration.",

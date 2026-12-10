@@ -81,7 +81,10 @@ request) starts a background task and returns `{ok, started, status}` at once ->
 `manager.async_refresh_transactions()` (lock-guarded) -> balances + transactions per
 bank in one round -> stats written to cache -> coordinator pushes to entities -> notification pass.
 The panel polls `GET /refresh_status` (cache only) until `import.running` is false and reports
-`import.outcome`; a panel opened meanwhile follows the same import, a second POST joins it. The `refresh_transactions` service and the refresh button call
+`import.outcome`; a panel opened meanwhile follows the same import, a second POST joins it. An unload (reload,
+disable) cancels a running import: `async_shutdown` stops the fetch, waits for it and for a rebuild
+or history import holding `_refresh_lock`, saves once and closes the ledger, so the next manager
+never shares the file; the run's outcome is `interrupted`, bookings already ingested are kept. The `refresh_transactions` service and the refresh button call
 the manager directly, without a request and so as background fetches. Cache-read endpoints (`/balances`, `/transactions`, `/summary`, `/refresh_status`)
 never hit the bank.
 

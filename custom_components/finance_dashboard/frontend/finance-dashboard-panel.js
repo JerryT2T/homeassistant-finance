@@ -699,6 +699,8 @@ ${SHARED_CSS}
       this._toast(tSync("shell.toast.import_debounced"), "info");
     } else if (reason === "running") {
       this._toast(tSync("shell.toast.import_running"), "info");
+    } else if (reason === "interrupted") {
+      this._toast(tSync("shell.toast.import_interrupted"), "warn");
     } else if (reason === "rate_limited") {
       // another bank's expired consent must not hide behind the limit
       const rest = errors.filter((e) => e && typeof e === "object" && !["rate_limited", "budget_exhausted"].includes(e.code));

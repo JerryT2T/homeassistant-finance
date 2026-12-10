@@ -20,6 +20,7 @@ from ..merchants import POINT_EVERY, _counterparty, merchant_key
 from ..points_target import async_award, person_of_user
 from ..questions import MAX_CONTRACT_QUESTIONS, WEEKLY_QUESTIONS, contract_questions
 from ..refund_matcher import QUESTION_PREFIX, refund_questions
+from ..runtime import is_shut_down
 from ..storage_guard import StorageReadOnlyError, check_writable
 from ..transfer_detector import transfer_questions
 
@@ -166,6 +167,8 @@ class QuestionsMixin:
         from a GET or a page view.  One pass at a time.
         """
         if getattr(self, "_demo_mode", False) or getattr(self, "_memory", None) is None:
+            return
+        if is_shut_down(self):
             return
         running = getattr(self, "_ai_task", None)
         if running is not None and not running.done():

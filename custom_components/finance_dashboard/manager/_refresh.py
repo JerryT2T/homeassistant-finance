@@ -10,6 +10,7 @@ the setup-call proxy, and the reauth / clock-skew helpers.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import secrets
 import time
@@ -28,6 +29,7 @@ from ..const import (
     MAX_FETCH_DAYS,
 )
 from ..iban_mask import mask_iban
+from ..runtime import is_shut_down
 from ..tx_dates import parse_utc
 
 if TYPE_CHECKING:
@@ -113,19 +115,45 @@ class RefreshMixin:
         rejects the period); background fetches never backfill.  An explicit
         ``days`` forces a full window.  Concurrent calls are serialised by
         ``_refresh_lock``; stats are written regardless of outcome.
+
+        An unload cancels the fetch (``async_shutdown``): the run ends with
+        outcome ``interrupted`` and what it brought so far is kept.  One that
+        waited for the lock meanwhile does nothing.
         """
         async with self._refresh_lock:
+            if is_shut_down(self):
+                return self._transactions
             self._refresh_in_flight = True
             started = dt_util.now()
             t0 = time.monotonic()
             self._import_banks = []
-            try:
-                result = await self._do_refresh(
+            # A task of its own, so an unload stops the fetch, not its caller.
+            self._refresh_task = asyncio.create_task(
+                self._do_refresh(
                     days, started, t0, psu_ip=psu_ip, scheduled=scheduled, psu_ua=psu_ua
                 )
+            )
+            try:
+                result = await self._refresh_task
                 await self._record_import(scheduled, started, t0)
                 return result
+            except asyncio.CancelledError:
+                caller = asyncio.current_task()
+                if not is_shut_down(self) or (caller is not None and caller.cancelling()):
+                    raise
+                _LOGGER.info("Refresh interrupted: the entry was unloaded")
+                self._last_refresh_stats = self._build_stats(
+                    outcome="interrupted",
+                    started=started,
+                    duration_ms=int((time.monotonic() - t0) * 1000),
+                    accounts=0,
+                    transactions=len(self._transactions),
+                    new=0,
+                    errors=[],
+                )
+                return self._transactions
             finally:
+                self._refresh_task = None
                 self._refresh_in_flight = False
 
     async def _record_import(self, scheduled: bool, started: datetime, t0: float) -> None:
@@ -812,7 +840,7 @@ class RefreshMixin:
         from ..data_store import StorageDecryptError
 
         try:
-            await self._raw.async_flush()
+            await self._async_finish_write(self._raw.async_flush())
         except StorageDecryptError as exc:
             _LOGGER.error("Raw archive month unreadable — new snapshots kept apart")
             self._raise_raw_archive_issue(exc.months)

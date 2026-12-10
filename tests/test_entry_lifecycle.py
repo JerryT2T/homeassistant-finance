@@ -208,6 +208,18 @@ async def test_daily_refresh_swallows_a_failure() -> None:
     coordinator.async_refresh.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+async def test_daily_refresh_stops_after_an_unload() -> None:
+    captured, _entry, manager, coordinator, _track, _unsub = _schedule({})
+    manager._shut_down = True
+    with patch(
+        "custom_components.finance_dashboard.notify.async_after_refresh", new=AsyncMock()
+    ) as after:
+        await captured["callback"](None)
+    coordinator.async_refresh.assert_not_awaited()
+    after.assert_not_awaited()
+
+
 def test_daily_refresh_disabled_registers_nothing() -> None:
     _captured, entry, _m, _c, track, _unsub = _schedule({"daily_refresh_enabled": False})
     track.assert_not_called()
