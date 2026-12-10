@@ -462,6 +462,7 @@ class FdReview extends HTMLElement {
     if (!!v === this._demo) return;
     this._demo = !!v;
     this._state = "loading"; // the other mode's groups must not stay on screen
+    this._report = null; // nor its report figures
   }
 
   /** Re-read; the step and what is shown stay until the answer is there. */
@@ -519,12 +520,16 @@ class FdReview extends HTMLElement {
   }
 
   async _loadReport() {
+    const demo = this._demo;
+    let report;
     try {
-      this._report = await this._hass.callApi("GET", this._q("review/report"));
+      report = await this._hass.callApi("GET", this._q("review/report"));
     } catch (e) {
       console.warn("fd-review: report failed:", e);
-      this._report = { error: true };
+      report = { error: true };
     }
+    if (demo !== this._demo) return; // the mode changed meanwhile: not this mode's answer
+    this._report = report;
     this._render();
   }
 
@@ -1084,8 +1089,13 @@ class FdReview extends HTMLElement {
       this._toast(tr("review.save_error"), "error");
     }
     this._busy.delete(gid);
+    if (ok) {
+      // show what was saved even when the re-read below fails
+      g.rejected = !g.rejected;
+      g.confirmed = g.rejected;
+    }
+    this._paintGroup(gid);
     if (ok) await this._refresh();
-    else this._paintGroup(gid);
   }
 
   /** One group after the other; each repaints itself, the counts follow once at the end. */
