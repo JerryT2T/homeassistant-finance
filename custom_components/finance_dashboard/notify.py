@@ -706,6 +706,7 @@ async def _contract_pass(
     from .contracts import async_fire_contract_events, own_account_names
 
     accounts = getattr(manager, "_accounts", None) or []
+    owners_of = getattr(manager, "_valid_owners", None)
     try:
         result = await async_fire_contract_events(
             hass,
@@ -713,6 +714,7 @@ async def _contract_pass(
             today=today,
             own_names=own_account_names(accounts),
             owner_of=owner_lookup(manager),
+            valid_owners=owners_of() if owners_of is not None else None,
         )
     except Exception:  # noqa: BLE001 - a contract-store problem must not stop the rest
         _LOGGER.exception("Contract events failed")

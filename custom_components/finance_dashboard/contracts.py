@@ -26,7 +26,7 @@ from __future__ import annotations
 import calendar
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
@@ -817,16 +817,18 @@ def _owner_of(
     contract: Contract,
     bookings: dict[str, dict[str, Any]],
     owner_of: OwnerLookup,
+    valid_owners: Collection[str] | None = None,
 ) -> tuple[str, str]:
     """``(owner, private)`` of a contract; owner is "shared", a person or "" (open).
 
     What the user set on the contract, else the owner of its newest payment
     from the one chain: a correction, rule or plan position counts here as in
-    every total. ``private`` names the account's person while nothing but an
+    every total. An owner outside ``valid_owners`` (a person removed since) is
+    ignored, as it is for the bookings. ``private`` names the account's person while nothing but an
     AI guess calls a contract on a personal account shared: until somebody
     confirms it, only that person (and an admin) sees it.
     """
-    if contract.owner:
+    if contract.owner and (valid_owners is None or contract.owner in valid_owners):
         return contract.owner, ""
     own = [bookings[k] for k in series.get("ledger_ids") or () if k in bookings]
     if not own:  # added by hand and nothing booked yet
@@ -912,6 +914,7 @@ def build_contracts(
     own_names: set[str] | frozenset[str] = frozenset(),
     dismissed: list[dict[str, Any]] | None = None,
     owner_of: OwnerLookup | None = None,
+    valid_owners: Collection[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Expense series with contract fields and derived deadlines.
 
@@ -922,14 +925,15 @@ def build_contracts(
     collects the series answered "Kein Vertrag" (see ``dismissed_view``),
     so they can be listed and restored (#158). ``owner_of`` resolves a
     booking's owner (``household_summary.owner_lookup``); without it the chain
-    runs without the household plan.
+    runs without the household plan. ``valid_owners`` are the owners a contract
+    may name (``manager._valid_owners``); without it every stored one counts.
     """
     today = today or date.today()
     owner_of = owner_of or _chain_without_plan()
     bookings = {key: t for t in transactions if (key := booking_key(t))}
 
     def view(s: dict[str, Any], c: Contract) -> dict[str, Any]:
-        return _contract_view(s, c, today, _owner_of(s, c, bookings, owner_of))
+        return _contract_view(s, c, today, _owner_of(s, c, bookings, owner_of, valid_owners))
 
     structure = getattr(store, "structure", None)
     series_list = detect_series(
@@ -1390,6 +1394,7 @@ async def async_fire_contract_events(
     today: date | None = None,
     own_names: set[str] | frozenset[str] = frozenset(),
     owner_of: OwnerLookup | None = None,
+    valid_owners: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Notice-due and recurring-detected events from one contract pass.
 
@@ -1400,7 +1405,12 @@ async def async_fire_contract_events(
     """
     store = await async_get_store(hass)
     contracts = build_contracts(
-        transactions, store, today=today, own_names=own_names, owner_of=owner_of
+        transactions,
+        store,
+        today=today,
+        own_names=own_names,
+        owner_of=owner_of,
+        valid_owners=valid_owners,
     )
     before = set(store.notified)
     notice = _fire_notice_due(hass, store, contracts)
@@ -1426,7 +1436,8 @@ def _fire_notice_due(hass: HomeAssistant, store: Any, contracts: list[dict[str, 
                 "deadline": c["next_deadline"],
                 "effective_end": c["effective_end"],
                 "days_left": c["days_until_deadline"],
-                "owner": c["owner"],
+                # not "shared" while only an AI guess says so (see visible_to)
+                "owner": c.get("owner_private") or c["owner"],
             },
         )
         store.notified.add(marker)

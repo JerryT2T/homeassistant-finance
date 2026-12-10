@@ -20,7 +20,8 @@ ledger being derived again:
 
 The contract list additionally keys on the contract store's state instead of
 a revision: an override is tried in memory before it is saved (``split``). It
-also keys on the household plan, which decides who owns a contract.
+also keys on the household plan and the valid owners, which decide who owns a
+contract.
 Every key is read in the same synchronous step as the build it belongs to: an
 ``await`` in between could file old data under a newer key. Demo mode bypasses
 the cache. Cache only, never a bank call.
@@ -152,6 +153,8 @@ class DerivedMixin:
         from ..household_summary import counted_transactions, owner_lookup, pending_debits
 
         store = await async_get_store(self._hass)
+        owners_of = getattr(self, "_valid_owners", None)
+        valid = owners_of() if owners_of is not None else None
 
         def build() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
             found: list[dict[str, Any]] = []
@@ -163,11 +166,18 @@ class DerivedMixin:
                 own_names=own_account_names(self._accounts),
                 dismissed=found,
                 owner_of=owner_lookup(self),
+                valid_owners=valid,
             )
             return contracts, found
 
         def key() -> tuple[Any, ...]:
-            return (self._data_key(), id(store), contract_store_digest(store), plan_digest(self))
+            return (
+                self._data_key(),
+                id(store),
+                contract_store_digest(store),
+                plan_digest(self),
+                None if valid is None else tuple(sorted(valid)),
+            )
 
         if getattr(self, "_demo_mode", False):
             contracts, found = build()

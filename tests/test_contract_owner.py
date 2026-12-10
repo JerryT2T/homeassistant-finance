@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -139,6 +140,19 @@ def test_a_contract_only_the_ai_calls_shared_stays_private() -> None:
     assert visible_to(confirmed, "Max")
 
 
+def test_the_notice_event_keeps_a_contract_only_the_ai_calls_shared_private() -> None:
+    fired = []
+    hass = SimpleNamespace(bus=SimpleNamespace(async_fire=lambda _e, data: fired.append(data)))
+    due = {
+        "id": "c", "creditor": "Streamly", "owner": "shared", "status": "active",
+        "notice_due_soon": True, "next_deadline": "2026-05-01", "effective_end": "2026-06-01",
+        "days_until_deadline": 11,
+    }
+    for item in ({**due, "owner_private": "Anna"}, {**due, "id": "d", "owner_private": ""}):
+        contracts_mod._fire_notice_due(hass, SimpleNamespace(notified=set()), [item])
+    assert [event["owner"] for event in fired] == ["Anna", "shared"]
+
+
 def test_home_does_not_name_an_ai_only_shared_contract_to_another_member() -> None:
     now = datetime(2026, 6, 20, 12, 0).astimezone()
     inputs = {"contracts": [_contract(owner_private="Anna")], "benchmark": []}
@@ -222,6 +236,39 @@ def test_the_manager_stamps_once_and_ignores_a_removed_person() -> None:
     assert mgr._contract_cat_rev == rev
     mgr.remember_contract_categories(contracts("Niemand"))
     assert "_contract_owner" not in row and mgr._contract_cat_rev == rev + 1
+
+
+def test_the_owner_of_a_removed_person_falls_back_to_the_payments() -> None:
+    rows, store = _rows(HOUSEHOLD), blank_store()
+    sid = _one(rows, store)["id"]
+    store.contracts[sid] = Contract(sid, owner="Max")
+
+    def owner(valid) -> str:
+        (item,) = build_contracts(
+            rows, store, today=TODAY, owner_of=owner_lookup(None), valid_owners=valid
+        )
+        return item["owner"]
+
+    assert owner(None) == owner({"shared", "Max"}) == "Max"
+    assert owner({"shared", "Anna"}) == "shared"
+
+
+async def test_removing_a_person_changes_the_cached_owner() -> None:
+    rows = [
+        tx("s1", -12.99, 1, "Streamly", bookingDate=day.isoformat())
+        for day in (date.today() - timedelta(days=30 * n) for n in (4, 3, 2, 1))
+    ]
+    mgr = _manager(rows, persons=[{"name": "Gast"}])
+    store = blank_store()
+    store.structure = None
+    store.async_save_if_changed = AsyncMock()
+    with patch.object(contracts_mod, "async_get_store", AsyncMock(return_value=store)):
+        (found,) = await mgr.async_contracts()
+        store.contracts[found["id"]] = Contract(found["id"], owner="Gast")
+        (before,) = await mgr.async_contracts()
+        mgr._entry.data["persons"] = []
+        (after,) = await mgr.async_contracts()
+    assert (before["owner"], after["owner"]) == ("Gast", "shared")
 
 
 def test_a_rederive_keeps_the_contract_owner(monkeypatch) -> None:
