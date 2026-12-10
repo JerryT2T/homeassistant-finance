@@ -356,3 +356,24 @@ def test_demo_strings_exist_in_both_locales() -> None:
         data = json.loads((FRONTEND / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
         for key in keys:
             assert data.get(key), (lang, key)
+
+
+# -- entities ------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("linked", [False, True])
+async def test_demo_accounts_never_become_entities(linked) -> None:
+    from custom_components.finance_dashboard.entity import async_bank_layout
+    from tests.test_data_layer import FakeClient, _account, _sub
+    from tests.test_data_layer import _manager as _bank_manager
+
+    subs = [_sub("b1", ["u1"])] if linked else []
+    mgr = _bank_manager(subs, [_account("u1", "DE111")] if linked else [], FakeClient())
+    mgr._credential_manager.async_get_session.return_value = None
+    mgr.set_demo_mode(True)
+    assert mgr._accounts  # the demo's own
+    layout = await async_bank_layout(mgr, mgr._entry)
+    found = [(a["id"], a["name"]) for bank in layout for a in bank.accounts]
+    assert found == ([("u1", "acc-u1")] if linked else [])
+    assert len(layout) == len(subs)

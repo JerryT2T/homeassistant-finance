@@ -43,6 +43,16 @@ class BankMixin:
         subs = getattr(self._entry, "subentries", None) or {}
         return [s for s in subs.values() if getattr(s, "subentry_type", None) == SUBENTRY_TYPE_BANK]
 
+    def _linked_records(self) -> list[dict[str, Any]]:
+        """The real account records: in demo mode ``_accounts`` holds invented ones.
+
+        Those must never reach a bank's targets: the entities are built from
+        them and would record demo figures for good.
+        """
+        if getattr(self, "_demo_mode", False) is True:
+            return list(self._entry.data.get("accounts") or [])
+        return self._accounts
+
     def _accounts_for(self, listed: list[dict[str, Any]], title: str) -> list[dict[str, Any]]:
         """The bank's account records, one per subentry ref.
 
@@ -53,8 +63,9 @@ class BankMixin:
         """
         from ..account_identity import account_key
 
-        by_uid = {a.get("id"): a for a in self._accounts if a.get("id")}
-        by_key = {account_key(a): a for a in self._accounts}
+        records = self._linked_records()
+        by_uid = {a.get("id"): a for a in records if a.get("id")}
+        by_key = {account_key(a): a for a in records}
         result: list[dict[str, Any]] = []
         for ref in listed:
             record = by_uid.get(ref.get("uid")) or by_key.get(ref.get("identity_key"))
@@ -115,13 +126,14 @@ class BankMixin:
                     "valid_until": valid_until,
                 }
             )
-        if not subs and self._accounts:
+        records = self._linked_records()
+        if not subs and records:
             legacy = await self._credential_manager.async_get_session(include_expired=True)
             targets.append(
                 {
                     "bank_id": LEGACY_BANK_ID,
-                    "title": (self._accounts[0].get("institution") or "Bank"),
-                    "accounts": list(self._accounts),
+                    "title": (records[0].get("institution") or "Bank"),
+                    "accounts": list(records),
                     "valid_until": (legacy or {}).get("valid_until"),
                 }
             )
