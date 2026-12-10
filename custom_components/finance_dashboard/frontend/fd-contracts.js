@@ -108,6 +108,7 @@ const FB = {
     "ct.days_one": "noch 1 Tag",
     "ct.days_today": "heute",
     "ct.next_deadline": "Nächste Kündigungsfrist",
+    "ct.cancel_any_time": "Monatlich kündbar",
     "ct.effective_end": "Laufzeitende",
     "ct.price_up": "Preis +$pct %",
     "ct.price_down": "Preis $pct %",
@@ -280,6 +281,7 @@ const FB = {
     "ct.days_one": "1 day left",
     "ct.days_today": "today",
     "ct.next_deadline": "Next notice deadline",
+    "ct.cancel_any_time": "Cancelable monthly",
     "ct.effective_end": "End of term",
     "ct.price_up": "Price +$pct %",
     "ct.price_down": "Price $pct %",
@@ -1494,6 +1496,8 @@ class FdContracts extends HTMLElement {
       add(n <= 7 ? 1 : 3, `<span class="badge ${n <= 7 ? "urgent" : "warn"}">${e(tr("ct.notice_by", { date: this._date(c.next_deadline) }))} · ${e(left)}</span>`);
     } else if (notice && c.next_deadline) {
       add(7, `<span class="badge">${e(tr("ct.next_deadline"))}: ${e(this._date(c.next_deadline, true))}</span>`);
+    } else if (notice && c.cancel_any_time) {
+      add(8, `<span class="badge">${e(tr("ct.cancel_any_time"))}</span>`);
     }
     const pc = c.price_change;
     if (pc && pc.change_pct != null) {

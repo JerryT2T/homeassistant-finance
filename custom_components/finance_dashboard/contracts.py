@@ -741,6 +741,26 @@ def next_notice_deadline(
     return deadline, effective
 
 
+# notice of at most a month, whatever unit it is counted in
+_MONTH_OF_NOTICE = {"months": 1, "weeks": 4, "days": 31}
+
+
+def cancelable_any_time(
+    start: date, term_months: int, renewal_months: int, notice_value: int, notice_unit: str,
+    reference: str, today: date,
+) -> bool:
+    """Whether the contract can be ended every month by now.
+
+    It renews by the month with at most a month's notice, and a longer first
+    term can no longer be stopped: there is no deadline left to miss.
+    """
+    if renewal_months > 1 or notice_value > _MONTH_OF_NOTICE[notice_unit]:
+        return False
+    if term_months <= 1:
+        return True
+    return _notice_for_term(start, term_months, notice_value, notice_unit, reference)[0] < today
+
+
 def _notice_for_term(
     start: date, months: int, notice_value: int, notice_unit: str, reference: str
 ) -> tuple[date, date]:
@@ -1065,7 +1085,9 @@ def _contract_view(
     trait = s.get("kind_trait") or ""
     has_notice = kind not in NO_NOTICE_KINDS
     # Kinds without notice keep the contract terms only for a later switch back.
-    defaults = kind_defaults(kind, category, trait) or kind_defaults(KIND_CONTRACT, category, trait)
+    defaults = kind_defaults(kind, category, trait, s["interval"]) or kind_defaults(
+        KIND_CONTRACT, category, trait
+    )
 
     def eff(name: str) -> Any:
         v = getattr(c, name)
@@ -1089,19 +1111,22 @@ def _contract_view(
     special_checked = special_default if c.special_termination is None else c.special_termination
     deadline = effective = None
     days_left = None
+    any_time = False
     begin = c.start or s["first_seen"]  # a manual contract without a start has none
     if has_notice and begin:  # no notice deadline for regular or irregular spending
         start = date.fromisoformat(begin)
-        deadline, effective = next_notice_deadline(
-            start,
+        terms = (
             eff("min_term_months"),
             eff("renewal_months"),
             eff("notice_value"),
             eff("notice_unit"),
             eff("notice_reference"),
-            today,
         )
-        days_left = (deadline - today).days
+        deadline, effective = next_notice_deadline(start, *terms, today)
+        if cancelable_any_time(start, *terms, today):
+            any_time, deadline = True, None  # a deadline every month is no reminder
+        else:
+            days_left = (deadline - today).days
     # one doubled instalment is no price increase, unless the user said it is one
     confirmed_price = bool(pc) and c.price_reviewed == pc["date"] and (
         c.price_answer == ANSWER_NEW_PRICE or c.plan_mode == PLAN_MODE_LAST
@@ -1118,6 +1143,7 @@ def _contract_view(
         cancelled = {"end": end, "paid_after": paid_after}
         deadline = effective = None
         days_left = None
+        any_time = False
         if next_expected and next_expected > end:
             next_expected = None
         if today.isoformat() > end and not paid_after:
@@ -1146,7 +1172,9 @@ def _contract_view(
             "special_termination": special_checked,
             "special_termination_prefilled": c.special_termination is None,
             "defaults": defaults,
-            "defaults_by_kind": {k: kind_defaults(k, category, trait) for k in KINDS},
+            "defaults_by_kind": {
+                k: kind_defaults(k, category, trait, s["interval"]) for k in KINDS
+            },
             "has_notice": has_notice,
             "stored": c.to_dict(),
         },
@@ -1160,6 +1188,7 @@ def _contract_view(
         },
         "annual_total": annual_total,
         "next_deadline": deadline.isoformat() if deadline else None,
+        "cancel_any_time": any_time,
         "effective_end": effective.isoformat() if effective else None,
         "days_until_deadline": days_left,
         "notice_due_soon": days_left is not None and 0 <= days_left <= NOTICE_EVENT_WINDOW_DAYS,
@@ -1235,6 +1264,7 @@ def aggregate_view(item: dict[str, Any]) -> dict[str, Any]:
         **{k: item[k] for k in keep},
         "candidate": bool(item.get("candidate")),
         "confidence": item.get("confidence"),
+        "cancel_any_time": bool(item.get("cancel_any_time")),
         "cancelled": item.get("cancelled"),  # #157: members see the end too
     }
 

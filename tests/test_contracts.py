@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -223,8 +224,8 @@ def test_build_contracts_sorted_and_flags(monkeypatch):
     out = build_contracts(rows, store, today=TODAY)
     assert {c["creditor"] for c in out} == {"strom ag", "streamingdienst"}
     assert {c["display_name"] for c in out} == {"Strom AG", "Streamingdienst"}
-    deadlines = [c["next_deadline"] for c in out]
-    assert deadlines == sorted(deadlines)
+    # the subscription can be cancelled any month: no deadline, so it comes last
+    assert [bool(c["next_deadline"]) for c in out] == [True, False]
     strom = next(c for c in out if c["creditor"] == "strom ag")
     assert strom["special_termination_available"] is True
     assert strom["contract"]["notice_unit"] == "months"
@@ -366,6 +367,82 @@ async def test_notice_due_event_fires_once(monkeypatch):
     assert "amount" not in fired[0][1]
     again = await mod.async_fire_contract_events(hass, rows, today=today)
     assert again["notice_due"] == 0
+
+
+def _contract_with(today, **terms):
+    """One monthly contract with these terms, read at ``today``."""
+    store = blank_store()
+    end = add_months(today, -1)
+    rows = monthly([-30] * 4, name="Funknetz", start=add_months(end, -3))
+    (c,) = build_contracts(rows, store, today=today)
+    store.contracts[c["id"]] = Contract(c["id"], **terms)
+    (c,) = build_contracts(rows, store, today=today)
+    return c
+
+
+@pytest.mark.asyncio
+async def test_a_monthly_subscription_never_reminds(monkeypatch):
+    import custom_components.finance_dashboard.contracts as mod
+
+    store = blank_store()
+    store.async_save = AsyncMock()
+    store.async_save_if_changed = AsyncMock()
+    monkeypatch.setattr(mod, "async_get_store", AsyncMock(return_value=store))
+    rows = monthly([-9.99] * 4, name="Streamly Abo", start=date(2026, 3, 10))
+    contracts = build_contracts(rows, store, today=TODAY)
+    (c,) = contracts
+    assert c["kind"] == "subscription" and c["cancel_any_time"] is True
+    assert c["next_deadline"] is None and c["days_until_deadline"] is None
+    assert c["notice_due_soon"] is False and c["effective_end"]
+    hass = MagicMock()
+    for day in range(30):
+        today = TODAY + timedelta(days=day)
+        assert (await mod.async_fire_contract_events(hass, rows, today=today))["notice_due"] == 0
+
+    store.contracts[c["id"]] = Contract(c["id"], cancelled_to="2026-12-31")
+    (c,) = build_contracts(rows, store, today=TODAY)
+    assert c["cancel_any_time"] is False
+
+
+@pytest.mark.parametrize(
+    ("value", "unit", "any_time"),
+    [
+        (1, "months", True), (4, "weeks", True), (31, "days", True),
+        (2, "months", False), (5, "weeks", False), (32, "days", False),
+    ],
+)
+def test_only_a_short_notice_is_any_time(value, unit, any_time):
+    c = _contract_with(
+        TODAY, kind="contract", start="2024-01-10", min_term_months=1, renewal_months=1,
+        notice_value=value, notice_unit=unit,
+    )
+    assert c["cancel_any_time"] is any_time
+    assert (c["next_deadline"] is None) is any_time
+
+
+def test_a_first_term_reminds_until_its_deadline_and_never_after():
+    terms = {
+        "kind": "contract", "start": "2024-07-01", "min_term_months": 24, "renewal_months": 1,
+        "notice_value": 1, "notice_unit": "months",
+    }
+    c = _contract_with(date(2026, 5, 31), **terms)
+    assert (c["next_deadline"], c["cancel_any_time"]) == ("2026-05-31", False)
+    assert c["notice_due_soon"] is True
+    c = _contract_with(date(2026, 6, 1), **terms)
+    assert (c["next_deadline"], c["cancel_any_time"]) == (None, True)
+
+
+def test_a_subscription_paid_by_the_year_has_one_deadline_a_year():
+    store = blank_store()
+    rows = [txn(d, -60, "Domain", "media") for d in ("2024-08-01", "2025-08-01")]
+    (c,) = build_contracts(rows, store, today=TODAY)
+    store.contracts[c["id"]] = Contract(c["id"], kind="subscription")
+    found = {
+        build_contracts(rows, store, today=date(2026, 1, 1) + timedelta(days=n))[0]["next_deadline"]
+        for n in range(365)
+    }
+    assert found == {"2026-07-31", "2027-07-31"}
+    assert c["contract"]["defaults_by_kind"]["subscription"]["min_term_months"] == 12
 
 
 def test_set_account_savings_flags_known_key_without_mutating_source() -> None:

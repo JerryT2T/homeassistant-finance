@@ -474,6 +474,7 @@
   "ct.days_one": "noch 1 Tag",
   "ct.days_today": "heute",
   "ct.next_deadline": "Nächste Kündigungsfrist",
+  "ct.cancel_any_time": "Monatlich kündbar",
   "ct.effective_end": "Laufzeitende",
   "ct.price_up": "Preis +$pct %",
   "ct.price_down": "Preis $pct %",

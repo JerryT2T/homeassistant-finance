@@ -474,6 +474,7 @@
   "ct.days_one": "1 day left",
   "ct.days_today": "today",
   "ct.next_deadline": "Next notice deadline",
+  "ct.cancel_any_time": "Cancelable monthly",
   "ct.effective_end": "End of term",
   "ct.price_up": "Price +$pct %",
   "ct.price_down": "Price $pct %",

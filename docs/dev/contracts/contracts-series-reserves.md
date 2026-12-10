@@ -117,9 +117,11 @@ the suggestion, `null` follows it — nothing is migrated. Suggestion order: yea
 contract word or number -> contract; subscription word -> subscription; not monthly or an everyday category -> regular;
 health without an insurance word -> irregular; leisure -> subscription with a subscription or gym word, else regular;
 contract area (or media with the telecom trait) -> contract; fixed monthly price -> subscription; else regular.
-Defaults by kind: subscription 1/1 + 0 days; contract by life area (health 12/12 + 3 months, housing_warm/finance/housing_cold
+Defaults by kind: subscription 1/1 + 0 days (paid quarterly, half-yearly or yearly: 3, 6 or 12 months); contract by life area (health 12/12 + 3 months, housing_warm/finance/housing_cold
 12/12 + 1/3/3 months, telecom trait 24/12 + 1 month, else 12/12 + 1 month). `regular` and `irregular` have no notice:
-`next_deadline`, `effective_end`, `days_until_deadline` are `null`, `notice_due_soon` false, no notice event. The
+`next_deadline`, `effective_end`, `days_until_deadline` are `null`, `notice_due_soon` false, no notice event. A contract that renews by the month with at most a month's notice has `cancel_any_time: true` and no
+`next_deadline` (`contracts.cancelable_any_time`), so it sorts after real deadlines and fires no notice event; a longer
+first term reminds until its own deadline. The
 payload carries `kind`, `kind_suggested`, `kind_trait` and `contract.defaults` / `contract.has_notice`.
 `contracts.category_defaults` is kept for old callers.
 Start falls back to the first seen payment. The term end is the contract's last day, the day before start + term. Deadline = the last day
@@ -244,7 +246,7 @@ grouped fixed / regular like `contract_totals`. The filter is kept per user in l
 ## Notice event hook
 `await contracts.async_fire_contract_events(hass, counted_transactions(manager._transactions, manager._accounts))` - called by
 `notify.async_after_refresh` after every refresh, also with in-app notifications off. Fires `finance_dashboard_notice_due`
-(`series_id, creditor, deadline, effective_end, days_left, owner`; no amount) for deadlines 0..30 days away, once per contract per
+(`series_id, creditor, deadline, effective_end, days_left, owner`; no amount) for deadlines 0..30 days away (never a monthly cancelable contract), once per contract per
 deadline, and `finance_dashboard_recurring_detected` once per newly confirmed series (markers persisted in the contract store).
 Returns `{notice_due, recurring_detected, contracts}`.
 
