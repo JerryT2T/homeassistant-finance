@@ -977,3 +977,44 @@ console.log(JSON.stringify([
     ]
     assert shared.count("return fill(") == 2  # t() and tSync()
     assert "  fill,\n" in shared
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
+def test_owner_chip_renders_once_per_change() -> None:
+    """Run the real chip: six properties in a row and an equal hass are one render."""
+    src = _src("fd-owner-chip.js")
+    assert "SHARED_CSS" not in _block(src, r"^  _render\(\) \{.*?^  \}$")
+    stub = """
+const tick = () => new Promise((r) => setTimeout(r, 0));
+let renders = 0, Chip = null;
+globalThis.CSSStyleSheet = class { replaceSync(t) { this.text = t; } };
+globalThis.HTMLElement = class {
+  attachShadow() {
+    this.shadowRoot = { set innerHTML(v) { renders++; }, querySelector: () => null };
+  }
+};
+globalThis.window = { _fd: {
+  SHARED_CSS: "x", tSync: (k) => k, escHtml: String, MEMBER_COLORS: ["a"],
+  defineOnce: (n, c) => { Chip = c; },
+} };
+"""
+    run = """
+(async () => {
+  const c = new Chip(), d = new Chip(), out = {};
+  out.sheet = c.shadowRoot.adoptedStyleSheets[0] === d.shadowRoot.adoptedStyleSheets[0];
+  const hass = () => ({ language: "de", user: { is_admin: true }, callApi: async () => ({}) });
+  c.isConnected = true;
+  c.connectedCallback();
+  c.persons = [{ name: "Eva" }]; c.hass = hass(); c.ledgerId = "1"; c.owner = "Eva";
+  c.source = "plan"; c.confidence = 90; c.merchant = "Shop";
+  await tick(); out.first = renders;
+  c.persons = [{ name: "Eva" }]; await tick(); renders = 0;
+  c.hass = hass(); c.owner = "Eva"; c.confidence = 90; await tick(); out.same = renders;
+  c.owner = "shared"; await tick(); out.changed = renders;
+  renders = 0; c.source = "ai"; c._render(); await tick(); out.sync = renders;
+  console.log(JSON.stringify(out));
+})();
+"""
+    assert _run_node(stub, src, run) == {
+        "sheet": True, "first": 1, "same": 0, "changed": 1, "sync": 1,
+    }
