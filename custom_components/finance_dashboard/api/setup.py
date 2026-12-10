@@ -35,7 +35,7 @@ from ..const import (
     SPLIT_MODEL_POOLED_EQUAL,
 )
 from ..contracts import async_get_store as async_get_contract_store
-from ..contracts import build_contracts, own_account_names
+from ..contracts import Contract, build_contracts, own_account_names
 from ..household import (
     configured_split_model,
     validate_category_overrides,
@@ -361,6 +361,27 @@ class FinanceDashboardSplitView(HomeAssistantView):
         return self.json(_split_payload(manager))
 
 
+async def _link_contracts(hass, manager, links: dict[str, str]) -> None:
+    """Link each contract to the plan position made from it, so its bookings count there.
+
+    The positions are saved already: a contract file that cannot be written
+    only leaves the words of the position's name to find its bookings.
+    """
+    if not links:
+        return
+    store = await async_get_contract_store(hass)
+    if not getattr(store, "writable", True):
+        return
+    for series_id, position_id in links.items():
+        contract = Contract.from_dict(series_id, store.get(series_id).to_dict())  # a copy
+        contract.apply({"plan_position_id": position_id})
+        store.contracts[series_id] = contract
+    await store.async_save()
+    refresh = getattr(manager, "_async_refresh_contract_categories", None)
+    if refresh is not None:
+        await refresh()
+
+
 class FinanceDashboardPlanPrefillView(HomeAssistantView):
     """Propose plan positions from detected contracts; accept the confirmed subset."""
 
@@ -414,14 +435,19 @@ class FinanceDashboardPlanPrefillView(HomeAssistantView):
             return self.json({"error": err.code, "detail": err.detail}, status_code=400)
         existing = {p.id for p in manager.budget_plan.positions}
         created, skipped = [], []
+        links: dict[str, str] = {}  # series id -> the position made from it
         try:
-            for pos in positions:
+            # one position per accepted item, in its order (validate_acceptance)
+            for item, pos in zip(body["accept"], positions, strict=True):
                 if pos.id in existing:
                     skipped.append(pos.id)  # never overwrite a plan position the user has
                     continue
-                created.append(await manager.async_set_cost_position(pos.to_dict()))
+                made = await manager.async_set_cost_position(pos.to_dict())
+                created.append(made)
+                links[str(item["series_id"])] = made["id"]
         except StorageReadOnlyError as err:
             return read_only_response(self, err)
+        await _link_contracts(hass, manager, links)
         return self.json({"ok": True, "created": created, "skipped": skipped}, status_code=201)
 
 

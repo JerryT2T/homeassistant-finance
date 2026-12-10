@@ -817,7 +817,8 @@ def plan_gaps(
             and p.effective_amount(*month) > 0
         ]
         in_window = [t for t in booked if (d := effective_day(t)) and start <= d <= end]
-        got = assign_positions(in_window, active, persons)
+        # against the whole plan: a booking of another position is no booking of these
+        got = assign_positions(in_window, plan.active_positions(*month), persons)
         unbooked = {p.id: p for p in active if not got.get(p.id)}
         missing = (
             unbooked if missing is None else {k: v for k, v in missing.items() if k in unbooked}

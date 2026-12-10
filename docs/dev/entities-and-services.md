@@ -198,7 +198,7 @@ to the last 4 digits everywhere. `tests/test_docs_routes.py` fails when a regist
 | GET, PUT | `/assignments` | admin | cache / write | Persons & accounts settings |
 | GET, POST | `/contracts` | all (reduced) | cache / write | Contracts (non-admin: reduced aggregate view); POST adds one by hand (admin) |
 | GET, POST | `/contracts/query` | all (reduced) | cache / **AI** | GET: is the AI search offered; POST (admin): question -> filter spec |
-| PUT, DELETE | `/contracts/{series_id}` | admin | write | Edit a contract; DELETE only manual contracts |
+| PUT, DELETE | `/contracts/{series_id}` | admin | write | Edit a contract (`plan_position_id` links its bookings to a plan position); DELETE only manual contracts |
 | POST | `/contract_overrides` | admin | write | Merge / split series, assign bookings |
 | GET | `/reserves` | all (reduced) | cache | Monthly reserves; pot coverage for admins only |
 | PUT | `/accounts/{key}/savings` | admin | write | Flag an account as savings account |
@@ -208,8 +208,8 @@ to the last 4 digits everywhere. `tests/test_docs_routes.py` fails when a regist
 | GET, PUT | `/setup` | admin | cache / write | Setup wizard state; PUT also paydays, region, nicknames |
 | GET | `/setup/payday_suggestions` | admin | cache | Payday suggestions from booked salaries |
 | GET, POST | `/setup/pot_suggestions` | admin | cache / write | Pot suggestions (none from accounts without an owner); POST accepts a subset |
-| GET, PUT | `/setup/split` | admin | cache / write | Per-category split override (`category_overrides`) |
-| GET, POST | `/setup/plan_prefill` | admin | cache / write | Plan positions proposed from detected contracts; POST accepts |
+| GET, PUT | `/setup/split` | admin | cache / write | Split shares: per category (`category_overrides`) and of the custom model (`custom_ratios`); a key left out stays |
+| GET, POST | `/setup/plan_prefill` | admin | cache / write | Plan positions proposed from detected contracts; POST accepts and links each contract to its position |
 | GET, POST | `/setup/goals` | admin | cache / write | Savings goals |
 | DELETE | `/setup/goals/{goal_id}` | admin | write | Delete a savings goal |
 | GET, PUT | `/setup/points` | admin | cache / write | Optional helper entity incremented per awarded point |

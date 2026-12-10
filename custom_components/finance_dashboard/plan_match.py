@@ -5,11 +5,13 @@ default, a matched plan position overrides it, a user correction overrides both.
 Every view resolves it here (#175); the chain itself, with the source and
 confidence of each answer, lives in ``ownership.resolve_owner_detail``.
 
-Matching: the distinctive words (4+ letters) of a position name against the
-booking's text. A booking matches at most one position, the most specific one:
-more of the name's words found, then the longer words. A person's name or a
-generic word in the position name is no evidence, so "Handy Anna" does not claim
-every debit Anna is named on. Pure functions; no I/O.
+Matching: a contract the user linked to a position takes its bookings there
+(``_plan_position_id``, stamped by the manager). Otherwise the distinctive words
+(4+ letters) of a position name against the booking's text. A booking matches at
+most one position, the most specific one: more of the name's words found, then
+the longer words. A person's name or a generic word in the position name is no
+evidence, so "Handy Anna" does not claim every debit Anna is named on. Pure
+functions; no I/O.
 """
 
 from __future__ import annotations
@@ -57,7 +59,16 @@ def _tokens(name: str, people: tuple[str, ...]) -> tuple[str, ...]:
 def best_position(
     tx: dict[str, Any], positions: list[Any], persons: list[str] | None = None
 ) -> Any | None:
-    """The single position ``tx`` belongs to, or None. Ties go to the first."""
+    """The single position ``tx`` belongs to, or None. Ties go to the first.
+
+    The position its contract is linked to comes first; a link to a position
+    that is gone or not active leaves the words of the name to decide.
+    """
+    linked = tx.get("_plan_position_id")
+    if linked:
+        for pos in positions:
+            if pos.id == linked:
+                return pos
     hay = _haystack(tx)
     people = _people(persons)
     best, best_score = None, (0, 0)

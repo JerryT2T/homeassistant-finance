@@ -626,9 +626,11 @@ def _plan_vs_actual(  # noqa: PLR0913
     from .household_summary import scale_plan_to_span
 
     month, year = _month_of(txs, window, today)
-    active = [p for p in plan.active_positions(month, year) if owner is None or p.owner == owner]
+    everyone = plan.active_positions(month, year)
+    active = [p for p in everyone if owner is None or p.owner == owner]
     booked = [t for t in txs if (d := effective_day(t)) and window[0] <= d <= window[1] and not is_income_line(t)]
-    got = assign_positions(booked, active, persons)
+    # against the whole plan: a booking of another owner's position is no booking of these
+    got = assign_positions(booked, everyone, persons)
     rows = []
     for p in active:
         matched = got.get(p.id, [])

@@ -249,7 +249,8 @@ def _validate(d: dict[str, Any]) -> None:
     for name in ("owner", "category", "plan_position_id", "display_name"):
         v = d[name]
         if v is not None:
-            if not isinstance(v, str) or len(v) > 80:
+            # a position id is its name plus its owner, so longer than either
+            if not isinstance(v, str) or len(v) > (200 if name == "plan_position_id" else 80):
                 raise ContractError("invalid_" + name, f"{name} must be a short string")
             d[name] = v.strip() or None
     if d["special_termination"] is not None and not isinstance(d["special_termination"], bool):
@@ -831,8 +832,8 @@ def _owner_of(
     if not own:  # added by hand and nothing booked yet
         return ("shared" if series.get("source") == SOURCE_MANUAL else ""), ""
     newest = max(own, key=lambda t: (_amount_of(t) < 0, effective_date_str(t)))
-    # its stamp is this contract's own owner, set on an earlier read
-    newest = {**newest, "_contract_owner": None}
+    # its stamps are this contract's own owner and plan position, set on an earlier read
+    newest = {**newest, "_contract_owner": None, "_plan_position_id": contract.plan_position_id}
     found = owner_of(newest)
     if found["owner"] == "shared" and found["owner_source"] == SOURCE_AI:
         return "shared", str(owner_of({**newest, "_ai_tendency": None})["owner"])

@@ -82,9 +82,11 @@ from ..household_summary import (
 from ..labels import (
     apply_contract_categories,
     apply_contract_owners,
+    apply_contract_positions,
     booking_key,
     contract_categories,
     contract_owners,
+    contract_positions,
 )
 from ..ownership import account_kind, apply_owner_set, clean_card_owners, owner_set_label
 from ..plan_match import assign_positions
@@ -203,6 +205,8 @@ class FinanceDashboardManager(
         self._contract_categories: dict[str, str] = {}
         # booking -> owner the user set on its contract, same lifecycle
         self._contract_owners: dict[str, str] = {}
+        # booking -> plan position its contract is linked to, same lifecycle
+        self._contract_positions: dict[str, str] = {}
         # booking -> id of the contract (series) it belongs to, same lifecycle
         self._contract_series: dict[str, str] = {}
         self._memory = None  # MerchantMemory, created in async_initialize
@@ -838,13 +842,15 @@ class FinanceDashboardManager(
     def remember_contract_categories(self, contracts: list[dict[str, Any]]) -> None:
         """Contract views changed: what their bookings count under follows.
 
-        Their category, the owner the user set on the contract and the owner
-        decided for the whole series (a new payment joins it here). All are
+        Their category, the owner the user set on the contract, the plan
+        position it is linked to and the owner decided for the whole series (a
+        new payment joins it here). All are
         written onto the bookings in place, so a change bumps
         ``_contract_cat_rev`` (part of the data-version cache key). The same
         maps on the same ledger list change nothing and are skipped.
         """
         categories = contract_categories(contracts)
+        positions = contract_positions(contracts)
         owners = contract_owners(contracts)
         if owners:  # a removed person owns nothing
             valid = self._valid_owners()
@@ -859,15 +865,18 @@ class FinanceDashboardManager(
             categories == getattr(self, "_contract_categories", None)
             and series == (getattr(self, "_contract_series", None) or {})
             and owners == (getattr(self, "_contract_owners", None) or {})
+            and positions == (getattr(self, "_contract_positions", None) or {})
             and getattr(self, "_contract_cat_applied_to", None) is txs
         ):
             return
         self._contract_categories = categories
         self._contract_owners = owners
+        self._contract_positions = positions
         self._contract_series = series
         self._contract_cat_applied_to = txs
         apply_contract_categories(txs, categories)
         apply_contract_owners(txs, owners)
+        apply_contract_positions(txs, positions)
         self._apply_series_owners(txs)
         self._contract_cat_rev = getattr(self, "_contract_cat_rev", 0) + 1
 
@@ -1554,6 +1563,7 @@ class FinanceDashboardManager(
             },
             "split": {
                 "model": split_mode,
+                "remainder_mode": remainder_mode,
                 "members": [
                     {
                         "person": r.person,
@@ -1563,7 +1573,6 @@ class FinanceDashboardManager(
                         "remainder_share": r.remainder_share,
                         "individual_costs": r.individual_costs,
                         "spielgeld": r.spielgeld,
-                "remainder_mode": remainder_mode,
                     }
                     for r in results
                 ],
@@ -1612,9 +1621,9 @@ class FinanceDashboardManager(
         Matching happens on two levels because neither alone is reliable:
 
         - **per category**, which always adds up but is coarse
-        - **per position**, by matching the distinctive words of a position
-          name against the transaction text; unmatched positions are reported
-          as such rather than silently showing 0
+        - **per position**, by the contract linked to it, else by matching the
+          distinctive words of its name against the transaction text; unmatched
+          positions are reported as such rather than silently showing 0
 
         Amounts are normalised to the plan's sign convention (expense
         positive), so plan and actual are directly comparable. A window

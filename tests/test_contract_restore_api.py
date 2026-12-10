@@ -44,8 +44,10 @@ def _request(body: dict) -> MagicMock:
     return request
 
 
-async def _put(store, rows, series_id: str, body: dict) -> SimpleNamespace:
+async def _put(store, rows, series_id: str, body: dict, plan=None) -> SimpleNamespace:
     mgr = MagicMock()
+    if plan is not None:
+        mgr.budget_plan = plan
     mgr._transactions = rows
     mgr._accounts = []
     view = api.FinanceDashboardContractView()

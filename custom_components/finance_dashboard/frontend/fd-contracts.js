@@ -91,6 +91,8 @@ const FB = {
     "ct.add.t.software": "Domain oder Software",
     "ct.f.name": "Name",
     "ct.f.category": "Kategorie",
+    "ct.f.plan_position": "Planposition",
+    "ct.position.auto": "Automatisch (über den Namen)",
     "ct.f.interval": "Rhythmus",
     "ct.interval_detected": "Erkannt war: $interval. Jahreskosten und nächste Zahlung folgen deiner Wahl.",
     "ct.title": "Verträge und Abos",
@@ -265,6 +267,8 @@ const FB = {
     "ct.add.t.software": "Domain or software",
     "ct.f.name": "Name",
     "ct.f.category": "Category",
+    "ct.f.plan_position": "Plan position",
+    "ct.position.auto": "Automatic (by name)",
     "ct.f.interval": "Rhythm",
     "ct.interval_detected": "Detected: $interval. Yearly cost and next payment follow your choice.",
     "ct.title": "Contracts and subscriptions",
@@ -696,6 +700,7 @@ class FdContracts extends HTMLElement {
       this._hass.callApi("GET", `${DOMAIN}/contracts/query`),
       this._hass.callApi("GET", `${DOMAIN}/reserves`),
       this._isAdmin ? this._hass.callApi("GET", `${DOMAIN}/balances`) : Promise.resolve(null),
+      this._isAdmin ? this._hass.callApi("GET", `${DOMAIN}/budget_plan`) : Promise.resolve(null),
     ]);
     try {
       const [r, labels] = await Promise.all([
@@ -721,7 +726,7 @@ class FdContracts extends HTMLElement {
     }
     this._render();
 
-    const [ai, res, bal] = await addOns;
+    const [ai, res, bal, plan] = await addOns;
     if (stale()) return;
     // The AI search is an add-on too: no status, no AI row.
     this._ai = ai.status === "fulfilled" ? ai.value : null;
@@ -729,6 +734,8 @@ class FdContracts extends HTMLElement {
     const rv = res.status === "fulfilled" ? res.value : null;
     this._reserves = (rv && rv.reserves) || null;
     this._coverage = (rv && rv.coverage) || null;
+    // Without the plan's positions the contract sheet hides their select.
+    this._positions = (plan.status === "fulfilled" && plan.value && plan.value.positions) || [];
     this._accounts = [];
     // No account list on failure: the toggles simply stay hidden.
     if (bal.status === "fulfilled" && bal.value) {
@@ -1627,6 +1634,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
         display_name: (k.stored || {}).display_name || "",
         cancelled_to: (c.cancelled && c.cancelled.end) || "",
         category: c.category || "other",
+        plan_position_id: (k.stored || {}).plan_position_id || "",
         interval: c.interval,
       },
     };
@@ -1664,6 +1672,15 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
     const keys = Object.keys(window._fd.CAT_LABELS || {}).filter((k) => !k.startsWith("income") && k !== "transfers");
     if (cur && !keys.includes(cur)) keys.push(cur);
     return keys;
+  }
+
+  /** Which plan position the contract's bookings count for; "" = found by its name. */
+  _positionSelect(cur) {
+    const e = window._fd.escHtml;
+    const list = this._positions || [];
+    if (!list.length) return "";
+    const opt = (id, label) => `<option value="${e(id)}"${id === cur ? " selected" : ""}>${e(label)}</option>`;
+    return `<label for="f-pos">${e(tr("ct.f.plan_position"))}</label><select id="f-pos" data-f="plan_position_id">${opt("", tr("ct.position.auto"))}${list.map((p) => opt(p.id, `${p.name} · ${this._ownerLabel(p.owner === "__shared__" ? "shared" : p.owner)}`)).join("")}</select>`;
   }
 
   /** The owner set on the contract; "" = automatic (its payments decide). A manual one always has an owner. */
@@ -1853,6 +1870,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
   <div class="l2 sb">${this._badges(s.c).filter((b) => b.prio !== 9).map((b) => b.html).join("")}</div>
   <label for="f-name">${e(tr("ct.f.name"))}</label><input id="f-name" type="text" maxlength="80" autocomplete="off" data-f="display_name" value="${e(d.display_name)}" placeholder="${e(s.c.display_name_detected || s.c.creditor || "")}">
   <label for="f-cat">${e(tr("ct.f.category"))}</label><select id="f-cat" data-f="category">${this._categoryOptions(d.category).map((k) => `<option value="${e(k)}"${k === d.category ? " selected" : ""}>${e(this._catLabel(k))}</option>`).join("")}</select>
+  ${this._positionSelect(d.plan_position_id)}
   <div class="lbl" id="ivh">${e(tr("ct.f.interval"))}</div>
   <div class="opts" role="radiogroup" aria-labelledby="ivh">${Object.keys(PER_YEAR).map((iv) => opt("interval", iv, tr(`ct.interval.${iv}`), d.interval)).join("")}</div>
   ${s.c.interval_detected && d.interval !== s.c.interval_detected ? `<div class="hint">${e(tr("ct.interval_detected", { interval: tr(`ct.interval.${s.c.interval_detected}`) }))}</div>` : ""}
@@ -2134,6 +2152,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
     const name = String(d.display_name || "").trim();
     if (name !== ((k.stored || {}).display_name || "")) body.display_name = name || null;
     if (d.category !== (s.c.category || "other")) body.category = d.category;
+    if (d.plan_position_id !== ((k.stored || {}).plan_position_id || "")) body.plan_position_id = d.plan_position_id || null;
     // The detected rhythm is stored as null, so a later better detection still applies.
     if (d.interval !== s.c.interval) body.interval = d.interval === s.c.interval_detected ? null : d.interval;
     const prevLabels = s.c.labels || [];

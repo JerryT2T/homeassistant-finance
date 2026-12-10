@@ -1223,6 +1223,8 @@
   "hist.err.too_many_columns": "The file has too many columns.",
   "ct.f.name": "Name",
   "ct.f.category": "Category",
+  "ct.f.plan_position": "Plan position",
+  "ct.position.auto": "Automatic (by name)",
   "ct.f.interval": "Rhythm",
   "ct.interval_detected": "Detected: $interval. Yearly cost and next payment follow your choice.",
   "questions.c_kind": "Recurring payment",

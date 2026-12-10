@@ -53,6 +53,11 @@ def _viewer(manager, request: web.Request) -> dict:
     return {"me": me, "persons": persons}
 
 
+def _position_ids(manager) -> set[str]:
+    plan = getattr(manager, "budget_plan", None)
+    return {p.id for p in plan.positions} if plan is not None else set()
+
+
 async def _contracts_for(request: web.Request, manager, dismissed: list | None = None):
     """All expense contracts from the cache (never hits the bank).
 
@@ -306,6 +311,8 @@ class FinanceDashboardContractView(HomeAssistantView):
         contract = Contract.from_dict(series_id, store.get(series_id).to_dict())  # a copy
         try:
             contract.apply(body)
+            if body.get("plan_position_id") and contract.plan_position_id not in _position_ids(manager):
+                raise ContractError("unknown_position", "The plan has no such position")
             if series_id in store.manual and contract.plan_mode != PLAN_MODE_FIXED:
                 # no payments to derive an amount from: the user's amount is the plan
                 raise ContractError("manual_needs_amount", "A manual contract keeps a fixed amount")

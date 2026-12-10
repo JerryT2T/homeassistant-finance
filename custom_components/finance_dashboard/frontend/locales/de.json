@@ -1223,6 +1223,8 @@
   "hist.err.too_many_columns": "Die Datei hat zu viele Spalten.",
   "ct.f.name": "Name",
   "ct.f.category": "Kategorie",
+  "ct.f.plan_position": "Planposition",
+  "ct.position.auto": "Automatisch (über den Namen)",
   "ct.f.interval": "Rhythmus",
   "ct.interval_detected": "Erkannt war: $interval. Jahreskosten und nächste Zahlung folgen deiner Wahl.",
   "questions.c_kind": "Wiederkehrende Zahlung",
