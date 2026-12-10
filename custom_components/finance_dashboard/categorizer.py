@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 from collections.abc import Iterable
 from typing import Any
 
@@ -20,14 +21,24 @@ from .life_areas import (
     CASH,
     FINANCE,
     INCOME_REFUND,
+    MOBILITY,
     P2P,
     TRANSFERS,
+    earned_income_area,
     income_area_for,
     is_income,
     is_refund,
+    is_spending,
 )
-from .own_accounts import OwnAccounts
-from .text_norm import is_processor_only, processor_remittance
+from .own_accounts import OwnAccounts, is_business_name, is_own_name
+from .text_norm import (
+    fold,
+    is_card_payment,
+    is_processor_only,
+    processor_remittance,
+    remittance_text,
+    without_city,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -68,7 +79,7 @@ EXTRA_RULES: dict[str, list[str]] = {
         "kino", "cinemaxx", "cineplex", "theater", "konzert", "eventim", "ticketmaster",
         "fitness", "mcfit", "urban sports", "john reebok", "schwimmbad", "freizeitpark",
         "booking.com", "bookingkit", "airbnb", "ryanair", "lufthansa", "eurowings",
-        "easyjet", "hotel", "tui ", "museum", "zoo ",
+        "easyjet", "hotel", "tui ", "museum", "zoo ", "ferienwohnung", "ferienhaus",
     ],
     "mobility": [
         "esso", "total energies", "totalenergies", "jet tank", "hem tank",
@@ -104,6 +115,8 @@ PRIORITY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
         "wertpapier", "sparplan", "etf", "fondssparplan", "trade republic", "scalable capital",
         "depotübertrag", "depot übertrag", "wertpapierdepot", "aktienkauf",
     )),
+    # last: cash drawn at a station stays cash, a supermarket's station is no shopping
+    (MOBILITY, ("tankstelle",)),
 )
 # Evaluated after every area: says only how the money moved, so any real purpose wins.
 FALLBACK_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -115,17 +128,47 @@ _WORD_MAX = 3  # keywords this short (after stripping) are whole words ("gez" ne
 _WHOLE_WORD = frozenset({
     "uber", "bahn", "bolt", "lime", "shell", "aral", "esso", "ergo", "wolt", "sixt", "tier",
     "tedi", "toom", "steam", "stream", "apollo", "joyn", "evm", "adobe", "bargeld", "wero",
+    "action",
 })
 
 
+_START = "(?<![a-z0-9äöüß])"
+_END = "(?![a-z0-9äöüß])"
+# Keywords that are a part of other words too, as patterns. Every other keyword
+# longer than ``_WORD_MAX`` is found inside a word on purpose: German compounds
+# ("Stromabschlag", "Arbeitslohn", "Kindesunterhalt") carry theirs anywhere.
+_PATTERNS: dict[str, str] = {
+    "aldi": rf"{_START}aldi",  # Vivaldi, Garibaldi
+    "rewe": rf"{_START}rewe",  # Brewery
+    "lohn": r"(?<!iser)(?<!be)lohn",  # Iserlohn, Belohnung
+    "unterhalt": r"unterhalt(?!ung|sam)",  # Unterhaltungselektronik
+    "kredit": r"kredit(?!kartenumsatz|kartenzahlung|or)",  # how a card paid; Kreditor
+    "gastro": r"gastro(?!ent)",  # Gastroenterologie
+    "wohnung": r"(?<!ferien)wohnung",  # Ferienwohnung
+    "strom": r"strom(?!berg|boli)",  # Stromberg, Stromboli
+}
+
+
+def _prepare(keyword: str) -> tuple[str, bool]:
+    """``(folded keyword, whole word only)``; umlauts count once for the length."""
+    raw = keyword.lower().strip()
+    kw = fold(raw)
+    return kw, kw not in _PATTERNS and (len(raw) <= _WORD_MAX or kw in _WHOLE_WORD)
+
+
 def _kw_match(keyword: str, haystack: str) -> bool:
-    """Keyword hit; short keywords ("gas", "dm", "o2") must be whole words."""
-    kw = keyword.lower().strip()
+    """Keyword hit in a :func:`text_norm.fold`-ed text.
+
+    Short keywords ("gas", "dm", "o2") must be whole words, ``_PATTERNS`` are
+    matched by their pattern.
+    """
+    kw, whole = _prepare(keyword)
     if not kw:
         return False
-    if len(kw) <= _WORD_MAX or kw in _WHOLE_WORD:
-        tail = "(?![a-z0-9äöüß])"
-        return re.search(rf"(?<![a-z0-9äöüß]){re.escape(kw)}{tail}", haystack) is not None
+    if whole:
+        return re.search(f"{_START}{re.escape(kw)}{_END}", haystack) is not None
+    if kw in _PATTERNS:
+        return re.search(_PATTERNS[kw], haystack) is not None
     return kw in haystack
 
 
@@ -133,31 +176,32 @@ class _Matcher:
     """Every keyword of one category, prepared once (#57).
 
     ``hits`` answers ``any(_kw_match(k, haystack) for k in keywords)``: the
-    plain keywords pre-lowered for an ``in`` check, the whole-word ones joined
-    into one compiled alternation. Within a category the keyword order never
-    mattered (any hit returns the category), so the result is the same.
+    plain keywords folded for an ``in`` check, the whole-word and pattern ones
+    joined into one compiled alternation. Within a category the keyword order
+    never mattered (any hit returns the category), so the result is the same.
     """
 
     __slots__ = ("_plain", "_words")
 
     def __init__(self, keywords: Iterable[str]) -> None:
-        plain: list[str] = []
-        words: list[str] = []
+        plain: dict[str, None] = {}
+        words: dict[str, None] = {}
+        patterns: dict[str, None] = {}
         for keyword in keywords:
-            kw = keyword.lower().strip()
+            kw, whole = _prepare(keyword)
             if not kw:
                 continue
-            if len(kw) <= _WORD_MAX or kw in _WHOLE_WORD:
-                words.append(kw)
-            elif kw not in plain:
-                plain.append(kw)
+            if whole:
+                words[re.escape(kw)] = None
+            elif kw in _PATTERNS:
+                patterns[_PATTERNS[kw]] = None
+            else:
+                plain[kw] = None
         self._plain = tuple(plain)
-        alternation = "|".join(re.escape(w) for w in dict.fromkeys(words))
-        self._words = (
-            re.compile(rf"(?<![a-z0-9äöüß])(?:{alternation})(?![a-z0-9äöüß])")
-            if alternation
-            else None
-        )
+        parts = list(patterns)
+        if words:
+            parts.append(f"{_START}(?:{'|'.join(words)}){_END}")
+        self._words = re.compile("|".join(parts)) if parts else None
 
     def hits(self, haystack: str) -> bool:
         if any(kw in haystack for kw in self._plain):
@@ -171,6 +215,39 @@ def _compile(rules: Iterable[tuple[str, Iterable[str]]]) -> tuple[tuple[str, _Ma
 
 _PRIORITY = _compile(PRIORITY_RULES)
 _FALLBACK = _compile(FALLBACK_RULES)
+
+# Words that say "moved between own accounts", over folded text. How the money was
+# sent says nothing ("SEPA Credit Transfer"), and neither does a part of a word
+# ("Flughafentransfer", "Übertragung").
+_TRANSFER_SCHEME = re.compile(
+    r"\b(?:sepa[\s-]*)?(?:credit|instant|bank|wire|money)[\s-]*transfers?\b|transferwise"
+)
+# the banks' own vocabulary for it, also as the end of a compound ("Kontoübertrag")
+_TRANSFER_WORD = re.compile(r"(?:umbuchung(?:en)?|uebertrag(?:s|es)?)\b")
+_TRANSFER_WEAK = re.compile(r"\btransfers?\b")
+# An "Umbuchung" of a journey or an appointment costs a fee ("Termingeld" is an account).
+_REBOOKING = re.compile(
+    r"\b(?:flug|ticket|umbuchungsgebuehr)|\b(?:reise|hotel|buchungsnummer|termin)\b"
+)
+_BANK_NAME = re.compile(r"bank|sparkasse")
+
+
+def _amount(transaction: dict[str, Any]) -> float:
+    try:
+        return float((transaction.get("transactionAmount") or {}).get("amount", 0) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _counterparty(transaction: dict[str, Any]) -> str:
+    """Creditor (who receives money) of a debit, debtor (who sends money) of a credit.
+
+    A credit whose bank names only the creditor keeps that name.
+    """
+    creditor = transaction.get("creditorName")
+    if _amount(transaction) <= 0:
+        return str(creditor or "")
+    return str(transaction.get("debtorName") or creditor or "")
 
 
 class TransactionCategorizer:
@@ -188,6 +265,7 @@ class TransactionCategorizer:
         """
         self._memory = memory
         self._own: OwnAccounts | None = None
+        self._household: frozenset[str] = frozenset()
         self._rules = {k: list(v) for k, v in CATEGORIZATION_RULES.items()}
         if custom_rules:
             for category, keywords in custom_rules.items():
@@ -204,9 +282,22 @@ class TransactionCategorizer:
         self._income_rules = tuple((c, m) for c, m in compiled if is_income(c))
         self._area_rules = tuple((c, m) for c, m in compiled if not is_income(c))
 
-    def set_own_accounts(self, own: OwnAccounts | None) -> None:
-        """The household's accounts: a booking with them is a transfer (#171)."""
+    def set_own_accounts(
+        self, own: OwnAccounts | None, persons: Iterable[dict[str, Any]] = ()
+    ) -> None:
+        """The household's accounts: a booking with them is a transfer (#171).
+
+        ``persons`` are the configured household members; a "Transfer" to one
+        of them is a transfer as well.
+        """
         self._own = own
+        names = set(own.names) if own is not None else set()
+        for person in persons:
+            for field in ("name", "display_name"):
+                name = " ".join(str(person.get(field) or "").lower().split())
+                if name:
+                    names.add(name)
+        self._household = frozenset(names)
 
     def categorize(self, transaction: dict[str, Any]) -> str:
         """Categorize a single transaction.
@@ -226,59 +317,100 @@ class TransactionCategorizer:
         """Run the chain; returns ``(category, owner_override)``.
 
         Order: user corrections / merchant memory -> own account -> keyword
-        rules -> income fallback (positive amount) -> ``other``.
+        rules -> income fallback (positive amount) -> ``other``. A merchant's
+        learned expense category steps back for a credit whose own words are
+        income: the answer was given for what is paid there, not for a salary
+        from there. Any other credit keeps netting into that category.
         """
         owner: str | None = None
         if self._memory is not None:
             rule = self._memory.resolve(transaction)
             if rule:
                 owner = rule.get("owner") or None
-                if rule.get("category"):
-                    return str(rule["category"]), owner
+                category = rule.get("category")
+                if category and not self._is_income_of_a_payee(transaction, str(category)):
+                    return str(category), owner
             # an owner-only rule pins no category: the chain goes on (#44)
         if self._own is not None and self._own.matches(transaction):
             return TRANSFERS, owner
         return self._by_keywords(transaction), owner
 
+    def _is_income_of_a_payee(self, transaction: dict[str, Any], category: str) -> bool:
+        """Income from someone whose learned *category* is an expense."""
+        if _amount(transaction) <= 0 or not is_spending(category):
+            return False
+        if (self._memory.booking_rule(transaction) or {}).get("category"):
+            return False  # answered for this very booking
+        text = self._search_text(transaction)
+        return self._income_by_words(text, fold(text), transaction) is not None
+
+    def _income_by_words(
+        self, text: str, folded: str, transaction: dict[str, Any]
+    ) -> str | None:
+        """The income area a credit's words name; None for a refund and any other credit."""
+        for category, matcher in self._income_rules:
+            if matcher.hits(folded):
+                return category
+        if is_refund(text) or self._says_transfer(folded, transaction):
+            return None
+        return earned_income_area(text)
+
+    def _says_transfer(self, folded: str, transaction: dict[str, Any]) -> bool:
+        """The text says the money moved between the household's own accounts."""
+        text = _TRANSFER_SCHEME.sub(" ", folded)
+        if _TRANSFER_WORD.search(text):
+            name = _counterparty(transaction)
+            business = is_business_name(name) and not _BANK_NAME.search(fold(name))
+            if not business and not _REBOOKING.search(text):
+                return True
+        if not _TRANSFER_WEAK.search(text):
+            return False
+        # "Transfer" alone is said of any payment: only without a counterparty, or to a member
+        name = " ".join(_counterparty(transaction).lower().split())
+        return not name or is_own_name(name, self._household)
+
+    def _search_text(self, transaction: dict[str, Any]) -> str:
+        """The text the rules read, in lower case ("" when there is none)."""
+        text = self._processor_text(transaction)
+        if text is None:
+            text = self._extract_searchable_text(transaction)
+        return unicodedata.normalize("NFC", text).lower()
+
     def _by_keywords(self, transaction: dict[str, Any]) -> str:
-        # Extract searchable text from transaction
-        search_text = self._processor_text(transaction)
-        if search_text is None:
-            search_text = self._extract_searchable_text(transaction)
-        if not search_text:
+        text = self._search_text(transaction)
+        if not text:
             return CATEGORY_OTHER
-
-        search_lower = search_text.lower()
-
-        # Check amount direction for income detection
-        amount = float(transaction.get("transactionAmount", {}).get("amount", 0))
+        folded = fold(text)
+        amount = _amount(transaction)
 
         if amount < 0:
             for category, matcher in _PRIORITY:
-                if matcher.hits(search_lower):
+                if matcher.hits(folded):
                     return category
 
-        # Money coming in: income rules first, then a refund, only then the
+        # Money coming in: income words first, then a refund, only then the
         # areas (a shop's credit nets in its area). Income rules never match
         # money going out ("Zinsen" on a loan is a cost).
         if amount > 0:
-            for category, matcher in self._income_rules:
-                if matcher.hits(search_lower):
-                    return category
-            if is_refund(search_lower):
+            income = self._income_by_words(text, folded, transaction)
+            if income:
+                return income
+            if is_refund(text):
                 return INCOME_REFUND
         for category, matcher in self._area_rules:
-            if matcher.hits(search_lower):
+            if matcher.hits(folded):
                 return category
+        if self._says_transfer(folded, transaction):
+            return TRANSFERS
 
         if amount < 0:
             for category, matcher in _FALLBACK:
-                if matcher.hits(search_lower):
+                if matcher.hits(folded):
                     return category
 
         # Fallback: positive amounts without category -> an income area
         if amount > 0:
-            return income_area_for(search_lower)
+            return income_area_for(text)
 
         return CATEGORY_OTHER
 
@@ -300,12 +432,8 @@ class TransactionCategorizer:
         category: only the remittance (the merchant, the order) does. Nothing
         recognisable -> "" -> ``other``, which the question flow picks up.
         """
-        try:
-            amount = float((transaction.get("transactionAmount") or {}).get("amount", 0) or 0)
-        except (TypeError, ValueError):
-            amount = 0.0
         names = (transaction.get("creditorName"), transaction.get("debtorName"))
-        name = (names[0] or names[1]) if amount <= 0 else (names[1] or names[0])
+        name = (names[0] or names[1]) if _amount(transaction) <= 0 else (names[1] or names[0])
         if not is_processor_only(str(name or "")):
             return None
         remittance = str(transaction.get("remittanceInformationUnstructured") or "")
@@ -315,39 +443,36 @@ class TransactionCategorizer:
     def _extract_searchable_text(
         transaction: dict[str, Any],
     ) -> str:
-        """Extract all searchable text fields from a transaction.
+        """Extract all searchable text fields from a transaction, one per line.
 
         Only the counterparty's name is searched. The other side is usually
         the holder, and a surname must not tag every booking of an account.
+        A card payment's name comes as "Burger.King/Koblenz": the city is no
+        part of it, and it is searched with and without its dots.
         """
         parts = []
 
         # Remittance information (payment reference)
         remittance = transaction.get("remittanceInformationUnstructured", "")
         if remittance:
-            parts.append(remittance)
+            parts.append(str(remittance))
 
         remittance_array = transaction.get("remittanceInformationUnstructuredArray", [])
         if remittance_array:
-            parts.extend(remittance_array)
+            parts.append(" ".join(str(line) for line in remittance_array))
 
-        try:
-            amount = float((transaction.get("transactionAmount") or {}).get("amount", 0) or 0)
-        except (TypeError, ValueError):
-            amount = 0.0
-        # Creditor (who receives money) of a debit, debtor (who sends money) of a credit;
-        # a credit whose bank names only the creditor keeps that name.
-        name = (
-            transaction.get("creditorName", "")
-            if amount <= 0
-            else transaction.get("debtorName") or transaction.get("creditorName", "")
-        )
+        name = _counterparty(transaction)
         if name:
+            if _amount(transaction) < 0 and is_card_payment(remittance_text(transaction)):
+                name = without_city(name)
             parts.append(name)
+            if "." in name:
+                parts.append(re.sub(r"\.+", " ", name))
 
         # Additional info
         additional = transaction.get("additionalInformation", "")
         if additional:
-            parts.append(additional)
+            parts.append(str(additional))
 
-        return " ".join(parts)
+        # A line each: no keyword may match across two fields.
+        return "\n".join(parts)

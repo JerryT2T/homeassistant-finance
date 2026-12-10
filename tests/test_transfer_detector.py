@@ -399,6 +399,16 @@ class TestRefundDetection:
         _, refunds = detect_transfer_chains(txns, [_account("acc-a", "Checking")])
         assert len(refunds) == 0
 
+    def test_returned_direct_debit_is_paired_a_bank_posting_type_is_not(self):
+        for text, pairs in (("Rücklastschrift", 1), ("Überweisungsgutschrift", 0)):
+            txns = [
+                _txn("orig-1", "acc-a", -49.99, date="2025-01-10", creditor="online versand"),
+                _txn("in-1", "acc-a", 49.99, date="2025-01-12", creditor="online versand",
+                     remittance=text),
+            ]
+            _, refunds = detect_transfer_chains(txns, [_account("acc-a", "Checking")])
+            assert len(refunds) == pairs, text
+
     def test_refund_before_original_not_detected(self):
         """Refund must come AFTER the original purchase."""
         txns = [

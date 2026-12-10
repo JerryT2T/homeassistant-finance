@@ -91,6 +91,11 @@ def is_own_name(creditor: str, own_names: set[str] | frozenset[str]) -> bool:
     return False
 
 
+def is_business_name(name: str) -> bool:
+    """The name carries a legal form or a business word ("Muster Gartenbau GmbH")."""
+    return any(_in(w, _BUSINESS_FOLDED) for w in _name_words(name))
+
+
 def own_account_names(accounts: list[dict[str, Any]]) -> frozenset[str]:
     """Normalised account holder names ("Jeremy Treder und X" -> both parts)."""
     names: set[str] = set()

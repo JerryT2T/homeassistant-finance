@@ -398,7 +398,9 @@ class BankMixin:
         categorizer = self._categorizer
         memory = getattr(self, "_memory", None)
         if categorizer and hasattr(categorizer, "set_own_accounts"):
-            categorizer.set_own_accounts(OwnAccounts.of(self._accounts))
+            categorizer.set_own_accounts(
+                OwnAccounts.of(self._accounts), getattr(self, "persons", None) or ()
+            )
 
         hh_categories = memory.household_categories() if memory else None
         # An owner the memory still names after that person was removed is

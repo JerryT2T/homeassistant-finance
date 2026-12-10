@@ -245,11 +245,8 @@ CATEGORIZATION_RULES = {
         "salary",
         "vergütung",
     ],
-    CATEGORY_TRANSFERS: [
-        "umbuchung",
-        "übertrag",
-        "transfer",
-    ],
+    # No words for ``transfers``: one alone does not make a booking a transfer
+    # (categorizer._says_transfer).
 }
 
 # Services
@@ -271,19 +268,6 @@ TRANSFER_TIME_WINDOW_DAYS = 3  # ±days for date matching
 TRANSFER_REFUND_WINDOW_DAYS = 14  # Lookback for refund matching
 TRANSFER_AUTO_CONFIDENCE = 0.60  # Auto-link threshold (0.0-1.0)
 STORAGE_KEY_TRANSFER_OVERRIDES = f"{DOMAIN}_transfer_overrides"
-
-# Refund keywords — transaction text must contain one for refund detection
-REFUND_KEYWORDS = [
-    "storno",
-    "gutschrift",
-    "refund",
-    "rueckzahlung",
-    "rückzahlung",
-    "erstattung",
-    "retoure",
-    "reversal",
-    "chargeback",
-]
 
 # Household model
 SPLIT_MODEL_POOLED_EQUAL = "pooled_equal"

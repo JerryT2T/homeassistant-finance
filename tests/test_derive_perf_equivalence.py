@@ -239,6 +239,8 @@ def _texts(seed: int) -> list[str]:
     keywords += [k for kws in EXTRA_RULES.values() for k in kws]
     keywords += [k for _c, kws in PRIORITY_RULES for k in kws]
     keywords += ["wero", "dauerauftrag", "gehalt", "zinsen", "erstattung", "gutschrift"]
+    keywords += ["umbuchung", "übertrag", "transfer", "sepa credit transfer", "krankengeld"]
+    keywords += ["vivaldi", "brewery", "iserlohn", "kreditkartenumsatz", "ferienwohnung"]
     out = []
     for kw in keywords:
         out += [kw, kw.upper(), f"x{kw}", f"{kw}x", f"Ihr Einkauf {kw}.", f"{kw}-123", f" {kw} "]

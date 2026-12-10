@@ -35,13 +35,13 @@ from typing import Any, NamedTuple
 
 from .account_identity import normalize_iban
 from .const import (
-    REFUND_KEYWORDS,
     TRANSFER_AMOUNT_TOLERANCE,
     TRANSFER_AUTO_CONFIDENCE,
     TRANSFER_REFUND_WINDOW_DAYS,
     TRANSFER_TIME_WINDOW_DAYS,
 )
 from .import_match import amount_cents
+from .life_areas import is_refund
 from .own_accounts import OwnAccounts
 from .text_norm import remittance_text
 from .tx_dates import effective_day
@@ -807,8 +807,7 @@ def _detect_refunds(
         text = _normalize(txn.get("remittanceInformationUnstructured", ""))
         creditor_text = _normalize(txn.get("creditorName", ""))
         combined = f"{text} {creditor_text}"
-        is_refund_text = any(kw in combined for kw in REFUND_KEYWORDS)
-        if not is_refund_text:
+        if not is_refund(combined):
             continue
 
         in_date = effective_day(txn)
