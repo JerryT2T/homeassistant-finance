@@ -1,10 +1,14 @@
 """Long-term statistics: balance history per account.
 
 Every fetch appends balance points to the ledger.  This module turns them into
-external statistics (``finance_dashboard:balance_<identity key>``) so HA's
-history/energy-style graphs work without the entity having to be polled.
+external statistics (``finance_dashboard:balance_<identity key>``) for the
+statistics-graph and statistic cards, also for the time before the entity
+existed.
 
-* ``has_sum=False``, no mean: a balance is a level, not a counter.
+* Arithmetic mean, no sum: a balance is a level, not a counter. With one value
+  per hour mean, min and max are that value. There is about one point per day,
+  so a chart needs the period "day" or longer: at "hour" the frontend breaks
+  the line between hours that do not follow each other.
 * One value per hour (the last point of that hour), hourly aligned, tz-aware.
 * Only points from the last imported hour onwards (that hour may still
   change) are sent; the call is an upsert by ``start``, so a repeat is harmless.
@@ -86,29 +90,34 @@ def _metadata(statistic_id: str, name: str, unit: str | None) -> dict[str, Any]:
     if "mean_type" in declared:
         from homeassistant.components.recorder.models import StatisticMeanType
 
-        meta["mean_type"] = StatisticMeanType.NONE
+        meta["mean_type"] = StatisticMeanType.ARITHMETIC
         if "has_mean" in declared:
-            meta["has_mean"] = False
+            meta["has_mean"] = True
     else:
-        meta["has_mean"] = False
+        meta["has_mean"] = True
     if "unit_class" in declared:
         meta["unit_class"] = None
     return meta
 
 
 async def _last_imported(hass: HomeAssistant, statistic_id: str) -> datetime | None:
+    """Start of the last imported hour, or None to send the whole history.
+
+    Also None while that row has no mean: rows imported before the mean was
+    sent are all re-sent once, and the upsert repairs them and the metadata.
+    """
     from homeassistant.components.recorder import get_instance
     from homeassistant.components.recorder import statistics as rec_stats
 
     try:
         result = await get_instance(hass).async_add_executor_job(
-            rec_stats.get_last_statistics, hass, 1, statistic_id, True, {"state"}
+            rec_stats.get_last_statistics, hass, 1, statistic_id, True, {"mean"}
         )
     except Exception:
         _LOGGER.debug("Could not read last imported statistic", exc_info=True)
         return None
     rows = (result or {}).get(statistic_id) or []
-    if not rows:
+    if not rows or rows[0].get("mean") is None:
         return None
     start = rows[0].get("start")
     if isinstance(start, (int, float)):
@@ -151,7 +160,9 @@ async def async_import_balance_statistics(
                 currency or account.get("currency", "EUR"),
             )
             rec_stats.async_add_external_statistics(
-                hass, meta, [StatisticData(start=h, state=v) for h, v in points]
+                hass,
+                meta,
+                [StatisticData(start=h, state=v, mean=v, min=v, max=v) for h, v in points],
             )
             watermarks[statistic_id] = points[-1][0]
             sent += len(points)
