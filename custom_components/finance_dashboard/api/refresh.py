@@ -27,7 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 # Upper bound for a forwarded Psu-User-Agent; real browser UAs stay far below.
 _PSU_UA_MAX_LEN = 256
 
-# hass.data key of the user import: {"id", "running", "outcome"}.  Not kept on
+# hass.data key of the user import: {"id", "running", "outcome", "fresh"}.  Not kept on
 # the manager, so a config-entry reload during an import does not lose it.
 _IMPORT_KEY = f"{DOMAIN}_import"
 
@@ -40,6 +40,8 @@ def import_state(hass: Any) -> dict[str, Any]:
         "id": state.get("id"),
         "running": bool(state.get("running")),
         "outcome": state.get("outcome"),
+        # the manager's stats are this import's own, not an earlier run's
+        "fresh": bool(state.get("fresh")),
     }
 
 
@@ -63,18 +65,19 @@ async def _run_import(
     hass: Any, manager: Any, psu_ip: str | None, psu_ua: str | None, state: dict[str, Any]
 ) -> None:
     """One user import and what follows it; never raises, always ends ``state``."""
-    outcome = "error"
+    outcome, fresh = "error", False
     try:
         before = (manager.get_refresh_status().get("stats") or {}).get("started_at")
         await manager.async_refresh_transactions(psu_ip=psu_ip, psu_ua=psu_ua)
         stats = manager.get_refresh_status().get("stats") or {}
         # A debounced run leaves the previous run's stats in place.
-        outcome = "debounced" if stats.get("started_at") == before else str(stats.get("outcome") or "ok")
+        fresh = stats.get("started_at") != before
+        outcome = str(stats.get("outcome") or "ok") if fresh else "debounced"
         await _after_import(hass, manager)
     except Exception:
         _LOGGER.exception("User import failed")
     finally:
-        state.update(running=False, outcome=outcome)
+        state.update(running=False, outcome=outcome, fresh=fresh)
 
 
 async def _after_import(hass: Any, manager: Any) -> None:
@@ -123,6 +126,8 @@ class FinanceDashboardRefreshStatusView(HomeAssistantView):
                     "is_refreshing": False,
                     "has_cache": False,
                     "error": "Not configured",
+                    # an import outlives a config-entry reload
+                    "import": import_state(hass),
                 }
             )
 

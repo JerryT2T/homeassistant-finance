@@ -653,10 +653,18 @@ ${SHARED_CSS}
         if (++fails >= IMPORT_POLL_FAILS) return { reason: "error" };
         continue;
       }
+      // no `import`: no manager answered (the entry is reloading), not "finished"
+      if (!r || !r.import) {
+        if (++fails >= IMPORT_POLL_FAILS) return { reason: "error" };
+        continue;
+      }
       fails = 0;
-      const imp = (r && r.import) || {};
-      // no outcome: the import ended with a Home Assistant restart
-      if (r && !r.is_refreshing && !imp.running) return { status: r, reason: imp.outcome || "error" };
+      const imp = r.import;
+      // no outcome: the import ended with a Home Assistant restart; only its own
+      // stats are shown, never those of an earlier run
+      if (!r.is_refreshing && !imp.running) {
+        return { status: imp.fresh ? r : undefined, reason: imp.outcome || "error" };
+      }
     }
     return { reason: "running" };
   }

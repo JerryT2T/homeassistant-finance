@@ -672,6 +672,7 @@ async def test_post_refresh_returns_while_the_import_runs(no_notify):
         "id": running["id"],
         "running": False,
         "outcome": "partial",
+        "fresh": True,
     }
     # Done: the next click starts a new one.
     assert (await _post(manager, hass))["started"] is True
@@ -689,13 +690,22 @@ async def test_the_status_tells_a_failed_and_a_debounced_import(no_notify, manag
     manager.release.set()
     await _post(manager, hass)
     await asyncio.gather(*hass.tasks)
-    assert (await _get(manager, hass))["import"]["outcome"] == outcome
+    state = (await _get(manager, hass))["import"]
+    assert state["outcome"] == outcome and state["fresh"] is False  # no stats of its own
 
 
 @pytest.mark.asyncio
 async def test_status_before_any_import():
     status = await _get(_Manager(), _hass())
-    assert status["import"] == {"id": None, "running": False, "outcome": None}
+    assert status["import"] == {"id": None, "running": False, "outcome": None, "fresh": False}
+
+
+@pytest.mark.asyncio
+async def test_status_without_a_manager_still_reports_the_running_import():
+    hass = _hass()
+    hass.data["finance_dashboard_import"] = {"id": "x", "running": True, "outcome": None}
+    out = await _get(None, hass)
+    assert out["import"]["running"] is True and out["import"]["id"] == "x"
 
 
 def test_the_panel_follows_the_import_with_cache_reads_only():
