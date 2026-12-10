@@ -2,8 +2,8 @@ pytest>=8.0
 pytest-asyncio>=0.24
 pytest-cov
 pytest-homeassistant-custom-component>=0.13.375
-ruff
-mypy
+ruff==0.17.3
+mypy==2.4.0
 # Direct test dependencies (imported by tests or the integration code under test)
 PyJWT>=2.8
 cryptography>=42.0

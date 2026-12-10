@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from typing import Any
 
 _MOJIBAKE_MARKERS = ("Ã", "Â", "â€")
 _LEGAL_FORMS = {
@@ -71,7 +72,7 @@ def canonical_name(name: str) -> str:
     return " ".join(tokens) or " ".join(text.split()) or repaired
 
 
-def remittance_text(tx: dict, *, first_line_only: bool = False) -> str:
+def remittance_text(tx: dict[str, Any], *, first_line_only: bool = False) -> str:
     """Purpose text of a booking: the unstructured field, else its array lines.
 
     ``first_line_only`` keeps only the array's first line. Merchant keys were
@@ -87,7 +88,7 @@ def remittance_text(tx: dict, *, first_line_only: bool = False) -> str:
     return " ".join(str(line) for line in lines)
 
 
-def counterparty_name(tx: dict) -> str:
+def counterparty_name(tx: dict[str, Any]) -> str:
     """Raw name of the other side of a booking ("" when the bank names none).
 
     The creditor of a debit, the debtor of a credit. Many banks fill the

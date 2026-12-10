@@ -104,7 +104,6 @@ def render_icon(size: int, dark: bool) -> list[tuple[int, int, int, int]]:
     hl_radius = 7 * size / 512
 
     # Smile arc (approximate the quadratic bezier from SVG)
-    smile_y_center = (292) * size / 512
     smile_x_left = (184) * size / 512
     smile_x_right = (328) * size / 512
     smile_width = 18 * size / 512

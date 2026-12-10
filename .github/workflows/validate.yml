@@ -35,6 +35,9 @@ jobs:
             --cov-report=xml:coverage.xml \
             --cov-report=term-missing
 
+      - name: Type check (the modules listed in pyproject.toml)
+        run: mypy
+
       - name: Upload coverage report
         if: always()
         uses: actions/upload-artifact@v4
@@ -62,7 +65,11 @@ jobs:
           node-version: "22"
 
       - name: Install Python dependencies
-        run: pip install pyyaml
+        run: pip install pyyaml "$(grep '^ruff==' requirements_test.txt)"
+
+      # A ratchet: only the rules that find bugs. Formatting rules are not clean yet.
+      - name: Lint (ruff)
+        run: ruff check --select E9,F,B custom_components tests scripts
 
       - name: Validate Python syntax
         run: |

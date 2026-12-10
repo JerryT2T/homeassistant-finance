@@ -32,7 +32,6 @@ ignore = ["PLR2004"]
 "custom_components/finance_dashboard/manager/_refresh.py" = ["PLR0912", "PLR0913", "PLR0915"]
 "custom_components/finance_dashboard/config_flow.py" = ["PLR0912"]
 "custom_components/finance_dashboard/household.py" = ["PLR0911", "PLR0912", "PLR0913"]
-"custom_components/finance_dashboard/month_cycle.py" = ["PLR0911", "PLR0912", "PLR0913", "PLR0915"]
 "custom_components/finance_dashboard/enablebanking_client.py" = ["PLR0913"]
 "custom_components/finance_dashboard/manager/__init__.py" = ["PLR0912"]
 "custom_components/finance_dashboard/transfer_detector.py" = ["PLR0912", "PLR0913"]
@@ -49,14 +48,33 @@ ignore = ["PLR2004"]
 "custom_components/finance_dashboard/api/plan.py" = ["PLR0911"]
 
 [tool.mypy]
-python_version = "3.12"
+# Runs in the test job, where Home Assistant is installed and needs this version.
+python_version = "3.14"
 strict = true
+# A ratchet: these modules are type-clean. Extend the list, never suppress; other
+# modules are read for their types only.
+follow_imports = "silent"
+files = [
+    "custom_components/finance_dashboard/budget_limits.py",
+    "custom_components/finance_dashboard/const.py",
+    "custom_components/finance_dashboard/contract_kind.py",
+    "custom_components/finance_dashboard/cycle.py",
+    "custom_components/finance_dashboard/iban_mask.py",
+    "custom_components/finance_dashboard/life_areas.py",
+    "custom_components/finance_dashboard/number_parse.py",
+    "custom_components/finance_dashboard/own_accounts.py",
+    "custom_components/finance_dashboard/ownership.py",
+    "custom_components/finance_dashboard/plan_match.py",
+    "custom_components/finance_dashboard/plan_prefill.py",
+    "custom_components/finance_dashboard/psu.py",
+    "custom_components/finance_dashboard/questions.py",
+    "custom_components/finance_dashboard/series_confidence.py",
+    "custom_components/finance_dashboard/text_norm.py",
+    "custom_components/finance_dashboard/tx_dates.py",
+]
 warn_return_any = true
 warn_unused_configs = true
 
 [[tool.mypy.overrides]]
-module = [
-    "homeassistant.*",
-    "pytest_homeassistant_custom_component.*",
-]
+module = ["homeassistant.*"]
 ignore_missing_imports = true

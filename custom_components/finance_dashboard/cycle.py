@@ -25,6 +25,7 @@ from __future__ import annotations
 import calendar
 from datetime import date, timedelta
 from statistics import median
+from typing import Any
 
 # Incomes this many days apart are one salary event.
 SALARY_TOLERANCE_DAYS = 5
@@ -45,7 +46,7 @@ HOUSEHOLD_ANCHOR_WINDOW_DAYS = 7
 DEFAULT_CYCLE_DAYS = 30
 
 # ``(date, amount)`` or ``(date, amount, payer)``; ``""`` = the bank names no payer.
-Income = tuple
+Income = tuple[Any, ...]
 
 
 def _payer_level(rows: list[tuple[date, float]]) -> list[tuple[date, float]]:

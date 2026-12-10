@@ -593,7 +593,7 @@ def detect_series(
         in_parts = {id(r) for p in parts for r in p.rows}
         loose = [r for r in rows if id(r) not in in_parts]
         # a payee split by spelling: each spelling keeps its own settlements (QA #116)
-        mine = (lambda r: True) if key == canon else (lambda r: _row_name(r) == key)
+        mine = (lambda r: True) if key == canon else (lambda r, key=key: _row_name(r) == key)
         if negative:
             loose += [r for r in groups.get((canon, False), []) if mine(r)]
         own_pool = [r for r in pool.get(canon, []) if mine(r)] if negative else []

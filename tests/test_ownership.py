@@ -25,7 +25,7 @@ from custom_components.finance_dashboard.ownership import (
     resolve_owner_detail,
 )
 from custom_components.finance_dashboard.plan_match import resolve_owner
-from tests.test_assignments import USERS, _mgr, _set
+from tests.test_assignments import USERS, _mgr
 
 
 def _tx(kind="person_household", person="Anna", **extra):

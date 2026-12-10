@@ -140,7 +140,7 @@ def _pdf(pages: list[list[tuple[float, str]]] | list[list[list[tuple[float, str]
 def _cells(*cells: str) -> list[tuple[float, str]]:
     """One table row: booking day, value day, description, amount, balance at fixed columns."""
     xs = (40, 90, 140, 420, 500)
-    return [(x, c) for x, c in zip(xs, cells) if c]
+    return [(x, c) for x, c in zip(xs, cells, strict=False) if c]
 
 
 STATEMENT = [

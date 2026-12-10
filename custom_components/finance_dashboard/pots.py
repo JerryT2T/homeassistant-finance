@@ -562,7 +562,7 @@ def week_status(
     week_budget = max(0.0, carry + daily * in_cycle_days)
     n = max(1, in_cycle_days)
     linear, zero_carry, running = [], [], 0
-    for i, day in enumerate(days):
+    for day in days:
         running += 1 if day["in_cycle"] else 0
         linear.append(round(week_budget * running / n, 2))
         zero_carry.append(round(daily * running, 2) if week_budget > 0 else 0.0)

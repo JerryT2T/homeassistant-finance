@@ -1018,3 +1018,22 @@ globalThis.window = { _fd: {
     assert _run_node(stub, src, run) == {
         "sheet": True, "first": 1, "same": 0, "changed": 1, "sync": 1,
     }
+
+
+def _leaves(node: dict | str, path: str = "") -> dict[str, str]:
+    if isinstance(node, str):
+        return {path: node}
+    return {k: v for key, sub in node.items() for k, v in _leaves(sub, f"{path}.{key}").items()}
+
+
+def test_backend_texts_have_the_same_keys_and_placeholders() -> None:
+    """strings.json, translations/de.json and translations/en.json."""
+    base = FRONTEND.parent
+    strings = _leaves(json.loads((base / "strings.json").read_text(encoding="utf-8")))
+    for lang in ("de", "en"):
+        path = base / "translations" / f"{lang}.json"
+        texts = _leaves(json.loads(path.read_text(encoding="utf-8")))
+        assert texts.keys() == strings.keys(), lang
+        for key, text in texts.items():
+            wanted = set(re.findall(r"\{\w+\}", strings[key]))
+            assert set(re.findall(r"\{\w+\}", text)) == wanted, (lang, key)
