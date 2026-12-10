@@ -204,6 +204,29 @@ def test_on_accent_text_sits_on_the_accent_fill() -> None:
                 assert "var(--fd-a-fill" in line, f"{path.name}:{n}"
 
 
+def test_states_keep_the_accent_fill_behind_on_accent_text() -> None:
+    """#45: :hover / :active inherit the --fd-on-accent text, so a background they set is a fill too
+    (the questions page's hover put white on --fd-a900, 1.96:1 in the dark theme)."""
+    state = re.compile(r":(?:hover|active|focus-visible|focus|not\(:disabled\))")
+
+    for path in sorted(FRONTEND.glob("*.js")):
+        src = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.S)
+        rules = [
+            (sel.strip(), body)
+            for sels, body in re.findall(r"([^{};]*)\{([^{}]*)\}", src)
+            for sel in sels.split(",")
+        ]
+        on_accent = {
+            state.sub("", sel)
+            for sel, body in rules
+            if re.search(r"(?<![-\w])color:\s*var\(--fd-on-accent\)", body)
+        }
+        for sel, body in rules:
+            background = re.search(r"(?<![-\w])background(?:-color)?:\s*([^;]+)", body)
+            if background and state.sub("", sel) in on_accent:
+                assert background.group(1).startswith("var(--fd-a-fill"), f"{path.name}: {sel}"
+
+
 def test_lovelace_primary_buttons_do_not_put_white_on_the_raw_primary_colour() -> None:
     """The Lovelace cards sit on HA's theme: white on --primary-color (#03a9f4) is 2.6:1."""
     pattern = re.compile(r"background:\s*var\(--primary-color\)[^;]*;\s*color:\s*var\(--text-primary-color")

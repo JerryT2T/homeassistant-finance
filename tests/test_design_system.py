@@ -76,7 +76,7 @@ def _css_rules(src: str) -> list[tuple[str, str]]:
 def test_cards_come_from_the_shared_class() -> None:
     """#154: no component draws a card of its own (card background + radius + border/shadow)."""
     # overlays and form fields are no cards
-    surfaces = re.compile(r"\.(sheet|dlg|pop|toast|live|rfq)\b|\b(input|select|kbd)\b")
+    surfaces = re.compile(r"\.(sheet|dlg|pop|toast|live|rfq|celebrate)\b|\b(input|select|kbd)\b")
     drawn = re.compile(r"border-radius|box-shadow|background|(?<![-\w])border:")
     for path in sorted(FRONTEND.glob("*.js")):
         if path.name == "fd-shared-styles.js":
@@ -93,6 +93,30 @@ def test_cards_come_from_the_shared_class() -> None:
             assert not own_box or surfaces.search(sel), where
     for name in ("fd-budget-config.js", "fd-categorize.js", "finance-dashboard-card.js"):
         assert "<ha-card" in _src(name), name
+
+
+def test_dialogs_are_opaque() -> None:
+    """#154: a modal is no .card - a theme's see-through ha-card-background would show the page."""
+    src = _src("fd-questions.js")
+    modal = re.search(r"\n  _celebrateHtml\(\) \{(.*?)\n  \}\n", src, re.S)
+    assert modal is not None
+    assert not re.search(r'class="(?:[^"]* )?card[ "]', modal.group(1))
+    assert re.search(r"\.celebrate \.center \{[^}]*background: var\(--fd-card\);", src)
+
+
+def test_text_is_never_dimmed_with_opacity() -> None:
+    """#181: opacity takes a caption under 4.5:1; mute by colour. Controls that are disabled or
+    busy may dim, and so may the parts listed here, which carry no text."""
+    inactive = re.compile(r"disabled|busy")
+    no_text = re.compile(r"\.(spark|col|confetti|spinner|dot)$|\.nm i$")
+    for path in sorted(FRONTEND.glob("*.js")):
+        src = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.S)
+        for sels, body in re.findall(r"([^{};]*)\{([^{}]*)\}", src):
+            if not re.search(r"(?<![-\w])opacity:\s*0?\.\d", body):
+                continue
+            for sel in re.split(r",(?![^(]*\))", sels):
+                sel = sel.strip()
+                assert inactive.search(sel) or no_text.search(sel), f"{path.name}: {sel}"
 
 
 def test_no_literal_colours_in_the_components() -> None:

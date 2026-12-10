@@ -68,7 +68,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--fd-a500); o
 .sw[aria-checked="true"]::after { transform: translateX(20px); background: var(--fd-on-accent); }
 .hit { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 52px; min-height: var(--fd-touch); }
 input[type=number] { box-sizing: border-box; width: 100px; min-height: var(--fd-touch); padding: 0 10px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); background: var(--fd-page); color: var(--fd-t1); font: inherit; text-align: right; }
-.item.off { opacity: .6; }
+/* muted by colour, not opacity: the row's switch still works, so its text keeps 4.5:1 (#181) */
+.item.off .who b { color: var(--fd-t2); }
+.item.off input:disabled, .item.off .chips button:disabled { opacity: .6; }
 .item + .item { border-top: 1px solid var(--fd-line); }
 .item .row { border-top: 0; }
 .chips { display: flex; gap: 6px; overflow-x: auto; padding: 0 0 8px 62px; scroll-snap-type: x proximity; }

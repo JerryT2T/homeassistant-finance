@@ -75,7 +75,6 @@ input[type=number] { box-sizing: border-box; width: 92px; min-height: var(--fd-t
 .states button { min-height: var(--fd-touch); padding: 4px 10px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); background: transparent; text-align: left; overflow-wrap: anywhere; }
 .states button[aria-checked="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); box-shadow: inset 0 0 0 1px var(--fd-a500); }
 input[type=text] { box-sizing: border-box; width: 110px; min-height: var(--fd-touch); padding: 0 10px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); background: var(--fd-page); color: var(--fd-t1); font: inherit; text-align: right; }
-.pot.off { opacity: .55; }
 .sum { display: flex; justify-content: space-between; gap: 10px; padding: 9px 0; }
 .sum + .sum { border-top: 1px solid var(--fd-line); }
 .sum span:last-child { color: var(--fd-t2); text-align: right; }
@@ -87,10 +86,6 @@ input[type=text] { box-sizing: border-box; width: 110px; min-height: var(--fd-to
 code { font-size: var(--fd-fs-cap); background: var(--fd-sunk); padding: 1px 5px; border-radius: var(--fd-r-xs); overflow-wrap: anywhere; }
 h3.alt { margin: 18px 0 4px; font-size: var(--fd-fs-sub); font-weight: 500; }
 .card h3 { margin: 0 0 2px; font-size: var(--fd-fs-sub); font-weight: 500; }
-.pf.off { opacity: .6; }
-.pf + .pf { border-top: 1px solid var(--fd-line); }
-.pf .row { border-top: 0; }
-.pf .row input[type=number] { flex: 0 0 96px; }
 button:disabled { cursor: default; }
 .msg { text-align: center; padding: 40px 14px; color: var(--fd-t2); }
 `;

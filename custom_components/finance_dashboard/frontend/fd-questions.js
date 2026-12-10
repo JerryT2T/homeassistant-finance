@@ -108,11 +108,12 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .center p { margin: 0 auto 16px; max-width: 34ch; color: var(--fd-t2); }
 .big { font-size: var(--fd-fs-glyph); line-height: 1; color: var(--fd-ok-tx); }
 .primary { min-height: var(--fd-touch); padding: 0 22px; border: 0; border-radius: var(--fd-r-pill); background: var(--fd-a-fill); color: var(--fd-on-accent); font-weight: 500; }
-.primary:hover { background: var(--fd-a900); }
+.primary:hover { background: var(--fd-a-fill-hi); }
 .desk { display: none; margin-top: 10px; text-align: center; }
 @media (hover: hover) and (min-width: 900px) { .desk { display: block; } }
 .celebrate { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; background: var(--fd-scrim); padding: 16px; overflow: hidden; }
-.celebrate .center { position: relative; width: min(380px, 100%); box-sizing: border-box; animation: pop .5s cubic-bezier(.2,1.4,.4,1); }
+/* an overlay, not a card: a theme's ha-card-background may be see-through (#154) */
+.celebrate .center { position: relative; width: min(380px, 100%); box-sizing: border-box; border-radius: var(--fd-r-xl); background: var(--fd-card); box-shadow: var(--fd-sh2); animation: pop .5s cubic-bezier(.2,1.4,.4,1); }
 .star { display: inline-block; font-size: var(--fd-fs-glyph); line-height: 1; color: var(--fd-gold); animation: spin 1.1s ease-out; filter: drop-shadow(0 4px 10px color-mix(in srgb, var(--fd-gold) 50%, transparent)); }
 @keyframes pop { from { transform: scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes spin { from { transform: rotate(-200deg) scale(.2); } to { transform: none; } }
@@ -464,7 +465,7 @@ class FdQuestions extends HTMLElement {
       `<span class="confetti" style="left:${(k * 37) % 100}%;background:var(--fd-${CONFETTI[k % CONFETTI.length]});animation-duration:${2.2 + (k % 5) * 0.4}s;animation-delay:${(k % 7) * 0.12}s"></span>`).join("");
     const more = this._i < this._q.length && !week;
     return `<div class="celebrate" role="dialog" aria-modal="true" aria-label="${tr(week ? "questions.done_week" : "questions.point_title")}">${pieces}
-<div class="card center"><span class="star" aria-hidden="true">${week ? "🎉" : "★"}</span>
+<div class="center"><span class="star" aria-hidden="true">${week ? "🎉" : "★"}</span>
 <h3>${tr(week ? "questions.done_week" : "questions.point_title")}</h3>
 <p>${week ? tr("questions.done_week_body", { n: this._session }) : tr("questions.point_body")}</p>
 <button class="primary" data-act="${more ? "continue" : "close"}" id="celebrateBtn">${more ? tr("questions.continue") : tr("questions.back")}</button></div></div>`;
