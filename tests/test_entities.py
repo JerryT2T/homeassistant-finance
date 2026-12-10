@@ -694,6 +694,18 @@ def test_aggregates_ignore_the_removed_currency_option():
     assert total.native_unit_of_measurement == "EUR"  # the account's own currency
 
 
+def test_summary_keeps_the_accounts_currency_when_home_assistant_differs():
+    c = _coord()
+    entry = FakeEntry(c.manager, c)
+    summary = sensor_mod.MonthlySummarySensor(c, entry, [ACCOUNT])
+    summary.hass = _hass_currency("CHF")
+    assert summary.native_unit_of_measurement == "EUR"
+    mixed = [{**ACCOUNT, "currency": "EUR"}, {**ACCOUNT, "currency": "USD"}]
+    summary = sensor_mod.MonthlySummarySensor(c, entry, mixed)
+    summary.hass = _hass_currency("CHF")
+    assert summary.native_unit_of_measurement == "CHF"
+
+
 def test_budget_number_is_monetary_in_the_home_currency():
     from homeassistant.components.number import NumberDeviceClass
 

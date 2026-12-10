@@ -10,7 +10,8 @@ Entities (all read the shared coordinator / manager cache — never the bank):
 * main device: total balance (optional) and the monthly summary
 
 Monetary units: an account sensor uses its account's currency; the aggregates
-use the Home Assistant currency, and the total never adds two currencies.
+use the one currency the accounts share (else the Home Assistant currency), and
+the total never adds two currencies.
 """
 
 from __future__ import annotations
@@ -116,7 +117,11 @@ async def async_setup_entry(
     if entry.options.get("enable_total_balance_sensor", False):
         accounts = [a for bank in layout for a in bank.accounts]
         main.append(TotalBalanceSensor(coordinator, entry, accounts))
-    main.append(MonthlySummarySensor(coordinator, entry))
+    main.append(
+        MonthlySummarySensor(
+            coordinator, entry, [a for bank in layout for a in bank.accounts]
+        )
+    )
     async_add_entities(main, update_before_add=False)
 
     if pending_available:
@@ -517,15 +522,28 @@ class MonthlySummarySensor(FinanceMainEntity, SensorEntity):
     # per-category breakdown and refresh stats are not written to the database.
     _unrecorded_attributes = frozenset({"categories", "last_refresh_stats"})
 
-    def __init__(self, coordinator: FinanceDashboardCoordinator, entry: ConfigEntry) -> None:
+    def __init__(
+        self,
+        coordinator: FinanceDashboardCoordinator,
+        entry: ConfigEntry,
+        accounts: list[dict[str, Any]] | None = None,
+    ) -> None:
         super().__init__(coordinator, entry)
+        self._accounts = accounts or []
         self._attr_unique_id = f"{DOMAIN}_monthly_summary"
         self._attr_suggested_display_precision = 2
 
     @property
     def native_unit_of_measurement(self) -> str:
-        """The Home Assistant currency (the removed ``currency`` option is ignored)."""
-        return home_currency(self.hass)
+        """The accounts' shared currency, else the Home Assistant currency.
+
+        The sums are of the bookings as the bank reports them, never converted:
+        a foreign-currency household must not see them relabelled.
+        """
+        known = {
+            str(a["currency"]).upper() for a in self._accounts if a.get("currency")
+        }
+        return next(iter(known)) if len(known) == 1 else home_currency(self.hass)
 
     @property
     def native_value(self) -> float | None:
