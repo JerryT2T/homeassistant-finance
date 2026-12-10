@@ -160,6 +160,8 @@ def test_account_device_hangs_under_bank_device():
     bank = sensor_mod.BankConsentStateSensor(c, BANK_ID, "Testbank")
     assert (DOMAIN, f"account_{account_key(ACCOUNT)}") in acct.device_info["identifiers"]
     assert acct.device_info["via_device"] == (DOMAIN, f"bank_{BANK_ID}")
+    linked = sensor_mod.AccountLastUpdateSensor(c, ACCOUNT, BANK_ID, "Testbank", "dev-bank")
+    assert linked.device_info["via_device_id"] == "dev-bank"
     assert bank.device_info["identifiers"] == {(DOMAIN, f"bank_{BANK_ID}")}
     assert bank.device_info["manufacturer"] == "Testbank"
     assert str(bank.device_info["entry_type"]) .endswith("service")
@@ -302,7 +304,14 @@ def test_classify_error(raw, expected):
 
 
 @pytest.mark.asyncio
-async def test_sensor_setup_groups_under_bank_subentry():
+async def test_sensor_setup_groups_under_bank_subentry(monkeypatch):
+    registered: list[str] = []
+
+    def register(hass, entry, bank):
+        registered.append(bank.bank_id)
+        return "dev-bank"
+
+    monkeypatch.setattr(sensor_mod, "register_bank_device", register)
     manager = FakeManager()
     coordinator = FakeCoordinator(manager)
     entry = FakeEntry(manager, coordinator)
@@ -318,7 +327,12 @@ async def test_sensor_setup_groups_under_bank_subentry():
     names = {type(e).__name__ for e in bank_calls[0][0]}
     assert {"BankConsentStateSensor", "AccountBalanceSensor", "AccountLastUpdateSensor"} <= names
     assert "AccountAvailableBalanceSensor" not in names  # bank reports none yet
-    # banks first so the account devices' via_device exists
+    # every account links to the device registered for its bank
+    assert BANK_ID in registered
+    accounts = [e for e in bank_calls[0][0] if type(e).__name__.startswith("Account")]
+    assert accounts
+    assert all(e.device_info["via_device_id"] == "dev-bank" for e in accounts)
+    # banks first, so their entities are listed above the accounts
     assert type(bank_calls[0][0][0]).__name__.startswith("Bank")
     main_calls = [c for c in calls if c[1] is None]
     assert {type(e).__name__ for e in main_calls[0][0]} == {"MonthlySummarySensor"}
@@ -846,6 +860,38 @@ async def test_orphans_keep_the_legacy_bank_without_subentries():
     layout = await async_bank_layout(entry.runtime_data.manager, entry)
     legacy = next(b for b in layout if b.bank_id == LEGACY_BANK_ID)
     assert [a["id"] for a in legacy.accounts] == [DROPPED["id"]]
+
+
+def test_the_bank_device_is_registered_for_its_accounts(monkeypatch):
+    """``via_device`` is deprecated: the account devices need the bank device's id."""
+    from types import SimpleNamespace
+
+    from custom_components.finance_dashboard import entity as entity_mod
+    from homeassistant.helpers import device_registry as dr
+
+    calls: list[dict] = []
+
+    class NewRegistry:
+        def async_get_or_create(
+            self, *, config_entry_id, config_subentry_id=None, via_device_id=None, **info
+        ):
+            calls.append({"entry": config_entry_id, "subentry": config_subentry_id, **info})
+            return SimpleNamespace(id="dev-bank")
+
+    class OldRegistry:
+        def async_get_or_create(self, *, config_entry_id, via_device=None, **info):
+            raise AssertionError("older versions link by identifier")
+
+    entry = SimpleNamespace(entry_id="entry1")
+    bank = entity_mod.BankLayout(BANK_ID, "Testbank")
+    monkeypatch.setattr(dr, "DeviceRegistry", NewRegistry, raising=False)
+    monkeypatch.setattr(dr, "async_get", lambda hass: NewRegistry(), raising=False)
+    assert entity_mod.register_bank_device(None, entry, bank) == "dev-bank"
+    assert calls[0]["subentry"] == BANK_ID
+    assert calls[0]["identifiers"] == {(DOMAIN, f"bank_{BANK_ID}")}
+
+    monkeypatch.setattr(dr, "DeviceRegistry", OldRegistry, raising=False)
+    assert entity_mod.register_bank_device(None, entry, bank) is None
 
 
 class _Device:

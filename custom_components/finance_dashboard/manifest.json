@@ -27,5 +27,5 @@
     "pypdf==6.21.4"
   ],
   "single_config_entry": true,
-  "version": "0.50.1"
+  "version": "0.50.2"
 }

@@ -12,6 +12,7 @@ so removing a bank in the UI removes its devices and entities with it.
 
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -32,6 +33,7 @@ def home_currency(hass: Any) -> str:
 
 
 MAIN_DEVICE_PREFIX = "main_"
+BANK_DEVICE_MODEL = "Enable Banking (PSD2)"
 
 
 def main_device_identifier(entry: ConfigEntry) -> tuple[str, str]:
@@ -60,17 +62,49 @@ def bank_device_info(bank_id: str, title: str) -> DeviceInfo:
         identifiers={bank_device_identifier(bank_id)},
         name=title or "Bank",
         manufacturer=title or None,
-        model="Enable Banking (PSD2)",
+        model=BANK_DEVICE_MODEL,
         entry_type=DeviceEntryType.SERVICE,
     )
 
 
-def account_device_info(account: dict[str, Any], bank_id: str | None, title: str) -> DeviceInfo:
+def register_bank_device(hass: Any, entry: ConfigEntry, bank: BankLayout) -> str | None:
+    """Register the bank's device and return its id, which account devices link to.
+
+    Home Assistant 2026.8 replaced ``via_device`` (removed in 2027.8) with
+    ``via_device_id``, the id of a device that must already exist.  None on older
+    versions, where the account devices name the bank by its identifier.
+    """
+    from homeassistant.helpers import device_registry as dr
+
+    if "via_device_id" not in inspect.signature(dr.DeviceRegistry.async_get_or_create).parameters:
+        return None
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        config_subentry_id=bank.subentry_id,
+        identifiers={bank_device_identifier(bank.bank_id)},
+        name=bank.title or "Bank",
+        manufacturer=bank.title or None,
+        model=BANK_DEVICE_MODEL,
+        entry_type=DeviceEntryType.SERVICE,
+    )
+    return device.id
+
+
+def account_device_info(
+    account: dict[str, Any],
+    bank_id: str | None,
+    title: str,
+    bank_device_id: str | None = None,
+) -> DeviceInfo:
     name = account.get("custom_name") or account.get("name") or "Account"
     institution = account.get("institution") or title
     # Built in one call: newer Home Assistant versions make ``DeviceInfo`` a
     # dataclass, where setting an item afterwards is deprecated.
-    via = {"via_device": bank_device_identifier(bank_id)} if bank_id else {}
+    via: dict[str, Any] = {}
+    if bank_device_id:
+        via = {"via_device_id": bank_device_id}
+    elif bank_id:
+        via = {"via_device": bank_device_identifier(bank_id)}
     return DeviceInfo(
         identifiers={account_device_identifier(account_key(account))},
         name=f"{institution} {name}".strip(),

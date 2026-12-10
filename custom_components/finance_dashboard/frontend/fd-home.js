@@ -1348,7 +1348,8 @@ class FdHome extends HTMLElement {
   _heroScope(d, sr) {
     const hh = d.view === "household";
     if (sr.kind === "pots") return this._t(hh ? "home.hero.scope_pots_hh" : "home.hero.scope_pots");
-    if (sr.source === "plan" || sr.source === "contracts") return this._t("home.hero.scope_plan");
+    if (sr.source === "plan") return this._t("home.hero.scope_plan");
+    if (sr.source === "contracts") return this._t("home.hero.scope_contracts");
     return this._t(hh ? "home.hero.scope_accounts_hh" : "home.hero.scope_accounts");
   }
 
