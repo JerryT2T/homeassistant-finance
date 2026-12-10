@@ -1033,7 +1033,7 @@ class FdHome extends HTMLElement {
       : s;
     if (!row) return { kind: "none" };
     const income = row.income || 0, exp = row.expenses || 0;
-    return mk(income, exp, { source: "history", pending: !!s.income_pending, expected: s.expected_income_date || null, noIncome: income <= 0 });
+    return mk(income, exp, { source: "history", fromSummary: true, pending: !!s.income_pending, expected: s.expected_income_date || null, noIncome: income <= 0 });
   }
 
   _srCaption(sr, d) {
@@ -1400,13 +1400,14 @@ class FdHome extends HTMLElement {
   /**
    * True when fd-cycle-detail's strip would repeat the hero's tiles: same scope and the same
    * cycle. The hero follows the person's own payday, the detail the household's cycle; when
-   * the two differ, or the hero's income is last cycle's, the strip stays.
+   * the two differ, or the hero's income is last cycle's, the strip stays. Figures taken from
+   * /household_summary are the household cycle's by definition.
    */
   _heroIsCycleScope(d) {
     const sr = this._spielraum(d);
     const cy = d.cycle || {};
     return d.view === "person" && sr.kind === "own" && sr.source === "history" && !sr.prevIncome
-      && !!cy.start && cy.start === cy.household_start && cy.end === cy.household_end;
+      && (sr.fromSummary || (!!cy.start && cy.start === cy.household_start && cy.end === cy.household_end));
   }
 
   /** Recent bookings by day (admin only: the API sends no rows to anyone else). */
@@ -1445,7 +1446,7 @@ class FdHome extends HTMLElement {
     const out = [];
     if (admin && this._wizard === undefined) this._loadWizard();
     if (admin && this._wizard && !this._wizard.completed) out.push({ act: "wizard", blocker: true });
-    if (!this._demo && st.accounts_total === 0) out.push({ act: "connect", blocker: true });
+    if (admin && !this._demo && st.accounts_total === 0) out.push({ act: "connect", blocker: true });
     else if (admin && (st.persons === 0 || (st.accounts_total || 0) > (st.accounts_assigned || 0))) out.push({ act: "assign" });
     if (!(d.pots || []).length && !(d.reserves || []).length) out.push({ act: "addpot" });
     return out;
@@ -1462,7 +1463,7 @@ class FdHome extends HTMLElement {
     const first = this._todos(this._data || {})[0];
     if (!first) return;
     if (first.act === "wizard") this._nav("setup");
-    else if (first.act === "connect") window._fd.navigate(window._fd.INTEGRATION_PATH);
+    else if (first.act === "connect" && this._isAdmin) window._fd.navigate(window._fd.INTEGRATION_PATH);
     else if (first.act === "assign") this._nav("settings", { section: "accounts" });
     else this._openSheet(null);
   }
