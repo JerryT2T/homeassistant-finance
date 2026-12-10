@@ -32,6 +32,8 @@ Per horizon:
   without carry-over (thin dashed line); flat `0` when the carry-over leaves nothing for the week.
   `upcoming` = `{sum, count, items[top 3]}` with items `{date, label, amount, pending, category}` (pending = "vorgemerkt").
 - `cycle` and `year`: `next` (top 3 of `{date,label,amount,pending}`) + `next_total` (for "mehr anzeigen"),
+  Pending lines are named to HA admins only: everybody else gets one row for all of them in
+  `next`/`next_all` and `upcoming.items`, `{date, label: "", amount, pending: true, count}`.
   `did_you_know` (`null` | `{key, params, text}`; rule-based, `text` is English fallback), `reserves`,
   `fixed_costs_covered` (`bool|null`; null without a budget plan).
 - `cycle` only, when savings goals exist: `goals[]` (household view: shared goals; person view: own plus

@@ -150,7 +150,7 @@ All admin only, cache/config only. Errors are 400 `{error, detail}` unless noted
   existing plan positions are never overwritten (`skipped` ids). Errors: `invalid_body, unknown_series,
   unknown_owner, invalid_amount, invalid_name, duplicate, too_many`, `demo_mode`.
 - `GET /setup/goals` -> `{goals}`; `POST` goal -> 201 `{ok, goal}`; `DELETE /setup/goals/{id}` -> `{ok}` / 404.
-  Goal kinds: `target_by_date {target_amount, target_date}`, `category_cap {category, cap_amount}`,
+  Goal kinds: `target_by_date {target_amount, target_date}` (the server adds `start`, `YYYY-MM`), `category_cap {category, cap_amount}`,
   `savings_rate {rate_percent}`, `reserve_topup {reserve_id, monthly_amount}`; all take `name`, `owner`.
   Readers: `savings_goals.async_get_goals(hass)`.
 - `GET/PUT /setup/points` `{entity_id}` (`counter.*` / `input_number.*`, "" clears) -> `{entity_id, event,
@@ -215,10 +215,10 @@ Plan sign everywhere (expense positive); income positive.
   `pots_total` and the remainder so re-running never shrinks it. `fixed_total` = all active plan positions (fixed + buffer, reimbursements
   net); `pots_total` = sum of pot `cycle_budget`; `goals_total` = `reserve_topup.monthly_amount` +
   `savings_rate` % of the owner's income (the household's `income_total` for a shared goal) +
-  `target_by_date` amount / months left (the full amount in its due month, 0 once that month has
-  passed); `category_cap` adds nothing. `left_over = income - fixed - pots - goals`, `balanced = left_over >= 0`.
-  `share` = income share; `pocket_money = income - shared_total * share - own_total` (own = the person's
-  positions, pots and goals). `history` averages `household_summary.figures` over the last finished
+  `target_by_date` target_amount / months from start to due, constant (0 in the due month and after,
+  unless the goal was created in its due month: then the full amount); `category_cap` adds nothing. `left_over = income - fixed - pots - goals`, `balanced = left_over >= 0`.
+  `pocket_money` = what the configured split model leaves the person, shared positions, pots and goals
+  being the shared costs and their own ones theirs; `share` = their part of the shared costs. `history` averages `household_summary.figures` over the last finished
   cycles (`household_summary.closed_windows`, up to 12; calendar months only while no salary is known,
   never the stand-in before the first salary) that every counted account's history covers,
   counted bookings with refunds netted, so it matches the home screen for the same months;

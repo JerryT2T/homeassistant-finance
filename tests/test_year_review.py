@@ -12,9 +12,11 @@ import pytest
 from custom_components.finance_dashboard import benchmark as bm
 from custom_components.finance_dashboard import demo
 from custom_components.finance_dashboard import review as rv
-from custom_components.finance_dashboard.budget_plan import CostPosition
+from custom_components.finance_dashboard.budget_plan import BudgetPlan, CostPosition, IncomeEntry
+from custom_components.finance_dashboard.const import OWNER_SHARED
 from custom_components.finance_dashboard.household_summary import figures, owner_fields
-from custom_components.finance_dashboard.year_view import build_year, month_windows
+from custom_components.finance_dashboard.pots import status_for
+from custom_components.finance_dashboard.year_view import _month_budget, build_year, month_windows
 
 NOW = datetime(2026, 11, 8, 12, 0).astimezone()
 TODAY = NOW.date()
@@ -96,6 +98,23 @@ def test_person_saved_carries_shared_part_and_budget_includes_free_money(world):
     _n, _a, _raw, _c, plan, _clf = world
     cyc = next(c for c in p["cycles"] if c["budget"] is not None)
     assert cyc["budget"] > plan.cost_total("Anna", cyc["month"], cyc["year"])
+
+
+def test_household_year_budget_pays_one_persons_minus_from_the_others_plus():
+    """Income 3000, costs 2400: 3000 may be spent, although Anna alone is 300 short."""
+    plan = BudgetPlan(persons=["Anna", "Bert"])
+    plan.set_income(IncomeEntry(person="Anna", deposit=1500.0))
+    plan.set_income(IncomeEntry(person="Bert", deposit=1500.0))
+    for pid, owner, amount in (("rent", OWNER_SHARED, 1000.0), ("car", "Anna", 1300.0),
+                               ("phone", "Bert", 100.0)):
+        plan.upsert_position(CostPosition(id=pid, name=pid, owner=owner, amount=amount))
+    assert _month_budget(plan, 11, 2026, "household", None) == 3000.0
+    assert _month_budget(plan, 11, 2026, "person", "Anna") == 1300.0  # nothing free
+    assert _month_budget(plan, 11, 2026, "person", "Bert") == 1000.0
+    assert status_for(3200.0, 3000.0) == "knapp"  # not "good" as against 3300
+
+    plan.upsert_position(CostPosition(id="debt", name="debt", owner=OWNER_SHARED, amount=5000.0))
+    assert _month_budget(plan, 11, 2026, "household", None) == plan.cost_grand_total(11, 2026)
 
 
 def test_outliers_admin_only_with_owner_fields(world):

@@ -105,6 +105,8 @@
   "home.week.upcoming": "Wird diese Woche noch abgebucht",
   "home.pending": "vorgemerkt",
   "home.upcoming.none": "Nichts mehr angekündigt",
+  "home.upcoming.pending": "$n vorgemerkte Buchungen",
+  "home.upcoming.pending_one": "1 vorgemerkte Buchung",
   "home.cycle.title": "Zyklus",
   "home.cycle.info": "Wie der Zyklus berechnet wird",
   "home.cycle.back": "Zurück zur Übersicht",

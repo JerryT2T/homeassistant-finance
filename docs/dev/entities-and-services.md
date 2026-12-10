@@ -256,8 +256,10 @@ Home screen (`api/home.py`, `home.py`, `pots.py`, `cycle.py`):
   `viewer_person` = the calling HA user's person key or null, **also in the household view** (and
   when `view=person` degraded to household), so the UI can always offer the person/household toggle.
   Person view only: `person_budget {budget, spent, remaining, source}` = the person's own Spielraum
-  for the current cycle, plan sign, own items only. `source: "plan"` when the plan has income or
-  positions for the person: `budget` = own net plan income - own fixed costs, `spent` = own booked
+  for the current cycle, plan sign, own items only. `source: "plan"` when the plan names the person
+  and has income: `budget` = the pocket money the configured split leaves the person
+  (`household.plan_split`, so after their part of the shared costs and their own ones) + their own
+  buffers, never below 0; `spent` = own booked
   expenses in the cycle except categories an own fixed position already covers. `source: "history"`
   otherwise: `budget` = own income booked in the cycle (previous cycle if none yet; `income_window`
   `current` | `previous` says which), `spent` = all own booked expenses. `remaining = budget - spent`; transfers, chain bookings and pending items
@@ -267,6 +269,12 @@ Home screen (`api/home.py`, `home.py`, `pots.py`, `cycle.py`):
   `/household_summary` counts (in the person view `start` / `end` are the person's own cycle).
   Household view only: `unassigned {income, expenses}` = the cycle's booked money on accounts
   without an owner. It is in `totals` but never in a pot, `recent`, `next` or `did_you_know`.
+  Individual bank bookings are admin only: `recent`, and the pending lines in `next` / `next_all` (cycle,
+  year) and `week.upcoming.items`. Everybody else gets the expected recurring costs plus **one** row
+  for all remaining pending lines, `{date (today), label: "", amount (sum), pending: true, count}`; a
+  pending line that is an expected cost's own payment stays that cost. `next_total` and
+  `week.upcoming.count` count the rows served; `week.upcoming.sum`, `projection` and the pots read
+  every line for everybody.
 - `POST|PUT|DELETE /pots` - pot CRUD. Admins manage every pot; other users only their own
   personal pots (also checked against the existing owner on update/delete, so a pot cannot be
   taken over). Ids are server-generated on create. `PUT` is a partial edit: a field the body leaves out

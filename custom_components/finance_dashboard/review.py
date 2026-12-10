@@ -543,16 +543,23 @@ def hint(review: dict[str, Any], state: dict[str, Any], year_expenses: float) ->
 
 
 def snapshot(
-    txs: list[dict[str, Any]], clf: Classifier, window: tuple[date, date], review: dict[str, Any]
+    txs: list[dict[str, Any]],
+    clf: Classifier,
+    window: tuple[date, date],
+    review: dict[str, Any],
+    flows: list[tuple[dict[str, Any], dict[str, Any], float]] | tuple[()] = (),
 ) -> dict[str, Any]:
-    """Key figures at one moment, to show what the review moved."""
+    """Key figures at one moment, to show what the review moved.
+
+    ``flows``: ``counted.refund_flows``, for the settlement.
+    """
     owners: dict[str, float] = defaultdict(float)
     for tx in txs:
         day = effective_day(tx)
         if day and window[0] <= day <= window[1] and not is_income_line(tx):
             owners[clf.classify_detail(tx, day)[0]] += -amount_of(tx)
     open_groups = [g for s in review["steps"] for g in s["groups"] if not g["auto"] and s["id"] != "check"]
-    settle = settlement_balances(txs, clf, window)
+    settle = settlement_balances(txs, clf, window, flows)
     return {
         "owners": {k: round(v, 2) for k, v in owners.items()},
         "open_groups": sum(s["open_count"] for s in review["steps"] if s["id"] != "check"),
@@ -636,14 +643,16 @@ def build_report(  # noqa: PLR0913, PLR0914
     state: dict[str, Any],
     ledger_earliest: dict[str, str | None] | None = None,
     split_options: tuple | None = None,
+    flows: list[tuple[dict[str, Any], dict[str, Any], float]] | tuple[()] = (),
 ) -> dict[str, Any]:
     """G6: ``hh_year``, ``hh_cycle``, ``p_year``, ``p_cycle``, ``settle``, ``diff``.
 
     Other persons appear as totals only (income, expenses, saved); the viewer's
     own person carries the full detail.
     """
+    from .household import shared_share
     from .household_summary import cycle_windows, figures
-    from .year_view import build_year, shared_share, year_basis
+    from .year_view import build_year, year_basis
 
     booked = [t for t in txs if t.get("_status", "booked") == "booked"]
     cycle = cycle_windows(booked, today, persons_cfg)[0][0]
@@ -695,7 +704,7 @@ def build_report(  # noqa: PLR0913, PLR0914
             )
             p_year[name].update(categories=yr["categories"], split=yr["split"], cycles=yr["cycles"])
     year_window = review_window(booked, persons_cfg, today, ledger_earliest)
-    after = snapshot(booked, clf, year_window, review)
+    after = snapshot(booked, clf, year_window, review, flows)
     return {
         "hh_year": hh_year,
         "hh_cycle": hh_cycle,
@@ -703,8 +712,8 @@ def build_report(  # noqa: PLR0913, PLR0914
         "p_cycle": p_cycle,
         "settle": {
             "cycle": {"start": cycle[0].isoformat(), "end": cycle[1].isoformat(),
-                      "balances": settlement_balances(booked, clf, cycle)},
-            "year": settlement_balances(booked, clf, year_window),
+                      "balances": settlement_balances(booked, clf, cycle, flows)},
+            "year": settlement_balances(booked, clf, year_window, flows),
         },
         "diff": diff(state.get("started_snapshot") or state.get("last_before"), after),
         "reviewed_at": state.get("reviewed_at"),

@@ -62,7 +62,8 @@ typed from scratch.
 - **Ergebnis**:
   1. monthly balance: income − fixed costs − pots − savings goals = left over, with a clear
      verdict "geht auf" / "es fehlen X €";
-  2. per person: contribution and what is left as pocket money (exists in `fd-budget-plan`);
+  2. per person: contribution and what is left as pocket money, by the configured split model
+     (as in `fd-budget-plan`), shared pots and goals counting as shared costs;
   3. plan vs. history: the plan next to how the household actually lived on average over the
      imported months.
 

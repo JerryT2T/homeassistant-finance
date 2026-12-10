@@ -437,6 +437,55 @@ def model_from_plan(
     return model, plan.cost_shared(month, year)
 
 
+def split_model(
+    plan: Any, month: int, year: int, split_options: tuple | None
+) -> tuple[HouseholdModel, float]:
+    """The configured split model of that plan month and its planned shared costs.
+
+    ``split_options`` is the manager's ``(split_mode, remainder_mode, ratios,
+    category overrides)``; the 4th value is optional, ``None`` = the defaults.
+    """
+    opts = tuple(split_options or (DEFAULT_SPLIT_MODEL, "none", {}))
+    mode, remainder, ratios = opts[:3]
+    return model_from_plan(
+        plan, month, year, split_mode=mode, remainder_mode=remainder, custom_ratios=ratios,
+        category_overrides=opts[3] if len(opts) > 3 else {},
+    )
+
+
+def plan_split(
+    plan: Any, month: int, year: int, split_options: tuple | None
+) -> dict[str, SplitResult]:
+    """The plan's split of that month, keyed by person (the configured model)."""
+    model, shared = split_model(plan, month, year, split_options)
+    return {r.person: r for r in model.calculate_split(shared)}
+
+
+def shared_share(
+    plan: Any | None,
+    person: str | None,
+    persons_seen: list[str],
+    split_options: tuple | None,
+    month: int,
+    year: int,
+) -> float:
+    """The person's part (0..1) of that month's shared spending.
+
+    The one rule behind "a person's income also pays their part of the shared
+    costs" (year view, review, savings goals). The configured split model
+    decides, as on the split card; without a plan everyone in ``persons_seen``
+    carries the same part.
+    """
+    equal = 1 / len(persons_seen) if person in persons_seen else 0.0
+    if plan is None or plan.is_empty() or not plan.persons:
+        return equal
+    try:
+        model, shared = split_model(plan, month, year, split_options)
+        return model.shared_cost_ratios(shared).get(person or "", 0.0)
+    except Exception:  # noqa: BLE001 - a broken split must not break a view
+        return equal
+
+
 OVERRIDE_TOLERANCE = 0.01  # percentage points a category's shares may miss 100 by
 
 

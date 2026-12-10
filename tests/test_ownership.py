@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date
+from datetime import date, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -11,6 +11,7 @@ import pytest
 
 from custom_components.finance_dashboard import ai_provider as ai
 from custom_components.finance_dashboard.const import OWNER_SHARED
+from custom_components.finance_dashboard.counted import net_counted, refund_flows
 from custom_components.finance_dashboard.household_settle import settlement_balances
 from custom_components.finance_dashboard.household_summary import Classifier
 from custom_components.finance_dashboard.manager import AssignmentError, FinanceDashboardManager
@@ -389,3 +390,74 @@ def test_settlement_window_and_refund_netting() -> None:
     refund = _booking(15, "household", tid="own", _net_expense=True)
     assert settlement_balances([spend, refund], clf)["Anna"]["owes_household"] == 25.0
     assert settlement_balances([spend], clf, (date(2026, 6, 1), date(2026, 6, 30))) == {}
+
+
+def _settled(bill, refund, amount, window=None):
+    """Settlement of one matched refund, the way the views build it."""
+    counted = [bill, refund]
+    allocations = {refund["transactionId"]: {bill["transactionId"]: amount}}
+    clf = Classifier(None, [], {"own": "Anna"}, ["Anna", "Max"])
+    flows = refund_flows(counted, allocations)
+    return settlement_balances(net_counted(counted, allocations), clf, window, flows)
+
+
+def _refund(amount, kind, person="", day="2026-05-30"):
+    return _booking(amount, kind, person, category="income_refund", tid="refund",
+                    bookingDate=day, creditorName="", debtorName="Krankenversicherung")
+
+
+def test_a_refund_on_another_account_is_settled_by_cash_position() -> None:
+    own_bill = _booking(-200, "household", tid="own")  # Anna's, paid by the joint account
+    joint_bill = _booking(-200, "household", tid="joint")
+    to_anna = _refund(200, "person", "Anna")
+    assert _settled(joint_bill, to_anna, 200)["Anna"]["net"] == 200.0
+    assert _settled(own_bill, to_anna, 200)["Anna"]["net"] == 200.0
+
+    # Anna pays a household bill, the refund goes to the joint account.
+    paid = _booking(-200, "person", "Anna", tid="x", _owner_override="shared")
+    assert _settled(paid, _refund(200, "household"), 200)["Anna"]["net"] == -200.0
+
+    # In part: 120 of her own bill are still hers, the 80 she received too.
+    part = _settled(own_bill, _refund(80, "person", "Anna"), 80)
+    assert part["Anna"] == {"owes_household": 200.0, "household_owes": 0.0, "net": 200.0}
+    # A household bill from Max's account, refunded to Anna.
+    maxs = _booking(-200, "person", "Max", tid="y", _owner_override="shared")
+    out = _settled(maxs, to_anna, 200)
+    assert out["Max"]["net"] == -200.0 and out["Anna"]["net"] == 200.0
+
+
+def test_a_refund_on_the_bills_own_account_changes_nothing() -> None:
+    bill = _booking(-200, "household", tid="own")
+    assert _settled(bill, _refund(200, "household"), 200) == {}  # and adds no empty row
+    in_june = _refund(80, "household", day="2026-06-12")  # the next cycle
+    may, june = ((date(2026, m, 1), date(2026, m, 30)) for m in (5, 6))
+    assert _settled(bill, in_june, 80, may)["Anna"]["net"] == 120.0
+    assert _settled(bill, in_june, 80, june) == {}
+
+
+def test_a_refund_of_an_unassigned_account_is_not_settled() -> None:
+    bill = _booking(-200, "household", tid="joint")
+    assert _settled(bill, _refund(200, "open"), 200) == {}
+
+
+def test_refund_flows_never_exceed_the_bookings() -> None:
+    bill, refund = _booking(-100, "household", tid="b"), _refund(150, "person", "Anna")
+    assert refund_flows([bill, refund], {"refund": {"b": 150.0}}) == [(bill, refund, 100.0)]
+    assert refund_flows([bill], {"refund": {"b": 150.0}}) == []  # the refund does not count
+    other = {**refund, "transactionId": "second"}
+    both = {"refund": {"b": 70.0}, "second": {"b": 70.0}}
+    assert [f[2] for f in refund_flows([bill, refund, other], both)] == [70.0, 30.0]
+
+
+def test_home_settles_a_refund_that_landed_on_a_persons_account() -> None:
+    from custom_components.finance_dashboard.home import build_home
+
+    now = datetime(2026, 5, 31, 12, 0)
+    out = build_home(
+        accounts=[{"id": "j", "type": "shared"}, {"id": "a", "type": "personal", "person": "Anna"}],
+        transactions=[_booking(-200, "household", tid="bill"), _refund(200, "person", "Anna")],
+        plan=None, pots=[], recurring=[], banks=[], as_of=now, now=now, person=None,
+        view="household", horizon="cycle", refund_allocations={"refund": {"bill": 200.0}},
+    )
+    assert out["totals"] == {"income": 0, "expenses": 0}  # netting is unchanged
+    assert out["settlement"]["balances"]["Anna"]["net"] == 200.0

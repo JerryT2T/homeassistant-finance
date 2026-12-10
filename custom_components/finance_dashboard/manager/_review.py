@@ -18,7 +18,13 @@ from homeassistant.util import dt as dt_util
 
 from .. import review as rv
 from ..account_identity import account_key
-from ..counted import MOVEMENT_PAYPAL, counted_transactions, movement_reasons, net_counted
+from ..counted import (
+    MOVEMENT_PAYPAL,
+    counted_transactions,
+    movement_reasons,
+    net_counted,
+    refund_flows,
+)
 from ..household_summary import counted_transactions as _ct  # noqa: F401  (rule re-export)
 from ..labels import booking_key
 from ..merchants import merchant_key
@@ -97,6 +103,12 @@ class ReviewMixin:
         )
         return payload, txs
 
+    def _refund_flows(self) -> list[tuple[dict[str, Any], dict[str, Any], float]]:
+        """Which account each netted refund went to (``counted.refund_flows``)."""
+        return refund_flows(
+            counted_transactions(self._transactions, self._accounts), _refund_allocations_of(self)
+        )
+
     def _review_window(self, txs: list[dict[str, Any]], today: date) -> tuple[date, date]:
         return rv.review_window(txs, self.persons, today, self._ledger_earliest())
 
@@ -167,7 +179,8 @@ class ReviewMixin:
             payload, txs = self._review_build(await self._contracts_list())
             today = dt_util.now().date()
             state["started_snapshot"] = rv.snapshot(
-                txs, self._classifier(), self._review_window(txs, today), payload
+                txs, self._classifier(), self._review_window(txs, today), payload,
+                self._refund_flows(),
             )
             state["started"] = dt_util.now().isoformat()
             await mem.async_save()
@@ -182,7 +195,8 @@ class ReviewMixin:
         today = dt_util.now().date()
         state["last_before"] = state.pop("started_snapshot", None) or state.get("last_before")
         state["last_after"] = rv.snapshot(
-            txs, self._classifier(), self._review_window(txs, today), payload
+            txs, self._classifier(), self._review_window(txs, today), payload,
+            self._refund_flows(),
         )
         state["reviewed_at"] = dt_util.now().isoformat()
         state["seen"] = sorted({i for s in payload["steps"] for i in s.get("group_ids", [])})
@@ -379,4 +393,5 @@ class ReviewMixin:
             state=self._review_state(),
             ledger_earliest=self._ledger_earliest(),
             split_options=self._split_options(),
+            flows=self._refund_flows(),
         )

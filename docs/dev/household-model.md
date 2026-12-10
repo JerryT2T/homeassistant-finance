@@ -28,6 +28,10 @@ Only the persons the split pays may be named (the plan's persons, or without a p
 account persons); a stored row whose members' shares miss 100 % (it names a renamed person) is not
 applied, the model's ratios decide that area, so no part of its cost goes to no one.
 
+One helper reads the plan's split for every view: `household.split_model` / `plan_split` (pocket money:
+Start's person budget, the plan wizard's result, the year bar) and `shared_share` (a person's part of
+the shared spending: year view, review, a person's savings-rate goal).
+
 ## Account owner sets and who owns an expense (`ownership.py`)
 
 An account has exactly one owner set: `{person}`, `{person, household}`, `{household}` or none yet
@@ -66,6 +70,10 @@ booking (`_account_household_use`, `_owner_override` + `_owner_scope` booking|me
 Settlement (`household_settle.settlement_balances`): from the counted, netted bookings, personal spend
 paid from a `{H}` account is owed to the household by that person; household spend paid from a `{P}` or
 `{P,H}` account is owed by the household to the payer. `net` > 0: the person owes the household.
+A refund that lands on another account than the bill it repays is settled by cash position
+(`counted.refund_flows`): the bill counts in full where it was paid and the refund is taken off where it
+arrived, for the bill's owner and on the bill's day; on one account the two cancel out. Passing such a
+refund on by own-account transfer is not counted, as for any other repayment.
 
 ## Year, review and settlement
 
@@ -112,7 +120,12 @@ month (`window_of_month` over `windows_of_year`); the payload's `period` says wh
   then that earlier salary is the start and that person is the "anchor". The rule and "ab Gehalt X"
   are shown only behind the info button of the cycle card.
 - Pots (`pots.py`) accrue `cycle_budget / days_in_cycle` per day inside this cycle; unspent days
-  carry forward, nothing crosses the cycle boundary. Status uses the +-10 % rule.
+  carry forward, nothing crosses the cycle boundary. Status uses the +-10 % rule. A carry-over the user
+  drops ("Verwerfen") stays dropped for the rest of the cycle.
+- The automatic "Taschengeld" pot (`auto: "remainder"`, no categories of its own) takes its owner's
+  spending that nothing else covers: no other pot of theirs (reserves included) takes the booking, it
+  pays none of their own plan positions and its category is none of those positions' ("other" aside).
+  `home.mark_remainder` decides it once per booking; the pot row keeps `category_keys: []`.
 
 ## Bonus detection (planned)
 

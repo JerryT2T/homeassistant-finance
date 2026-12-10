@@ -514,7 +514,7 @@ class FdHome extends HTMLElement {
 
   _needsSummary(d) {
     if (this._budgetTotals(d).budget > 0) return false;
-    if (d.view === "person" && d.person_budget && d.person_budget.budget > 0) return false;
+    if (this._ownBudget(d)) return false;
     return this._sumGen[d.view] !== this._gen && this._sumPend[d.view] !== this._gen;
   }
 
@@ -938,9 +938,10 @@ class FdHome extends HTMLElement {
     return this._strip(d, true);
   }
 
-  /** Verdict pill next to a big number, the words of the Zyklus hero; none without a budget to judge by. */
+  /** Verdict pill next to a big number, the words of the Zyklus hero; none without a budget to judge by.
+   *  A plan that leaves nothing is a budget of 0: anything spent is then over. */
   _vpill(status, budget, free, noIncome) {
-    if (!(budget > 0) || noIncome) return "";
+    if (noIncome || !(budget > 0 || free < 0)) return "";
     const k = status === "over" || free < 0 ? "over" : status === "knapp" ? "knapp" : "good";
     return `<span class="vpill">${this._t("home.cycle.verdict." + k)}</span>`;
   }
@@ -1010,6 +1011,12 @@ class FdHome extends HTMLElement {
     return Math.max(1, (cy.days || 1) - (cy.day || 1) + 1);
   }
 
+  /** The person's own budget (/home person_budget); a plan counts even when it leaves nothing. */
+  _ownBudget(d) {
+    const pb = d.view === "person" ? d.person_budget : null;
+    return pb && (pb.budget > 0 || pb.source === "plan") ? pb : null;
+  }
+
   /**
    * The free money of this view: pots when there are any; else the person's
    * own budget (/home person_budget) or the cycle's income − spend from
@@ -1023,8 +1030,8 @@ class FdHome extends HTMLElement {
       const remaining = budget - spent;
       return { kind: "own", budget, spent, remaining, status: this._statusOf(spent, budget * soll), ...(extra || {}) };
     };
-    const pb = d.view === "person" ? d.person_budget : null;
-    if (pb && pb.budget > 0) return mk(pb.budget, pb.spent || 0, { source: pb.source, prevIncome: pb.income_window === "previous" });
+    const pb = this._ownBudget(d);
+    if (pb) return mk(pb.budget, pb.spent || 0, { source: pb.source, prevIncome: pb.income_window === "previous" });
     const s = this._sum[d.view];
     if (s === undefined || s === null) return { kind: "loading" };
     if (s === false) return { kind: "none" };
@@ -1102,10 +1109,11 @@ class FdHome extends HTMLElement {
       ${persons.length ? `<div class="h" style="margin-top:10px"><span class="muted">${this._t("home.persons.title")}</span></div>${personRows}` : ""}</section>`;
   }
 
+  /** A row with a count stands for that many pending bookings (no admin: the server names none). */
   _nextRows(items) {
-    return (items || []).map((i) => `<div class="nx"><span class="lb">${this._e(i.label)}</span>
+    return (items || []).map((i) => `<div class="nx"><span class="lb">${i.count ? this._plural("home.upcoming.pending", i.count) : this._e(i.label)}</span>
       <span class="amt">${this._m(i.amount, true)}</span>
-      <span class="mt"><small class="muted">${this._day(i.date)}</small>${i.pending ? `<span class="tag">${this._t("home.pending")}</span>` : ""}</span></div>`).join("");
+      <span class="mt"><small class="muted">${i.count ? "" : this._day(i.date)}</small>${i.pending && !i.count ? `<span class="tag">${this._t("home.pending")}</span>` : ""}</span></div>`).join("");
   }
 
   _upcoming(items, title, sum, tail) {

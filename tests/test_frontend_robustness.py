@@ -566,6 +566,7 @@ def test_home_reload_keeps_figures_and_drops_stale_answers() -> None:
             for m, one_line in (
                 ("reload", False),
                 ("_needsSummary", False),
+                ("_ownBudget", False),
                 ("_needsAccounts", True),
                 ("_loadSummary", False),
                 ("_loadAccounts", False),

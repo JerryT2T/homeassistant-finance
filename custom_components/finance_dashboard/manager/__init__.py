@@ -1290,6 +1290,8 @@ class FinanceDashboardManager(
     async def async_set_pot_carry(self, pot_id: str, action: str) -> dict[str, Any] | None:
         """Accept or drop the current week's carry-over of a pot (idempotent per week).
 
+        A drop lasts for the rest of the cycle; a later accept is for a later carry.
+
         Returns the decision (``week_start``, ``action``) or ``None`` for an unknown pot.
         """
         from ..pots import week_bounds
@@ -1356,10 +1358,10 @@ class FinanceDashboardManager(
             horizon=horizon,
             goals=goals,
             insight_inputs=insight_inputs,
+            split_options=self._split_options(),
             year_inputs=(
                 {
                     "ledger_earliest": earliest_booked_by_key(getattr(self, "_ledger", None)),
-                    "split_options": self._split_options(),
                     **(year_inputs or {}),
                 }
                 if horizon == "year"

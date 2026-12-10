@@ -105,6 +105,8 @@
   "home.week.upcoming": "Still to be debited this week",
   "home.pending": "pending",
   "home.upcoming.none": "Nothing announced",
+  "home.upcoming.pending": "$n pending bookings",
+  "home.upcoming.pending_one": "1 pending booking",
   "home.cycle.title": "Cycle",
   "home.cycle.info": "How the cycle is worked out",
   "home.cycle.back": "Back to overview",

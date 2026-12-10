@@ -11,6 +11,9 @@ Ownership and privacy (decided rules):
   shared pots only from shared accounts. An account without an owner stays
   ``open``, as in the summary and the year view: it feeds no pot and only the
   household's ``unassigned`` total.
+- **Individual bank bookings are admin only** (``include_recent``): without it
+  a pending line is in every sum but in no row list; the rows fold all of them
+  into one ``{pending, count, amount}`` without payee or category.
 - **Person view**: only that person's own pots, bookings and items.
 - **Household view**: shared pots in full; every person only as a *total*
   (budget / spent / status) - never a pot name, merchant or booking of a
@@ -31,6 +34,7 @@ from typing import Any
 
 from .budget_plan import BudgetPlan, actual_amount_to_plan_sign
 from .const import (
+    CATEGORY_OTHER,
     DEFAULT_DAILY_REFRESH,
     DEFAULT_DAILY_REFRESH_HOUR,
     DEFAULT_DAILY_REFRESH_MINUTE,
@@ -47,6 +51,7 @@ from .counted import (
     is_income_line,
     is_salary_candidate,
     net_counted,
+    refund_flows,
 )
 from .household_summary import (
     OWNER_OPEN,
@@ -70,13 +75,17 @@ from .pots import (
     POT_KIND_RESERVE,
     POT_KIND_SPEND,
     POT_OWNER_SHARED,
+    UPCOMING_TOP_N,
     Pot,
     cycle_days,
+    in_pot,
+    is_catch_all,
     pot_accepts_account,
     pot_cycle_history,
     pot_projection,
     pot_status,
     status_for,
+    upcoming_items,
     week_bounds,
     week_status,
 )
@@ -95,6 +104,7 @@ VIEWS = ("person", "household")
 FRESH_GRACE = timedelta(minutes=30)
 FRESH_UNSCHEDULED = timedelta(hours=24)
 NEXT_TOP_N = 3
+NEXT_MAX = 30
 DID_YOU_KNOW_MIN_SHARE = 0.30
 RECENT_DAYS = 14
 RECENT_MAX = 30
@@ -210,10 +220,10 @@ def _booking(
         return None
     pending = tx.get("_status") == "pending"
     income = is_income_line(tx)
+    position = None
     if income:  # income belongs to the account it landed on
         owner = owner_of(tx)
     else:  # the one chain: account default -> plan position -> user correction
-        position = None
         if plan is not None:
             positions = (
                 active.at(day.month, day.year)
@@ -240,6 +250,8 @@ def _booking(
         or str(tx.get("remittanceInformationUnstructured") or "")[:40],
         "owner": owner,
         "owner_rule": _owner_rule(tx),
+        # whose plan position this booking pays, "" when none
+        "position_owner": position.owner if position is not None else "",
         "account": str(tx.get("_account_name") or ""),
         "account_key": str(tx.get("_account_key") or ""),
         "counterparty": _counterparty_name(tx, amount),
@@ -348,16 +360,82 @@ def _without_pending_twin(
     Same creditor, a close amount and a pending date within
     :data:`_PENDING_TWIN_DAYS` of the due day: one payment, counted once.
     """
-    def twin(e: dict[str, Any]) -> bool:
-        name = str(e.get("label") or "").strip().lower()
-        return bool(name) and any(
-            str(b.get("label") or "").strip().lower() == name
-            and abs(b["date"] - e["date"]).days <= _PENDING_TWIN_DAYS
-            and abs(b["amount"] - e["amount"]) <= max(1.0, 0.1 * abs(e["amount"]))
-            for b in pending
-        )
+    return [e for e in expected if not any(_is_twin(e, b) for b in pending)]
 
-    return [e for e in expected if not twin(e)]
+
+def _is_twin(expected: dict[str, Any], pending: dict[str, Any]) -> bool:
+    """Whether the ``pending`` booking is the ``expected`` recurring cost."""
+    name = str(expected.get("label") or "").strip().lower()
+    return (
+        bool(name)
+        and str(pending.get("label") or "").strip().lower() == name
+        and abs(pending["date"] - expected["date"]).days <= _PENDING_TWIN_DAYS
+        and abs(pending["amount"] - expected["amount"]) <= max(1.0, 0.1 * abs(expected["amount"]))
+    )
+
+
+def _member_future(
+    pending: list[dict[str, Any]], expected: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """What a non-admin's rows are made of: the expected costs and the other pending lines.
+
+    The expected cost of a contract the member sees anyway stays, so its
+    pending twin is the line that goes.
+    """
+    return [*(b for b in pending if not any(_is_twin(e, b) for e in expected)), *expected]
+
+
+def _fold_pending(rows: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
+    """``rows`` with every pending bank line folded into one, without payee or category."""
+    pending = [r for r in rows if r["pending"]]
+    if not pending:
+        return rows
+    folded = {
+        "date": today.isoformat(),
+        "label": "",
+        "amount": round(sum(r["amount"] for r in pending), 2),
+        "pending": True,
+        "count": len(pending),
+    }
+    return sorted(
+        [folded, *(r for r in rows if not r["pending"])], key=lambda r: (r["date"], r["label"])
+    )
+
+
+def mark_remainder(
+    bookings: list[dict[str, Any]], pots: list[Pot], active: ActivePositions
+) -> None:
+    """Mark the spending a person's "Taschengeld" pot takes (``in_remainder``).
+
+    Pocket money is what is left after the person's own pots and plan
+    positions, so it takes the owner's spending that neither covers: no other
+    pot of theirs (reserves too) takes the booking, it pays none of their own
+    plan positions, and its category is not one of theirs. "Other" is no such
+    category: one uncategorised position must not hide all uncategorised
+    spending.
+    """
+    others = {
+        p.owner: [q for q in pots if q.owner == p.owner and not is_catch_all(q)]
+        for p in pots
+        if is_catch_all(p)
+    }
+    planned: dict[tuple[str, int, int], set[str]] = {}
+    for b in bookings:
+        owner, day = b["owner"], b["date"]
+        if owner not in others or not _expense_or_upcoming(b):
+            continue
+        key = (owner, day.month, day.year)
+        if key not in planned:
+            planned[key] = {
+                p.category
+                for p in active.at(day.month, day.year)
+                if p.owner == owner and p.category != CATEGORY_OTHER
+            }
+        b["in_remainder"] = (
+            b.get("position_owner") != owner
+            and b["category"] not in planned[key]
+            and not any(in_pot(p, b) for p in others[owner])
+        )
 
 
 def _pot_bookings(pot: Pot, bookings: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -544,6 +622,8 @@ def _goal_rows(  # noqa: PLR0913
     today: date,
     person: str | None,
     reserves: list[dict[str, Any]],
+    plan_month: tuple[int, int],
+    split_options: tuple | None = None,
 ) -> list[dict[str, Any]]:
     """Savings-goal progress, each goal over the cycle of its owner (one counting rule).
 
@@ -554,7 +634,12 @@ def _goal_rows(  # noqa: PLR0913
     same period. The figures are ``household_summary.figures`` over each
     window; ``transactions`` are already counted and netted, pending ones stay
     out. Rows keep the order of ``goals``.
+
+    A person's savings rate also pays their part of the window's shared
+    spending (``household.shared_share`` of ``plan_month``, the month the
+    ``window`` goes by), as in the year view.
     """
+    from .household import shared_share
     from .household_summary import Classifier, figures
     from .savings_goals import goal_owner, goal_progress
 
@@ -566,7 +651,14 @@ def _goal_rows(  # noqa: PLR0913
         win = household_window if goal_owner(goal) == "shared" else window
         if win not in figs:
             figs[win] = figures(booked, win, clf)
-        out += goal_progress([goal], figs[win], win, today, person=person, reserves=reserves)
+        owner, part = goal_owner(goal), 0.0
+        if goal.get("kind") == "savings_rate" and owner != "shared":
+            shared = figs[win]["owners"].get(OWNER_SHARED, {}).get("expenses", 0.0)
+            seen = list(dict.fromkeys([*plan_people, owner]))
+            part = shared * shared_share(plan, owner, seen, split_options, *plan_month)
+        out += goal_progress(
+            [goal], figs[win], win, today, person=person, reserves=reserves, shared_part=part
+        )
     return out
 
 
@@ -734,15 +826,20 @@ def _person_budget(
     plan: BudgetPlan | None,
     cycle: tuple[date, date],
     plan_month: tuple[int, int],
+    split_options: tuple | None = None,
 ) -> dict[str, Any]:
     """The person's own Spielraum for the cycle (own items only, plan sign).
 
-    ``plan``: own plan income minus own fixed costs of ``plan_month`` (the
-    month the cycle goes by, ``household_summary.month_of_cycle``, never the
-    calendar month of today); ``spent`` skips bookings in
-    categories an own fixed position already covers (they are inside the fixed
-    costs, counting them again would eat the Spielraum twice).
-    ``history``: own income received in the cycle (previous cycle when none yet)
+    ``plan``: the pocket money the configured split leaves the person in
+    ``plan_month`` (the month the cycle goes by,
+    ``household_summary.month_of_cycle``, never the calendar month of today),
+    so after their part of the shared costs and their own ones, plus their own
+    buffers, whose spending still counts in ``spent``; never below 0. ``spent``
+    skips bookings in categories an own fixed position already covers (they
+    are inside the fixed costs, counting them again would eat the Spielraum
+    twice).
+    ``history`` (the person is in no plan, it has no income, or its split does
+    not work out): own income received in the cycle (previous cycle when none yet)
     against all own spending; ``income_window`` says which of the two.
     """
     start, end = cycle
@@ -764,17 +861,27 @@ def _person_budget(
             **extra,
         }
 
-    if plan is not None and not plan.is_empty():
-        own = plan.positions_for(person)
-        income = plan.income_net(person)
-        if income > 0 or own:
-            fixed = {
-                p.category
-                for p in own
-                if p.kind == POSITION_KIND_FIXED and p.is_active(*plan_month)
-            }
-            budget = income - plan.fixed_total(*plan_month, owner=person)
-            return _result(budget, _own_spent(fixed), "plan")
+    split = None
+    if (
+        plan is not None
+        and not plan.is_empty()
+        and person in plan.persons
+        and plan.income_net_total() > 0
+    ):
+        from .household import plan_split
+
+        try:
+            split = plan_split(plan, *plan_month, split_options).get(person)
+        except Exception:  # noqa: BLE001 - a broken split must not break Start
+            _LOGGER.debug("Split of the plan failed", exc_info=True)
+    if split is not None:
+        fixed = {
+            p.category
+            for p in plan.positions_for(person)
+            if p.kind == POSITION_KIND_FIXED and p.is_active(*plan_month)
+        }
+        budget = split.spielgeld + plan.buffer_total(*plan_month, owner=person)
+        return _result(max(0.0, budget), _own_spent(fixed), "plan")
 
     span = (end - start).days + 1
     prev = (start - timedelta(days=span), start - timedelta(days=1))
@@ -835,12 +942,17 @@ def build_home(  # noqa: PLR0912, PLR0915
     year_inputs: dict[str, Any] | None = None,
     goals: list[dict[str, Any]] | None = None,
     insight_inputs: dict[str, Any] | None = None,
+    split_options: tuple | None = None,
     refresh_schedule: tuple[int, int] | None = (
         DEFAULT_DAILY_REFRESH_HOUR,
         DEFAULT_DAILY_REFRESH_MINUTE,
     ),
 ) -> dict[str, Any]:
-    """Assemble the home contract. ``view`` degrades to household without a person."""
+    """Assemble the home contract. ``view`` degrades to household without a person.
+
+    ``include_recent`` says the caller is an HA admin: only then does any row
+    list name individual bank bookings (booked or pending).
+    """
     today = now.date()
     # Refunds are netted over the booked lines alone, as the summary and the
     # sensors do; a pending line must not decide where a booked credit goes.
@@ -862,6 +974,7 @@ def build_home(  # noqa: PLR0912, PLR0915
     all_bookings = [
         b for tx in transactions if (b := _booking(tx, today, plan, plan_people, active))
     ]
+    mark_remainder(all_bookings, pots, active)
     scope_owner = person  # None = whole household
     scope = [b for b in all_bookings if scope_owner is None or b["owner"] == scope_owner]
 
@@ -1043,7 +1156,9 @@ def build_home(  # noqa: PLR0912, PLR0915
         out["questions"] = questions  # internal: admin question list, not in the public home view
 
     if view == "person" and person:
-        out["person_budget"] = _person_budget(person, scope, plan, cycle, plan_month)
+        out["person_budget"] = _person_budget(
+            person, scope, plan, cycle, plan_month, split_options
+        )
 
     out["setup"] = setup_block(accounts, persons_cfg, len(pots), user_mapped=user_mapped)
 
@@ -1073,29 +1188,37 @@ def build_home(  # noqa: PLR0912, PLR0915
 
     # Items still to come: pending bookings + expected recurring costs.
     owner_by_creditor: dict[str, str] = {}
+    position_by_creditor: dict[str, str] = {}
     for tx in transactions:  # newest first: first hit is the latest
         name = str(tx.get("creditorName") or "").strip().lower()
         if name and name not in owner_by_creditor:
             b = _booking(tx, today, plan, plan_people, active)
             if b:
                 owner_by_creditor[name] = b["owner"]
-    future = [
+                position_by_creditor[name] = b["position_owner"]
+    to_come = [
         b
         for b in all_bookings
         if b["pending"] and _expense(b) and b["bank_amount"] < 0 and (scope_owner is None or b["owner"] == scope_owner)
     ]
-    future += _without_pending_twin(
-        [
-            r
-            for r in _upcoming_recurring(recurring or [], owner_by_creditor, today, end)
-            if scope_owner is None or r["owner"] == scope_owner
-        ],
-        future,
-    )
-    if view == "household":
-        # Other persons' items stay private: only shared ones carry a label.
-        future = [b for b in future if b["owner"] == POT_OWNER_SHARED]
-    future.sort(key=lambda b: (b["date"], b["label"]))
+    expected = [
+        {**r, "position_owner": position_by_creditor.get(r["label"].strip().lower(), "")}
+        for r in _upcoming_recurring(recurring or [], owner_by_creditor, today, end)
+        if scope_owner is None or r["owner"] == scope_owner
+    ]
+    mark_remainder(expected, pots, active)
+
+    def _own_by_day(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        # Household: other persons' items stay private, only shared ones carry a label.
+        return sorted(
+            (b for b in items if view == "person" or b["owner"] == POT_OWNER_SHARED),
+            key=lambda b: (b["date"], b["label"]),
+        )
+
+    # ``future`` is what the sums read; ``listed`` what the caller's rows may
+    # name: an individual bank booking is for admins only.
+    future = _own_by_day([*to_come, *_without_pending_twin(expected, to_come)])
+    listed = future if include_recent else _own_by_day(_member_future(to_come, expected))
 
     def _item(b: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -1114,9 +1237,7 @@ def build_home(  # noqa: PLR0912, PLR0915
             b["amount"]
             for b in scope
             if _expense(b) and not b["pending"] and b["date"] == today
-            and any(
-                b["category"] in p.category_keys and p.owner == b["owner"] for p in scope_spend
-            )
+            and any(in_pot(p, b) for p in scope_spend)
         )
         out["today"] = {
             "spent": round(spent_today, 2),
@@ -1134,11 +1255,19 @@ def build_home(  # noqa: PLR0912, PLR0915
                     week_bookings.append(b)
         week_bookings += [b for b in future if week_bounds(today)[0] <= b["date"] <= week_bounds(today)[1]]
         out["week"] = week_status(scope_spend, week_bookings, cycle, today)
+        if not include_recent:
+            rows = _fold_pending(
+                upcoming_items(listed, scope_spend, today, week_bounds(today)[1]), today
+            )
+            out["week"]["upcoming"].update(items=rows[:UPCOMING_TOP_N], count=len(rows))
 
     if horizon in ("cycle", "year"):
-        out["next"] = [_item(b) for b in future if b["date"] <= end][:NEXT_TOP_N]
-        out["next_total"] = len([b for b in future if b["date"] <= end])
-        out["next_all"] = [_item(b) for b in future if b["date"] <= end][:30]
+        rows = [_item(b) for b in listed if b["date"] <= end]
+        if not include_recent:
+            rows = _fold_pending(rows, today)
+        out["next"] = rows[:NEXT_TOP_N]
+        out["next_total"] = len(rows)
+        out["next_all"] = rows[:NEXT_MAX]
         out["did_you_know"] = _did_you_know(scope if view == "person" else
                                             [b for b in scope if b["owner"] == POT_OWNER_SHARED],
                                             cycle, today)
@@ -1164,7 +1293,7 @@ def build_home(  # noqa: PLR0912, PLR0915
         out["goals"] = _goal_rows(
             goals, transactions, plan=plan, recurring=recurring, plan_people=plan_people,
             window=cycle, household_window=household_window, today=today, person=person,
-            reserves=reserves,
+            reserves=reserves, split_options=split_options, plan_month=plan_month,
         )
 
     if view == "household" and horizon == "cycle" and insight_inputs is not None:
@@ -1185,6 +1314,7 @@ def build_home(  # noqa: PLR0912, PLR0915
                 [t for t in transactions if t.get("_status", "booked") == "booked"],
                 _Clf(plan, recurring, None, plan_people),
                 cycle,
+                refund_flows(booked, refund_allocations),
             ),
         }
 
@@ -1206,7 +1336,7 @@ def build_home(  # noqa: PLR0912, PLR0915
             contracts=extra.get("contracts"),
             is_admin=include_recent,
             ledger_earliest=extra.get("ledger_earliest"),
-            split_options=extra.get("split_options"),
+            split_options=extra.get("split_options") or split_options,
             benchmark_teaser=extra.get("benchmark_teaser") if include_recent else None,
             review=extra.get("review") if include_recent else {
                 "reviewed_at": (extra.get("review") or {}).get("reviewed_at")

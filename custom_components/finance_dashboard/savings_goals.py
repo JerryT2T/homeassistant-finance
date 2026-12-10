@@ -2,7 +2,8 @@
 
 Four kinds, each with the fields it needs:
 
-* ``target_by_date``  ``target_amount`` by ``target_date`` (``YYYY-MM-DD``)
+* ``target_by_date``  ``target_amount`` by ``target_date`` (``YYYY-MM-DD``); the
+  server adds ``start`` (``YYYY-MM``), the month its monthly amount counts from
 * ``category_cap``    monthly ``cap_amount`` for a ``category``
 * ``savings_rate``    ``rate_percent`` (0-100) of net income
 * ``reserve_topup``   ``monthly_amount`` set aside for the reserve ``reserve_id``
@@ -15,6 +16,7 @@ reads one cycle's ``household_summary.figures`` (cache only).
 
 from __future__ import annotations
 
+import logging
 import re
 import uuid
 from datetime import date
@@ -22,8 +24,11 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
 
 STORAGE_KEY = f"{DOMAIN}.savings_goals"
 STORAGE_VERSION = 1
@@ -100,14 +105,36 @@ def _store(hass: HomeAssistant) -> Store:
     return store
 
 
+def _this_month() -> str:
+    return dt_util.now().strftime("%Y-%m")
+
+
+def _backfill_start(goals: list[dict[str, Any]]) -> bool:
+    """Give every dated goal from before ``start`` existed this month as its start."""
+    from .plan_wizard import goal_start
+
+    changed = False
+    for goal in goals:
+        if goal.get("kind") == "target_by_date" and goal_start(goal) is None:
+            goal["start"] = _this_month()
+            changed = True
+    return changed
+
+
 async def async_get_goals(hass: HomeAssistant) -> list[dict[str, Any]]:
-    """All goals (cache read)."""
+    """All goals (cache read). Stores a dated goal's missing ``start`` once."""
     try:
         raw = await _store(hass).async_load()
     except Exception:  # noqa: BLE001 - a broken file must not break readers
-        raw = None
-    goals = raw.get("goals") if isinstance(raw, dict) else None
-    return [g for g in goals if isinstance(g, dict)] if isinstance(goals, list) else []
+        return []
+    stored = raw.get("goals") if isinstance(raw, dict) else None
+    goals = [g for g in stored if isinstance(g, dict)] if isinstance(stored, list) else []
+    if _backfill_start(goals):
+        try:
+            await _store(hass).async_save({"goals": goals})
+        except Exception:  # noqa: BLE001 - a failed write must not break readers
+            _LOGGER.warning("The start month of a savings goal could not be saved")
+    return goals
 
 
 async def async_add_goal(
@@ -117,6 +144,8 @@ async def async_add_goal(
     if len(goals) >= MAX_GOALS:
         raise GoalError("too_many_goals", "Goal limit reached")
     goal = {"id": uuid.uuid4().hex[:12], **validate_goal(raw, valid_owners)}
+    if goal["kind"] == "target_by_date":
+        goal["start"] = _this_month()  # set here: the rate is spread from this month on
     goals.append(goal)
     await _store(hass).async_save({"goals": goals})
     return goal
@@ -155,11 +184,15 @@ def _cap_row(goal: dict[str, Any], fig: dict[str, Any], bucket: str, share: floa
     }
 
 
-def _rate_row(goal: dict[str, Any], fig: dict[str, Any], bucket: str | None) -> dict:
+def _rate_row(
+    goal: dict[str, Any], fig: dict[str, Any], bucket: str | None, shared_part: float = 0.0
+) -> dict:
     from .pots import KNAPP_TOLERANCE, STATUS_GOOD, STATUS_KNAPP, STATUS_OVER
 
     scope = fig if bucket is None else (fig.get("owners") or {}).get(bucket) or {}
     income, expenses = float(scope.get("income") or 0), float(scope.get("expenses") or 0)
+    if bucket is not None:  # the household's expenses hold the shared ones already
+        expenses += shared_part
     target = float(goal.get("rate_percent") or 0)
     rate = round((income - expenses) / income * 100, 1) if income > 0 else None
     status = None
@@ -213,6 +246,7 @@ def goal_progress(  # noqa: PLR0913
     *,
     person: str | None = None,
     reserves: list[dict[str, Any]] | None = None,
+    shared_part: float = 0.0,
 ) -> list[dict[str, Any]]:
     """How the current cycle is going against each visible goal (pure).
 
@@ -226,10 +260,15 @@ def goal_progress(  # noqa: PLR0913
     * ``category_cap``    spent vs. the cap, status by the pots' ±10 % rule
                           against the pro-rata cap of the elapsed days
     * ``savings_rate``    ``(income - expenses) / income`` vs. ``rate_percent``
-                          (None while the cycle has no income yet)
-    * ``target_by_date``  the monthly set-aside and the months left; no
-                          "saved so far" (nothing defines it); ``overdue``
-                          once the target month has passed (asks for 0)
+                          (None while the cycle has no income yet); a person's
+                          expenses include ``shared_part``, the part of the
+                          window's shared spending their income pays, as in
+                          the year view
+    * ``target_by_date``  the monthly set-aside (``plan_wizard.goal_monthly``:
+                          target_amount / months from start to due, constant)
+                          and the months left; no "saved so far" (nothing
+                          defines it); ``overdue`` once the target month has
+                          passed (asks for 0)
     * ``reserve_topup``   the monthly amount and the balance of the reserve pot
                           named by ``reserve_id`` (id or name), when there is one
     """
@@ -248,7 +287,7 @@ def goal_progress(  # noqa: PLR0913
         if kind == "category_cap":
             extra = _cap_row(goal, fig, bucket, share)
         elif kind == "savings_rate":
-            extra = _rate_row(goal, fig, None if owner == "shared" else bucket)
+            extra = _rate_row(goal, fig, None if owner == "shared" else bucket, shared_part)
         elif kind == "target_by_date":
             extra = _target_row(goal, today)
         elif kind == "reserve_topup":

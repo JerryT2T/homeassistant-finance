@@ -247,11 +247,50 @@ def test_result_math_and_sign_convention() -> None:
     assert r["left_over"] == 4000 - 1240 - 460 - 500
     assert r["balanced"] is True
     anna, max_ = r["per_person"]
+    # The default split pools the income: shared = 1200 + 400 + 100 = 1700, the rest by two.
+    assert anna["share"] == 0.5 and max_["share"] == 0.5
+    assert anna["pocket_money"] == 1150 - 300
+    assert max_["pocket_money"] == 1150 - (40 + 60 + 100)
+    _adds_up(r)
+
+    r = pw.build_result(_plan(), pots, goals, TODAY, hist, ("proportional", "none", {}, {}))
+    anna, max_ = r["per_person"]
     assert anna["share"] == 0.75 and max_["share"] == 0.25
-    # shared = 1200 + 400 + 100 = 1700
     assert anna["pocket_money"] == round(3000 - 1700 * 0.75 - 300, 2)
     assert max_["pocket_money"] == round(1000 - 1700 * 0.25 - (40 + 60 + 100), 2)
-    assert sum(p["pocket_money"] for p in r["per_person"]) == pytest.approx(r["left_over"], abs=0.02)
+    _adds_up(r)
+
+
+def _adds_up(r: dict) -> None:
+    """Every euro left over is somebody's pocket money: no shared cost goes to nobody."""
+    assert sum(p["pocket_money"] for p in r["per_person"]) == pytest.approx(
+        r["left_over"], abs=0.02
+    )
+
+
+def test_result_charges_shared_pots_and_goals_under_category_overrides() -> None:
+    pots = [Pot(id="a", name="Food", owner="shared", cycle_budget=400,
+                category_keys=["groceries"]),
+            Pot(id="b", name="Misc", owner="shared", cycle_budget=100,
+                category_keys=["leisure", "media"])]
+    goals = [{"kind": "reserve_topup", "owner": "shared", "monthly_amount": 60},
+             {"kind": "reserve_topup", "monthly_amount": 40}]  # no owner: shared
+    options = ("equal", "none", {}, {"groceries": {"Anna": 1.0, "Max": 0.0}})
+    r = pw.build_result(_plan(), pots, goals, TODAY, {}, options)
+    _adds_up(r)
+    anna, max_ = r["per_person"]
+    # Food is Anna's alone; rent 1200, misc 100 and the goals' 100 by halves.
+    assert anna["pocket_money"] == 3000 - 400 - 700
+    assert max_["pocket_money"] == 1000 - 700 - 40
+
+
+def test_result_without_income_still_charges_the_shared_costs() -> None:
+    plan = _plan()
+    plan.income.clear()
+    for mode in ("pooled_equal", "equal", "proportional"):
+        r = pw.build_result(plan, [], [], TODAY, {}, (mode, "none", {}, {}))
+        _adds_up(r)
+        assert [p["pocket_money"] for p in r["per_person"]] == [-600.0, -640.0]
 
 
 def test_result_not_balanced_when_overspent() -> None:
@@ -401,6 +440,21 @@ def test_shared_savings_rate_uses_household_income() -> None:
     assert pw.build_result(_plan(), [], [person], TODAY, {})["goals_total"] == 100.0
 
 
+def test_goal_monthly_is_one_rate_from_the_start_to_the_due_month() -> None:
+    goal = {"kind": "target_by_date", "owner": "Anna", "target_amount": 1200,
+            "target_date": "2026-12-31", "start": "2026-01"}
+    paid = [pw.goal_monthly(goal, 0.0, date(2026, m, 15)) for m in range(1, 13)]
+    assert [round(p, 2) for p in paid] == [109.09] * 11 + [0.0]
+    assert sum(paid) == pytest.approx(1200.0)
+    assert pw.goal_monthly(goal, 0.0, date(2027, 1, 1)) == 0.0  # overdue
+    # created in its due month: the full amount at once
+    late = {**goal, "start": "2026-12"}
+    assert pw.goal_monthly(late, 0.0, date(2026, 12, 1)) == 1200.0
+    # no usable start, or one still to come: from today on
+    for start in (None, "bogus", "2026-13", "2026-11"):
+        assert pw.goal_monthly({**goal, "start": start}, 0.0, date(2026, 6, 1)) == 200.0
+
+
 # --- endpoints ----------------------------------------------------------------------------------
 
 
@@ -424,6 +478,7 @@ def api(monkeypatch):
         persons=[{"name": "Anna", "payday": {"day": 27, "confirmed": True}}],
         pots=[], _accounts=[], _transactions=[], _ledger=ledger, demo_mode=False,
         budget_plan=_plan(), async_set_income=set_income,
+        _split_options=lambda: ("pooled_equal", "none", {}, {}),
     )
     monkeypatch.setattr(view_mod, "_get_manager", lambda hass: mgr)
 
@@ -595,10 +650,12 @@ async def test_complete_upserts_remainder_pots(api, monkeypatch) -> None:
     _goals_none(api, monkeypatch)
     manual = Pot(id="manual", name="Taschengeld", owner="Anna", cycle_budget=5)
     mgr.pots.append(manual)
+    options = ("proportional", "none", {}, {})  # the configured model, not the default
+    mgr._split_options = lambda: options
     view = api.mod.FinanceDashboardPlanWizardView
 
-    expected = {r["person"]: r["pocket_money"]
-                for r in pw.build_result(_plan(), [manual], [], TODAY, {})["per_person"]}
+    planned = pw.build_result(_plan(), [manual], [], TODAY, {}, options)
+    expected = {r["person"]: r["pocket_money"] for r in planned["per_person"]}
     assert expected["Anna"] > 0
 
     r = await _view(view).put(_request(True, body={"complete": True}))
