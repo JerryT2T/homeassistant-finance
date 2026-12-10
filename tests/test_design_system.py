@@ -406,6 +406,18 @@ def test_layers_open_and_close_the_same_way() -> None:
             assert "leaveLayer(" in src, f"{path.name}: its layer does not fade out (leaveLayer)"
 
 
+def test_closing_celebration_does_not_play_its_entry_again() -> None:
+    """#152: leaveLayer() re-inserts the node, which restarts every animation inside it."""
+    rules = [
+        (sel, " ".join(body.split()))
+        for sel, body in _flat_rules(_no_comments(_src("fd-questions.js")))
+    ]
+    stop = rules.index((".celebrate.leaving *", "animation: none;"))
+    for name in (".celebrate .center", ".star", ".confetti"):
+        at = [i for i, (sel, body) in enumerate(rules) if sel == name and "animation:" in body]
+        assert at and max(at) < stop, f"{name}: its entry outranks the exit rule"
+
+
 def test_closed_layers_cannot_get_stuck() -> None:
     """#152: an exit is cut short by a timer and skipped under reduced motion."""
     shared = _src("fd-shared-styles.js")

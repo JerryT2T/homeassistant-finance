@@ -723,6 +723,53 @@ const d = h._data, tick = () => new Promise((r) => setTimeout(r, 0)), out = {};
     }
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
+def test_home_side_column_leaves_no_empty_container() -> None:
+    """#178: a member whose side cards are all empty gets no blank column and no bare "Mehr"."""
+    home = _src("fd-home.js")
+    parts = [
+        "class H {",
+        *(
+            _block(home, rf"^  {m}\(.*?\) \{{.*?^  \}}$")
+            for m in ("_sideHtml", "_paintSide")
+        ),
+        "}",
+    ]
+    harness = """
+const out = {};
+for (const card of ["", "<section></section>"]) {
+  for (const horizon of ["today", "week", "cycle"]) {
+    const side = { innerHTML: "", querySelector: () => null };
+    let solo = null;
+    const layout = { classList: { toggle: (c, on) => { if (c === "solo") solo = on; } } };
+    const none = () => "";
+    const h = Object.assign(new H(), {
+      _horizon: horizon, _t: (k) => k, _current: () => ({}), _placeCycleDetail() {},
+      _optimise: none, _history: none, _accounts: none, _adjust: none, _manage: () => card,
+      shadowRoot: { getElementById: (id) => (id === "side" ? side : layout) },
+    });
+    h._paintSide();
+    out[`${horizon}${card ? "+" : ""}`] = [
+      solo, side.innerHTML.includes("moreset"), side.innerHTML.includes("cdslot"),
+    ];
+  }
+}
+console.log(JSON.stringify(out));
+"""
+    done = subprocess.run(
+        ["node", "-e", "\n".join([*parts, harness])],
+        capture_output=True, text=True, encoding="utf-8", check=True, timeout=60,
+    )
+    assert json.loads(done.stdout) == {
+        "today": [True, False, False], "week": [True, False, False],
+        "cycle": [False, False, True],
+        "today+": [False, False, False], "week+": [False, False, False],
+        "cycle+": [False, True, True],
+    }
+    assert re.search(r"^  \.layout\.hl, \.layout\.solo \{ display: block; \}$", home, re.M)
+    assert re.search(r"^  \.layout\.solo \.side \{ display: none; \}$", home, re.M)
+
+
 def test_cycle_detail_follows_a_home_reload() -> None:
     src = _src("fd-home.js")
     place = _block(src, r"^  _placeCycleDetail\(\) \{.*?^  \}$")

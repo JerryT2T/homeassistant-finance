@@ -122,6 +122,8 @@ const CSS = `
 .hsay { margin: 0 0 8px; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .hlist details summary { min-height: var(--fd-touch); display: flex; align-items: center; color: var(--fd-a-tx); font-weight: 500; cursor: pointer; }
 .celebrate.still .star { animation: none; }
+/* leaveLayer() re-inserts the closed layer, which would start its entry again */
+.celebrate.leaving * { animation: none; }
 /* SHARED_CSS stops the rest; without its fall the confetti has nothing to show */
 @media (prefers-reduced-motion: reduce) { .confetti { display: none; } }
 `;

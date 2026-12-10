@@ -78,7 +78,7 @@ Buchungen → Datenstand, Rücklagen, Töpfe, Konten, Jahresbilanz), or is left 
 fixed/variable and plan-vs-actual without data, Budget anpassen with fewer than two pots). A member never gets an
 action the backend would refuse: no setup, plan or import buttons, and pot buttons only for their own pots.
 
-Desktop side column (`@container ≥ 760 px`, purple ◆ marker):
+Desktop side column (`@container ≥ 760 px`, purple ◆ marker; with nothing to show the page falls back to one column):
 
 | Horizon | Side column |
 |---|---|

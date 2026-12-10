@@ -346,7 +346,8 @@ select { appearance: none; -webkit-appearance: none; padding-right: 32px; backgr
   .fresh .t { display: inline; }
   .seg .wide { display: inline; }
   .seg .narrow { display: none; }
-  .layout.hl { display: block; }
+  .layout.hl, .layout.solo { display: block; }
+  .layout.solo .side { display: none; }
   .layout.hl .main { min-height: 0; padding-bottom: 0; } /* the side column follows below and keeps clear of the pill */
   .layout.hl .side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; align-items: start; }
   .layout.hl .side #cdslot { grid-column: 1 / -1; }
@@ -727,7 +728,10 @@ class FdHome extends HTMLElement {
     const side = this.shadowRoot.getElementById("side");
     if (!side) return;
     const d = this._current();
-    side.innerHTML = d && !this._err ? this._sideHtml(d) : "";
+    const html = d && !this._err ? this._sideHtml(d) : "";
+    side.innerHTML = html;
+    // Every card in it may be empty for a member: an empty column must not squeeze the page.
+    this.shadowRoot.getElementById("layout").classList.toggle("solo", !!d && !html);
     const more = side.querySelector("#more");
     if (more) more.addEventListener("toggle", () => { this._moreOpen = more.open; });
     const sugd = side.querySelector("#sugd");
@@ -1670,7 +1674,8 @@ class FdHome extends HTMLElement {
   _sideHtml(d) {
     let h = "";
     if (this._horizon === "cycle") {
-      return `<div id="cdslot"></div><details class="moreset" id="more"${this._moreOpen ? " open" : ""}><summary class="card">${this._t("home.more.title")}</summary><div class="more-in">${this._optimise(d, false)}${this._history(d)}${this._accounts(d)}${this._manage(d)}</div></details>`;
+      const more = this._optimise(d, false) + this._history(d) + this._accounts(d) + this._manage(d);
+      return `<div id="cdslot"></div>${more ? `<details class="moreset" id="more"${this._moreOpen ? " open" : ""}><summary class="card">${this._t("home.more.title")}</summary><div class="more-in">${more}</div></details>` : ""}`;
     }
     else if (this._horizon === "week") h += this._adjust(d);
     else if (this._horizon === "year") h += this._optimise(d, true);
