@@ -89,7 +89,8 @@ pot_shortfall | price_increase | projected_shortfall`, each with its own toggle 
 `price_increase` adds `previous`, `change_pct` and `special_termination` (the persistent
 notification then says "Sonderkündigung möglich"). `projected_shortfall`: `amount` is the gap in
 whole euros, `date` the cycle end.
-`person` = account owner or `"shared"` (automations route on it). `amount` is rounded absolute
+`person` = the booking's owner (`plan_match.resolve_owner`), `"shared"`, or `""` while nobody is
+assigned (automations route on it). `amount` is rounded absolute
 (null for consent) - allowed because `events.py` events carry amounts. No IBAN/account number.
 The `persistent_notification` is visible to all HA users, so it is generic: kind + person, and
 the merchant only for shared items; never amounts.

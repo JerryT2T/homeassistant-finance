@@ -38,11 +38,12 @@ notifications off, and the contract store keeps their markers.
 Delivery
 --------
 * HA event ``finance_dashboard_exception``. Payload: ``kind``, ``person``
-  (owner or ``"shared"``), ``merchant`` (display name), ``amount`` (rounded,
+  (owner, ``"shared"`` or ``""`` while nobody is assigned), ``merchant`` (display name), ``amount`` (rounded,
   allowed because ``events.py`` events carry amounts too), ``date``. Never an
   IBAN or account number.
 * ``persistent_notification`` is visible to every HA user, so it is generic:
-  kind + person, and the merchant only for shared items. Its text follows the
+  kind + person, and the merchant only for shared items - by the booking's own
+  owner (``plan_match.resolve_owner``), not the account's. Its text follows the
   Home Assistant language (de, else en).
 * Each exception is delivered once (hashed id in the wizard store, pruned).
 
@@ -60,6 +61,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from statistics import median
 from typing import Any
@@ -78,7 +80,7 @@ from .cycle import (
     typical_length,
 )
 from .entity import home_currency
-from .household_summary import person_incomes
+from .household_summary import Classifier, owner_fields, person_incomes
 from .life_areas import is_income
 from .setup_wizard import (
     amount_of,
@@ -154,9 +156,30 @@ def _debits(transactions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def _owner_resolver(manager: Any) -> Callable[[dict[str, Any]], str]:
+    """``tx -> owner`` from the one chain: ``"shared"``, a person or ``""`` (open).
+
+    With the manager's plan when it has one; without it the booking's own
+    corrections, rules and account still decide.
+    """
+    clf = Classifier(None, None)
+    build = getattr(manager, "_classifier", None)
+    if build is not None:
+        try:
+            clf = build()
+        except Exception:  # no plan must not stop the checks
+            _LOGGER.exception("Owner lookup without the household plan")
+    return lambda tx: str(owner_fields(clf, tx)["owner"])
+
+
 def detect_large_debits(
-    transactions: list[dict[str, Any]], today: date, factor: float, threshold: float
+    transactions: list[dict[str, Any]],
+    today: date,
+    factor: float,
+    threshold: float,
+    owner_of: Callable[[dict[str, Any]], str] | None = None,
 ) -> list[dict[str, Any]]:
+    owner_of = owner_of or _owner_resolver(None)
     debits = _debits(transactions)
     history: dict[str, list[float]] = defaultdict(list)
     for t in debits:
@@ -172,11 +195,16 @@ def detect_large_debits(
         relative = len(past) >= MIN_MERCHANT_HISTORY and amount > factor * median(past)
         absolute = threshold > 0 and amount > threshold
         if relative or absolute:
-            out.append(_exc("large_debit", _tx_id(t), tx_owner(t), merchant_of(t), amount, day))
+            out.append(_exc("large_debit", _tx_id(t), owner_of(t), merchant_of(t), amount, day))
     return out
 
 
-def detect_double_charges(transactions: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
+def detect_double_charges(
+    transactions: list[dict[str, Any]],
+    today: date,
+    owner_of: Callable[[dict[str, Any]], str] | None = None,
+) -> list[dict[str, Any]]:
+    owner_of = owner_of or _owner_resolver(None)
     groups: dict[tuple[str, float], list[tuple[date, dict[str, Any]]]] = defaultdict(list)
     for t in _debits(transactions):
         day = day_of(t)
@@ -184,11 +212,14 @@ def detect_double_charges(transactions: list[dict[str, Any]], today: date) -> li
     out = []
     for items in groups.values():
         items.sort(key=lambda x: x[0])
-        for (d1, _), (d2, t2) in zip(items, items[1:], strict=False):
+        for (d1, t1), (d2, t2) in zip(items, items[1:], strict=False):
             if 0 <= (d2 - d1).days <= DOUBLE_CHARGE_DAYS and 0 <= (today - d2).days <= LOOKBACK_DAYS:
+                owner = owner_of(t2)
+                if owner == "shared":
+                    # one private booking of the pair keeps the merchant private
+                    owner = owner_of(t1)
                 out.append(
-                    _exc("double_charge", _tx_id(t2), tx_owner(t2), merchant_of(t2),
-                         amount_of(t2), d2)
+                    _exc("double_charge", _tx_id(t2), owner, merchant_of(t2), amount_of(t2), d2)
                 )
     return out
 
@@ -289,15 +320,17 @@ def detect_all(
     persons: list[dict[str, Any]],
     today: date,
     settings: dict[str, Any],
+    owner_of: Callable[[dict[str, Any]], str] | None = None,
 ) -> list[dict[str, Any]]:
     found: list[dict[str, Any]] = []
     if settings.get("large_debit"):
         found += detect_large_debits(
             transactions, today,
             float(settings["large_debit_factor"]), float(settings["large_debit_threshold"]),
+            owner_of,
         )
     if settings.get("double_charge"):
-        found += detect_double_charges(transactions, today)
+        found += detect_double_charges(transactions, today, owner_of)
     if settings.get("missing_salary"):
         found += detect_missing_salary(transactions, persons, today)
     return found
@@ -376,7 +409,8 @@ def detect_price_increases(
             continue
         last = round(abs(float(pc.get("last") or 0)), 2)
         exc = _exc(
-            "price_increase", f"{c['id']}:{last:.2f}", str(c.get("owner") or "shared"),
+            # "" = nobody assigned yet: not shared, so its name stays out of the notice
+            "price_increase", f"{c['id']}:{last:.2f}", str(c.get("owner") or ""),
             str(c.get("display_name") or c.get("creditor") or ""), last, day,
         )
         exc["previous"] = round(abs(float(pc.get("previous") or 0)), 2)
@@ -446,6 +480,7 @@ def consent_exceptions(banks: list[dict[str, Any]], today: date) -> list[dict[st
 _TEXT = {
     "de": {
         "exception": "Bitte kurz ansehen für {who}: {what}{detail}.",
+        "exception_open": "Bitte kurz ansehen: {what}{detail}.",
         "household": "den Haushalt",
         "termination": ", Sonderkündigung möglich",
         "digest_title": "Finance – Wochenüberblick",
@@ -456,6 +491,7 @@ _TEXT = {
     },
     "en": {
         "exception": "Please take a look, for {who}: {what}{detail}.",
+        "exception_open": "Please take a look: {what}{detail}.",
         "household": "the household",
         "termination": ", special termination possible",
         "digest_title": "Finance – Weekly overview",
@@ -611,7 +647,7 @@ def deliver_exception(hass: HomeAssistant, exc: dict[str, Any]) -> None:
         hass,
         exc["id"],
         "Finance",
-        text["exception"].format(who=who, what=what, detail=detail),
+        text["exception" if who else "exception_open"].format(who=who, what=what, detail=detail),
     )
 
 
@@ -687,7 +723,7 @@ def _exceptions(
     settings: dict[str, Any],
 ) -> list[dict[str, Any]]:
     """Every enabled exception kind; one failing check does not stop the others."""
-    found = detect_all(transactions, manager.persons, today, settings)
+    found = detect_all(transactions, manager.persons, today, settings, _owner_resolver(manager))
     if settings.get("consent_expiring"):
         found += consent_exceptions(manager.get_bank_status(), today)
     if settings.get("pot_shortfall"):
