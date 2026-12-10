@@ -6,7 +6,7 @@ DOMAIN = "finance_dashboard"
 PLATFORMS = ["sensor", "number", "select"]
 
 # Version — must match manifest.json and companion config.yaml
-VERSION = "0.47.0"
+VERSION = "0.48.0"
 
 # Panel
 PANEL_URL_PATH = "finance-dashboard"
@@ -33,6 +33,9 @@ STORAGE_KEY_AUDIT = f"{DOMAIN}_audit_log"
 # present) are exempt from the ASPSP 4/day rule entirely, so a 429 there
 # is a transient upstream condition and gets a short pause instead.
 RATE_LIMIT_BACKOFF_HOURS = 6
+# A 401/403 received while the local clock is off by more than this is blamed
+# on the clock: the request JWT carries local times and lives 60 s.
+CLOCK_SKEW_TOLERANCE_SECONDS = 30
 RATE_LIMIT_ATTENDED_BACKOFF_MINUTES = 15
 STORAGE_VERSION = 1
 
@@ -70,6 +73,17 @@ MAX_FETCH_DAYS = 365
 # as the bank gives, stepping down when it rejects the period.
 HISTORY_BACKFILL_DAYS = (3650, 730, 365, DEFAULT_FETCH_DAYS)
 TRANSACTION_MAX_PAGES = 200
+# A bank whose full-history window timed out or failed (5xx) is asked for it
+# again only after this many days, or after a re-link.
+BACKFILL_RETRY_DAYS = 7
+
+# Seconds one Enable Banking request may take.  A transaction page gets longer:
+# FinTS-backed banks assemble years of bookings before they answer.
+REQUEST_TIMEOUT_SECONDS = 30
+TRANSACTION_TIMEOUT_SECONDS = 90
+REQUEST_CONNECT_TIMEOUT_SECONDS = 15
+# Pause before the one retry of an attended call (a background call has none).
+ATTENDED_RETRY_DELAY_SECONDS = 2.5
 
 # Bank config subentries + consent expiry
 SUBENTRY_TYPE_BANK = "bank"

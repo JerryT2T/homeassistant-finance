@@ -3,10 +3,15 @@
 Entities (all read the shared coordinator / manager cache — never the bank):
 
 * per account: balance, available balance (only if the bank reports one),
-  last update (diagnostic)
+  last update (diagnostic, disabled by default)
 * per bank: consent valid until, consent state, fetch budget used today,
-  blocked until, last error (the last four diagnostic)
+  blocked until, last error (the last four diagnostic; budget used and
+  blocked until disabled by default — the panel shows both)
 * main device: total balance (optional) and the monthly summary
+
+Monetary units: an account sensor uses its account's currency; the aggregates
+use the one currency the accounts share (else the Home Assistant currency), and
+the total never adds two currencies.
 """
 
 from __future__ import annotations
@@ -26,7 +31,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .account_identity import account_key, balance_unique_id
+from .account_identity import (
+    AVAILABLE_BALANCE_UNIQUE_ID_SUFFIX,
+    LAST_UPDATE_UNIQUE_ID_SUFFIX,
+    account_key,
+    balance_unique_id,
+    total_balance_unique_id,
+)
 from .balances import amount_of, pick_available, pick_balance
 from .const import BANK_ERROR_OPTIONS, CONSENT_STATES, DOMAIN
 from .coordinator import FinanceDashboardCoordinator
@@ -35,6 +46,7 @@ from .entity import (
     account_device_info,
     async_bank_layout,
     bank_device_info,
+    home_currency,
 )
 from .freshness import public_refresh_stats
 from .iban_mask import mask_iban
@@ -73,13 +85,13 @@ async def async_setup_entry(
     runtime = get_runtime(entry)
     coordinator: FinanceDashboardCoordinator = runtime.coordinator
     manager = runtime.manager
-    accounts = entry.data.get("accounts", [])
+    layout = await async_bank_layout(manager, entry)
 
     # Bank entities first: account devices reference the bank device (via_device).
     known_available: set[str] = set()
     pending_available: list[tuple[Any, dict[str, Any], str]] = []
 
-    for bank in await async_bank_layout(manager, entry):
+    for bank in layout:
         entities: list[SensorEntity] = [
             BankConsentValidUntilSensor(coordinator, bank.bank_id, bank.title),
             BankConsentStateSensor(coordinator, bank.bank_id, bank.title),
@@ -103,8 +115,13 @@ async def async_setup_entry(
 
     main: list[SensorEntity] = []
     if entry.options.get("enable_total_balance_sensor", False):
+        accounts = [a for bank in layout for a in bank.accounts]
         main.append(TotalBalanceSensor(coordinator, entry, accounts))
-    main.append(MonthlySummarySensor(coordinator, entry))
+    main.append(
+        MonthlySummarySensor(
+            coordinator, entry, [a for bank in layout for a in bank.accounts]
+        )
+    )
     async_add_entities(main, update_before_add=False)
 
     if pending_available:
@@ -246,7 +263,7 @@ class AccountAvailableBalanceSensor(_AccountEntity):
     _attr_state_class = SensorStateClass.TOTAL
     _attr_translation_key = "available_balance"
     _attr_suggested_display_precision = 2
-    _suffix = "_available_balance"
+    _suffix = AVAILABLE_BALANCE_UNIQUE_ID_SUFFIX
 
     def __init__(self, coordinator, account, bank_id=None, bank_title="") -> None:
         super().__init__(coordinator, account, bank_id, bank_title)
@@ -266,8 +283,9 @@ class AccountLastUpdateSensor(_AccountEntity):
 
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
     _attr_translation_key = "last_update"
-    _suffix = "_last_update"
+    _suffix = LAST_UPDATE_UNIQUE_ID_SUFFIX
 
     @property
     def _latest(self) -> datetime | None:
@@ -345,6 +363,7 @@ class BankBudgetUsedSensor(_BankEntity):
     """Background fetches spent today (the bank allows 4)."""
 
     _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
     _attr_translation_key = "budget_used"
     _attr_state_class = SensorStateClass.MEASUREMENT
     _suffix = "_budget_used"
@@ -363,6 +382,7 @@ class BankBudgetUsedSensor(_BankEntity):
 class BankBlockedUntilSensor(_BankEntity):
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
     _attr_translation_key = "blocked_until"
     _suffix = "_blocked_until"
 
@@ -393,7 +413,13 @@ class BankLastErrorSensor(_BankEntity):
 
 
 class TotalBalanceSensor(FinanceMainEntity, SensorEntity):
-    """Aggregated balance across all linked accounts."""
+    """Aggregated balance across the linked accounts, in one currency only.
+
+    If every account reports in the same currency, that is the unit. With
+    mixed currencies only the accounts in the Home Assistant currency are
+    added up; the others are listed in ``excluded_accounts``. Two currencies
+    are never added together.
+    """
 
     _attr_device_class = SensorDeviceClass.MONETARY
     _attr_state_class = SensorStateClass.TOTAL
@@ -407,38 +433,62 @@ class TotalBalanceSensor(FinanceMainEntity, SensorEntity):
     ) -> None:
         super().__init__(coordinator, entry)
         self._accounts = accounts
-        self._attr_unique_id = f"{DOMAIN}_total_balance"
-        self._attr_native_unit_of_measurement = entry.options.get("currency", "EUR")
+        self._attr_unique_id = total_balance_unique_id(DOMAIN)
         self._attr_suggested_display_precision = 2
 
-    def _items(self) -> list[tuple[str, float]]:
-        """``(label, balance)`` per account that reports one.
+    def _items(self) -> list[tuple[str, float, str | None]]:
+        """``(label, balance, currency)`` per account that reports one.
 
         A list, not a dict keyed by the masked IBAN: cards and PayPal have no
         IBAN, and two IBANs can share their last four digits. Keyed by label,
         all but one of them silently dropped out of the total.
         """
-        out: list[tuple[str, float]] = []
+        out: list[tuple[str, float, str | None]] = []
         for account in self._accounts:
-            amount = amount_of(pick_balance(_raw_balances(self.coordinator, account["id"])))
+            balance = pick_balance(_raw_balances(self.coordinator, account["id"]))
+            amount = amount_of(balance)
             if amount is None:
                 continue
             label = mask_iban(
                 account.get("iban"),
                 str(account.get("custom_name") or account.get("name") or "?"),
             )
-            out.append((label, amount))
+            currency = account.get("currency") or (
+                (balance or {}).get("balanceAmount") or {}
+            ).get("currency")
+            out.append((label, amount, str(currency).upper() if currency else None))
         return out
 
-    def _amounts(self) -> dict[str, float]:
-        """Per-account balances for the attribute; a repeated label gets a suffix."""
-        out: dict[str, float] = {}
-        for label, amount in self._items():
+    def _split(self) -> tuple[str, list[tuple[str, float]], list[tuple[str, str]]]:
+        """``(unit, included (label, amount), excluded (label, currency))``.
+
+        An account without a currency counts as the unit's currency.
+        """
+        items = self._items()
+        known = {cur for _, _, cur in items if cur}
+        unit = next(iter(known)) if len(known) == 1 else home_currency(self.hass)
+        included = [(label, amount) for label, amount, cur in items if cur in (None, unit)]
+        excluded = [(label, str(cur)) for label, _, cur in items if cur not in (None, unit)]
+        return unit, included, excluded
+
+    @staticmethod
+    def _unique_labels(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        """Label -> value; a repeated label gets a suffix."""
+        out: dict[str, Any] = {}
+        for label, value in pairs:
             key, n = label, 2
             while key in out:
                 key, n = f"{label} ({n})", n + 1
-            out[key] = amount
+            out[key] = value
         return out
+
+    def _amounts(self) -> dict[str, float]:
+        """Per-account balances that are part of the total."""
+        return self._unique_labels(self._split()[1])
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        return self._split()[0]
 
     @property
     def available(self) -> bool:
@@ -446,12 +496,19 @@ class TotalBalanceSensor(FinanceMainEntity, SensorEntity):
 
     @property
     def native_value(self) -> float | None:
-        items = self._items()
-        return sum(amount for _, amount in items) if items else None
+        included = self._split()[1]
+        return sum(amount for _, amount in included) if included else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return {"accounts": self._amounts(), "account_count": len(self._accounts)}
+        _, included, excluded = self._split()
+        attrs: dict[str, Any] = {
+            "accounts": self._unique_labels(included),
+            "account_count": len(self._accounts),
+        }
+        if excluded:
+            attrs["excluded_accounts"] = self._unique_labels(excluded)
+        return attrs
 
 
 class MonthlySummarySensor(FinanceMainEntity, SensorEntity):
@@ -465,11 +522,28 @@ class MonthlySummarySensor(FinanceMainEntity, SensorEntity):
     # per-category breakdown and refresh stats are not written to the database.
     _unrecorded_attributes = frozenset({"categories", "last_refresh_stats"})
 
-    def __init__(self, coordinator: FinanceDashboardCoordinator, entry: ConfigEntry) -> None:
+    def __init__(
+        self,
+        coordinator: FinanceDashboardCoordinator,
+        entry: ConfigEntry,
+        accounts: list[dict[str, Any]] | None = None,
+    ) -> None:
         super().__init__(coordinator, entry)
+        self._accounts = accounts or []
         self._attr_unique_id = f"{DOMAIN}_monthly_summary"
-        self._attr_native_unit_of_measurement = entry.options.get("currency", "EUR")
         self._attr_suggested_display_precision = 2
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        """The accounts' shared currency, else the Home Assistant currency.
+
+        The sums are of the bookings as the bank reports them, never converted:
+        a foreign-currency household must not see them relabelled.
+        """
+        known = {
+            str(a["currency"]).upper() for a in self._accounts if a.get("currency")
+        }
+        return next(iter(known)) if len(known) == 1 else home_currency(self.hass)
 
     @property
     def native_value(self) -> float | None:

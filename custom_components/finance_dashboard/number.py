@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 
-from homeassistant.components.number import NumberEntity, NumberMode
+from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
@@ -21,7 +21,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import DEFAULT_CATEGORIES, DOMAIN
-from .entity import AdminGatedEntityMixin, main_device_info
+from .entity import AdminGatedEntityMixin, home_currency, main_device_info
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -53,7 +53,7 @@ class BudgetLimitNumber(AdminGatedEntityMixin, NumberEntity, RestoreEntity):
     _attr_native_min_value = 0
     _attr_native_max_value = 10000
     _attr_native_step = 10
-    _attr_native_unit_of_measurement = "EUR"
+    _attr_device_class = NumberDeviceClass.MONETARY
     _attr_has_entity_name = True
     _attr_entity_category = EntityCategory.CONFIG
 
@@ -68,6 +68,11 @@ class BudgetLimitNumber(AdminGatedEntityMixin, NumberEntity, RestoreEntity):
         # state in async_added_to_hass() if the entity has been seen
         # before.
         self._attr_native_value = 0.0
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        """The Home Assistant currency; EUR before the entity is added."""
+        return home_currency(self.hass)
 
     async def async_added_to_hass(self) -> None:
         """Restore the previously set budget limit, if any."""
@@ -94,8 +99,4 @@ class BudgetLimitNumber(AdminGatedEntityMixin, NumberEntity, RestoreEntity):
         await self._async_require_admin()
         self._attr_native_value = value
         self.async_write_ha_state()
-        _LOGGER.debug(
-            "Budget limit for %s set to %.2f EUR",
-            self._category,
-            value,
-        )
+        _LOGGER.debug("Budget limit for %s updated", self._category)

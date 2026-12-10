@@ -1306,6 +1306,7 @@ def test_merchant_refund_on_paypal_is_no_top_up():
 def test_refund_is_matched_to_the_counted_side(frozen):
     mgr = _manager([tx("a1", -60, 10, "PayPal"), pp_line(-60, 10, "Apotheke", cat="health")])
     assert mgr.get_refund_analysis()["allocations"] == {}
+    mgr._derive_version = 1  # the analysis is cached per data version
     from custom_components.finance_dashboard import refund_matcher
 
     seen = []

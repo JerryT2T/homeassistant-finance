@@ -1,56 +1,44 @@
-"""Tests for _sanitize_log — standalone regex tests (S1).
+"""The Enable Banking log sanitizer (S1): the real function, not a copy of it."""
 
-The sanitizer logic lives in enablebanking_client.py but the regexes are
-pure-Python with no HA or network dependencies, so we duplicate the patterns
-here for fast, isolated testing. The actual function is also imported and
-tested directly via the regex-only path.
-"""
-import re
+from __future__ import annotations
 
-# ---------------------------------------------------------------------------
-# Inline copy of the patterns (ensures test stays in sync with the source)
-# ---------------------------------------------------------------------------
+import pytest
 
-_RE_IBAN = re.compile(r'\b[A-Z]{2}\d{2}[A-Z0-9]{4}\d{7,25}\b')
-_RE_ACCOUNT_ID = re.compile(r'\b\d{16,19}\b')
-_RE_AMOUNT = re.compile(r'\b\d+[.,]\d{2}\s*(?:EUR|€)\b', re.IGNORECASE)
+from custom_components.finance_dashboard.enablebanking_client import _sanitize_log
 
-
-def _sanitize_log(text: str) -> str:
-    """Mirror of enablebanking_client._sanitize_log for isolated testing."""
-    text = _RE_IBAN.sub("***IBAN***", text)
-    text = _RE_ACCOUNT_ID.sub("***ACCOUNT***", text)
-    text = _RE_AMOUNT.sub("***AMOUNT***", text)
-    return text
+# Published documentation examples, no real accounts.
+IBANS = [
+    "DE89370400440532013000",
+    "DE89 3704 0044 0532 0130 00",
+    "DE89-3704-0044-0532-0130-00",
+    "de89370400440532013000",
+    "de89 3704 0044 0532 0130 00",
+    "MT84MALT011000012345MTLCAST001S",
+]
 
 
-# ---------------------------------------------------------------------------
-# Test cases
-# ---------------------------------------------------------------------------
-
-
-def test_iban_masked():
-    """German IBAN must be replaced with ***IBAN***."""
-    raw = '{"iban": "DE89370400440532013000", "status": "ok"}'
-    result = _sanitize_log(raw)
-    assert "DE89370400440532013000" not in result
-    assert "***IBAN***" in result
+@pytest.mark.parametrize("iban", IBANS)
+def test_iban_masked_in_every_spelling(iban):
+    assert _sanitize_log(f'{{"iban": "{iban}", "status": "ok"}}') == (
+        '{"iban": "***IBAN***", "status": "ok"}'
+    )
 
 
 def test_account_id_masked():
     """16-19 digit numeric strings (card / account IDs) must be masked."""
-    raw = "account_id=1234567890123456 rejected"
-    result = _sanitize_log(raw)
+    result = _sanitize_log("account_id=1234567890123456 rejected")
     assert "1234567890123456" not in result
     assert "***ACCOUNT***" in result
 
 
-def test_eur_amount_masked():
-    """Monetary amounts with EUR suffix must be masked."""
-    raw = "balance: 1234.56 EUR available"
-    result = _sanitize_log(raw)
-    assert "1234.56 EUR" not in result
-    assert "***AMOUNT***" in result
+@pytest.mark.parametrize(
+    "amount",
+    ["1234.56 EUR", "1.234,56 EUR", "12 345,67 EUR", "12,50 €", "0.99EUR", "1.234.567,89 eur"],
+)
+def test_amount_masked_whole(amount):
+    """No digit of the amount survives, at the end of the text either."""
+    assert _sanitize_log(f"balance: {amount}") == "balance: ***AMOUNT***"
+    assert _sanitize_log(f"balance: {amount}, available") == "balance: ***AMOUNT***, available"
 
 
 def test_combined_pii_all_masked():
@@ -72,5 +60,4 @@ def test_combined_pii_all_masked():
 def test_clean_text_unchanged():
     """Text without any PII must pass through unmodified."""
     raw = '{"error": "consent_required", "code": "ERR_429"}'
-    result = _sanitize_log(raw)
-    assert result == raw
+    assert _sanitize_log(raw) == raw

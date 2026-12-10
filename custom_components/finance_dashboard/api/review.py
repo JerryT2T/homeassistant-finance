@@ -6,6 +6,7 @@
 * ``GET  /api/finance_dashboard/review/report``        hh_year, hh_cycle, p_year, p_cycle, settle, diff
 * ``POST /api/finance_dashboard/review/start``         store the before-snapshot (idempotent)
 * ``POST /api/finance_dashboard/review/confirm``       confirm a group -> rule (95 %)
+* ``POST /api/finance_dashboard/review/link``          undo / restore a PayPal pair
 * ``POST /api/finance_dashboard/review/ai``            AI pass over groups (consent + budget)
 * ``POST /api/finance_dashboard/review/complete``      store ``reviewed_at`` + seen groups
 
@@ -20,7 +21,7 @@ from homeassistant.components.http import HomeAssistantView
 
 from ..const import DOMAIN
 from ..manager._questions import QuestionError
-from ._helpers import _get_manager, admin_denied
+from ._helpers import _get_manager, admin_denied, question_error_response
 
 
 async def _body(request: web.Request) -> dict | None:
@@ -51,7 +52,7 @@ class _ReviewView(HomeAssistantView):
         return manager, demo, None
 
     def _bad(self, err: QuestionError) -> web.Response:
-        return self.json({"error": err.code, "detail": err.detail}, status_code=400)
+        return question_error_response(self, err)
 
 
 class FinanceDashboardReviewView(_ReviewView):
@@ -131,6 +132,28 @@ class FinanceDashboardReviewConfirmView(_ReviewView):
             return self._bad(e)
 
 
+class FinanceDashboardReviewLinkView(_ReviewView):
+    """``POST {booking, action: reject|restore}``: undo an automatic PayPal pair, or redo it."""
+
+    url = f"/api/{DOMAIN}/review/link"
+    name = f"api:{DOMAIN}:review:link"
+
+    async def post(self, request: web.Request) -> web.Response:
+        manager, demo, err = self._setup(request)
+        if err is not None:
+            return err
+        body = await _body(request)
+        if body is None:
+            return self.json({"error": "invalid_body"}, status_code=400)
+        booking, action = body.get("booking"), body.get("action")
+        if demo:
+            return self.json({"booking": booking, "action": action, "demo": True})
+        try:
+            return self.json(await manager.async_review_link(booking=booking, action=action))
+        except QuestionError as e:
+            return self._bad(e)
+
+
 class FinanceDashboardReviewAiView(_ReviewView):
     """``POST {group_ids: [...]}``: AI pass; ``reason`` says why nothing happened."""
 
@@ -176,6 +199,7 @@ VIEWS = [
     FinanceDashboardReviewReportView,
     FinanceDashboardReviewStartView,
     FinanceDashboardReviewConfirmView,
+    FinanceDashboardReviewLinkView,
     FinanceDashboardReviewAiView,
     FinanceDashboardReviewCompleteView,
 ]

@@ -19,9 +19,9 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 from homeassistant.helpers.json import json_bytes
 from homeassistant.helpers.storage import Store
@@ -51,7 +51,7 @@ MigrateFunc = Callable[[int, int, Any], Awaitable[Any]]
 # Keys that are derived (from rules / user settings), never ledger data.
 _DERIVED_PREFIXES = ("_account_", "_transfer", "_refund_")
 _DERIVED_KEYS = ("category", "_own_category", "_owner_override", "_owner_scope", "_series_owner",
-                 "_ai_tendency", "_household_categories", "_net_expense")
+                 "_ai_tendency", "_household_categories", "_net_expense", "_paypal_link_rejected")
 PENDING_MATCH_DAYS = 3
 SHORT_ANSWER_DAYS = 31
 _STRING_FIELDS = (
@@ -67,7 +67,22 @@ _STRING_FIELDS = (
 
 
 class StorageDecryptError(Exception):
-    """An encrypted store could not be decrypted (key lost or file damaged)."""
+    """An encrypted store could not be decrypted (key lost or file damaged).
+
+    ``months`` names the raw-archive files concerned, when it is about those.
+    """
+
+    def __init__(self, message: str = "", months: Iterable[str] = ()) -> None:
+        super().__init__(message)
+        self.months = list(months)
+
+
+class ArchiveRead(NamedTuple):
+    """What :meth:`RawArchive.async_read_all` found."""
+
+    snapshots: list[dict[str, Any]]
+    unreadable: list[str]  # indexed months whose file cannot be decrypted
+    missing: list[str]  # indexed months whose file is gone
 
 
 def _serialise(payload: Any) -> bytes:
@@ -756,7 +771,9 @@ class RawArchive:
                 raise
         await self.async_prune(now)
         if unreadable:
-            raise StorageDecryptError(f"raw archive unreadable: {', '.join(unreadable)}")
+            raise StorageDecryptError(
+                f"raw archive unreadable: {', '.join(unreadable)}", unreadable
+            )
         return written
 
     async def _writable_month(
@@ -819,15 +836,23 @@ class RawArchive:
         data = await self._month_store(month).async_load()
         return list((data or {}).get("snapshots", []))
 
-    async def async_read_all(self) -> list[dict[str, Any]]:
+    async def async_read_all(self) -> ArchiveRead:
         """Every archived snapshot, oldest first, including unflushed ones.
 
-        Raises :class:`StorageDecryptError` when any month is unreadable — a
-        rebuild from a partial archive would silently lose history.
+        A month that cannot be read is skipped and named, so that a rebuild
+        does not take the rest for the whole history (``merge_uncovered``).
         """
-        snapshots: list[dict[str, Any]] = []
+        read = ArchiveRead([], [], [])
         for month in sorted({*await self._load_index(), *self._unindexed}):
-            snapshots.extend(await self.async_read_month(month))
-        snapshots.extend(self._pending)
-        snapshots.sort(key=lambda s: str(s.get("fetched_at") or ""))
-        return snapshots
+            try:
+                data = await self._month_store(month).async_load()
+            except StorageDecryptError:
+                read.unreadable.append(month)
+                continue
+            if data is None:
+                read.missing.append(month)
+                continue
+            read.snapshots.extend(data.get("snapshots") or [])
+        read.snapshots.extend(self._pending)
+        read.snapshots.sort(key=lambda s: str(s.get("fetched_at") or ""))
+        return read

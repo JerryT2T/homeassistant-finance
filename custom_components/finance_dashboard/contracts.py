@@ -65,6 +65,7 @@ from .series_confidence import REASON_OWN_NAME, own_name_contract
 from .settlement import MAX_MANUAL as MAX_MANUAL_SETTLEMENTS
 from .settlement import TRAIT_USAGE_BASED
 from .settlement import expected as expected_settlement
+from .storage_guard import StorageReadOnlyError, clear_read_only_issue, raise_read_only_issue
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -327,7 +328,13 @@ def answer_fields(qtype: str, answer: str, item: dict[str, Any]) -> dict[str, An
 
 
 class ContractStore:
-    """Persists contract fields and the already-notified deadlines."""
+    """Persists contract fields and the already-notified deadlines.
+
+    A file that could not be read is kept (``storage_guard``): the store runs
+    empty and read-only, user edits are refused before anything changes, and
+    the background paths (learned aliases, notified markers) keep their state
+    in memory without saving.
+    """
 
     def __init__(self, hass: HomeAssistant) -> None:
         self._store = Store(hass, STORAGE_VERSION, STORAGE_KEY_CONTRACTS)
@@ -340,12 +347,17 @@ class ContractStore:
         self.structure = ContractStructure(hass)  # merges / splits / assignments, own store
         self._aliases_changed = False
         self._loaded = False
+        # False after a load error: the file is kept, saves are refused.
+        self.writable = True
+        self.load_error: str | None = None
 
     async def async_load(self) -> None:
         try:
             raw = await self._store.async_load()
-        except Exception:
-            _LOGGER.exception("Contract load failed - starting empty")
+        except Exception as exc:
+            _LOGGER.exception("Contract load failed - starting empty, the file is kept unwritten")
+            self.writable = False
+            self.load_error = type(exc).__name__
             raw = None
         if isinstance(raw, dict):
             for sid, item in (raw.get("contracts") or {}).items():
@@ -365,7 +377,23 @@ class ContractStore:
         await self.structure.async_load()
         self._loaded = True
 
+    def check_writable(self) -> None:
+        """Raise :class:`StorageReadOnlyError` before an edit that could not be saved."""
+        if not getattr(self, "writable", True):
+            raise StorageReadOnlyError(STORAGE_KEY_CONTRACTS)
+
     async def async_save(self) -> None:
+        """Persist the store; refused while the stored file could not be read.
+
+        Callers check :meth:`check_writable` before editing; a refused save
+        still drops the user's fields and manual contracts it would have
+        written (back to the empty state the failed load left). Learned
+        aliases and notified markers stay in memory: they are relearned, and
+        a marker kept in memory stops an event from firing twice.
+        """
+        if not getattr(self, "writable", True):
+            self.contracts, self.manual = {}, {}
+            raise StorageReadOnlyError(STORAGE_KEY_CONTRACTS)
         await self._store.async_save(
             {
                 "contracts": {sid: c.to_dict() for sid, c in self.contracts.items()},
@@ -383,8 +411,13 @@ class ContractStore:
             self._aliases_changed = True
 
     async def async_save_if_changed(self) -> None:
-        """Persist aliases learned during a detection pass."""
-        if self._aliases_changed:
+        """Persist aliases learned during a detection pass.
+
+        A background save: while the file could not be read it is skipped
+        (the aliases stay in memory and are learned again), never raised --
+        a page load must not write the empty state over the user's file.
+        """
+        if self._aliases_changed and getattr(self, "writable", True):
             await self.async_save()
 
     def get(self, sid: str) -> Contract:
@@ -490,12 +523,19 @@ class ContractStructure:
         self.merges: dict[str, list[str]] = {}  # target id -> merged ids
         self.splits: dict[str, str] = {}  # payee key -> split mode
         self.assignments: dict[str, str] = {}  # booking key -> series id
+        # False after a load error: the file is kept, saves are refused.
+        self.writable = True
+        self.load_error: str | None = None
 
     async def async_load(self) -> None:
         try:
             raw = await self._store.async_load()
-        except Exception:
-            _LOGGER.exception("Contract overrides load failed - starting empty")
+        except Exception as exc:
+            _LOGGER.exception(
+                "Contract overrides load failed - starting empty, the file is kept unwritten"
+            )
+            self.writable = False
+            self.load_error = type(exc).__name__
             raw = None
         if not isinstance(raw, dict):
             return
@@ -509,7 +549,16 @@ class ContractStructure:
         }
         self.assignments = {str(k): str(v) for k, v in (raw.get("assignments") or {}).items() if k and v}
 
+    def check_writable(self) -> None:
+        """Raise :class:`StorageReadOnlyError` before an edit that could not be saved."""
+        if not getattr(self, "writable", True):
+            raise StorageReadOnlyError(STORAGE_KEY_OVERRIDES)
+
     async def async_save(self) -> None:
+        """Persist; refused (and the in-memory edits dropped) while read-only."""
+        if not getattr(self, "writable", True):
+            self.merges, self.splits, self.assignments = {}, {}, {}
+            raise StorageReadOnlyError(STORAGE_KEY_OVERRIDES)
         await self._store.async_save(
             {"merges": self.merges, "splits": self.splits, "assignments": self.assignments}
         )
@@ -621,7 +670,17 @@ async def async_get_store(hass: HomeAssistant) -> ContractStore:
         store = ContractStore(hass)
         domain_data[_STORE_KEY] = store
         await store.async_load()
+        _report_load(hass, STORAGE_KEY_CONTRACTS, store)
+        _report_load(hass, STORAGE_KEY_OVERRIDES, store.structure)
     return store
+
+
+def _report_load(hass: HomeAssistant, storage_key: str, store: Any) -> None:
+    """The read-only repair for a file that could not be read; cleared once it loads."""
+    if getattr(store, "writable", True):
+        clear_read_only_issue(hass, storage_key)
+    else:
+        raise_read_only_issue(hass, storage_key, str(getattr(store, "load_error", "") or "Exception"))
 
 
 # ---------------------------------------------------------------------------
@@ -1008,7 +1067,8 @@ def _contract_view(s: dict[str, Any], c: Contract, today: date) -> dict[str, Any
         "special_termination_available": bool(
             has_notice and pc and pc["increase"] and special_checked and not cancelled
         ),
-        "monthly_equivalent": round(s["annual_cost"] / 12, 2),
+        "monthly_total": round(annual_total / 12, 2),
+        "monthly_equivalent": round(s["annual_cost"] / 12, 2),  # the advance plan alone
     }
 
 
@@ -1054,6 +1114,7 @@ def aggregate_view(item: dict[str, Any]) -> dict[str, Any]:
         "owner",
         "annual_cost",
         "annual_total",
+        "monthly_total",
         "monthly_equivalent",
         "next_expected",
         "last_seen",
@@ -1234,7 +1295,14 @@ def _fire_recurring_detected(
 
 
 async def _save_notified(store: Any, before: set[str], today: date | None) -> None:
-    """Persist new markers (an event fired, or the recurring set was seeded)."""
+    """Persist new markers (an event fired, or the recurring set was seeded).
+
+    While the file could not be read nothing is saved: the markers stay in
+    memory, so no event fires twice before a restart, and the daily pass does
+    not fail.
+    """
+    if not getattr(store, "writable", True):
+        return
     if store.notified != before:
         # forget markers of deadlines long gone so the set cannot grow forever;
         # recurring markers carry no date and stay (one per series)

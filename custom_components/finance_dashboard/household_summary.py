@@ -26,7 +26,9 @@ as totals only (``restricted: true``) and their categories are left out.
 from __future__ import annotations
 
 import calendar
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
+from collections.abc import Callable, Iterable
 from datetime import date, datetime, timedelta
 from itertools import pairwise
 from typing import Any
@@ -458,15 +460,11 @@ def plan_persons(plan: BudgetPlan | None, accounts: list[dict[str, Any]] | None)
     return sorted(names - {""})
 
 
-def figures(
-    txs: list[dict[str, Any]], window: tuple[date, date], clf: Classifier
+def _tally(
+    rows: Iterable[tuple[dict[str, Any], date]],
+    classify: Callable[[dict[str, Any], date], tuple[str, bool]],
 ) -> dict[str, Any]:
-    """Income, expenses, fixed costs and per-owner / per-category splits of a period.
-
-    ``txs`` are counted and netted (:mod:`counted`). The one place these totals
-    are computed, for the household summary and the monthly summary alike.
-    """
-    start, end = window
+    """The totals of dated bookings (:func:`figures`); ``rows`` are all inside the period."""
     income = expenses = fixed = 0.0
     owners: dict[str, dict[str, float]] = defaultdict(
         lambda: {"income": 0.0, "expenses": 0.0, "fixed": 0.0, "variable": 0.0}
@@ -474,10 +472,7 @@ def figures(
     cats: dict[tuple[str, str], float] = defaultdict(float)
     income_cats: dict[str, float] = defaultdict(float)
     income_names: set[str] = set()
-    for tx in txs:
-        day = _day(tx)
-        if day is None or not start <= day <= end:
-            continue
+    for tx, day in rows:
         amount = _amount(tx)
         if is_income_line(tx):
             income += amount
@@ -485,7 +480,7 @@ def figures(
             income_names.add(_name(tx))
             income_cats[str(tx.get("category") or "other")] += amount
             continue
-        owner, is_fixed = clf.classify(tx, day)
+        owner, is_fixed = classify(tx, day)
         spent = -amount  # a credit comes out negative -> netted against expenses
         expenses += spent
         owners[owner]["expenses"] += spent
@@ -503,6 +498,52 @@ def figures(
         "income_categories": income_cats,
         "income_names": income_names,
     }
+
+
+def figures(
+    txs: list[dict[str, Any]], window: tuple[date, date], clf: Classifier
+) -> dict[str, Any]:
+    """Income, expenses, fixed costs and per-owner / per-category splits of a period.
+
+    ``txs`` are counted and netted (:mod:`counted`). The one place these totals
+    are computed, for the household summary and the monthly summary alike;
+    several periods of one ledger go through :func:`figures_many`.
+    """
+    start, end = window
+    return _tally(
+        ((tx, day) for tx in txs if (day := _day(tx)) is not None and start <= day <= end),
+        clf.classify,
+    )
+
+
+def figures_many(
+    txs: list[dict[str, Any]], windows: Iterable[tuple[date, date]], clf: Classifier
+) -> dict[tuple[date, date], dict[str, Any]]:
+    """``{window: figures(txs, window, clf)}`` in one pass over the ledger.
+
+    Each booking's day is read once and its owner resolved at most once,
+    however many windows it lies in (windows may overlap).
+    """
+    dated = sorted(
+        ((day, i, tx) for i, tx in enumerate(txs) if (day := _day(tx)) is not None),
+        key=lambda row: row[:2],
+    )
+    days = [row[0] for row in dated]
+    owners: dict[int, tuple[str, bool]] = {}
+
+    def classify(tx: dict[str, Any], day: date) -> tuple[str, bool]:
+        if id(tx) not in owners:
+            owners[id(tx)] = clf.classify(tx, day)
+        return owners[id(tx)]
+
+    out: dict[tuple[date, date], dict[str, Any]] = {}
+    for start, end in windows:
+        if (start, end) in out:
+            continue
+        rows = dated[bisect_left(days, start) : bisect_right(days, end)]
+        rows.sort(key=lambda row: row[1])  # the ledger's order: same sums as figures()
+        out[(start, end)] = _tally(((tx, day) for day, _i, tx in rows), classify)
+    return out
 
 
 def _r(value: float) -> float:

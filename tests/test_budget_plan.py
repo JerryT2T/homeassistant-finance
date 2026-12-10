@@ -32,7 +32,8 @@ from custom_components.finance_dashboard.spreadsheet_import import (
     categorize_position,
     parse_validity,
 )
-from custom_components.finance_dashboard.transfer_plan import build_transfer_plan
+from custom_components.finance_dashboard.transfer_plan import ROW_LABELS, build_transfer_plan
+from tests.test_frontend_robustness import _locale
 
 MONTH, YEAR = 6, 2026
 
@@ -295,7 +296,7 @@ class TestTransferPlan:
     def test_a_person_without_liquidity_contributes_nothing(self):
         tp = self._build()
         transfer = next(
-            r for r in tp.rows if r.label == "Umbuchung Lebenshaltungskosten"
+            r for r in tp.rows if r.key == "move_shared"
         )
         # B has negative net income, so A funds the entire shared total.
         assert transfer.amounts.get("b_main", 0.0) == 0.0
@@ -314,6 +315,18 @@ class TestTransferPlan:
         orders = [r.order for r in tp.rows]
         assert orders == sorted(orders)
         assert tp.rows[-1].kind == "subtotal"
+
+    def test_every_step_has_a_key_the_panel_words(self):
+        rows = self._build().to_dict()["rows"]
+        assert rows[0]["key"] == "deposit_salary" and rows[0]["label"] == "Einzahlung Gehalt"
+        assert {r["key"] for r in rows} <= set(ROW_LABELS)
+        for lang in ("de", "en"):
+            texts = _locale(lang)
+            assert all(texts.get(f"hh.transfer.row.{key}") for key in ROW_LABELS)
+            for reason in ("no_shared_account", "no_account_for_person", "no_debit_account"):
+                assert texts.get(f"hh.transfer.reason.{reason}")
+        de = _locale("de")
+        assert all(de[f"hh.transfer.row.{key}"] == label for key, label in ROW_LABELS.items())
 
     def test_individual_position_debited_from_the_joint_account_still_balances(self):
         plan = _plan()

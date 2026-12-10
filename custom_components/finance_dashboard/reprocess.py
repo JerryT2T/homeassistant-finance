@@ -14,7 +14,7 @@ the previous ledger, so a rebuild never shortens the history.
 
 from __future__ import annotations
 
-from collections import Counter
+from collections.abc import Collection
 from datetime import date
 from typing import Any
 
@@ -170,32 +170,76 @@ def _days_apart(a: str, b: str) -> int | None:
         return None
 
 
-def _claim_nearby(pool: dict[tuple[int, str], list[str]], key: tuple[str, int | None, str]) -> bool:
+# Rebuilt bookings no old row has claimed yet, by amount and currency:
+# ``(effective date, new ledger id)``.
+Pool = dict[tuple[int, str], list[tuple[str, str]]]
+
+
+def _claim_nearby(
+    pool: Pool, key: tuple[str, int | None, str], max_days: int = REIDENTIFY_DAYS
+) -> str | None:
     """Claim the closest unclaimed rebuilt booking of the same amount and currency.
 
     A processing change can move a booking's effective date as well as its
     identity; without this, the old row and its re-identified successor would
-    both be counted.
+    both be counted.  Returns the claimed booking's ledger id (``""`` when it
+    has none), or None when nothing within ``max_days`` is left.
     """
     bdate, cents, currency = key
-    dates = pool.get((cents, currency)) if cents is not None else None
-    if not dates:
-        return False
+    entries = pool.get((cents, currency)) if cents is not None else None
+    if not entries:
+        return None
     best: tuple[int, int] | None = None
-    for i, d in enumerate(dates):
+    for i, (d, _lid) in enumerate(entries):
         apart = _days_apart(bdate, d)
-        if apart is not None and apart <= REIDENTIFY_DAYS and (best is None or apart < best[0]):
+        if apart is not None and apart <= max_days and (best is None or apart < best[0]):
             best = (apart, i)
     if best is None:
-        return False
-    dates.pop(best[1])
-    return True
+        return None
+    return entries.pop(best[1])[1]
 
 
-def merge_uncovered(
+def _record(renames: dict[str, dict[str, str]] | None, key: str, old: Any, new: str) -> None:
+    if renames is not None and old and new:
+        renames.setdefault(key, {})[str(old)] = new
+
+
+def _rename_dropped(pool: Pool, dropped: list[dict[str, Any]], out: dict[str, str]) -> None:
+    """Record the successor of rows the archive dropped; exact dates first."""
+    rest = []
+    for tx in dropped:
+        partner = _claim_nearby(pool, _same_booking_key(tx), max_days=0)
+        if partner is None:
+            rest.append(tx)
+        elif tx.get("_ledger_id") and partner:
+            out[str(tx["_ledger_id"])] = partner
+    for tx in rest:
+        partner = _claim_nearby(pool, _same_booking_key(tx))
+        if partner and tx.get("_ledger_id"):
+            out[str(tx["_ledger_id"])] = partner
+
+
+def _keep_lost_months(
+    new: dict[str, Any],
+    old_txs: list[dict[str, Any]],
+    old_bal: list[dict[str, Any]],
+    lost_months: Collection[str],
+) -> None:
+    """Take the pending rows and the lost months' balance points from the old ledger."""
+    new["transactions"] = [t for t in new["transactions"] if t.get("_status") == "booked"]
+    new["transactions"] += [t for t in old_txs if t.get("_status") != "booked"]
+    kept = [p for p in old_bal if str(p.get("at", ""))[:7] in lost_months]
+    months = {str(p["at"])[:7] for p in kept}
+    rest = [p for p in new["balances"] if str(p.get("at", ""))[:7] not in months]
+    new["balances"] = sorted(rest + kept, key=lambda p: p.get("at", ""))
+
+
+def merge_uncovered(  # noqa: PLR0912, PLR0915
     old_accounts: dict[str, Any],
     new_accounts: dict[str, Any],
     coverage: dict[str, Any],
+    renames: dict[str, dict[str, str]] | None = None,
+    lost_months: Collection[str] = (),
 ) -> int:
     """Carry history the archive does not cover from the old ledger.
 
@@ -211,6 +255,21 @@ def merge_uncovered(
     exact-date matches are claimed first, then the closest date.  Imported history
     is always carried; an account the archive does not know at all is kept
     whole; balance points older than the first archived one are kept.
+
+    ``renames``, when given, is filled with ``{account key: {old id: new id}}``
+    for every old row matched to its re-identified successor, so what the user
+    attached to the old id can follow it.  A row dropped inside an
+    authoritative span is matched the same way afterwards, against what the
+    carried rows left unclaimed (a reversal finds no partner); this only
+    records the rename and never changes what is carried.  Imported rows are
+    never renamed.
+
+    ``lost_months`` (``YYYY-MM``) are archive months that could not be read.
+    A booking delivered only in one of them may be dated inside a window
+    archived before it, so then only a window fetched after the last lost
+    month proves a booking gone, and the old
+    ledger's pending rows and its balance points of those months replace what
+    the partial archive holds.
     Returns the number of transactions carried over.
     """
     carried = 0
@@ -223,14 +282,22 @@ def merge_uncovered(
             continue
         new = new_accounts[key]
         spans = _authoritative_spans(coverage.get(key))
+        if lost_months:
+            # only a window fetched after the last lost month is evidence: it
+            # re-reported whatever that month alone had delivered
+            latest = max(lost_months)
+            spans = [(a, b) for a, b in spans if b != _OPEN_END and b[:7] > latest]
+        if lost_months:
+            _keep_lost_months(new, old_txs, old_bal, lost_months)
         ids = {t.get("_ledger_id") for t in new["transactions"]}
         old_ids = {t.get("_ledger_id") for t in old_txs}
-        unclaimed = Counter(
-            _same_booking_key(t)
-            for t in new["transactions"]
-            if t.get("_status") == "booked" and t.get("_ledger_id") not in old_ids
-        )
+        unclaimed: dict[tuple[str, int | None, str], list[str]] = {}
+        for t in new["transactions"]:
+            if t.get("_status") == "booked" and t.get("_ledger_id") not in old_ids:
+                lid = str(t.get("_ledger_id") or "")
+                unclaimed.setdefault(_same_booking_key(t), []).append(lid)
         candidates: list[dict[str, Any]] = []
+        in_span: list[dict[str, Any]] = []
         for tx in old_txs:
             if tx.get("_status") != "booked" or tx.get("_ledger_id") in ids:
                 continue
@@ -238,23 +305,43 @@ def merge_uncovered(
             if not tx.get("_source"):
                 bdate = effective_date_str(tx)
                 if bdate and any(start <= bdate <= end for start, end in spans):
+                    in_span.append(tx)
                     continue
-                same = _same_booking_key(tx)
-                if unclaimed[same] > 0:
-                    unclaimed[same] -= 1
+                partners = unclaimed.get(_same_booking_key(tx))
+                if partners:
+                    _record(renames, key, tx.get("_ledger_id"), partners.pop(0))
                     continue
             candidates.append(tx)
         # exact matches first, then a moved date: the same amount and currency
         # within REIDENTIFY_DAYS (an unknown date on either side matches)
-        pool: dict[tuple[int, str], list[str]] = {}
-        for bdate, cents, currency in unclaimed.elements():
+        pool: Pool = {}
+        for (bdate, cents, currency), lids in unclaimed.items():
             if cents is not None:
-                pool.setdefault((cents, currency), []).append(bdate)
+                pool.setdefault((cents, currency), []).extend((bdate, lid) for lid in lids)
+        # an in-span row's exact-date successor is its own, whoever claims it
+        exact_owner: dict[str, Any] = {}
+        if renames is not None:
+            probe = {k: list(v) for k, v in pool.items()}
+            for tx in in_span:
+                found = _claim_nearby(probe, _same_booking_key(tx), max_days=0)
+                if found and tx.get("_ledger_id"):
+                    exact_owner[found] = tx.get("_ledger_id")
         for tx in candidates:
-            if not tx.get("_source") and _claim_nearby(pool, _same_booking_key(tx)):
-                continue
+            if not tx.get("_source"):
+                partner = _claim_nearby(pool, _same_booking_key(tx))
+                if partner is not None:
+                    owner = exact_owner.pop(partner, None) if partner else None
+                    _record(renames, key, owner or tx.get("_ledger_id"), partner)
+                    continue
             new["transactions"].append(tx)
             carried += 1
+        if renames is not None:
+            done = renames.setdefault(key, {})
+            _rename_dropped(
+                pool, [t for t in in_span if str(t.get("_ledger_id")) not in done], done
+            )
+            if not renames[key]:
+                del renames[key]
         new["transactions"].sort(key=effective_date_str, reverse=True)
 
         first_at = min((p.get("at", "") for p in new["balances"]), default=None)

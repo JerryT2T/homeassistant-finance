@@ -124,6 +124,10 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .qf .chip-btn { font-size: var(--fd-fs-cap); }
 .exerr:empty { display: none; }
 @media (max-width: 1023px) { #export, .exerr { display: none; } }
+/* Paging scrolls here: clear of the sticky page header. */
+#list { scroll-margin-top: calc(var(--fd-touch) + 16px); }
+#list:focus { outline: none; }
+#list[aria-busy="true"] :is(.day, .row, .pager) { opacity: .5; }
 .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 0; }
 .row + .row { border-top: 1px solid var(--fd-line); }
 .row .l { min-width: 0; }
@@ -260,7 +264,8 @@ class FdTransactions extends HTMLElement {
     if (this._quick === "uncat") params.set("category", "other");
   }
 
-  async _load(offset) {
+  /** `paged`: the pager asked, so the new page starts at its top. */
+  async _load(offset, paged) {
     const seq = ++this._seq;
     this._status = "loading";
     this._paintList();
@@ -284,6 +289,17 @@ class FdTransactions extends HTMLElement {
       this._status = "error";
     }
     this._paintList();
+    if (paged && this._status === "ok") this._toListTop();
+  }
+
+  /** Newest booking of the page first: scroll there and let Tab go on from the list. */
+  _toListTop() {
+    const list = this.shadowRoot.getElementById("list");
+    if (!list) return;
+    const calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    list.scrollIntoView({ block: "start", behavior: calm ? "auto" : "smooth" });
+    const at = this.shadowRoot.activeElement;
+    if (!at || list.contains(at)) list.focus({ preventScroll: true });
   }
 
   _render() {
@@ -305,7 +321,7 @@ class FdTransactions extends HTMLElement {
   </div>
   <div class="qf" role="group" aria-label="${e(tr("tx.f.label"))}">${["pending", "uncat"].map((k) =>
     `<button type="button" class="chip-btn" data-quick="${k}" aria-pressed="${this._quick === k}">${e(tr("tx.f." + k))}</button>`).join("")}</div>
-  <div id="list"></div>
+  <div id="list" role="group" aria-label="${e(tr("tx.title"))}" tabindex="-1"></div>
 </div>`;
     }
     this.shadowRoot.innerHTML = `<style>${SHARED_CSS}${CSS}</style><div class="root">${head}${inner}</div>`;
@@ -381,6 +397,7 @@ class FdTransactions extends HTMLElement {
     if (!list) return;
     const { escHtml: e, fmtDate } = window._fd;
     const t = this._tx;
+    list.setAttribute("aria-busy", String(this._status === "loading")); // old rows stay, dimmed
     if (this._status === "loading" && !t.items.length) { list.innerHTML = `<div class="empty">${e(tr("tx.loading"))}</div>`; return; }
     if (this._status === "error") {
       list.innerHTML = `<div class="empty">${e(tr("tx.error"))}<br><button class="btn ghost" id="retry">${e(tr("tx.retry"))}</button></div>`;
@@ -390,7 +407,7 @@ class FdTransactions extends HTMLElement {
     if (!t.items.length) { list.innerHTML = `<div class="empty">${e(tr("tx.empty"))}</div>`; return; }
     const fmtAmt = (x) => {
       const n = parseFloat(x.amount);
-      try { return new Intl.NumberFormat(undefined, { style: "currency", currency: x.currency || "EUR" }).format(n); }
+      try { return window._fd.money(n, { currency: x.currency || "EUR" }); }
       catch (_) { return `${x.amount} ${x.currency || ""}`; }
     };
     const { catLabel, labelChips } = window._fd;
@@ -429,8 +446,8 @@ class FdTransactions extends HTMLElement {
     <button class="btn ghost" id="next" ${to >= t.total ? "disabled" : ""}>${e(tr("tx.next"))}</button>
   </span>
 </div>`;
-    list.querySelector("#prev").addEventListener("click", () => this._load(Math.max(0, t.offset - PAGE_SIZE)));
-    list.querySelector("#next").addEventListener("click", () => this._load(t.offset + PAGE_SIZE));
+    list.querySelector("#prev").addEventListener("click", () => this._load(Math.max(0, t.offset - PAGE_SIZE), true));
+    list.querySelector("#next").addEventListener("click", () => this._load(t.offset + PAGE_SIZE, true));
     // Owner chip: tap-to-correct (E1). Payload fields: owner, owner_source, owner_confidence.
     list.querySelectorAll("fd-owner-chip").forEach((c) => {
       const x = t.items[Number(c.dataset.i)];
@@ -491,7 +508,7 @@ class FdTransactions extends HTMLElement {
     const r = d.rf;
     if (!r) return "";
     const { escHtml: e, fmtDate } = window._fd;
-    const money = (n) => { try { return new Intl.NumberFormat(undefined, { style: "currency", currency: d.x.currency || "EUR" }).format(n); } catch (_) { return String(n); } };
+    const money = (n) => { try { return window._fd.money(n, { currency: d.x.currency || "EUR" }); } catch (_) { return String(n); } };
     const line = (c) => `${fmtDate(c.date)} · ${c.party || c.description} · ${money(Math.abs(c.amount))}`;
     if (r.kind === "expense") {
       if (!(r.refunded || []).length) return "";
@@ -524,10 +541,10 @@ class FdTransactions extends HTMLElement {
       d.saving = false;
       if (this._dlg === d) this._paintDialog();
       this._load(this._tx.offset);
-    } catch (_) {
+    } catch (err) {
       d.saving = false;
       if (this._dlg !== d) return;
-      d.rfError = tr("rf.err");
+      d.rfError = tr(err && err.body && err.body.error === "demo_mode" ? "tx.demo_not_saved" : "rf.err");
       this._paintDialog();
     }
   }
@@ -705,10 +722,10 @@ class FdTransactions extends HTMLElement {
       d.x.labels_own = (r && r.labels_own) || [...d.sel];
       if (this._dlg === d) this._closeDialog();
       this._paintList();
-    } catch (_) {
+    } catch (err) {
       d.saving = false;
       if (this._dlg !== d) return;
-      d.error = tr("tx.save_failed");
+      d.error = tr(err && err.body && err.body.error === "demo_mode" ? "tx.demo_not_saved" : "tx.save_failed");
       this._paintDialog();
       this._focusDialog('[data-act="save"]'); // repaint dropped focus; keep the trap working
     }

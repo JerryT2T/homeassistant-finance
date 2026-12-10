@@ -24,6 +24,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     SelectSelector,
     SelectSelectorConfig,
@@ -72,7 +73,6 @@ from .const import (
     SUBENTRY_TYPE_BANK,
 )
 from .credential_manager import CredentialManager
-from .repairs import clear_credentials_issues
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -129,14 +129,17 @@ async def _async_validate_credentials(  # noqa: PLR0911
     """Validate Enable Banking credentials; return an error key or None.
 
     Builds the client (PEM check) and fetches the DE catalog once.  The
-    catalog is not quota-bound, so this is safe to repeat.
+    catalog is not quota-bound, so this is safe to repeat.  The client uses
+    Home Assistant's shared aiohttp session, which it must not close.
     """
     if not application_id or not private_key_pem:
         return "missing_credentials"
-    try:
-        from .enablebanking_client import EnableBankingClient
+    from .enablebanking_client import ClockSkewError, EnableBankingClient
 
-        client = EnableBankingClient(application_id, private_key_pem)
+    try:
+        client = EnableBankingClient(
+            application_id, private_key_pem, session=async_get_clientsession(hass)
+        )
     except (ValueError, TypeError) as exc:
         _LOGGER.error("Failed to load PEM private key: %s", exc)
         return "invalid_key_format"
@@ -145,6 +148,10 @@ async def _async_validate_credentials(  # noqa: PLR0911
         return "invalid_key_format"
     try:
         institutions = await client.async_get_institutions("DE")
+    except ClockSkewError as exc:
+        # The key may be fine: never ask for another one because of the clock.
+        _LOGGER.error("Enable Banking rejected the request: clock off by %d s", exc.skew_seconds)
+        return "clock_skew"
     except aiohttp.ClientResponseError as exc:
         _LOGGER.error("Enable Banking API rejected request: HTTP %s", exc.status)
         return "invalid_credentials" if exc.status in (401, 403) else "connection_failed"
@@ -154,13 +161,6 @@ async def _async_validate_credentials(  # noqa: PLR0911
     except Exception:
         _LOGGER.exception("Enable Banking connection failed")
         return "invalid_credentials"
-    finally:
-        close = getattr(client, "async_close", None)
-        if close is not None:
-            try:
-                await close()
-            except Exception:
-                pass
     return None if institutions else "no_institutions"
 
 
@@ -263,7 +263,6 @@ class FinanceDashboardConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = error
             else:
                 await self._async_store_credentials(application_id, pem)
-                clear_credentials_issues(self.hass)
                 return self.async_update_reload_and_abort(
                     self._get_reauth_entry(), reason="reauth_successful"
                 )

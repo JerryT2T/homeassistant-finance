@@ -309,6 +309,38 @@ def test_owner_rules_naming_a_removed_person_fall_back_to_the_chain(monkeypatch)
     assert "Ben" not in {resolve_owner(r, None) for r in rows.values()}
 
 
+def test_removing_a_person_without_an_account_re_derives(monkeypatch) -> None:
+    import custom_components.finance_dashboard.account_identity as identity
+
+    monkeypatch.setattr(identity, "account_key", lambda a: f"key-{a.get('id')}")
+    row = tx("a1", -10, 3, "Kiosk Ben")
+    mgr = _ledger_manager({"a1": [row]})
+    accounts = [dict(a) for a in mgr._accounts]
+    mgr._entry.data = {
+        "persons": [{"name": "Anna", "ha_users": []}, {"name": "Ben", "ha_users": []}],
+        "accounts": accounts,
+    }
+
+    def update_entry(entry, data):
+        entry.data = data
+
+    mgr._hass.config_entries.async_update_entry = update_entry
+    mem = MerchantMemory(store=FakeStore())
+    mem.set_merchant_owner("kiosk ben", "Ben")  # Ben owns no account, only this rule
+    mgr._memory = mem
+    assert resolve_owner(mgr._derive_from_ledger({})[0], None) == "Ben"
+
+    # a nickname alone changes no owner: no re-derive
+    body = {"persons": [{"name": "Anna", "display_name": "Annie"}, {"name": "Ben"}],
+            "accounts": []}
+    assert FinanceDashboardManager.async_set_assignments(mgr, body, []) is False
+
+    body = {"persons": [{"name": "Anna", "display_name": "Annie"}], "accounts": []}
+    assert FinanceDashboardManager.async_set_assignments(mgr, body, []) is True
+    rows = mgr._derive_from_ledger({})  # what async_apply_owner_change runs
+    assert "Ben" not in {resolve_owner(r, None) for r in rows}
+
+
 @pytest.mark.parametrize("owner", ["shared", "__shared__"])
 def test_shared_owner_rules_stay_valid(monkeypatch, owner) -> None:
     import custom_components.finance_dashboard.account_identity as identity

@@ -9,9 +9,6 @@ bank call. The AI pass reuses ``async_ai_review_pass`` (consent + budget).
 
 from __future__ import annotations
 
-import copy
-import hashlib
-import json
 import logging
 import re
 from datetime import date
@@ -21,10 +18,9 @@ from homeassistant.util import dt as dt_util
 
 from .. import review as rv
 from ..account_identity import account_key
-from ..contracts import async_get_store, build_contracts, own_account_names
-from ..counted import counted_transactions, net_counted
+from ..counted import MOVEMENT_PAYPAL, counted_transactions, movement_reasons, net_counted
 from ..household_summary import counted_transactions as _ct  # noqa: F401  (rule re-export)
-from ..household_summary import pending_debits
+from ..labels import booking_key
 from ..merchants import merchant_key
 from ..ownership import account_kind, apply_owner_set
 from ._questions import QuestionError, require_writable
@@ -56,46 +52,14 @@ class ReviewMixin:
         mem = self._review_memory()
         return mem.review_state() if mem is not None else {}
 
-    def _contracts_cache_key(self, store: Any) -> str:
-        """Everything the detection reads: derivation version, the user's contract
-        decisions (store + structure), the accounts and the day."""
-        structure = getattr(store, "structure", None)
-        state = {
-            "contracts": {sid: c.to_dict() for sid, c in store.contracts.items()},
-            "aliases": store.aliases,
-            "manual": getattr(store, "manual", {}),
-            "merges": getattr(structure, "merges", None),
-            "splits": getattr(structure, "splits", None),
-            "assignments": getattr(structure, "assignments", None),
-            "accounts": [
-                (a.get("id"), a.get("type"), a.get("person"), bool(a.get("savings"))) for a in self._accounts
-            ],
-        }
-        blob = json.dumps(state, sort_keys=True, default=str)
-        digest = hashlib.sha256(blob.encode()).hexdigest()
-        return f"{getattr(self, '_derive_version', 0)}|{date.today().isoformat()}|{digest}"
-
     async def _contracts_list(self) -> list[dict[str, Any]]:
         """Expense series with contract fields (cache; same input as the contracts tab).
 
-        Detection is memoised per data version (``_derive_version``, bumped by
-        every re-derivation from the ledger) and per contract-store state, so
-        repeated year/review requests with unchanged data run it once.
+        The one memoised contract list (``DerivedMixin.async_contracts``):
+        repeated year/review/home requests with unchanged data run detection once.
+        Never writes: ``GET /home`` reads it.
         """
-        store = await async_get_store(self._hass)
-        key = self._contracts_cache_key(store)
-        cached = getattr(self, "_contracts_cache", None)
-        if cached and cached[0] == key:
-            return copy.deepcopy(cached[1])
-        txns = counted_transactions(self._transactions, self._accounts)
-        txns += pending_debits(self._transactions)
-        contracts = build_contracts(
-            txns, store, own_names=own_account_names(self._accounts)
-        )
-        await store.async_save_if_changed()
-        # re-key after the pass: learned aliases are part of the store state
-        self._contracts_cache = (self._contracts_cache_key(store), copy.deepcopy(contracts))
-        return contracts
+        return await self.async_contracts(persist=False)
 
     def _ai_merchant_suggestions(self) -> dict[str, str]:
         mem = self._review_memory()
@@ -128,8 +92,13 @@ class ReviewMixin:
             state=self._review_state(),
             today=today,
             ai_merchants=self._ai_merchant_suggestions(),
+            persons_cfg=self.persons,
+            ledger_earliest=self._ledger_earliest(),
         )
         return payload, txs
+
+    def _review_window(self, txs: list[dict[str, Any]], today: date) -> tuple[date, date]:
+        return rv.review_window(txs, self.persons, today, self._ledger_earliest())
 
     # -- household home hint inputs -----------------------------------------
     async def async_home_insight_inputs(self, *, is_admin: bool) -> dict[str, Any]:
@@ -171,17 +140,13 @@ class ReviewMixin:
             payload, txs = self._review_build(series_list)
             today = dt_util.now().date()
             # One counting rule: the year's expenses are the sum of the cycle
-            # figures over the year's cycle windows, as in the year view.
-            from ..household_summary import figures
-            from ..year_view import month_windows
+            # figures over the cycles the year view counts.
+            from ..year_view import year_basis
 
-            booked = [t for t in txs if t.get("_status", "booked") == "booked"]
-            clf = self._classifier()
-            year_expenses = sum(
-                figures(booked, window, clf)["expenses"]
-                for _m, window in month_windows(booked, today.year, self.persons, today)
-                if window is not None and window[0] <= today
+            basis = year_basis(
+                txs, self._classifier(), self.persons, today, self._ledger_earliest()
             )
+            year_expenses = sum(basis.figs[window]["expenses"] for _m, window in basis.used)
             out["review"]["hint"] = rv.hint(payload, state, year_expenses)
         except Exception:  # noqa: BLE001 - the hint is optional, the contracts are not
             # The error only, never a figure: it says why the hint is missing.
@@ -202,7 +167,7 @@ class ReviewMixin:
             payload, txs = self._review_build(await self._contracts_list())
             today = dt_util.now().date()
             state["started_snapshot"] = rv.snapshot(
-                txs, self._classifier(), (date(today.year, 1, 1), today), payload
+                txs, self._classifier(), self._review_window(txs, today), payload
             )
             state["started"] = dt_util.now().isoformat()
             await mem.async_save()
@@ -217,7 +182,7 @@ class ReviewMixin:
         today = dt_util.now().date()
         state["last_before"] = state.pop("started_snapshot", None) or state.get("last_before")
         state["last_after"] = rv.snapshot(
-            txs, self._classifier(), (date(today.year, 1, 1), today), payload
+            txs, self._classifier(), self._review_window(txs, today), payload
         )
         state["reviewed_at"] = dt_util.now().isoformat()
         state["seen"] = sorted({i for s in payload["steps"] for i in s.get("group_ids", [])})
@@ -253,7 +218,7 @@ class ReviewMixin:
                 _refund_allocations_of(self),
             )
             groups = rv.expense_groups(
-                txs, self._classifier(), (date(today.year, 1, 1), today),
+                txs, self._classifier(), self._review_window(txs, today),
                 rv.series_index(series_list), self._review_state(),
             )
             group = next((g for g in groups if g["group_id"] == group_id), None)
@@ -298,6 +263,31 @@ class ReviewMixin:
         state.setdefault("confirmed", {})[group_id] = dt_util.now().isoformat()
         await self._after_ownership_change(mem)
         return {"group_id": group_id, "kind": kind, "owner": owner, "confidence": rv.CONFIRMED_CONFIDENCE}
+
+    async def async_review_link(self, *, booking: Any, action: Any) -> dict[str, Any]:
+        """Undo (``reject``) or bring back (``restore``) the PayPal pair of one bank debit.
+
+        ``booking`` is the debit's ``"<account_key>|<ledger_id>"``. Rejected, the
+        debit and the PayPal line it was paired with both count.
+        """
+        mem = self._memory_or_raise()
+        if not isinstance(booking, str) or not booking or len(booking) > 160:
+            raise QuestionError("invalid_id")
+        if action not in ("reject", "restore"):
+            raise QuestionError("invalid_action")
+        if action == "reject":
+            tx = next((t for t in self._transactions if booking_key(t) == booking), None)
+            if tx is None:
+                raise QuestionError("unknown_booking")
+            if tx.get("_status", "booked") != "booked":
+                raise QuestionError("not_changeable", "a pending booking has no lasting id yet")
+            reason = movement_reasons(self._transactions, self._accounts).get(id(tx))
+            rejected = tx.get("_paypal_link_rejected") is True
+            if not rejected and reason != MOVEMENT_PAYPAL:
+                raise QuestionError("not_changeable", "the booking is no PayPal mirror")
+        if mem.set_paypal_link_rejected(booking, action == "reject"):
+            await self._after_ownership_change(mem)
+        return {"booking": booking, "action": action}
 
     def _review_set_account_owner(self, key: str, owner: str) -> None:
         """Write an account's owner set from the review (same rules as Settings).
@@ -344,7 +334,7 @@ class ReviewMixin:
             counted_transactions(self._transactions, self._accounts), _refund_allocations_of(self)
         )
         groups = rv.expense_groups(
-            txs, self._classifier(), (date(today.year, 1, 1), today),
+            txs, self._classifier(), self._review_window(txs, today),
             rv.series_index(series_list), self._review_state(),
         )
         wanted = set(group_ids)
@@ -388,4 +378,5 @@ class ReviewMixin:
             review=payload,
             state=self._review_state(),
             ledger_earliest=self._ledger_earliest(),
+            split_options=self._split_options(),
         )

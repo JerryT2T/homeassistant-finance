@@ -129,6 +129,229 @@ def test_a_lost_row_a_month_from_a_same_amount_booking_is_carried():
     assert merge_uncovered(old, new, coverage) == 1
 
 
+# ---------------------------------------------------------------------------
+# Rebuild: a re-identified booking takes its user references along
+# ---------------------------------------------------------------------------
+
+TRUNCATED_MARCH = {"K": [{"from": "2026-03-01", "to": "2026-03-31", "truncated": True}]}
+AUTHORITATIVE_MARCH = {"K": [{"from": "2026-03-01", "to": "2026-03-31", "truncated": False}]}
+
+
+def test_merge_reports_the_rename_of_an_exact_date_match():
+    new = {"K": {"transactions": [booked("new-id", "2026-03-04")], "balances": []}}
+    old = {"K": {"transactions": [booked("old-id", "2026-03-04")], "balances": []}}
+    renames: dict = {}
+    assert merge_uncovered(old, new, TRUNCATED_MARCH, renames) == 0
+    assert renames == {"K": {"id:old-id": "id:new-id"}}
+
+
+def test_merge_reports_the_rename_of_a_shifted_date_match():
+    new = {"K": {"transactions": [booked("new-id", "2026-03-06")], "balances": []}}
+    old = {"K": {"transactions": [booked("old-id", "2026-03-04")], "balances": []}}
+    renames: dict = {}
+    assert merge_uncovered(old, new, TRUNCATED_MARCH, renames) == 0
+    assert renames == {"K": {"id:old-id": "id:new-id"}}
+
+
+def test_merge_reports_a_row_dropped_inside_an_authoritative_window():
+    new = {"K": {"transactions": [booked("new-id", "2026-03-05")], "balances": []}}
+    old = {"K": {"transactions": [booked("old-id", "2026-03-04")], "balances": []}}
+    renames: dict = {}
+    assert merge_uncovered(old, new, AUTHORITATIVE_MARCH, renames) == 0
+    assert renames == {"K": {"id:old-id": "id:new-id"}}
+    assert [t["_ledger_id"] for t in new["K"]["transactions"]] == ["id:new-id"]
+
+
+def test_a_true_reversal_is_not_renamed():
+    new = {"K": {"transactions": [booked("other", "2026-03-05", "-99.00")], "balances": []}}
+    old = {"K": {"transactions": [booked("other", "2026-03-05", "-99.00"),
+                                  booked("gone", "2026-03-04")], "balances": []}}
+    renames: dict = {}
+    assert merge_uncovered(old, new, AUTHORITATIVE_MARCH, renames) == 0
+    assert renames == {}
+
+
+def test_a_carried_row_keeps_its_partner_from_an_in_span_rename():
+    # one rebuilt booking, two old candidates: the outside row claims it by
+    # distance, but the in-span row's exact-date successor stays its own
+    new = {"K": {"transactions": [booked("n1", "2026-03-04")], "balances": []}}
+    coverage = {"K": [{"from": "2026-03-03", "to": "2026-03-31", "truncated": False}]}
+    old = {"K": {"transactions": [booked("in", "2026-03-04"), booked("out", "2026-03-02")],
+                 "balances": []}}
+    renames: dict = {}
+    assert merge_uncovered(old, new, coverage, renames) == 0
+    assert renames == {"K": {"id:in": "id:n1"}}
+
+
+def test_imported_rows_are_never_renamed():
+    new = {"K": {"transactions": [booked("new-id", "2026-03-04")], "balances": []}}
+    imported = {**booked("old-id", "2026-03-04"), "_source": "import:b1"}
+    old = {"K": {"transactions": [imported], "balances": []}}
+    renames: dict = {}
+    assert merge_uncovered(old, new, TRUNCATED_MARCH, renames) == 1
+    assert renames == {}
+
+
+def test_series_members_follow_a_renamed_booking():
+    from custom_components.finance_dashboard.merchants import MerchantMemory
+
+    mem = MerchantMemory(store=FakeStore())
+    mem.learn_series_owner("s1", "Anna", ["K|id:a", "K|id:b"])
+    assert mem.rename_series_members({"K|id:a": "K|id:z"})
+    assert mem.series_decisions()["s1"]["ledger_ids"] == ["K|id:b", "K|id:z"]
+    assert mem.rename_series_members({"K|id:q": "K|id:r"}) is False
+
+
+@pytest.mark.asyncio
+async def test_rebuild_moves_answers_labels_refunds_and_assignments_to_the_new_id(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from custom_components.finance_dashboard import contracts, labels, refund_store
+    from custom_components.finance_dashboard.merchants import MerchantMemory
+
+    page = {"transactions": [eb_tx("r1", "2026-02-01")]}
+    client = _client(
+        [
+            (lambda p: "/transactions" in p, page),
+            (lambda p: "/balances" in p, {"balances": []}),
+        ]
+    )
+    raw = _archive()
+    mgr = _manager(client, raw)
+    await mgr.async_refresh_transactions(psu_ip="10.0.0.9")
+    await raw.async_flush()
+    # The old processing knew the booking under another id.
+    row = mgr._ledger.data["accounts"][KEY]["transactions"][0]
+    assert row["_ledger_id"] == "id:r1"
+    row["_ledger_id"] = "id:old-r1"
+    old_ref, new_ref = f"{KEY}|id:old-r1", f"{KEY}|id:r1"
+
+    mgr._memory = MerchantMemory(store=FakeStore())
+    mgr._memory.learn_booking(old_ref, "food", owner="Anna")
+    mgr._memory.learn_series_owner("s1", "Anna", [old_ref])
+    label_store = SimpleNamespace(bookings={old_ref: ["urlaub"]}, async_save=AsyncMock())
+    refunds = SimpleNamespace(manual={old_ref: [old_ref]}, async_save=AsyncMock())
+    structure = SimpleNamespace(assignments={old_ref: "c1"}, async_save=AsyncMock())
+
+    async def _labels(_hass):
+        return label_store
+
+    async def _refunds(_hass):
+        return refunds
+
+    async def _contracts(_hass):
+        return SimpleNamespace(structure=structure)
+
+    monkeypatch.setattr(labels, "async_get_label_store", _labels)
+    monkeypatch.setattr(refund_store, "async_get_refund_store", _refunds)
+    monkeypatch.setattr(contracts, "async_get_store", _contracts)
+
+    result = await mgr.async_reprocess(force=True)
+
+    assert result["outcome"] == "rebuilt" and result["renamed"] == 1
+    assert {t["_ledger_id"] for t in mgr._ledger.transactions(KEY)} == {"id:r1"}
+    assert mgr._memory.booking_rule({"_ledger_id": "id:r1", "_account_key": KEY}) == {
+        "category": "food",
+        "owner": "Anna",
+    }
+    assert mgr._memory.series_decisions()["s1"]["ledger_ids"] == [new_ref]
+    assert label_store.bookings == {new_ref: ["urlaub"]}
+    assert refunds.manual == {new_ref: [new_ref]}
+    assert structure.assignments == {new_ref: "c1"}
+    # every store followed: nothing left to retry at the next start
+    assert "lid_renames" not in mgr._ledger.meta
+
+
+@pytest.mark.asyncio
+async def test_rebuild_keeps_the_renames_when_a_store_fails(monkeypatch):
+    page = {"transactions": [eb_tx("r1", "2026-02-01")]}
+    client = _client(
+        [
+            (lambda p: "/transactions" in p, page),
+            (lambda p: "/balances" in p, {"balances": []}),
+        ]
+    )
+    raw = _archive()
+    mgr = _manager(client, raw)
+    await mgr.async_refresh_transactions(psu_ip="10.0.0.9")
+    await raw.async_flush()
+    mgr._ledger.data["accounts"][KEY]["transactions"][0]["_ledger_id"] = "id:old-r1"
+
+    async def boom(_renames):
+        raise OSError("disk")
+
+    monkeypatch.setattr(mgr, "_async_rename_booking_refs", boom, raising=False)
+    await mgr.async_reprocess(force=True)
+    assert mgr._ledger.meta["lid_renames"] == {KEY: {"id:old-r1": "id:r1"}}
+
+
+@pytest.mark.asyncio
+async def test_rebuild_keeps_the_renames_while_the_merchant_memory_is_read_only(monkeypatch):
+    """An unreadable memory runs empty: finding nothing to move proves nothing."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from custom_components.finance_dashboard import contracts, labels, refund_store
+    from custom_components.finance_dashboard.merchants import MerchantMemory
+
+    page = {"transactions": [eb_tx("r1", "2026-02-01")]}
+    client = _client(
+        [
+            (lambda p: "/transactions" in p, page),
+            (lambda p: "/balances" in p, {"balances": []}),
+        ]
+    )
+    raw = _archive()
+    mgr = _manager(client, raw)
+    await mgr.async_refresh_transactions(psu_ip="10.0.0.9")
+    await raw.async_flush()
+    mgr._ledger.data["accounts"][KEY]["transactions"][0]["_ledger_id"] = "id:old-r1"
+    old_ref, new_ref = f"{KEY}|id:old-r1", f"{KEY}|id:r1"
+
+    # The file on disk holds the answer, but it could not be read.
+    disk = FakeStore()
+    readable = MerchantMemory(store=disk)
+    readable.learn_booking(old_ref, "food", owner="Anna")
+    readable.learn_series_owner("s1", "Anna", [old_ref])
+    await readable.async_save()
+    mgr._memory = MerchantMemory(store=disk)
+    mgr._memory.writable = False
+
+    label_store = SimpleNamespace(bookings={old_ref: ["urlaub"]}, async_save=AsyncMock())
+    refunds = SimpleNamespace(manual={}, async_save=AsyncMock())
+    structure = SimpleNamespace(assignments={}, async_save=AsyncMock())
+
+    async def _labels(_hass):
+        return label_store
+
+    async def _refunds(_hass):
+        return refunds
+
+    async def _contracts(_hass):
+        return SimpleNamespace(structure=structure)
+
+    monkeypatch.setattr(labels, "async_get_label_store", _labels)
+    monkeypatch.setattr(refund_store, "async_get_refund_store", _refunds)
+    monkeypatch.setattr(contracts, "async_get_store", _contracts)
+
+    await mgr.async_reprocess(force=True)
+
+    # the writable stores followed, the renames wait for the memory
+    assert label_store.bookings == {new_ref: ["urlaub"]}
+    assert mgr._ledger.meta["lid_renames"] == {KEY: {"id:old-r1": "id:r1"}}
+
+    # a later start reads the memory again: the answers follow, the renames go
+    mgr._memory = readable
+    await mgr._async_follow_renames(mgr._ledger.meta["lid_renames"])
+    assert readable.booking_rule({"_ledger_id": "id:r1", "_account_key": KEY}) == {
+        "category": "food",
+        "owner": "Anna",
+    }
+    assert readable.series_decisions()["s1"]["ledger_ids"] == [new_ref]
+    assert "lid_renames" not in mgr._ledger.meta
+
+
 def test_backup_rotation_never_drops_the_newest_pre_upgrade_backup():
     p = STORAGE_KEY_LEDGER_BACKUP
     keys = [f"{p}3_t0", f"{p}4_t1", f"{p}4_t2"]
@@ -250,7 +473,7 @@ async def test_a_failed_index_save_is_retried_on_the_next_flush():
     raw._index_store.async_save = real_save  # the disk is back; no new April snapshot
     await raw.async_flush()
     assert (await raw._index_store.async_load())["months"] == ["2026_04"]
-    assert len(await raw.async_read_all()) == 1
+    assert len((await raw.async_read_all()).snapshots) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -377,3 +600,13 @@ async def test_ledger_shaped_payload_round_trips_and_old_blobs_still_load():
     # A ledger written by the old inline path (encrypt_json) is still readable.
     store._store._data = {"enc": cred.encrypt_json(payload)}
     assert await store.async_load() == json.loads(json.dumps(payload))
+
+
+def test_a_pending_rename_chain_is_collapsed():
+    from custom_components.finance_dashboard.manager._persistence import (
+        _merge_pending_renames,
+    )
+
+    pending = {"K": {"a": "b"}}
+    _merge_pending_renames(pending, {"K": {"b": "c"}, "L": {"x": "y"}})
+    assert pending == {"K": {"a": "c", "b": "c"}, "L": {"x": "y"}}

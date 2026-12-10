@@ -28,10 +28,10 @@ from typing import Any
 from .budget_plan import BudgetPlan
 from .const import OWNER_SHARED
 from .counted import (
-    MOVEMENT_PAYPAL,
+    PaypalMatch,
     amount_of,
     is_income_line,
-    movement_reasons,
+    paypal_mirrors,
 )
 from .household_settle import settlement_balances
 from .household_summary import Classifier, OWNER_OPEN, owner_fields
@@ -41,18 +41,22 @@ from .merchants import merchant_key
 from .ownership import CONFIDENCE_AUTO, KIND_OPEN, account_kind
 from .plan_match import assign_positions, best_position
 from .tx_dates import effective_day
+from .year_view import year_span
 
 STEPS = ("acc", "links", "fixed", "owner", "cat", "check")
 CONFIRMED_CONFIDENCE = 95
 OPEN_OWNERSHIP_LIMIT = 50.0  # EUR: above this an unassigned amount fails the check
 MAX_OPEN_GROUPS = 50
 MAX_AUTO_GROUPS = 10
+MAX_MIRROR_GROUPS = 50  # newest PayPal pairs listed one by one; the rest is one group
+MIRROR_CONFIDENCE = 90  # same amount within days; only sometimes the same payee name
 MAX_BOOKINGS = 20
 HINT_MIN_EUR = 100.0
 HINT_MIN_SHARE = 0.02
 
 KIND_SERIES, KIND_MERCHANT, KIND_CATEGORY = "series", "merchant", "category"
 KIND_ACCOUNT, KIND_CHAIN, KIND_POSITION, KIND_LINK = "account", "chain", "position", "link"
+KIND_PAYPAL = "paypal"
 
 
 def ref_of(tx: dict[str, Any]) -> str:
@@ -72,6 +76,21 @@ def series_index(series: list[dict[str, Any]] | None) -> dict[str, dict[str, Any
         for ref in s.get("ledger_ids") or []:
             out[ref] = s
     return out
+
+
+def review_window(
+    txs: list[dict[str, Any]],
+    persons_cfg: list[dict[str, Any]] | None,
+    today: date,
+    ledger_earliest: dict[str, str | None] | None = None,
+) -> tuple[date, date]:
+    """The span every part of the review covers: the year view's cycles so far.
+
+    Groups, snapshots, confirm lookups and the report all read it, so a group
+    the review lists is found again and the report's year figures agree. Pass
+    the ``ledger_earliest`` the year view gets: it decides which cycle is the first.
+    """
+    return year_span(txs, persons_cfg, today, ledger_earliest)
 
 
 def _booking(tx: dict[str, Any], clf: Classifier) -> dict[str, Any]:
@@ -159,7 +178,10 @@ def expense_groups(
 def _step(step_id: str, groups: list[dict[str, Any]], seen: set[str]) -> dict[str, Any]:
     open_ = [g for g in groups if not g["auto"]]
     auto = [g for g in groups if g["auto"]]
-    shown = open_[:MAX_OPEN_GROUPS] + auto[:MAX_AUTO_GROUPS]
+    # a PayPal pair must be reachable to be undone: it is not cut with the other automatic groups
+    pairs = [g for g in auto if g["kind"] == KIND_PAYPAL]
+    others = [g for g in auto if g["kind"] != KIND_PAYPAL]
+    shown = open_[:MAX_OPEN_GROUPS] + others[:MAX_AUTO_GROUPS] + pairs
     return {
         "id": step_id,
         "group_ids": [g["group_id"] for g in groups],
@@ -211,7 +233,7 @@ def link_groups(
     raw: list[dict[str, Any]], accounts: list[dict[str, Any]], state: dict[str, Any] | None,
     clf: Classifier,
 ) -> list[dict[str, Any]]:
-    """Transfer chains (confirmable), PayPal mirrors and own transfers (informational)."""
+    """Transfer chains and PayPal pairs (undoable), own transfers and refunds (informational)."""
     confirmed = (state or {}).get("confirmed") or {}
     chains: dict[str, dict[str, Any]] = {}
     for tx in raw:
@@ -237,10 +259,10 @@ def link_groups(
                 "bookings": c["bookings"][:MAX_BOOKINGS],
             }
         )
-    reasons = movement_reasons(raw, accounts)
-    mirrors = [t for t in raw if reasons.get(id(t)) == MOVEMENT_PAYPAL]
-    if mirrors:
-        out.append(_info_group("paypal", mirrors, clf))
+    pairs, rest = _split_mirrors(paypal_mirrors(raw, accounts))
+    out.extend(_mirror_group(m, clf) for m in pairs)
+    if rest:
+        out.append(_info_group("paypal", [m.debit for m in rest], clf))
     own = [t for t in raw if str(t.get("category") or "") == "transfers" and not t.get("_transfer_chain_id")]
     if own:
         out.append(_info_group("own_transfers", own, clf))
@@ -249,6 +271,44 @@ def link_groups(
         out.append(_info_group("refunds", refunds, clf))
     out.sort(key=lambda g: (g["auto"], -g["amount"]))
     return out
+
+
+def _split_mirrors(
+    mirrors: list[PaypalMatch],
+) -> tuple[list[PaypalMatch], list[PaypalMatch]]:
+    """``(listed one by one, summed up)``: every rejected pair and the newest booked ones.
+
+    A pending debit stays in the sum: its booking id changes when it books, so a
+    decision on it would be lost.
+    """
+    listed = [m for m in mirrors if m.rejected]
+    rest = [m for m in mirrors if not m.rejected]
+    rest.sort(key=lambda m: effective_day(m.debit) or date.min, reverse=True)
+    single = [
+        m
+        for m in rest
+        if booking_key(m.debit) and m.debit.get("_status", "booked") == "booked"
+    ]
+    listed += single[:MAX_MIRROR_GROUPS]
+    shown = {id(m.debit) for m in listed}
+    return listed, [m for m in rest if id(m.debit) not in shown]
+
+
+def _mirror_group(match: PaypalMatch, clf: Classifier) -> dict[str, Any]:
+    """One PayPal pair: the bank debit and the PayPal lines it stands for."""
+    key = booking_key(match.debit) or ""
+    rows = [t for t in (match.debit, match.purchase, match.funding) if t is not None]
+    named = match.purchase or match.debit
+    return {
+        "group_id": group_id(KIND_PAYPAL, key), "kind": KIND_PAYPAL, "key": key,
+        "label": str(named.get("creditorName") or match.debit.get("creditorName") or "PayPal"),
+        "amount": round(abs(amount_of(match.debit)), 2), "count": len(rows),
+        "owner": None, "source": "counted",
+        "confidence": CONFIRMED_CONFIDENCE if match.rejected else MIRROR_CONFIDENCE,
+        "reason": "confirmed" if match.rejected else "paypal_pair", "auto": True,
+        "confirmed": match.rejected, "rejected": match.rejected, "category": None,
+        "bookings": [_booking(t, clf) for t in rows],
+    }
 
 
 def _info_group(name: str, txs: list[dict[str, Any]], clf: Classifier) -> dict[str, Any]:
@@ -296,7 +356,8 @@ def fixed_groups(
             {
                 "group_id": gid, "kind": KIND_SERIES, "key": str(s["id"]),
                 "label": str(s.get("display_name") or s.get("creditor") or ""),
-                "amount": round(float(s.get("annual_cost") or 0), 2), "count": len(members),
+                "amount": round(float(s.get("annual_total", s.get("annual_cost")) or 0), 2),
+                "count": len(members),
                 "owner": owner, "source": "confirmed" if done else ("plan" if matched else source),
                 "confidence": confidence,
                 "reason": "confirmed" if done else ("plan_match" if matched else "no_plan_position"),
@@ -342,11 +403,13 @@ def build_review(  # noqa: PLR0913, PLR0914
     today: date,
     ai_merchants: dict[str, str] | None = None,
     ai: dict[str, Any] | None = None,
+    persons_cfg: list[dict[str, Any]] | None = None,
+    ledger_earliest: dict[str, str | None] | None = None,
 ) -> dict[str, Any]:
     """The ``GET /review`` payload: six steps with groups, plus the check."""
     state = state or {}
     seen = set(state.get("seen") or [])
-    window = (date(today.year, 1, 1), today)
+    window = review_window(txs, persons_cfg, today, ledger_earliest)
     sidx = series_index(series_list)
     egroups = expense_groups(txs, clf, window, sidx, state)
     # cat: "other" merchants/series by euro impact, plus AI-suggested categories
@@ -480,8 +543,7 @@ def hint(review: dict[str, Any], state: dict[str, Any], year_expenses: float) ->
 
 
 def snapshot(
-    txs: list[dict[str, Any]], clf: Classifier, window: tuple[date, date], review: dict[str, Any],
-    cycle: tuple[date, date] | None = None,
+    txs: list[dict[str, Any]], clf: Classifier, window: tuple[date, date], review: dict[str, Any]
 ) -> dict[str, Any]:
     """Key figures at one moment, to show what the review moved."""
     owners: dict[str, float] = defaultdict(float)
@@ -490,7 +552,7 @@ def snapshot(
         if day and window[0] <= day <= window[1] and not is_income_line(tx):
             owners[clf.classify_detail(tx, day)[0]] += -amount_of(tx)
     open_groups = [g for s in review["steps"] for g in s["groups"] if not g["auto"] and s["id"] != "check"]
-    settle = settlement_balances(txs, clf, cycle or window)
+    settle = settlement_balances(txs, clf, window)
     return {
         "owners": {k: round(v, 2) for k, v in owners.items()},
         "open_groups": sum(s["open_count"] for s in review["steps"] if s["id"] != "check"),
@@ -573,6 +635,7 @@ def build_report(  # noqa: PLR0913, PLR0914
     review: dict[str, Any],
     state: dict[str, Any],
     ledger_earliest: dict[str, str | None] | None = None,
+    split_options: tuple | None = None,
 ) -> dict[str, Any]:
     """G6: ``hh_year``, ``hh_cycle``, ``p_year``, ``p_cycle``, ``settle``, ``diff``.
 
@@ -580,15 +643,23 @@ def build_report(  # noqa: PLR0913, PLR0914
     own person carries the full detail.
     """
     from .household_summary import cycle_windows, figures
-    from .year_view import _shared_share, build_year
+    from .year_view import build_year, shared_share, year_basis
 
     booked = [t for t in txs if t.get("_status", "booked") == "booked"]
     cycle = cycle_windows(booked, today, persons_cfg)[0][0]
-    hh_year = build_year(
-        txs=booked, plan=plan, clf=clf, persons=persons_cfg, today=today, view="household",
-        person=None, contracts=contracts, is_admin=False, ledger_earliest=ledger_earliest,
-    )
-    fig = figures(booked, cycle, clf)
+    cycle_month = _month_of(booked, cycle, today)
+    # One pass over the ledger: every person's year splits the same figures.
+    basis = year_basis(booked, clf, persons_cfg, today, ledger_earliest)
+
+    def year_of(view: str, person: str | None) -> dict[str, Any]:
+        return build_year(
+            txs=booked, plan=plan, clf=clf, persons=persons_cfg, today=today, view=view,
+            person=person, contracts=contracts, is_admin=False, ledger_earliest=ledger_earliest,
+            split_options=split_options, basis=basis,
+        )
+
+    hh_year = year_of("household", None)
+    fig = basis.figs.get(cycle) or figures(booked, cycle, clf)
     totals = {
         "income": round(fig["income"], 2), "expenses": round(fig["expenses"], 2),
         "saved": round(fig["income"] - fig["expenses"], 2),
@@ -608,17 +679,14 @@ def build_report(  # noqa: PLR0913, PLR0914
         # The person's income also carries their part of the shared spending.
         part = round(
             fig["owners"].get(OWNER_SHARED, {}).get("expenses", 0.0)
-            * _shared_share(plan, name, list(person_names)),
+            * shared_share(plan, name, list(person_names), split_options, *cycle_month),
             2,
         )
         p_cycle[name] = {
             "restricted": not full, "income": inc, "expenses": exp,
             "shared_share": part, "saved": round(inc - exp - part, 2),
         }
-        yr = build_year(
-            txs=booked, plan=plan, clf=clf, persons=persons_cfg, today=today, view="person",
-            person=name, contracts=contracts, is_admin=False, ledger_earliest=ledger_earliest,
-        )
+        yr = year_of("person", name)
         p_year[name] = {"restricted": not full, **{k: yr["balance"][k] for k in ("income", "expenses", "saved", "savings_rate")}}
         if full:
             p_cycle[name].update(
@@ -626,8 +694,8 @@ def build_report(  # noqa: PLR0913, PLR0914
                 positions=_plan_vs_actual(plan, booked, cycle, person_names, name, today=today),
             )
             p_year[name].update(categories=yr["categories"], split=yr["split"], cycles=yr["cycles"])
-    year_window = (date(today.year, 1, 1), today)
-    after = snapshot(booked, clf, year_window, review, cycle)
+    year_window = review_window(booked, persons_cfg, today, ledger_earliest)
+    after = snapshot(booked, clf, year_window, review)
     return {
         "hh_year": hh_year,
         "hh_cycle": hh_cycle,

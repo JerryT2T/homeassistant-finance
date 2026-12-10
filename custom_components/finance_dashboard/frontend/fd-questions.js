@@ -35,6 +35,7 @@
 const DOMAIN = "finance_dashboard";
 const WEEK_CAP = 10;
 const RF_SHOWN = 7; // refund pick list: rows shown at once, the rest via search
+const RF_DEBOUNCE_MS = 150;
 // Person colours come from the one list (#154/#180), so a person has the same colour on every page.
 const PERSON_COLORS = (window._fd && window._fd.MEMBER_COLORS) || ["var(--fd-person-a)", "var(--fd-person-b)"];
 
@@ -337,6 +338,7 @@ class FdQuestions extends HTMLElement {
     this._rfPick = new Set();
     this._meta = { answered_total: 0, week_answered: 0, points: 0, points_every: 7 };
     this._state = "loading"; // loading | ready | error | denied
+    this._seq = 0; // newest load; older answers are dropped
     this._i = 0;
     this._reach = "merchant";
     this._owner = "";
@@ -373,22 +375,29 @@ class FdQuestions extends HTMLElement {
     this.removeEventListener("keydown", this._onKey);
     this.removeEventListener("fd-navigate", this._onNav);
     clearTimeout(this._skipTimer);
+    clearTimeout(this._rfTimer);
   }
 
   get _isAdmin() { return !!(this._hass && this._hass.user && this._hass.user.is_admin); }
 
   /** Subpage contract: the panel calls reload() after the categorise dialog closes. */
-  reload() { return this.load(); }
+  reload() { return window._fd.refreshing(this, () => this.load()); }
 
   async load() {
     if (!this._hass) return;
-    this._state = "loading";
-    this._render();
+    const seq = ++this._seq;
+    if (this._state !== "ready") { this._state = "loading"; this._render(); }
     if (!this._isAdmin) { this._state = "denied"; this._render(); return; }
     await window._fd.t("questions.title");
+    let same = null;
     try {
       const d = await this._hass.callApi("GET", `${DOMAIN}/questions`);
-      this._q = d.questions || [];
+      if (seq !== this._seq) return;
+      // A reload keeps the card that is shown, with what was already picked on it.
+      const shown = this._state === "ready" ? this._card : null;
+      const all = d.questions || [];
+      same = shown && all.find((q) => q.id === shown.id);
+      this._q = same ? [same, ...all.filter((q) => q !== same)] : all;
       this._meta = {
         answered_total: d.answered_total || 0,
         week_answered: d.week_answered || 0,
@@ -398,33 +407,34 @@ class FdQuestions extends HTMLElement {
       this._i = 0;
       this._session = 0;
       this._state = "ready";
-      this._resetCard();
+      if (!same) this._resetCard();
+      else if (!this._ownerTouched) this._owner = same.owner || ""; // the rule may have changed meanwhile
       this._hass.callApi("GET", `${DOMAIN}/assignments`)
         .then((a) => { this._persons = (a.persons || []).map((p) => p.name); this._keepRender(); })
         .catch(() => {});
     } catch (e) {
+      if (seq !== this._seq) return;
       console.warn("fd-questions: load failed:", e);
       this._state = "error";
     }
-    this._render();
+    if (same) this._keepRender(); else this._render();
   }
 
-  _resetCard() { this._reach = "merchant"; this._owner = ""; this._ownerTouched = false; this._more = false; this._msg = ""; this._rfOther = false; this._rfPick = new Set(); this._rfQuery = ""; }
+  /** Fresh card; a saved owner rule of the merchant is the active choice, but only a click is ever sent. */
+  _resetCard() { this._reach = "merchant"; this._owner = (this._card && this._card.owner) || ""; this._ownerTouched = false; this._more = false; this._msg = ""; this._rfOther = false; this._rfPick = new Set(); this._rfQuery = ""; }
 
   /** Refund card (#119): "does this refund belong to <expense>?" with confirm / other / no. */
   _refundCardHtml() {
     const { eur, escHtml } = window._fd;
     const c = this._card;
     const day = (d) => escHtml(this._fmtDay(d));
-    const line = (b) => `<div class="l1"><span class="flow">${day(b.date)} · ${escHtml(b.party || b.description || "")}</span><b>${escHtml(eur(Math.abs(b.amount)))}</b></div>`;
+    const line = (b) => this._rfLine(b);
     const dis = this._busy ? "disabled" : "";
     let body;
     if (this._rfOther) {
-      const { rows, more } = this._rfRows(c);
       body = `<div class="prompt">${tr("questions.rf_pick")}</div>
   <input class="rfq" id="rfq" type="search" autocomplete="off" value="${escHtml(this._rfQuery || "")}" placeholder="${escHtml(tr("questions.rf_search"))}" aria-label="${escHtml(tr("questions.rf_search"))}">
-  ${rows.length ? `<ul class="bk" role="group" aria-label="${tr("questions.rf_pick")}">${rows.map((b) => `<li><button class="cat" data-rfpick="${escHtml(b.id)}" aria-pressed="${this._rfPick.has(b.id)}" ${dis}>${line(b)}</button></li>`).join("")}</ul>` : `<p class="muted">${tr("questions.rf_none")}</p>`}
-  ${more ? `<p class="rfmore">${escHtml(tr("questions.rf_more", { n: more }))}</p>` : ""}
+  <div id="rfres">${this._rfResHtml(c)}</div>
   <div class="cats"><button class="cat" data-rf="send" ${dis || !this._rfPick.size ? "disabled" : ""}>${tr("questions.rf_send")}</button>
   <button class="cat" data-rf="back" ${dis}>${tr("questions.rf_back")}</button></div>`;
     } else {
@@ -443,6 +453,30 @@ class FdQuestions extends HTMLElement {
   ${this._msg ? `<div class="msg" role="alert">${escHtml(this._msg)}</div>` : ""}
   <div class="foot"><span>${tr("questions.skip_hint")}</span><button class="ghost" data-act="skip" ${this._q.length < 2 ? "hidden" : ""}>${tr("questions.skip")}</button></div>
 </div>`;
+  }
+
+  _rfLine(b) {
+    const { eur, escHtml } = window._fd;
+    return `<div class="l1"><span class="flow">${escHtml(this._fmtDay(b.date))} · ${escHtml(b.party || b.description || "")}</span><b>${escHtml(eur(Math.abs(b.amount)))}</b></div>`;
+  }
+
+  /** The hits of the "other expense" search; repainted on their own while typing. */
+  _rfResHtml(c) {
+    const { escHtml } = window._fd;
+    const { rows, more } = this._rfRows(c);
+    const dis = this._busy ? "disabled" : "";
+    const line = (b) => this._rfLine(b);
+    return `${rows.length ? `<ul class="bk" role="group" aria-label="${tr("questions.rf_pick")}">${rows.map((b) => `<li><button class="cat" data-rfpick="${escHtml(b.id)}" aria-pressed="${this._rfPick.has(b.id)}" ${dis}>${line(b)}</button></li>`).join("")}</ul>` : `<p class="muted">${tr("questions.rf_none")}</p>`}${more ? `<p class="rfmore">${escHtml(tr("questions.rf_more", { n: more }))}</p>` : ""}`;
+  }
+
+  /** The search changed: only the hits are replaced, so the field keeps its caret and any composition. */
+  _rfTyped(q) {
+    this._rfQuery = q;
+    clearTimeout(this._rfTimer);
+    this._rfTimer = setTimeout(() => {
+      const box = this.shadowRoot.getElementById("rfres");
+      if (box && this._card && this._rfOther) box.innerHTML = this._rfResHtml(this._card);
+    }, RF_DEBOUNCE_MS);
   }
 
   /** Pick list of the "other expense" step: picked rows stay on top, then the search hits, RF_SHOWN at most. */
@@ -472,7 +506,7 @@ class FdQuestions extends HTMLElement {
   }
 
   _fmtDates(dates) {
-    const f = new Intl.DateTimeFormat((this._hass && this._hass.language) || "de", { day: "numeric", month: "short" });
+    const f = new Intl.DateTimeFormat((this._hass && this._hass.language) || navigator.language || "en", { day: "numeric", month: "short" });
     return (dates || []).slice(0, 3).map((d) => { const x = new Date(d); return isNaN(x) ? d : f.format(x); }).join(", ");
   }
 
@@ -480,7 +514,7 @@ class FdQuestions extends HTMLElement {
     const x = new Date(d);
     if (isNaN(x)) return d;
     const opt = withYear ? { month: "short", year: "numeric" } : { day: "numeric", month: "short" };
-    return new Intl.DateTimeFormat((this._hass && this._hass.language) || "de", opt).format(x);
+    return new Intl.DateTimeFormat((this._hass && this._hass.language) || navigator.language || "en", opt).format(x);
   }
 
   /** History line + the card's bookings: own account → counterparty, amount, remittance text. */
@@ -575,6 +609,7 @@ class FdQuestions extends HTMLElement {
     if (c.type === "contract" || c.type === "price") return this._contractCardHtml(c);
     const cats = this._cats(c);
     const people = this._persons;
+    const owners = [...people, "shared"]; // anything else shows as "like the account"
     const credit = Number(c.total) > 0;
     const rest = Object.keys(CAT_LABELS).filter((k) => (k !== "other" && k !== "transfers") && String(k).startsWith("income") === credit);
     return `<div class="card enter" id="card">
@@ -594,7 +629,7 @@ class FdQuestions extends HTMLElement {
   </div>
   ${people.length ? `<div class="sub">${tr("questions.owner")}</div>
   <div class="seg" role="group" aria-label="${tr("questions.owner")}">
-    <button data-owner="" aria-pressed="${this._owner === ""}">${tr("questions.owner_none")}</button>
+    <button data-owner="" aria-pressed="${!owners.includes(this._owner)}">${tr("questions.owner_none")}</button>
     ${people.map((p, n) => `<button data-owner="${escHtml(p)}" aria-pressed="${this._owner === p}"><span class="pd" style="background:${PERSON_COLORS[n % PERSON_COLORS.length]}"></span>${escHtml(p)}</button>`).join("")}
     <button data-owner="shared" aria-pressed="${this._owner === "shared"}"><span class="pd" style="background:var(--fd-household)"></span>${tr("questions.owner_shared")}</button>
   </div>` : ""}
@@ -726,15 +761,7 @@ class FdQuestions extends HTMLElement {
     const card = this.shadowRoot.getElementById("card");
     if (!card) return;
     const q = this.shadowRoot.getElementById("rfq");
-    if (q) {
-      q.oninput = () => {
-        const at = q.selectionStart;
-        this._rfQuery = q.value;
-        this._keepRender();
-        const n = this.shadowRoot.getElementById("rfq");
-        if (n) { n.focus(); n.setSelectionRange(at, at); }
-      };
-    }
+    if (q) q.oninput = () => this._rfTyped(q.value);
     let x0 = null, dx = 0;
     card.onpointerdown = (e) => { if (e.target.closest("button, input")) return; x0 = e.clientX; dx = 0; };
     card.onpointermove = (e) => {
@@ -809,6 +836,13 @@ class FdQuestions extends HTMLElement {
     return tr(map[code] || "questions.err");
   }
 
+  /** Take an answered card out, by id: a reload may have replaced the list meanwhile. */
+  _drop(c) {
+    const at = this._q.findIndex((q) => q.id === c.id);
+    if (at >= 0) this._q.splice(at, 1);
+    if (this._i >= this._q.length) this._i = 0;
+  }
+
   async _answer(category, refundAnswer) {
     const c = this._card;
     if (!c || this._busy) return;
@@ -831,8 +865,7 @@ class FdQuestions extends HTMLElement {
       this._meta.week_answered = r.week_answered ?? this._meta.week_answered + 1;
       if (r.point_awarded) this._meta.points += 1;
       this._session += 1;
-      this._q.splice(this._i, 1);
-      if (this._i >= this._q.length) this._i = 0;
+      this._drop(c);
       this._resetCard();
       this._busy = false;
       if (r.point_awarded) this._celebrate = "point";
@@ -843,8 +876,7 @@ class FdQuestions extends HTMLElement {
       const code = e && ((e.body && e.body.error) || e.error);
       if (code === "unknown_question") {
         // Already settled elsewhere: drop the card silently, no dead end.
-        this._q.splice(this._i, 1);
-        if (this._i >= this._q.length) this._i = 0;
+        this._drop(c);
         this._resetCard();
       } else {
         this._msg = this._errText(e);

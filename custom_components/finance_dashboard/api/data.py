@@ -32,6 +32,7 @@ from ..counted import (
 from ..freshness import public_refresh_stats
 from ..household_summary import owner_fields
 from ..labels import booking_key
+from ..manager._derived import DerivedMixin
 from ..merchants import merchant_key
 from ..tx_dates import effective_date_str
 from ._helpers import _get_manager, is_admin, visible_account_ids
@@ -199,9 +200,17 @@ def _tx_matches(txn: dict, needle: str) -> bool:
     return all(word in haystack for word in fold(needle).split())
 
 
-def _filter_rows(rows: list[dict], request: web.Request) -> list[dict]:
-    """The list's filter: ``q``, ``account``, ``category``, ``status``, ``from``/``to`` (incl.)."""
+def _filter_rows(
+    rows: list[dict], request: web.Request, movement: dict[int, str] | None = None
+) -> list[dict]:
+    """The list's filter: ``q``, ``account``, ``category``, ``status``, ``from``/``to`` (incl.).
+
+    ``sortable=1`` keeps only bookings the categoriser can sort: counted
+    (no ``movement`` reason) and no transfer-chain leg. It needs ``movement``
+    (``counted.movement_reasons``); without it the flag is ignored.
+    """
     q = (request.query.get("q") or "").strip().lower()
+    sortable = movement is not None and (request.query.get("sortable") or "") == "1"
     account = (request.query.get("account") or "").strip()
     # exact category, e.g. "other" for the drag-and-drop categoriser (#159)
     category = (request.query.get("category") or "").strip()
@@ -221,6 +230,8 @@ def _filter_rows(rows: list[dict], request: web.Request) -> list[dict]:
         if date_from and day < date_from:
             continue
         if date_to and day > date_to:
+            continue
+        if sortable and (id(txn) in movement or txn.get("_transfer_chain_id")):
             continue
         if q and not _tx_matches(txn, q):
             continue
@@ -302,8 +313,13 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
 
     Admin query params (all optional, server-side): ``q`` free text,
     ``account`` account key, ``category`` exact category (e.g. ``other``),
-    ``status`` (``pending`` = not booked yet), ``from`` / ``to`` booking date (YYYY-MM-DD,
-    inclusive), ``limit`` (default 50, max 500), ``offset``.
+    ``status`` (``pending`` = not booked yet), ``sortable=1`` (counted, no
+    chain leg: what the categoriser can sort), ``from`` / ``to`` booking date
+    (YYYY-MM-DD, inclusive), ``limit`` (default 50, max 500), ``offset``.
+
+    Contract detection, the refund matcher, the movement reasons and the
+    netted totals come from the manager's data-version cache
+    (``manager._derived``): a page or a keystroke reruns none of them.
     """
 
     url = f"/api/{DOMAIN}/transactions"
@@ -334,14 +350,26 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
         limit = _int_param(request, "limit", DEFAULT_PAGE_LIMIT, 1, MAX_PAGE_LIMIT)
         offset = _int_param(request, "offset", 0, 0, 10**9)
 
+        # Loads the stores (awaits) first: the rows, their reasons and the netted
+        # lines below are read in one step, or a re-derive could mix two ledgers.
+        refunds = await _refund_analysis(request, manager)
+        allocations = refunds.get("allocations")
         rows = manager.get_cached_transactions(limit=10**9)
-        filtered = _filter_rows(rows, request)
+        lines = None
+        if isinstance(manager, DerivedMixin):  # the ledger's own row objects: their ids match
+            movement = manager.movement_view()
+            lines = manager._derived(  # noqa: SLF001
+                "list_lines",
+                lambda: _netted_lines(rows, manager._accounts, allocations),  # noqa: SLF001
+                copier=list,
+            )
+        else:
+            movement = movement_reasons(rows, manager._accounts)  # noqa: SLF001
+        filtered = _filter_rows(rows, request, movement)
         filtered.sort(key=effective_date_str, reverse=True)
 
-        movement = movement_reasons(rows, manager._accounts)  # noqa: SLF001
         page = filtered[offset : offset + limit]
         resolved = await _resolve_page(request, manager, page)
-        refunds = await _refund_analysis(request, manager)
         refund_state = await _refund_states(request, manager, refunds)
         sanitized = []
         clf = manager._classifier()  # noqa: SLF001
@@ -403,7 +431,7 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
                 "transactions": sanitized,
                 "total": len(filtered),
                 "totals": _list_totals(
-                    rows, filtered, manager._accounts, refunds.get("allocations")  # noqa: SLF001
+                    rows, filtered, manager._accounts, allocations, lines=lines  # noqa: SLF001
                 ),
                 "limit": limit,
                 "offset": offset,
@@ -414,31 +442,51 @@ class FinanceDashboardTransactionsView(HomeAssistantView):
 _ORIGIN = "_list_origin"  # id() of the ledger row a netted booking came from
 
 
+def _netted_lines(
+    rows: list[dict],
+    accounts: list[dict],
+    allocations: dict[str, dict[str, float]] | None = None,
+) -> list[tuple[int, bool, float]]:
+    """``(id of the ledger row, income line?, amount)`` of every counted, netted booking.
+
+    The same pipeline as every other total, in the same order as
+    ``household_summary.figures``: ``counted_transactions`` and ``net_counted``
+    over the whole ledger (a refund or settlement credit lowers its expense,
+    it is no income, even when that expense is outside the filter).
+    ``net_counted`` returns copies, so each booking carries its origin
+    through the netting.
+    """
+    tagged = [{**t, _ORIGIN: id(t)} for t in counted_transactions(rows, accounts)]
+    return [
+        (txn.get(_ORIGIN), is_income_line(txn), amount_of(txn))
+        for txn in net_counted(tagged, allocations)
+    ]
+
+
 def _list_totals(
     rows: list[dict],
     filtered: list[dict],
     accounts: list[dict],
     allocations: dict[str, dict[str, float]] | None = None,
+    *,
+    lines: list[tuple[int, bool, float]] | None = None,
 ) -> dict[str, float]:
     """Income and expenses of the listed rows by the one counting rule.
 
-    The same pipeline as every other total, in the same order as
-    ``household_summary.figures``: ``counted_transactions`` and ``net_counted``
-    over the whole ledger (a refund or settlement credit lowers its expense,
-    it is no income, even when that expense is outside the filter), and only
-    then cut to the listed rows. ``net_counted`` returns copies, so each
-    booking carries its origin through the netting.
+    The whole ledger is counted and netted first (``_netted_lines``, or the
+    cached ``lines`` of it), and only then cut to the listed rows.
     """
     keep = {id(t) for t in filtered}
-    tagged = [{**t, _ORIGIN: id(t)} for t in counted_transactions(rows, accounts)]
+    if lines is None:
+        lines = _netted_lines(rows, accounts, allocations)
     income = expenses = 0.0
-    for txn in net_counted(tagged, allocations):
-        if txn.get(_ORIGIN) not in keep:
+    for origin, income_line, amount in lines:
+        if origin not in keep:
             continue
-        if is_income_line(txn):
-            income += amount_of(txn)
+        if income_line:
+            income += amount
         else:
-            expenses -= amount_of(txn)
+            expenses -= amount
     return {"income": round(income, 2), "expenses": round(expenses, 2)}
 
 
@@ -550,7 +598,7 @@ def public_summary(summary: dict[str, Any]) -> dict[str, Any]:
     """The monthly summary a non-admin may read: aggregates only.
 
     Drops the recurring list and the per-person household split (the person
-    scoped split is ``/household``), and the free-text refresh errors.
+    scoped split is ``/household``), and the refresh errors (account and bank names).
     """
     out = {k: v for k, v in (summary or {}).items() if k not in _PRIVATE_SUMMARY_KEYS}
     if "last_refresh_stats" in out:

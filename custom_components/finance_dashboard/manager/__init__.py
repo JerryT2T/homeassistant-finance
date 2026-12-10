@@ -82,6 +82,7 @@ from ..transfer_detector import (
 from ..transfer_plan import build_transfer_plan
 from ..plan_wizard import earliest_booked_by_key
 from ._banks import BankMixin
+from ._derived import DerivedMixin
 from ._ownership import OwnershipMixin
 from ._persistence import PersistenceMixin
 from ._questions import QuestionsMixin
@@ -123,6 +124,10 @@ TRANSACTION_CACHE_VERSION = 1
 _OAUTH_STATE_TTL = 600
 
 
+# Repair wording for a ledger that is kept unread and therefore not saved.
+ISSUE_STORAGE_UNWRITABLE = "storage_corrupt_unwritable"
+
+
 class AssignmentError(ValueError):
     """Invalid persons/accounts assignment; ``code`` is the API error code."""
 
@@ -133,7 +138,13 @@ class AssignmentError(ValueError):
 
 
 class FinanceDashboardManager(
-    RefreshMixin, BankMixin, PersistenceMixin, QuestionsMixin, OwnershipMixin, ReviewMixin
+    RefreshMixin,
+    BankMixin,
+    PersistenceMixin,
+    QuestionsMixin,
+    OwnershipMixin,
+    ReviewMixin,
+    DerivedMixin,
 ):
     """Central orchestrator for the Finance integration.
 
@@ -344,7 +355,14 @@ class FinanceDashboardManager(
             # Unknown failure: keep the file untouched rather than overwrite it.
             _LOGGER.error("Ledger load failed (%s) — running without persistence", type(exc).__name__)
             self._ledger_writable = False
-            self._raise_storage_corrupt_issue(STORAGE_KEY_LEDGER, type(exc).__name__)
+            self._raise_storage_corrupt_issue(
+                STORAGE_KEY_LEDGER,
+                type(exc).__name__,
+                translation_key=ISSUE_STORAGE_UNWRITABLE,
+                persistent=False,
+            )
+        else:
+            self._clear_storage_corrupt_issue(STORAGE_KEY_LEDGER)
 
         # Legacy plaintext cache -> encrypted ledger, then delete the plaintext.
         legacy = None
@@ -356,6 +374,8 @@ class FinanceDashboardManager(
                 type(exc).__name__,
             )
             self._raise_storage_corrupt_issue(TRANSACTION_CACHE_KEY, type(exc).__name__)
+        else:
+            self._clear_storage_corrupt_issue(TRANSACTION_CACHE_KEY)
         if legacy and ("transactions" in legacy or "tx_by_account" in legacy):
             await self._migrate_plaintext_cache(legacy)
 
@@ -443,6 +463,10 @@ class FinanceDashboardManager(
         # Budget counters and per-bank blocks must survive a restart —
         # otherwise bouncing HA would reset the day's background budget.
         self._budget.load(meta.get("bank_budget"))
+        # A consent the bank rejected stays rejected until it is renewed.
+        self._consent_errors = {
+            str(k): str(v) for k, v in (meta.get("consent_errors") or {}).items()
+        }
 
     def _prune_cached_balances(self) -> None:
         """Keep cached balances only for uids of currently linked accounts.
@@ -561,7 +585,8 @@ class FinanceDashboardManager(
                 acc_id = account.get("id")
                 if not acc_id:
                     continue
-                self._budget.record_attempt(bank_id, account_key(account), attended=False)
+                akey = account_key(account)
+                self._budget.record_attempt(bank_id, akey, attended=False)
                 try:
                     details = await client.async_get_account_details(acc_id)
                 except RateLimitExceeded as rle:
@@ -575,12 +600,12 @@ class FinanceDashboardManager(
                     break  # only THIS bank stops
                 except Exception as exc:
                     _LOGGER.warning("Failed to refresh account %s", str(acc_id)[:8])
-                    self._budget.record_error(bank_id, type(exc).__name__)
+                    self._budget.record_error(bank_id, type(exc).__name__, akey)
                     continue
                 updates[id(account)] = _merge_account_details(
                     account, (details or {}).get("account") or {}
                 )
-                self._budget.record_success(bank_id)
+                self._budget.record_success(bank_id, account_key=akey)
 
         if updates:
             self.async_set_accounts([updates.get(id(a), a) for a in self._accounts])
@@ -607,13 +632,21 @@ class FinanceDashboardManager(
         return dict(self._balances)
 
     def _counted_view(self, *, include_pending: bool = False) -> list[dict[str, Any]]:
-        """The bookings every total is made of: counted and refunds netted (``counted.py``)."""
-        return net_counted(
-            counted_transactions(
-                self._transactions, self._accounts, include_pending=include_pending
-            ),
-            _refund_allocations(self),
-        )
+        """The bookings every total is made of: counted and refunds netted (``counted.py``).
+
+        Built once per data version (``DerivedMixin``); the rows are the
+        ledger's own (or netted copies), as before, in a list of the caller's own.
+        """
+
+        def build() -> list[dict[str, Any]]:
+            return net_counted(
+                counted_transactions(
+                    self._transactions, self._accounts, include_pending=include_pending
+                ),
+                _refund_allocations(self),
+            )
+
+        return self._derived(f"counted:{bool(include_pending)}", build, copier=list)
 
     def _period(
         self,
@@ -763,22 +796,28 @@ class FinanceDashboardManager(
         }
 
     def remember_contract_categories(self, contracts: list[dict[str, Any]]) -> None:
-        """Contract views changed: their categories are what the bookings count under."""
-        self._contract_categories = contract_categories(contracts)
-        apply_contract_categories(self._transactions, self._contract_categories)
+        """Contract views changed: their categories are what the bookings count under.
+
+        The categories are rewritten in place, so a change bumps
+        ``_contract_cat_rev`` (part of the data-version cache key). The same
+        map on the same ledger list changes nothing and is skipped.
+        """
+        categories = contract_categories(contracts)
+        txs = self._transactions
+        if (
+            categories == getattr(self, "_contract_categories", None)
+            and getattr(self, "_contract_cat_applied_to", None) is txs
+        ):
+            return
+        self._contract_categories = categories
+        self._contract_cat_applied_to = txs
+        apply_contract_categories(txs, categories)
+        self._contract_cat_rev = getattr(self, "_contract_cat_rev", 0) + 1
 
     async def _async_refresh_contract_categories(self) -> None:
         """Rebuild the booking -> contract category map (cache only, #177)."""
-        from ..contracts import async_get_store, build_contracts, own_account_names
-        from ..household_summary import pending_debits
-
         try:
-            store = await async_get_store(self._hass)
-            txns = counted_transactions(self._transactions, self._accounts)
-            txns += pending_debits(self._transactions)
-            contracts = build_contracts(txns, store, own_names=own_account_names(self._accounts))
-            await store.async_save_if_changed()
-            self.remember_contract_categories(contracts)
+            self.remember_contract_categories(await self.async_contracts())
         except Exception:  # noqa: BLE001 - totals fall back to the bookings' own categories
             _LOGGER.debug("Contract categories unavailable", exc_info=True)
 
@@ -1087,8 +1126,11 @@ class FinanceDashboardManager(
         An account's owner set is ``owner`` (person | "shared" | "") plus the
         optional ``household`` flag, which only a person may carry
         ({person}, {person, household}, {household}, nothing -- no other set).
-        Returns True when an owner set changed: the caller then re-derives the
-        stored bookings (:meth:`async_apply_owner_change`, no bank call).
+        Returns True when an owner set or the set of person names changed: the
+        caller then re-derives the stored bookings (:meth:`async_apply_owner_change`,
+        no bank call), so corrections naming a removed person stop counting even
+        when that person owned no account.  A nickname or HA-user change alone
+        does not re-derive.
         """
         if self._demo_mode:
             raise AssignmentError("demo_mode", "Not available in demo mode")
@@ -1187,11 +1229,12 @@ class FinanceDashboardManager(
                     acc.pop("card_owners", None)
             new_accounts.append(acc)
 
+        old_names = {str(p.get("name")) for p in self.persons if p.get("name")}
         self._hass.config_entries.async_update_entry(
             self._entry, data={**self._entry.data, "persons": persons, "accounts": new_accounts}
         )
         self._accounts = new_accounts
-        return changed
+        return changed or old_names != set(by_name)
 
     async def async_apply_owner_change(self) -> None:
         """Re-derive every stored booking after an owner set changed (C5).
@@ -1351,13 +1394,18 @@ class FinanceDashboardManager(
 
         data = self._hass.data.get(DOMAIN, {})
         refunds, labels = data.get("_refund_store"), data.get("_label_store")
-        try:
+
+        def build() -> dict[str, Any]:
             # A PayPal mirror or chain leg never counts, so it must not attract a refund.
             return analyse(
                 counted_transactions(self._transactions, getattr(self, "_accounts", None) or []),
                 manual=refunds.manual if refunds else None,
                 labels=labels.bookings if labels else None,
             )
+
+        try:
+            # once per data version: the label / refund stores' saves bump their revision
+            return self._derived("refunds", build)
         except Exception:  # noqa: BLE001
             _LOGGER.warning("Refund matching failed", exc_info=True)
             return {"allocations": {}, "proposals": [], "confidence": {}}
@@ -1713,9 +1761,11 @@ class FinanceDashboardManager(
             confirmed: True = user agrees it's a chain, False = reject
         """
         self._transfer_overrides[chain_id] = confirmed
-        await self._transfer_override_store.async_save(self._transfer_overrides)
-        # Apply to in-memory transactions immediately
+        # Apply to in-memory transactions immediately, before the save: the
+        # overrides are part of the data-version key (``_derived``), so a read
+        # during the save must not cache unchanged rows under the new key.
         apply_overrides(self._transactions, self._transfer_overrides)
+        await self._transfer_override_store.async_save(self._transfer_overrides)
         _LOGGER.info(
             "Transfer chain %s %s",
             chain_id,

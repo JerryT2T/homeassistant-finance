@@ -75,6 +75,8 @@ class FetchBudget:
                 "blocked_until": None,
                 "last_success": None,
                 "last_error": None,
+                # {account key: error}; "" holds what concerns the whole bank.
+                "errors": {},
                 "last_attended_at": None,
             },
         )
@@ -88,7 +90,10 @@ class FetchBudget:
             return
         for bank_id, state in data.items():
             if isinstance(state, dict):
-                self._banks[bank_id] = {**self._bank(bank_id), **state}
+                bank = self._banks[bank_id] = {**self._bank(bank_id), **state}
+                # State of an older version knew only one error per bank.
+                if bank["last_error"] and not bank["errors"]:
+                    bank["errors"] = {"": bank["last_error"]}
 
     # -- queries -----------------------------------------------------------
 
@@ -176,14 +181,42 @@ class FetchBudget:
             rec["scheduled"] = int(rec.get("scheduled", 0)) + 1
         bank["used"][account_key] = rec
 
-    def record_success(self, bank_id: str, now: datetime | None = None) -> None:
+    def record_success(
+        self, bank_id: str, now: datetime | None = None, *, account_key: str = ""
+    ) -> None:
+        """One account answered: clears its own and the bank-wide error only.
+
+        A sibling account's error stays until that account answers itself.
+        """
         bank = self._bank(bank_id)
         bank["last_success"] = _utc(now).isoformat()
-        bank["last_error"] = None
+        bank["errors"].pop("", None)
+        bank["errors"].pop(account_key, None)
+        self._sync_error(bank)
 
-    def record_error(self, bank_id: str, error: str) -> None:
+    def record_error(self, bank_id: str, error: str, account_key: str = "") -> None:
+        """Keep one account's error, or the whole bank's (no ``account_key``).
+
+        An account is asked only once nothing bank-wide stood in the way, so
+        its error replaces an older bank-wide one (expired consent, 429).
+        """
         # Class-level text only — never bank payloads.
-        self._bank(bank_id)["last_error"] = error[:160]
+        bank = self._bank(bank_id)
+        if account_key:
+            bank["errors"].pop("", None)
+        bank["errors"][account_key] = error[:160]
+        self._sync_error(bank)
+
+    def prune_errors(self, bank_id: str, account_keys: set[str]) -> None:
+        """Drop errors of accounts the bank no longer has: nothing would clear them."""
+        bank = self._bank(bank_id)
+        bank["errors"] = {k: v for k, v in bank["errors"].items() if not k or k in account_keys}
+        self._sync_error(bank)
+
+    @staticmethod
+    def _sync_error(bank: dict[str, Any]) -> None:
+        errors = bank["errors"]
+        bank["last_error"] = errors.get("") or next(iter(errors.values()), None)
 
     def block(
         self,

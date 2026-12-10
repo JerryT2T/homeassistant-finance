@@ -179,12 +179,23 @@ class FdBudgetPlan extends HTMLElement {
     return `<button type="button" data-act="planwizard" style="min-height:var(--fd-touch);padding:0 16px;border:0;border-radius:var(--fd-r-pill);background:var(--fd-a-fill);color:var(--fd-on-accent);font:inherit;font-weight:500;cursor:pointer">${T("hh.plan.cta", "Haushaltsplan erstellen", "Create household plan")}</button>`;
   }
 
-  /** Reload all plan data. Safe to call repeatedly; overlapping calls are dropped. */
-  async _load() {
-    if (!this._hass || this._loading) return;
+  /**
+   * Reload all plan data. Safe to call repeatedly: a call while a load is in
+   * flight reads once more after it, and resolves with it.
+   */
+  _load() {
+    if (!this._hass) return Promise.resolve();
+    if (this._loading) { this._again = true; return this._run; }
+    return (this._run = this._read());
+  }
+
+  async _read() {
     this._loading = true;
-    this._error = null;
-    this._render();
+    // A plan that is already shown stays until the new one is there.
+    if (this._error || !this._loaded) {
+      this._error = null;
+      this._render();
+    }
 
     const qs = [];
     if (this._month) qs.push(`month=${this._month}`);
@@ -219,13 +230,12 @@ class FdBudgetPlan extends HTMLElement {
 
   /** Public: re-fetch after an import or an edit. */
   refresh() {
-    this._loaded = false;
-    this._load();
+    return window._fd.refreshing(this, () => this._load());
   }
 
   /** Subpage contract: the panel calls reload() after a wizard or dialog closes. */
   reload() {
-    this.refresh();
+    return this.refresh();
   }
 
   /** Category key shared by plan (free text) and bank (keys). */
@@ -950,8 +960,7 @@ ${field("e-tax", "tax", T("hh.income.tax", "Steuerausgleich", "Tax adjustment"),
     if (host) host.innerHTML = "";
     this.dispatchEvent(new CustomEvent("fd-toast", { bubbles: true, composed: true, detail: { message, type: "success" } }));
     this.dispatchEvent(new CustomEvent("fd-plan-changed", { bubbles: true, composed: true }));
-    if (this._loading) this._again = true; // a load is in flight: read once more after it
-    else await this._load();
+    await this._load();
     if (back) this._focusBack(back);
   }
 
@@ -969,7 +978,7 @@ ${field("e-tax", "tax", T("hh.income.tax", "Steuerausgleich", "Tax adjustment"),
         if (v === undefined) return `<td class="muted">–</td>`;
         return `<td${v === 0 ? ' class="muted"' : ""}>${eur(v)}</td>`;
       }).join("");
-      return `<tr class="${r.kind === "subtotal" ? "sub" : ""}"><td>${escHtml(r.label)}</td>${cells}</tr>`;
+      return `<tr class="${r.kind === "subtotal" ? "sub" : ""}"><td>${escHtml(T(`hh.transfer.row.${r.key}`, r.label, r.label))}</td>${cells}</tr>`;
     }).join("");
 
     const unplaced = tp.unplaced || [];
@@ -983,7 +992,10 @@ ${field("e-tax", "tax", T("hh.income.tax", "Steuerausgleich", "Tax adjustment"),
       badge = `<span class="badge warn">${T("hh.transfer.off", "Plan geht nicht auf", "Plan does not balance")}: ${imbalances.map((v) => eur(v)).join(", ")}</span>`;
     }
     const unplacedNote = unplaced.length
-      ? `<div class="empty">${unplaced.map((u) => escHtml(u.detail || u.reason)).join("<br>")}</div>` : "";
+      ? `<div class="empty">${unplaced.map((u) => {
+        const text = u.detail || u.reason;
+        return escHtml(T(`hh.transfer.reason.${u.reason}`, text, text, { person: u.person || "", position: u.position || "" }));
+      }).join("<br>")}</div>` : "";
     const settle = Object.entries(tp.settlements || {})
       .filter(([, s]) => Math.abs(s.settlement_delta) > 0.5)
       .map(([person, s]) => `${escHtml(person)}: ${s.settlement_delta > 0 ? T("hh.transfer.advance", "streckt vor", "advances") : T("hh.transfer.carried", "wird getragen", "is carried")} ${eur(Math.abs(s.settlement_delta))}`)

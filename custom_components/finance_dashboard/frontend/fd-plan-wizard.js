@@ -230,8 +230,7 @@ function tr(key, vars = {}) {
   return s;
 }
 
-const EUR = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
-const money = (n) => EUR.format(Number(n) || 0);
+const money = (n) => window._fd.eur(n);
 
 const CSS = `
 :host { display: block; position: fixed; inset: 0; z-index: 60; background: var(--fd-page); overflow-y: auto; overscroll-behavior: contain; }

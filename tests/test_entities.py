@@ -611,3 +611,238 @@ async def test_budget_limit_number_applies_for_an_admin_or_an_automation(user_id
     _gated(num, user_id, _USERS)
     await num.async_set_native_value(500)
     assert num.native_value == 500
+
+
+# -- disabled by default ----------------------------------------------------------
+
+
+def test_diagnostic_detail_sensors_are_disabled_by_default():
+    """Budget used, blocked until and last update: diagnostic, off until wanted.
+
+    Consent state and last error back the repairs and stay enabled.
+    """
+    c = _coord()
+    off = [
+        sensor_mod.BankBudgetUsedSensor(c, BANK_ID, "T"),
+        sensor_mod.BankBlockedUntilSensor(c, BANK_ID, "T"),
+        sensor_mod.AccountLastUpdateSensor(c, ACCOUNT, BANK_ID, "T"),
+    ]
+    on = [
+        sensor_mod.BankConsentStateSensor(c, BANK_ID, "T"),
+        sensor_mod.BankLastErrorSensor(c, BANK_ID, "T"),
+        sensor_mod.BankConsentValidUntilSensor(c, BANK_ID, "T"),
+        sensor_mod.AccountBalanceSensor(c, FakeEntry(c.manager, c), ACCOUNT, BANK_ID, "T"),
+    ]
+    assert [e.entity_registry_enabled_default for e in off] == [False] * len(off)
+    assert all(e.entity_registry_enabled_default for e in on)
+
+
+# -- currencies -------------------------------------------------------------------
+
+
+def _hass_currency(currency):
+    return SimpleNamespace(config=SimpleNamespace(currency=currency))
+
+
+def test_total_balance_never_adds_two_currencies():
+    accounts = [
+        {"id": "a", "iban": "XX00TEST00001234", "name": "Giro", "currency": "EUR"},
+        {"id": "b", "iban": "", "name": "Revolut USD", "currency": "USD"},
+    ]
+    total = _total_over(accounts, {"a": "100.00", "b": "40.00"})
+    total.hass = _hass_currency("EUR")
+    assert total.native_value == 100.0
+    assert total.native_unit_of_measurement == "EUR"
+    attrs = total.extra_state_attributes
+    assert attrs["accounts"] == {"****1234": 100.0}
+    assert attrs["excluded_accounts"] == {"Revolut USD": "USD"}
+
+
+def test_total_balance_uses_the_one_currency_all_accounts_share():
+    accounts = [
+        {"id": "a", "iban": "", "name": "A", "currency": "GBP"},
+        {"id": "b", "iban": "", "name": "B", "currency": "GBP"},
+    ]
+    total = _total_over(accounts, {"a": "1.00", "b": "2.00"})
+    total.hass = _hass_currency("EUR")
+    assert total.native_unit_of_measurement == "GBP"
+    assert total.native_value == 3.0
+    assert "excluded_accounts" not in total.extra_state_attributes
+
+
+def test_total_balance_is_unknown_without_an_account_in_the_home_currency():
+    accounts = [
+        {"id": "a", "iban": "", "name": "A", "currency": "USD"},
+        {"id": "b", "iban": "", "name": "B", "currency": "GBP"},
+    ]
+    total = _total_over(accounts, {"a": "1.00", "b": "2.00"})
+    total.hass = _hass_currency("EUR")
+    assert total.native_value is None
+    assert set(total.extra_state_attributes["excluded_accounts"].values()) == {"USD", "GBP"}
+
+
+def test_aggregates_ignore_the_removed_currency_option():
+    c = _coord()
+    entry = FakeEntry(c.manager, c)
+    entry.options = {"currency": "CHF"}
+    summary = sensor_mod.MonthlySummarySensor(c, entry)
+    total = sensor_mod.TotalBalanceSensor(c, entry, [ACCOUNT])
+    assert summary.native_unit_of_measurement == "EUR"
+    summary.hass = _hass_currency("SEK")
+    assert summary.native_unit_of_measurement == "SEK"
+    total.hass = _hass_currency("SEK")
+    assert total.native_unit_of_measurement == "EUR"  # the account's own currency
+
+
+def test_summary_keeps_the_accounts_currency_when_home_assistant_differs():
+    c = _coord()
+    entry = FakeEntry(c.manager, c)
+    summary = sensor_mod.MonthlySummarySensor(c, entry, [ACCOUNT])
+    summary.hass = _hass_currency("CHF")
+    assert summary.native_unit_of_measurement == "EUR"
+    mixed = [{**ACCOUNT, "currency": "EUR"}, {**ACCOUNT, "currency": "USD"}]
+    summary = sensor_mod.MonthlySummarySensor(c, entry, mixed)
+    summary.hass = _hass_currency("CHF")
+    assert summary.native_unit_of_measurement == "CHF"
+
+
+def test_budget_number_is_monetary_in_the_home_currency():
+    from homeassistant.components.number import NumberDeviceClass
+
+    from custom_components.finance_dashboard.number import BudgetLimitNumber
+
+    num = BudgetLimitNumber(FakeEntry(FakeManager(), _coord()), "housing_cold")
+    assert num.device_class == NumberDeviceClass.MONETARY
+    assert num.native_unit_of_measurement == "EUR"
+    num.hass = _hass_currency("CHF")
+    assert num.native_unit_of_measurement == "CHF"
+
+
+# -- layout and stale devices -------------------------------------------------------
+
+DROPPED = {
+    "id": "uid-dropped",
+    "iban": "DE02120300000000202051",
+    "name": "Tagesgeld",
+    "institution": "Testbank",
+    "currency": "EUR",
+}
+
+
+class _BankSub:
+    subentry_type = "bank"
+
+    def __init__(self, subentry_id, uids):
+        self.subentry_id = subentry_id
+        self.data = {"accounts": [{"uid": u} for u in uids]}
+
+
+def _sub_entry(accounts, subs):
+    entry = FakeEntry(FakeManager(), _coord())
+    entry.data = {"accounts": accounts}
+    entry.subentries = {s.subentry_id: s for s in subs}
+    return entry
+
+
+@pytest.mark.asyncio
+async def test_unreferenced_accounts_do_not_come_back_on_a_legacy_bank():
+    """A removed bank's records stay in entry.data; they must not get entities."""
+    from custom_components.finance_dashboard.entity import async_bank_layout
+
+    entry = _sub_entry([ACCOUNT, DROPPED], [_BankSub(BANK_ID, [ACCOUNT["id"]])])
+    layout = await async_bank_layout(entry.runtime_data.manager, entry)
+    assert [b.bank_id for b in layout] == [BANK_ID]
+    assert [a["id"] for a in layout[0].accounts] == [ACCOUNT["id"]]
+
+
+@pytest.mark.asyncio
+async def test_orphans_keep_the_legacy_bank_without_subentries():
+    from custom_components.finance_dashboard.const import LEGACY_BANK_ID
+    from custom_components.finance_dashboard.entity import async_bank_layout
+
+    entry = _sub_entry([ACCOUNT, DROPPED], [])
+    layout = await async_bank_layout(entry.runtime_data.manager, entry)
+    legacy = next(b for b in layout if b.bank_id == LEGACY_BANK_ID)
+    assert [a["id"] for a in legacy.accounts] == [DROPPED["id"]]
+
+
+class _Device:
+    def __init__(self, device_id, ident):
+        self.id = device_id
+        self.identifiers = {(DOMAIN, ident)}
+
+
+class _DeviceRegistry:
+    def __init__(self, devices):
+        self.devices = list(devices)
+        self.removed: list[str] = []
+
+    def async_remove_device(self, device_id):
+        self.removed.append(device_id)
+
+
+def _patch_device_registry(monkeypatch, devices):
+    from homeassistant.helpers import device_registry as dr
+
+    registry = _DeviceRegistry(devices)
+    monkeypatch.setattr(dr, "async_get", lambda hass: registry)
+    monkeypatch.setattr(
+        dr, "async_entries_for_config_entry", lambda reg, entry_id: list(reg.devices)
+    )
+    return registry
+
+
+def _devices():
+    return [
+        _Device("main", "main_entry1"),
+        _Device("bank", f"bank_{BANK_ID}"),
+        _Device("acct", f"account_{account_key(ACCOUNT)}"),
+        _Device("legacy", "bank_legacy"),
+        _Device("dropped", f"account_{account_key(DROPPED)}"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_stale_bank_and_account_devices_are_pruned(monkeypatch):
+    """The legacy bank after migration and a dropped account lose their device."""
+    from custom_components.finance_dashboard.entity import async_prune_stale_devices
+
+    registry = _patch_device_registry(monkeypatch, _devices())
+    entry = _sub_entry([ACCOUNT, DROPPED], [_BankSub(BANK_ID, [ACCOUNT["id"]])])
+
+    removed = await async_prune_stale_devices(None, entry, entry.runtime_data.manager)
+
+    assert removed == 2
+    assert sorted(registry.removed) == ["dropped", "legacy"]
+
+
+@pytest.mark.asyncio
+async def test_no_devices_are_pruned_while_no_account_is_linked(monkeypatch):
+    from custom_components.finance_dashboard.entity import async_prune_stale_devices
+
+    registry = _patch_device_registry(monkeypatch, _devices())
+    entry = _sub_entry([], [_BankSub(BANK_ID, [ACCOUNT["id"]])])
+
+    assert await async_prune_stale_devices(None, entry, entry.runtime_data.manager) == 0
+    assert registry.removed == []
+
+
+@pytest.mark.asyncio
+async def test_only_stale_devices_can_be_deleted_by_hand():
+    from custom_components.finance_dashboard import async_remove_config_entry_device
+
+    entry = _sub_entry([ACCOUNT, DROPPED], [_BankSub(BANK_ID, [ACCOUNT["id"]])])
+    allowed = {
+        d.id: await async_remove_config_entry_device(None, entry, d) for d in _devices()
+    }
+    assert allowed == {
+        "main": False,
+        "bank": False,
+        "acct": False,
+        "legacy": True,
+        "dropped": True,
+    }
+
+    unloaded = _sub_entry([ACCOUNT], [])
+    del unloaded.runtime_data
+    assert await async_remove_config_entry_device(None, unloaded, _devices()[3]) is False

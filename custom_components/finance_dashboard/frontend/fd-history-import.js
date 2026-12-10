@@ -180,7 +180,6 @@ function tr(key, vars = {}) {
 }
 
 const MAX_BYTES = 5 * 1024 * 1024;
-const EUR = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
 
 const CSS = `
 :host { display: block; min-width: 0; }
@@ -424,7 +423,7 @@ class FdHistoryImport extends HTMLElement {
     const chips = ["new", "duplicate", "overlap"].map((k) => `<span class="chip">${escHtml(tr(`hist.sum.${k}`, { n: s[k] }))}</span>`).join("")
       + (s.invalid ? `<span class="chip warn">${escHtml(tr("hist.sum.invalid", { n: s.invalid }))}</span>` : "");
     const rows = p.rows.map((r) => `<tr class="${escHtml(r.status)}"><td>${escHtml(fmtDate ? fmtDate(r.date) : r.date)}</td>
-      <td class="party">${escHtml(r.counterparty || r.text)}</td><td class="amt">${escHtml(EUR.format(r.amount))}</td>
+      <td class="party">${escHtml(r.counterparty || r.text)}</td><td class="amt">${escHtml(window._fd.eur(r.amount))}</td>
       <td>${escHtml(tr(`hist.status.${r.status}`))}</td></tr>`).join("");
     const table = p.rows.length ? `<div class="scroll" tabindex="0" role="region" aria-label="${escHtml(tr("hist.preview"))}"><table>
       <thead><tr><th>${escHtml(tr("hist.col.date"))}</th><th>${escHtml(tr("hist.col.party"))}</th><th class="amt">${escHtml(tr("hist.col.amount"))}</th><th>${escHtml(tr("hist.col.status"))}</th></tr></thead>

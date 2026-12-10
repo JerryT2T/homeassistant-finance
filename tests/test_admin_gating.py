@@ -106,7 +106,7 @@ _STATUS = {
         "outcome": "partial",
         "accounts": 2,
         "transactions": 40,
-        "errors": ["Anna Muster Giro: HTTP 403"],
+        "errors": [{"code": "http", "account": "Anna Muster Giro", "status": 403}],
     },
 }
 
@@ -126,8 +126,8 @@ async def _refresh_status(is_admin: bool):
 
 
 @pytest.mark.asyncio
-async def test_refresh_status_hides_error_text_from_non_admin() -> None:
-    """GET /refresh_status gives a non-admin the error count, never the text."""
+async def test_refresh_status_hides_errors_from_non_admin() -> None:
+    """GET /refresh_status gives a non-admin the error count, never the names."""
     response = await _refresh_status(is_admin=False)
 
     stats = response._data["stats"]
@@ -139,10 +139,10 @@ async def test_refresh_status_hides_error_text_from_non_admin() -> None:
 
 
 @pytest.mark.asyncio
-async def test_refresh_status_keeps_error_text_for_admin() -> None:
+async def test_refresh_status_keeps_errors_for_admin() -> None:
     response = await _refresh_status(is_admin=True)
 
-    assert response._data["stats"]["errors"] == ["Anna Muster Giro: HTTP 403"]
+    assert response._data["stats"]["errors"] == _STATUS["stats"]["errors"]
 
 
 def test_admin_rule_has_one_owner() -> None:

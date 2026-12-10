@@ -314,6 +314,39 @@ def test_question_card_carries_bookings_and_history_masked() -> None:
     assert q["history"] == {"count": 3, "first": "2026-03-20", "last": "2026-10-02", "months": 2}
 
 
+@pytest.mark.parametrize(
+    ("rules", "owner"),
+    [(["Anna"], "Anna"), (["shared"], "shared"), ([""], ""), ([None], ""), (["", "Anna"], "Anna")],
+)
+def test_question_owner_is_the_merchants_rule(rules, owner) -> None:
+    cands = [
+        {"merchant": "m", "amount": -10.0, "date": date(2026, 10, 1 + i),
+         **({} if rule is None else {"owner_rule": rule})}
+        for i, rule in enumerate(rules)
+    ]
+    visible, _ = select_questions(cands)
+    assert visible[0]["owner"] == owner
+    assert all("owner_rule" not in b for b in visible[0]["bookings"])
+
+
+@pytest.mark.parametrize("stored", ["shared", "__shared__"])
+def test_question_card_owner_ignores_a_one_off_owner(stored) -> None:
+    """The owner of one booking is not the merchant's rule; the account is no rule either."""
+    kiosk = [
+        {**_tx("Unknown Kiosk", amount=-5, lid="a", day=3), "_owner_override": "Anna",
+         "_owner_scope": "booking"},
+        {**_tx("Unknown Kiosk", amount=-5, lid="b", day=2), "_owner_override": stored,
+         "_owner_scope": "merchant"},
+    ]
+    plain = {**_tx("Plain Shop", amount=-1, lid="c"), "_owner_override": None,
+             "_owner_scope": "merchant"}
+    one_off = {**_tx("One Off", amount=-2, lid="d"), "_owner_override": "Anna",
+               "_owner_scope": "booking"}
+    txs = [{**t, "category": "other"} for t in (*kiosk, plain, one_off)]
+    got = {x["id"]: x["owner"] for x in _home(txs, include_questions=True)["questions"]}
+    assert got == {"unknown kiosk": "shared", "plain shop": "", "one off": ""}
+
+
 def test_home_questions_capped_at_ten_but_total_shows_backlog() -> None:
     txs = [{**_tx(f"Shop {chr(97 + i)}x", amount=-(i + 1), lid=str(i)), "category": "other"}
            for i in range(14)]

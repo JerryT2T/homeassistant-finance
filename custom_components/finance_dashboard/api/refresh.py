@@ -1,13 +1,19 @@
 """Refresh HTTP endpoints for Finance.
 
 Provides:
-- RefreshTriggerView  — user-triggered live bank fetch (POST /refresh)
+- RefreshTriggerView  — starts the user-triggered live bank fetch (POST /refresh)
 - RefreshStatusView   — cache-only status polling (GET /refresh_status)
+
+An import may take minutes (a first one asks every bank for ten years), far
+longer than a proxy keeps a silent request open.  So the POST only starts it,
+and the panel polls the status; a panel opened meanwhile sees it as well.
 """
 
 from __future__ import annotations
 
 import logging
+import secrets
+from typing import Any
 
 from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
@@ -21,15 +27,88 @@ _LOGGER = logging.getLogger(__name__)
 # Upper bound for a forwarded Psu-User-Agent; real browser UAs stay far below.
 _PSU_UA_MAX_LEN = 256
 
+# hass.data key of the user import: {"id", "running", "outcome", "fresh"}.  Not kept on
+# the manager, so a config-entry reload during an import does not lose it.
+_IMPORT_KEY = f"{DOMAIN}_import"
+
+
+def import_state(hass: Any) -> dict[str, Any]:
+    """The user import running now, else the last one (``outcome`` is its result)."""
+    state = hass.data.get(_IMPORT_KEY)
+    state = state if isinstance(state, dict) else {}
+    return {
+        "id": state.get("id"),
+        "running": bool(state.get("running")),
+        "outcome": state.get("outcome"),
+        # the manager's stats are this import's own, not an earlier run's
+        "fresh": bool(state.get("fresh")),
+    }
+
+
+def _status(hass: Any, manager: Any) -> dict[str, Any]:
+    return {**manager.get_refresh_status(), "import": import_state(hass)}
+
+
+def _start_import(hass: Any, manager: Any, psu_ip: str | None, psu_ua: str | None) -> bool:
+    """Start the import in the background; False when one is running already."""
+    if import_state(hass)["running"]:
+        return False
+    state = {"id": secrets.token_hex(8), "running": True, "outcome": None}
+    hass.data[_IMPORT_KEY] = state
+    hass.async_create_background_task(
+        _run_import(hass, manager, psu_ip, psu_ua, state), f"{DOMAIN}_user_import"
+    )
+    return True
+
+
+async def _run_import(
+    hass: Any, manager: Any, psu_ip: str | None, psu_ua: str | None, state: dict[str, Any]
+) -> None:
+    """One user import and what follows it; never raises, always ends ``state``."""
+    outcome, fresh = "error", False
+    try:
+        before = (manager.get_refresh_status().get("stats") or {}).get("started_at")
+        await manager.async_refresh_transactions(psu_ip=psu_ip, psu_ua=psu_ua)
+        stats = manager.get_refresh_status().get("stats") or {}
+        # A debounced run leaves the previous run's stats in place.
+        fresh = stats.get("started_at") != before
+        outcome = str(stats.get("outcome") or "ok") if fresh else "debounced"
+        await _after_import(hass, manager)
+    except Exception:
+        _LOGGER.exception("User import failed")
+    finally:
+        state.update(running=False, outcome=outcome, fresh=fresh)
+
+
+async def _after_import(hass: Any, manager: Any) -> None:
+    # Push fresh data through the coordinator so entity states update in
+    # lockstep with the user's click.
+    domain_data = hass.data.get(DOMAIN, {})
+    entry = domain_data.get("entry")
+    if entry:
+        coordinator = domain_data.get(f"{entry.entry_id}_coordinator")
+        if coordinator:
+            try:
+                await coordinator.async_refresh()
+            except Exception:
+                _LOGGER.exception("Coordinator refresh after live fetch failed")
+
+    # Exceptions and contract events on what was just imported: reads the
+    # cache only (no further bank call), deduped, never raises.
+    from ..notify import async_after_refresh
+
+    await async_after_refresh(hass, manager)
+
 
 class FinanceDashboardRefreshStatusView(HomeAssistantView):
     """Cache-only refresh status — safe for unbounded polling.
 
-    Returns the snapshot produced by ``manager.get_refresh_status()``.
+    Returns the snapshot produced by ``manager.get_refresh_status()`` plus
+    ``import`` (id, running, outcome) of the user import.
     Used by the frontend to poll while a refresh is in flight and to
     render cache-age + last-stats in the header without ever hitting
-    the banking API. Non-admins get the stats without the free-text
-    errors (account names, exception text), like ``GET /summary``.
+    the banking API. Non-admins get the stats without the
+    errors (account and bank names), like ``GET /summary``.
     """
 
     url = f"/api/{DOMAIN}/refresh_status"
@@ -47,10 +126,12 @@ class FinanceDashboardRefreshStatusView(HomeAssistantView):
                     "is_refreshing": False,
                     "has_cache": False,
                     "error": "Not configured",
+                    # an import outlives a config-entry reload
+                    "import": import_state(hass),
                 }
             )
 
-        status = manager.get_refresh_status()
+        status = _status(hass, manager)
         if not is_admin(request):
             status = {**status, "stats": public_refresh_stats(status.get("stats"))}
         return self.json(status)
@@ -59,10 +140,10 @@ class FinanceDashboardRefreshStatusView(HomeAssistantView):
 class FinanceDashboardRefreshTriggerView(HomeAssistantView):
     """Explicit user-triggered refresh — the ONLY allowed live-fetch entry.
 
-    Blocks while the refresh is in flight and returns the final stats,
-    so the frontend can show a single "5 Konten, 243 Transaktionen"
-    toast instead of polling guesswork. Hard Rule: only invoked on
-    user-initiated actions (refresh button, manual service call).
+    Starts the import and returns at once; ``GET /refresh_status`` tells when
+    it is done (``import.running``) and how it went. A POST while one is
+    running joins it (``started: false``) instead of queueing a second fetch.
+    Hard Rule: only invoked on user-initiated actions.
     """
 
     url = f"/api/{DOMAIN}/refresh"
@@ -70,7 +151,7 @@ class FinanceDashboardRefreshTriggerView(HomeAssistantView):
     requires_auth = True
 
     async def post(self, request: web.Request) -> web.Response:
-        """Run a refresh and return the stats when it finishes."""
+        """Start a refresh; the panel follows it on the status endpoint."""
         hass = request.app["hass"]
 
         # R9: live bank fetches are admin-only — only admins may consume the
@@ -94,7 +175,7 @@ class FinanceDashboardRefreshTriggerView(HomeAssistantView):
                 {
                     "ok": False,
                     "reason": "explicit_trigger_required",
-                    "status": manager.get_refresh_status(),
+                    "status": _status(hass, manager),
                 },
                 status_code=400,
             )
@@ -120,43 +201,12 @@ class FinanceDashboardRefreshTriggerView(HomeAssistantView):
                 {
                     "ok": False,
                     "reason": "rate_limited",
-                    "status": manager.get_refresh_status(),
+                    "status": _status(hass, manager),
                 }
             )
 
-        try:
-            await manager.async_refresh_transactions(psu_ip=psu_ip, psu_ua=psu_ua)
-        except Exception as exc:
-            _LOGGER.exception("Refresh trigger failed")
-            return self.json(
-                {
-                    "ok": False,
-                    "reason": "error",
-                    "message": str(exc)[:200],
-                    "status": manager.get_refresh_status(),
-                }
-            )
-
-        # Also push fresh data through the coordinator so entity states
-        # update in lockstep with the user's click.
-        domain_data = hass.data.get(DOMAIN, {})
-        entry = domain_data.get("entry")
-        if entry:
-            coordinator = domain_data.get(f"{entry.entry_id}_coordinator")
-            if coordinator:
-                try:
-                    await coordinator.async_refresh()
-                except Exception:
-                    _LOGGER.exception("Coordinator refresh after live fetch failed")
-
-        # Exceptions and contract events on what was just imported: reads the
-        # cache only (no further bank call), deduped, never raises.
-        from ..notify import async_after_refresh
-
-        await async_after_refresh(hass, manager)
-
-        status = manager.get_refresh_status()
-        return self.json({"ok": True, "status": status})
+        started = _start_import(hass, manager, psu_ip, psu_ua)
+        return self.json({"ok": True, "started": started, "status": _status(hass, manager)})
 
 
 def _psu_user_agent(request: web.Request) -> str | None:

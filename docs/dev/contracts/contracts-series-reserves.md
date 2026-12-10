@@ -144,8 +144,9 @@ last settlement within 18 months (bookings within 45 days summed) minus the year
 after it (measured on the full payment history: `advance_at_settlement` vs. the last advance) -> `{amount (plan sign,
 + back-payment), last_amount, advance_step, next_due (+1 year, today when overdue), monthly_reserve}`. A payee split by
 spelling (`_keep_known_apart`) keeps each spelling's settlements. Members' reserve items carry `type` too.
-`annual_total` = `annual_cost` + expected amount (a refund lowers it) and feeds `contract_totals`; `annual_cost` stays
-the advance plan. History and candidates are admin-only (not in `aggregate_view`).
+`annual_total` = `annual_cost` + expected amount (a refund lowers it) and feeds `contract_totals`, the contract's
+row and detail, the year card and the review; `monthly_total` is a twelfth of it. `annual_cost` (and `monthly_equivalent`)
+stay the advance plan. History and candidates are admin-only (not in `aggregate_view`).
 `price_change` also reports a step the last payments kept (85, 85, 95, 95) within a year, after a steady previous price;
 a single outlier in between (doubled instalment) is no step.
 
@@ -189,7 +190,7 @@ Where netting applies: the household summary, the plan wizard's history averages
 
 ## Endpoints
 - `GET /api/finance_dashboard/contracts` - expense series + `contract` block + `next_deadline`, `effective_end`, `days_until_deadline`,
-  `notice_due_soon`, `special_termination_available`, `monthly_equivalent`; sorted by next deadline. Admin full; non-admin only
+  `notice_due_soon`, `special_termination_available`, `monthly_total`, `monthly_equivalent`; sorted by next deadline. Admin full; non-admin only
   shared/own, reduced to aggregates (`aggregate_view`: no payment history). `totals` (#115, `contracts.contract_totals`):
   `{fixed, regular}` each `{monthly, yearly, count}` - fixed = contracts + subscriptions, regular = regular + irregular;
   candidates and ended series excluded; members get the totals of what they see.

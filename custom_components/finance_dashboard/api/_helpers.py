@@ -118,6 +118,16 @@ def read_only_response(view, err):
     return view.json({"error": "storage_read_only", "detail": err.api_detail()}, status_code=409)
 
 
+def question_error_response(view, err):
+    """A refused answer: ``{error, detail}``, 400 — or 409 for an unreadable store.
+
+    ``err`` is a ``QuestionError``. ``storage_read_only`` answers 409 like the
+    plan paths (:func:`read_only_response`): one store state, one status.
+    """
+    status = 409 if err.code == "storage_read_only" else 400
+    return view.json({"error": err.code, "detail": err.detail}, status_code=status)
+
+
 def is_admin(request) -> bool:
     """True when the authenticated HA user is an administrator."""
     user = request.get("hass_user")

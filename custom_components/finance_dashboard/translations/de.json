@@ -7,6 +7,10 @@
         "data": {
           "application_id": "Application ID",
           "private_key_pem": "Privater Schlüssel (PEM)"
+        },
+        "data_description": {
+          "application_id": "Die Application ID aus dem Enable-Banking-Control-Panel; sie steht nach dem Registrieren der Anwendung auf der Bestätigungsseite.",
+          "private_key_pem": "Der vollständige private Schlüssel einschließlich der BEGIN- und END-Zeilen. Er wird verschlüsselt gespeichert und nie wieder angezeigt."
         }
       },
       "reconfigure": {
@@ -15,6 +19,10 @@
         "data": {
           "application_id": "Application ID",
           "private_key_pem": "Privater Schlüssel (PEM)"
+        },
+        "data_description": {
+          "application_id": "Die Application ID aus dem Enable-Banking-Control-Panel; sie steht nach dem Registrieren der Anwendung auf der Bestätigungsseite.",
+          "private_key_pem": "Der vollständige private Schlüssel einschließlich der BEGIN- und END-Zeilen. Er wird verschlüsselt gespeichert und nie wieder angezeigt."
         }
       },
       "reauth_confirm": {
@@ -23,6 +31,10 @@
         "data": {
           "application_id": "Application ID",
           "private_key_pem": "Privater Schlüssel (PEM)"
+        },
+        "data_description": {
+          "application_id": "Die Application ID aus dem Enable-Banking-Control-Panel; sie steht nach dem Registrieren der Anwendung auf der Bestätigungsseite.",
+          "private_key_pem": "Der vollständige private Schlüssel einschließlich der BEGIN- und END-Zeilen. Er wird verschlüsselt gespeichert und nie wieder angezeigt."
         }
       }
     },
@@ -30,6 +42,7 @@
       "missing_credentials": "Bitte gib sowohl die Application ID als auch den privaten Schlüssel ein.",
       "invalid_key_format": "Der private Schlüssel konnte nicht geladen werden. Füge den vollständigen PEM-Inhalt inklusive der Zeilen -----BEGIN/END PRIVATE KEY----- ein.",
       "invalid_credentials": "Enable Banking hat die Zugangsdaten abgelehnt (HTTP 401/403). Prüfe, ob die Application ID zum privaten Schlüssel passt und die Anwendung aktiviert ist.",
+      "clock_skew": "Die Systemuhr von Home Assistant geht um mehr als 30 Sekunden falsch, deshalb lehnt Enable Banking jede Anfrage ab. Korrigiere die Zeitsynchronisation (NTP) und versuche es erneut; der Schlüssel muss nicht ersetzt werden.",
       "no_institutions": "Keine Banken gefunden.",
       "connection_failed": "Die Verbindung zu Enable Banking ist fehlgeschlagen. Bitte prüfe deine Internetverbindung."
     },
@@ -51,6 +64,8 @@
           "show_household": "Haushaltsbudget im Panel anzeigen"
         },
         "data_description": {
+          "enable_total_balance_sensor": "Legt einen Sensor mit der Summe deiner Kontostände an; addiert werden nur Kontostände in derselben Währung. Wie jede Entität ist er für alle Home-Assistant-Benutzer sichtbar.",
+          "demo_mode": "Zeigt synthetische Beispieldaten. Deine echten Daten bleiben erhalten und kommen zurück, sobald du den Demo-Modus ausschaltest.",
           "raw_retention_days": "Rohantworten bleiben verschlüsselt erhalten, damit die Daten bei jeder Änderung der Aufbereitung neu ausgewertet werden können. 0 bewahrt sie lebenslang auf (empfohlen); sonst mindestens 30 Tage.",
           "show_household": "Blendet die Haushaltsaufteilung im Panel aus, wenn du nur Konten verfolgst."
         }
@@ -60,11 +75,11 @@
   "services": {
     "refresh_accounts": {
       "name": "Konten aktualisieren",
-      "description": "Aktualisiert die Liste der verknüpften Bankkonten über Enable Banking. Zählt auf das Limit der Bank von 4 Hintergrundabrufen pro Tag (PSD2); der geplante tägliche Abruf verbraucht davon bereits einen. Nur für Administratoren."
+      "description": "Aktualisiert die Liste der verknüpften Bankkonten über Enable Banking. Wird auf das Limit der Bank von 4 Hintergrundabrufen pro Tag (PSD2) angerechnet; der geplante tägliche Abruf verbraucht davon bereits einen. Nur für Administratoren."
     },
     "refresh_transactions": {
       "name": "Transaktionen aktualisieren",
-      "description": "Ruft die neuesten Transaktionen aller verknüpften Konten ab. Zählt auf das Limit der Bank von 4 Hintergrundabrufen pro Tag (PSD2); der geplante tägliche Abruf verbraucht davon bereits einen. Nur für Administratoren.",
+      "description": "Ruft die neuesten Transaktionen aller verknüpften Konten ab. Wird auf das Limit der Bank von 4 Hintergrundabrufen pro Tag (PSD2) angerechnet; der geplante tägliche Abruf verbraucht davon bereits einen. Nur für Administratoren.",
       "fields": {
         "days": {
           "name": "Tage",
@@ -133,8 +148,8 @@
       }
     },
     "toggle_demo": {
-      "name": "Demomodus umschalten",
-      "description": "Schaltet den Demomodus ein oder aus. Erzeugt realistische synthetische Bankdaten zum Testen und Vorführen. Nur für Administratoren."
+      "name": "Demo-Modus umschalten",
+      "description": "Schaltet den Demo-Modus ein oder aus. Erzeugt realistische synthetische Bankdaten zum Testen und Vorführen. Nur für Administratoren."
     },
     "export_csv": {
       "name": "CSV exportieren",
@@ -156,36 +171,25 @@
     }
   },
   "issues": {
-    "restart_required": {
-      "title": "Finance Update — Neustart erforderlich",
-      "fix_flow": {
-        "step": {
-          "init": {
-            "title": "Home Assistant neustarten",
-            "description": "Finance wurde auf Version {version} aktualisiert. Ein Neustart ist erforderlich, um die neue Version zu aktivieren.\n\nFinance wurde auf Version {version} aktualisiert. Home Assistant muss neu gestartet werden, um das Update zu aktivieren.\n\nKlicke auf **Absenden**, um jetzt neu zu starten."
-          }
-        }
-      }
-    },
-    "reconfigure_required": {
-      "title": "Finance: Neukonfiguration erforderlich",
-      "description": "Finance hat von GoCardless zu Enable Banking gewechselt. Bitte konfiguriere die Integration unter Einstellungen > Integrationen neu."
-    },
-    "credentials_missing": {
-      "title": "Finance: API-Credentials fehlen",
-      "description": "Es sind keine Enable-Banking-API-Credentials gespeichert. Die Integration kann keine Bankdaten abrufen, bis du sie unter Einstellungen > Geräte & Dienste neu einrichtest."
-    },
-    "credentials_invalid_pem": {
-      "title": "Finance: Privater Schlüssel ungültig",
-      "description": "Der gespeicherte Enable-Banking-Privatschlüssel konnte nicht geladen werden. Richte die Integration unter Einstellungen > Geräte & Dienste neu ein und füge den vollständigen PEM-Schlüssel inklusive der BEGIN/END-Zeilen ein."
-    },
     "storage_corrupt": {
-      "title": "Finance: Transaktions-Cache beschädigt",
-      "description": "Die Cache-Datei `{storage_key}` konnte nicht gelesen werden ({error_class}). Die Integration wurde mit leerem Cache gestartet. Klicke auf „Aktualisieren“, um den Cache neu aufzubauen."
+      "title": "Finance: Gespeicherte Bankdaten beschädigt",
+      "description": "Die gespeicherte Datei `{storage_key}` konnte nicht gelesen werden ({error_class}). Finance ist ohne sie gestartet und hat die Buchungen so weit wie möglich aus den gespeicherten Bank-Rohdaten neu aufgebaut. Fehlt etwas, öffne im Finance-Panel den Datenstand und wähle „Aktualisieren“; dabei wird die Bank nicht abgefragt."
+    },
+    "storage_corrupt_unwritable": {
+      "title": "Finance: Bankdaten werden nicht gespeichert",
+      "description": "Die gespeicherte Datei `{storage_key}` konnte nicht gelesen werden ({error_class}). Sie bleibt unverändert: Bis sie wieder lesbar ist, werden Änderungen an Buchungen nicht gespeichert und „Aktualisieren“ unter Datenstand ist nicht verfügbar. Starte Home Assistant neu. Kommt der Hinweis wieder, stelle die Datei aus einer Sicherung wieder her."
+    },
+    "raw_archive_unreadable": {
+      "title": "Finance: Gespeicherte Bank-Rohdaten beschädigt",
+      "description": "Ein Teil der gespeicherten Bank-Rohdaten kann nicht gelesen werden: {files}. Deine Buchungen bleiben erhalten, neue Importe laufen normal weiter (sie werden getrennt abgelegt), und „Aktualisieren“ überspringt den beschädigten Teil.\n\nSo behebst du das: Stelle die Dateien im Ordner `.storage` aus einer Sicherung wieder her oder lösche sie, wenn du keine Sicherung hast. Starte Home Assistant neu, öffne dann im Finance-Panel den Datenstand und wähle „Aktualisieren“: Der Hinweis verschwindet."
     },
     "storage_read_only": {
       "title": "Finance: Gespeicherte Daten nicht lesbar",
       "description": "Die gespeicherte Datei `{storage_key}` konnte nicht gelesen werden ({error_class}). Sie bleibt unverändert: Finance läuft ohne diese Daten und lehnt jede Änderung daran ab, damit nichts sie überschreibt. Prüfe die Datei und das Home-Assistant-Protokoll und starte Home Assistant dann neu."
+    },
+    "clock_skew": {
+      "title": "Finance: Systemuhr geht falsch",
+      "description": "Die Uhr von Home Assistant weicht um etwa {seconds} Sekunden von der Zeit bei Enable Banking ab, deshalb wird jede Anfrage abgelehnt. Den Schlüssel zu ersetzen oder eine Bank neu zu verbinden hilft nicht. Prüfe die Zeitsynchronisation (NTP) des Systems und wähle danach im Finance-Panel „Neu importieren“."
     },
     "consent_expiring": {
       "title": "Finance: Bankverbindung läuft bald ab",
@@ -231,12 +235,18 @@
           "description": "Wähle das Land deiner Bank.\n\nStelle vorher sicher, dass diese Redirect-URL bei Enable Banking für deine Anwendung registriert ist: `{redirect_url}`",
           "data": {
             "aspsp_country": "Land (ISO-Code, z. B. DE)"
+          },
+          "data_description": {
+            "aspsp_country": "Zweistelliger Ländercode deiner Bank; im nächsten Schritt erscheinen die Banken dieses Landes."
           }
         },
         "bank": {
           "title": "Bank auswählen",
           "data": {
             "aspsp_name": "Bank"
+          },
+          "data_description": {
+            "aspsp_name": "Die Banken, die Enable Banking im gewählten Land erreicht."
           }
         },
         "reconfigure": {
@@ -260,6 +270,7 @@
         "no_credentials": "Es sind keine Enable-Banking-Zugangsdaten gespeichert. Konfiguriere die Integration zuerst neu.",
         "rate_limited": "Das Abfragelimit der Bank ist erreicht. Bitte versuche es später erneut.",
         "invalid_credentials": "Enable Banking hat die Zugangsdaten abgelehnt. Ersetze sie über „Neu konfigurieren“ an der Integration.",
+        "clock_skew": "Die Systemuhr von Home Assistant geht um mehr als 30 Sekunden falsch, deshalb lehnt Enable Banking jede Anfrage ab. Korrigiere die Zeitsynchronisation (NTP) und versuche es erneut; der Schlüssel muss nicht ersetzt werden.",
         "bank_error": "Die Bank oder Enable Banking hat einen Fehler gemeldet. Bitte versuche es später erneut.",
         "connection_failed": "Die Verbindung zu Enable Banking ist fehlgeschlagen. Bitte prüfe deine Internetverbindung.",
         "no_url_available": "Es ist keine Home-Assistant-URL verfügbar. Lege zuerst eine interne oder externe URL fest.",
@@ -316,7 +327,7 @@
     },
     "button": {
       "refresh": {
-        "name": "Aktualisieren"
+        "name": "Neu importieren"
       }
     },
     "number": {
@@ -387,10 +398,10 @@
       "message": "Die Finance-Integration ist nicht geladen. Aktiviere den Eintrag oder richte ihn ein und versuche es dann erneut."
     },
     "demo_active": {
-      "message": "Aktualisieren ist im Demo-Modus deaktiviert."
+      "message": "Der Bankimport ist im Demo-Modus deaktiviert."
     },
     "refresh_failed": {
-      "message": "Die Aktualisierung ist fehlgeschlagen. Details stehen im Home-Assistant-Protokoll."
+      "message": "Der Import ist fehlgeschlagen. Details stehen im Home-Assistant-Protokoll."
     },
     "path_required": {
       "message": "Gib den Pfad zur .xlsx-Datei an."
@@ -410,8 +421,14 @@
     "credentials_missing": {
       "message": "Es sind keine Enable-Banking-Zugangsdaten gespeichert. Authentifiziere die Finance-Integration neu."
     },
+    "credentials_invalid_pem": {
+      "message": "Der gespeicherte private Schlüssel von Enable Banking konnte nicht geladen werden. Authentifiziere die Finance-Integration neu."
+    },
     "storage_read_only": {
       "message": "Nicht gespeichert: Die gespeicherte Datei {storage_key} konnte nicht gelesen werden und ist vor dem Überschreiben geschützt. Siehe den Reparaturhinweis."
+    },
+    "update_failed": {
+      "message": "Die Finanzdaten konnten nicht aktualisiert werden ({error})."
     }
   }
 }

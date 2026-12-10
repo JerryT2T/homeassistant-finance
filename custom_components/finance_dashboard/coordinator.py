@@ -135,4 +135,10 @@ class FinanceDashboardCoordinator(DataUpdateCoordinator):
                 "refresh_status": self._manager.get_refresh_status(),
             }
         except Exception as exc:
-            raise UpdateFailed(f"Finance data update failed: {exc}") from exc
+            # The class name only: the message of an arbitrary exception can
+            # carry cache content into the log and last_exception.
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+                translation_placeholders={"error": type(exc).__name__},
+            ) from exc

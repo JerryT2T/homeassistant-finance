@@ -101,13 +101,16 @@ class FinanceDashboardRefundView(HomeAssistantView):
     name = f"api:{DOMAIN}:refund"
     requires_auth = True
 
-    async def _context(self, request: web.Request, ledger_id: str):
+    async def _context(self, request: web.Request, ledger_id: str, *, write: bool = False):
         if denied := admin_denied(self, request):
             return denied, None, None
         hass = request.app["hass"]
         manager = _get_manager(hass)
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404), None, None
+        if write and getattr(manager, "demo_mode", False) is True:
+            # the demo bookings must never land in the real refund store
+            return self.json({"error": "demo_mode"}, status_code=400), None, None
         await load_refund_inputs(hass)
         store = await async_get_refund_store(hass)
         return None, manager, store
@@ -122,7 +125,7 @@ class FinanceDashboardRefundView(HomeAssistantView):
         return self.json(info)
 
     async def put(self, request: web.Request, ledger_id: str) -> web.Response:
-        denied, manager, store = await self._context(request, ledger_id)
+        denied, manager, store = await self._context(request, ledger_id, write=True)
         if denied:
             return denied
         try:
@@ -151,7 +154,7 @@ class FinanceDashboardRefundView(HomeAssistantView):
         return self.json(describe(manager, ledger_id, store.manual))
 
     async def delete(self, request: web.Request, ledger_id: str) -> web.Response:
-        denied, manager, store = await self._context(request, ledger_id)
+        denied, manager, store = await self._context(request, ledger_id, write=True)
         if denied:
             return denied
         store.clear(ledger_id)

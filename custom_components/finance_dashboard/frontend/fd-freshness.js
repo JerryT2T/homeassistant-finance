@@ -228,6 +228,20 @@ summary { min-height: var(--fd-touch); display: flex; align-items: center; color
 .empty .btn { margin-top: 10px; }
 `;
 
+// The budget's error codes with a text of their own.
+const BANK_ERRORS = new Set(["timeout", "network", "malformed_response", "pagination_truncated", "consent_expired", "rate_limited"]);
+
+function bankError(code) {
+  if (BANK_ERRORS.has(code)) return tr(`fr.bank.err.${code}`);
+  // an HTTP status or an exception class name, grouped like sensor.classify_error
+  const status = Number((/^http_(\d+)$/.exec(code) || [])[1]);
+  const kind = status === 401 || status === 403 ? "unauthorized"
+    : status === 429 ? "rate_limited"
+      : status >= 500 ? "server_error"
+        : !status && /timeout|connect|client|network|dns/i.test(code) ? "network" : "other";
+  return tr(`fr.bank.err.${kind}`) + (status ? ` (HTTP ${status})` : "");
+}
+
 const AI_NAMES = { xai: "Grok (xAI)", anthropic: "Claude", openai: "ChatGPT" };
 
 const OUTCOME_CLS = { ok: "ok", rebuilt: "ok", partial: "near", rate_limited: "near", empty: "unk", unavailable: "unk", error: "over" };
@@ -367,7 +381,9 @@ class FdFreshness extends HTMLElement {
     const state = b.consent_state || "ok";
     const until = fmtDate(b.consent_valid_until);
     let consent;
-    if (state === "expired") consent = tr("fr.bank.consent_expired", { date: until });
+    // The bank can end an access before its date: "expired since" a future date would be wrong.
+    const past = b.consent_valid_until && new Date(b.consent_valid_until) <= new Date();
+    if (state === "expired") consent = past ? tr("fr.bank.consent_expired", { date: until }) : tr("fr.bank.consent_rejected");
     else if (state === "expiring") consent = tr("fr.bank.consent_expiring", { date: until });
     else if (until) consent = tr("fr.bank.consent_ok", { date: until });
     else consent = tr("fr.bank.consent_unknown");
@@ -382,7 +398,7 @@ class FdFreshness extends HTMLElement {
     if (b.last_attended_at) facts.push(`<span>${escHtml(tr("fr.bank.last_manual", { date: fmtDate(b.last_attended_at, true) }))}</span>`);
     if (blocked) facts.push(`<span class="warn">${escHtml(tr("fr.bank.blocked", { date: fmtDate(b.blocked_until, true) }))}</span>`);
     if (b.last_success) facts.push(`<span>${escHtml(tr("fr.bank.last_success", { date: fmtDate(b.last_success, true) }))}</span>`);
-    if (b.last_error) facts.push(`<span class="warn">${escHtml(tr("fr.bank.last_error", { error: b.last_error }))}</span>`);
+    if (b.last_error) facts.push(`<span class="warn">${escHtml(tr("fr.bank.last_error", { error: bankError(b.last_error) }))}</span>`);
     const renew = state === "ok" || !this._isAdmin ? "" : `<button class="btn sm" data-act="manage">${escHtml(tr("fr.bank.renew"))}</button>`;
     return `<div class="bk"><div style="min-width:0;flex:1">
     <div class="nm">${escHtml(b.title || "Bank")} <span class="chip ${cls}">${escHtml(badge)}</span></div>

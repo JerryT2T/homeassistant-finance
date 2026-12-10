@@ -56,7 +56,10 @@ def select_questions(
     ``candidates``: dicts with ``merchant`` (key), ``display``, ``amount``
     (bank amount, expense negative), ``date`` and optional ``lid``,
     ``account``, ``counterparty``, ``counter_iban`` (last four digits only)
-    and ``text``.  ``history`` comes from :func:`merchant_history`.
+    and ``text``; ``owner_rule`` is the merchant's saved owner rule ("" without
+    one, also when the booking has a one-off owner).  The question's ``owner`` is
+    that rule, so the card shows it as the active choice.
+    ``history`` comes from :func:`merchant_history`.
     ``total_backlog`` is the number of merchants waiting overall.
     """
     groups: dict[str, dict[str, Any]] = {}
@@ -67,8 +70,9 @@ def select_questions(
         g = groups.setdefault(
             key,
             {"id": key, "merchant": c.get("display") or key, "count": 0, "total": 0.0,
-             "dates": [], "booking_ids": [], "bookings": []},
+             "owner": "", "dates": [], "booking_ids": [], "bookings": []},
         )
+        g["owner"] = g["owner"] or c.get("owner_rule") or ""
         g["count"] += 1
         g["total"] += abs(float(c["amount"]))
         g["dates"].append(c["date"])

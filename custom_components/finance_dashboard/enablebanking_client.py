@@ -14,12 +14,15 @@ SECURITY:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import secrets
 import time
 import uuid
 from collections.abc import Callable
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -27,7 +30,16 @@ import aiohttp
 import jwt
 from cryptography.hazmat.primitives import serialization
 
-from .const import ENABLEBANKING_BASE_URL, TRANSACTION_MAX_PAGES
+from .const import (
+    ATTENDED_RETRY_DELAY_SECONDS,
+    CLOCK_SKEW_TOLERANCE_SECONDS,
+    ENABLEBANKING_BASE_URL,
+    REQUEST_CONNECT_TIMEOUT_SECONDS,
+    REQUEST_TIMEOUT_SECONDS,
+    TRANSACTION_MAX_PAGES,
+    TRANSACTION_TIMEOUT_SECONDS,
+)
+from .iban_mask import mask_ibans
 from .text_norm import repair_mojibake
 
 # Type alias for optional injected session
@@ -39,23 +51,23 @@ _LOGGER = logging.getLogger(__name__)
 # Log sanitizer — strips PII from error response bodies before any logging.
 # ---------------------------------------------------------------------------
 
-_RE_IBAN = re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9]{4}\d{7,25}\b")
 _RE_ACCOUNT_ID = re.compile(r"\b\d{16,19}\b")
-_RE_AMOUNT = re.compile(r"\b\d+[.,]\d{2}\s*(?:EUR|€)\b", re.IGNORECASE)
+_RE_AMOUNT = re.compile(r"\b\d+(?:[.\s]\d{3})*[.,]\d{2}\s*(?:EUR|€)(?!\w)", re.IGNORECASE)
 
 
 def _sanitize_log(text: str) -> str:
     """Return *text* with IBANs, long numeric account IDs and amounts masked.
 
     Applied to all banking response bodies before they reach the log sink so
-    that a misconfigured log shipper cannot exfiltrate financial PII.
+    that a misconfigured log shipper cannot exfiltrate financial PII.  IBANs go
+    through ``iban_mask``, the one IBAN rule (spaced, dashed, lowercase).
 
     Examples:
         "DE89370400440532013000" → "***IBAN***"
         "1234567890123456"       → "***ACCOUNT***"
-        "1234.56 EUR"            → "***AMOUNT***"
+        "1.234,56 EUR"           → "***AMOUNT***"
     """
-    text = _RE_IBAN.sub("***IBAN***", text)
+    text = mask_ibans(text, "***IBAN***")
     text = _RE_ACCOUNT_ID.sub("***ACCOUNT***", text)
     text = _RE_AMOUNT.sub("***AMOUNT***", text)
     return text
@@ -74,6 +86,48 @@ class RateLimitExceeded(Exception):
     def __init__(self, message: str = "", retry_after_seconds: int | None = None) -> None:
         super().__init__(message)
         self.retry_after_seconds: int | None = retry_after_seconds
+
+
+class MalformedResponse(aiohttp.ClientError):
+    """The API answered 2xx with a body that is no JSON (maintenance page, proxy).
+
+    aiohttp's own ``ContentTypeError`` is a ``ClientResponseError`` with
+    status 200, which reads as "HTTP 200" wherever the status is shown.
+    """
+
+
+class ClockSkewError(aiohttp.ClientResponseError):
+    """A 401/403 while the local clock differs from Enable Banking's.
+
+    The request JWT carries local times and lives 60 s, so a wrong clock alone
+    gets every request rejected: neither the key nor a consent is proven bad.
+    ``skew_seconds`` is positive when the local clock is ahead.
+    """
+
+    skew_seconds: int = 0
+
+
+def _clock_skew_seconds(date_header: Any) -> int | None:
+    """Local clock minus the server's ``Date`` header; None without a usable one."""
+    try:
+        server = parsedate_to_datetime(date_header)
+    except (TypeError, ValueError):
+        return None
+    if server.tzinfo is None:
+        server = server.replace(tzinfo=UTC)
+    return round((datetime.now(UTC) - server).total_seconds())
+
+
+# One retry of an attended GET may cure these; a 500 is the bank's own verdict.
+_TRANSIENT_STATUS = frozenset({502, 503, 504})
+
+
+def _is_transient(exc: BaseException) -> bool:
+    if isinstance(exc, aiohttp.ClientResponseError):
+        return exc.status in _TRANSIENT_STATUS
+    return isinstance(
+        exc, TimeoutError | aiohttp.ClientConnectionError | aiohttp.ClientPayloadError
+    )
 
 
 class EnableBankingClient:
@@ -358,7 +412,9 @@ class EnableBankingClient:
 
         Returns:
             Dict normalized to GoCardless format:
-            {booked: [...], pending: [...]}
+            {booked: [...], pending: [...], truncated: bool,
+            truncated_reason: "pagination_loop" | "page_limit" | "error" | None,
+            error: Exception | None}
             Each transaction has: transactionId, bookingDate,
             transactionAmount: {amount, currency},
             remittanceInformationUnstructured, creditorName.
@@ -371,7 +427,12 @@ class EnableBankingClient:
 
         Pagination is followed via ``continuation_key``. Each page is one API
         call against the 4/day/ASPSP budget, so the number of pages is capped
-        and a truncation is logged rather than silently swallowed.
+        and a truncation is reported in ``truncated_reason``.
+
+        A failure on the first page is raised. One on a later page keeps the
+        pages already paid for: they are returned with ``truncated_reason``
+        ``"error"`` and the exception in ``error``, for the caller to ingest
+        merge-only and then handle like a raised one.
         """
         params = []
         if date_from:
@@ -384,7 +445,8 @@ class EnableBankingClient:
         continuation_key: str | None = None
         seen_keys: set[str] = set()
         pages = 0
-        truncated = False
+        truncated_reason: str | None = None
+        error: Exception | None = None
 
         while True:
             page_params = list(params)
@@ -392,12 +454,29 @@ class EnableBankingClient:
                 page_params.append(f"continuation_key={quote(continuation_key, safe='')}")
             query = f"?{'&'.join(page_params)}" if page_params else ""
 
-            result = await self._async_request(
-                "GET",
-                f"/accounts/{account_id}/transactions{query}",
-                psu_ip=psu_ip,
-                psu_ua=psu_ua,
-            )
+            try:
+                result = await self._async_request(
+                    "GET",
+                    f"/accounts/{account_id}/transactions{query}",
+                    psu_ip=psu_ip,
+                    psu_ua=psu_ua,
+                    request_timeout=TRANSACTION_TIMEOUT_SECONDS,
+                    # A first page this slow means the window is too long (the
+                    # caller steps down); only a later page is worth waiting
+                    # for a second time.
+                    retry_timeout=pages > 0,
+                )
+            except Exception as exc:
+                if not pages:
+                    raise
+                _LOGGER.warning(
+                    "Transaction pagination for account %s failed after %d page(s) (%s)",
+                    account_id[:8],
+                    pages,
+                    type(exc).__name__,
+                )
+                truncated_reason, error = "error", exc
+                break
             pages += 1
             if on_response:
                 on_response("transactions", 200, result)
@@ -411,20 +490,26 @@ class EnableBankingClient:
             # Loop guard: a repeated key or an absurd page count means the
             # ASPSP is cycling — stop instead of burning calls forever.
             if continuation_key in seen_keys or pages >= self._MAX_TRANSACTION_PAGES:
+                truncated_reason = (
+                    "pagination_loop" if continuation_key in seen_keys else "page_limit"
+                )
                 _LOGGER.warning(
                     "Transaction pagination for account %s stopped after %d page(s) "
                     "(%s) — result is incomplete",
                     account_id[:8],
                     pages,
-                    "repeated continuation key"
-                    if continuation_key in seen_keys
-                    else "page limit reached",
+                    truncated_reason,
                 )
-                truncated = True
                 break
             seen_keys.add(continuation_key)
 
-        return {"booked": booked, "pending": pending, "truncated": truncated}
+        return {
+            "booked": booked,
+            "pending": pending,
+            "truncated": truncated_reason is not None,
+            "truncated_reason": truncated_reason,
+            "error": error,
+        }
 
     @classmethod
     def parse_transaction_page(
@@ -665,12 +750,48 @@ class EnableBankingClient:
         endpoint: str,
         psu_ip: str | None = None,
         psu_ua: str | None = None,
+        *,
+        request_timeout: float = REQUEST_TIMEOUT_SECONDS,
+        retry_timeout: bool = True,
         **kwargs: Any,
     ) -> dict[str, Any] | list[dict[str, Any]]:
-        """Make an authenticated API request.
+        """Make an API request; an attended GET is retried once on a transient failure.
+
+        Only an attended call (``psu_ip``) may be retried: the bank's 4/day
+        cap does not apply to it.  A background retry would spend a second
+        slot of that cap for one fetch, so it never happens.  A 429 is never
+        retried either (``RateLimitExceeded`` is not transient).
+        """
+        kwargs["request_timeout"] = request_timeout
+        try:
+            return await self._async_request_once(method, endpoint, psu_ip, psu_ua, **kwargs)
+        except (TimeoutError, aiohttp.ClientError) as exc:
+            if (
+                not psu_ip
+                or method != "GET"
+                or not _is_transient(exc)
+                or (isinstance(exc, TimeoutError) and not retry_timeout)
+            ):
+                raise
+            _LOGGER.info("Attended request failed (%s), retrying once", type(exc).__name__)
+        await asyncio.sleep(ATTENDED_RETRY_DELAY_SECONDS)
+        return await self._async_request_once(method, endpoint, psu_ip, psu_ua, **kwargs)
+
+    async def _async_request_once(
+        self,
+        method: str,
+        endpoint: str,
+        psu_ip: str | None = None,
+        psu_ua: str | None = None,
+        *,
+        request_timeout: float = REQUEST_TIMEOUT_SECONDS,
+        **kwargs: Any,
+    ) -> dict[str, Any] | list[dict[str, Any]]:
+        """Make one authenticated API request.
 
         Generates a fresh JWT for every request (60s validity).
-        Raises aiohttp.ClientResponseError on HTTP errors.
+        Raises aiohttp.ClientResponseError on HTTP errors and
+        MalformedResponse on a 2xx body that is no JSON.
 
         Args:
             psu_ip: Optional PSU IP address (from request context).  Sent as
@@ -695,10 +816,12 @@ class EnableBankingClient:
         url = f"{ENABLEBANKING_BASE_URL}{endpoint}"
         _LOGGER.debug("Enable Banking request: %s %s", method, url)
 
-        timeout = aiohttp.ClientTimeout(total=30)
+        timeout = aiohttp.ClientTimeout(
+            total=request_timeout, sock_connect=REQUEST_CONNECT_TIMEOUT_SECONDS
+        )
         # Lazily create a private session if none was injected.
         if self._session is None:
-            self._session = aiohttp.ClientSession(timeout=timeout)
+            self._session = aiohttp.ClientSession()
 
         async with self._session.request(
             method, url, headers=headers, timeout=timeout, **kwargs
@@ -744,10 +867,20 @@ class EnableBankingClient:
                     )
                 # Include a sanitized excerpt in the exception message
                 # so callers can surface a safe error to the user.
+                message = _sanitize_log(body[:500])
+                if resp.status in (401, 403):
+                    skew = _clock_skew_seconds(resp.headers.get("Date"))
+                    if skew is not None and abs(skew) > CLOCK_SKEW_TOLERANCE_SECONDS:
+                        clock_error = ClockSkewError(
+                            resp.request_info, resp.history, status=resp.status, message=message
+                        )
+                        clock_error.skew_seconds = skew
+                        raise clock_error
                 raise aiohttp.ClientResponseError(
-                    resp.request_info,
-                    resp.history,
-                    status=resp.status,
-                    message=_sanitize_log(body[:500]),
+                    resp.request_info, resp.history, status=resp.status, message=message
                 )
-            return await resp.json()
+            try:
+                return await resp.json()
+            except (aiohttp.ContentTypeError, ValueError) as exc:
+                # Never the body or its parser message: either may quote it.
+                raise MalformedResponse(f"no JSON in HTTP {resp.status} answer") from exc

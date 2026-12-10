@@ -575,7 +575,8 @@ class FdSettings extends HTMLElement {
     this._d = {};      // server payloads: setup, ai, points, goals
     this._dr = { payday: {}, region: {}, notif: {}, ai: {}, points: { q: "" }, goal: null };
     this._msg = {};    // per section error text
-    this._loaded = new Set();
+    this._pending = {};  // key -> GET in flight, shared by every section that needs it
+    this._stale = new Set(); // keys to read again although their payload is still shown
     this._base = {};   // save action -> draft snapshot as last loaded/saved (dirty state)
     this._demo = false; // the shell's demo state (Erweitert shows it)
   }
@@ -654,7 +655,8 @@ class FdSettings extends HTMLElement {
    * a stale persons/accounts list back over what the wizard just changed.
    */
   async reload() {
-    this._loaded = new Set();
+    this._pending = {};
+    this._stale = new Set();
     this._d = {};
     this._msg = {};
     this._dr = { payday: {}, region: {}, notif: {}, ai: {}, points: { q: "" }, goal: null, split: {} };
@@ -672,25 +674,52 @@ class FdSettings extends HTMLElement {
       ai: [["ai", "setup/ai"], ["consents", "setup/ai/consents"]], points: [["points", "setup/points"]],
       split: [["split", "setup/split"]],
     }[sec] || [];
+    let failed = false;
     for (const [key, path] of need) {
-      if (this._loaded.has(key)) continue;
-      this._loaded.add(key);
+      if (!this._pending[key]) {
+        if (this._d[key] !== undefined && !this._stale.has(key)) continue;
+        this._pending[key] = this._fetch(key, path);
+      }
       try {
-        const res = await this._hass.callApi("GET", `${DOMAIN}/${path}`);
-        this._d[key] = key === "goals" ? (res.goals || []) : res;
-        this._initDraft(key);
+        await this._pending[key];
       } catch (e) {
         console.warn(`fd-settings: ${path} failed:`, e);
-        this._loaded.delete(key);
         this._msg[sec] = tr("settings.load_error");
+        failed = true;
       }
     }
+    // a later fetch that came through retires the error an earlier one left
+    if (!failed && this._msg[sec] === tr("settings.load_error")) this._msg[sec] = "";
     this._renderSec(sec);
   }
 
-  _initDraft(key) {
+  /** One GET per payload; an answer that arrives after reload() dropped the payloads is ignored. */
+  _fetch(key, path) {
+    const d = this._d, pending = this._pending;
+    return this._hass.callApi("GET", `${DOMAIN}/${path}`)
+      .then((res) => {
+        if (this._d !== d) return;
+        this._stale.delete(key);
+        d[key] = key === "goals" ? (res.goals || []) : res;
+        this._initDraft(key);
+      })
+      .finally(() => { delete pending[key]; });
+  }
+
+  /**
+   * Fill a payload's drafts and their baselines. Payday, region and notifications
+   * share one payload: an unsaved edit in one of them outlives another one's
+   * answer. `saved` is the draft that was just saved and takes the server's values.
+   */
+  _initDraft(key, saved = "") {
     const v = this._d[key];
+    const edits = [];
     if (key === "setup") {
+      for (const a of ["payday", "region", "notif"]) {
+        if (a === saved || !this._base[a]) continue;
+        const old = JSON.parse(this._base[a]);
+        for (const [k, val] of Object.entries(this._dr[a])) if (val !== old[k]) edits.push([a, k, val]);
+      }
       const paydays = {};
       for (const p of v.persons || []) {
         const day = p.payday && typeof p.payday === "object" ? p.payday.day : p.payday;
@@ -714,6 +743,8 @@ class FdSettings extends HTMLElement {
     }
     const actions = { setup: ["payday", "region", "notif"], ai: ["ai"], hhcat: ["hhcat"], points: ["points"], split: ["split"] }[key] || [];
     for (const a of actions) this._base[a] = this._snap(a);
+    // A person can be gone by now; the other drafts have fixed fields.
+    for (const [a, k, val] of edits) if (a !== "payday" || k in this._dr.payday) this._dr[a][k] = val;
   }
 
   /** True while a section differs from what was loaded or saved: leaving would drop that draft. */
@@ -1142,6 +1173,27 @@ class FdSettings extends HTMLElement {
     this._renderSec("ai");
   }
 
+  /** The counters and number helpers the search finds; repainted on its own while typing. */
+  _pointsListHtml() {
+    const { escHtml } = window._fd;
+    const p = this._dr.points;
+    const states = (this._hass && this._hass.states) || {};
+    const q = (p.q || "").trim().toLowerCase();
+    const matches = Object.keys(states).filter((id) => /^(counter|input_number)\./.test(id))
+      .filter((id) => !q || id.toLowerCase().includes(q) || String((states[id].attributes || {}).friendly_name || "").toLowerCase().includes(q))
+      .sort().slice(0, 8);
+    return matches.length
+      ? `<div class="pick" role="group" aria-label="${escHtml(tr("settings.points.entity"))}">${matches.map((id) =>
+          `<button type="button" data-pt="${escHtml(id)}" aria-pressed="${p.entity_id === id}"><b>${escHtml((states[id].attributes || {}).friendly_name || id)}</b><span>${escHtml(id)}</span></button>`).join("")}</div>`
+      : `<p class="muted">${escHtml(tr("settings.points.none"))}</p>`;
+  }
+
+  /** The search changed: only the hits are replaced, so the field keeps its caret and any composition. */
+  _paintPointsList() {
+    const box = this.shadowRoot.getElementById("pt-list");
+    if (box) box.innerHTML = this._pointsListHtml();
+  }
+
   _s_points() {
     const { escHtml } = window._fd;
     const v = this._d.points;
@@ -1151,28 +1203,20 @@ class FdSettings extends HTMLElement {
     const every = v.every || 7;
     const intro = tr("settings.points.intro", { event: "\u0001", every }).replace("\u0001", `<code>${escHtml(ev)}</code>`);
     const states = (this._hass && this._hass.states) || {};
-    const q = (p.q || "").trim().toLowerCase();
-    const matches = Object.keys(states).filter((id) => /^(counter|input_number)\./.test(id))
-      .filter((id) => !q || id.toLowerCase().includes(q) || String((states[id].attributes || {}).friendly_name || "").toLowerCase().includes(q))
-      .sort().slice(0, 8);
     const sel = p.entity_id
       ? `<div class="row"><div class="who"><b>${escHtml(((states[p.entity_id] || {}).attributes || {}).friendly_name || p.entity_id)}</b><span>${escHtml(p.entity_id)}</span></div>
           <button type="button" class="btn ghost sm" data-pt-clear>${escHtml(tr("settings.points.clear"))}</button></div>` : "";
-    const list = matches.length
-      ? `<div class="pick" role="group" aria-label="${escHtml(tr("settings.points.entity"))}">${matches.map((id) =>
-          `<button type="button" data-pt="${escHtml(id)}" aria-pressed="${p.entity_id === id}"><b>${escHtml((states[id].attributes || {}).friendly_name || id)}</b><span>${escHtml(id)}</span></button>`).join("")}</div>`
-      : `<p class="muted">${escHtml(tr("settings.points.none"))}</p>`;
     return `<p class="muted" style="font-size:var(--fd-fs-cap)">${intro}</p>
       <div class="f"><label for="pt-q">${escHtml(tr("settings.points.entity"))}</label>
       <p class="muted" style="margin:0">${escHtml(tr("settings.points.entity_hint"))}</p>${sel}
       <input type="text" id="pt-q" data-b="points.q" value="${escHtml(p.q || "")}" placeholder="${escHtml(tr("settings.points.search"))}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="${escHtml(tr("settings.points.search"))}">
-      ${list}</div>
+      <div id="pt-list">${this._pointsListHtml()}</div></div>
       ${v.answered_total != null ? `<p class="muted">${escHtml(tr("settings.points.answered", { n: v.answered_total }))}</p>` : ""}
       ${this._bar("points")}`;
   }
 
   _goalSummary(g) {
-    const eur = (x) => new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(Number(x) || 0);
+    const eur = (x) => window._fd.money(x, { dec: 0 });
     const cats = window._fd.CAT_LABELS || {};
     return tr(`settings.goals.sum.${g.kind}`, {
       amount: eur(g.target_amount ?? g.cap_amount ?? g.monthly_amount), date: g.target_date || "",
@@ -1417,9 +1461,7 @@ class FdSettings extends HTMLElement {
           const out = sh.querySelector(`[data-out="${d.b}"]`);
           if (out) out.textContent = String(v);
         } else if (d.b === "points.q") {
-          this._renderSec("points");
-          const q = sh.getElementById("pt-q");
-          if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+          this._paintPointsList();
         }
         return;
       }
@@ -1500,7 +1542,7 @@ class FdSettings extends HTMLElement {
     if (!paydays.length) return true;
     try {
       this._d.setup = await this._put("setup", { paydays });
-      this._initDraft("setup");
+      this._initDraft("setup", "payday");
       this._renderSec("payday"); this._done("payday", this._d.setup);
       return true;
     } catch (e) { this._fail(this._errText(e), "payday"); return false; }
@@ -1512,7 +1554,7 @@ class FdSettings extends HTMLElement {
     if (!r.state) return true;
     try {
       this._d.setup = await this._put("setup", { region: { state: r.state, ...(r.postcode ? { postcode: r.postcode } : {}) } });
-      this._initDraft("setup");
+      this._initDraft("setup", "region");
       this._renderSec("region"); this._done("region", this._d.setup);
       return true;
     } catch (e) { this._fail(this._errText(e), "region"); return false; }
@@ -1521,7 +1563,7 @@ class FdSettings extends HTMLElement {
   async _saveNotif() {
     try {
       this._d.setup = await this._put("setup", { notifications: { ...this._dr.notif } });
-      this._initDraft("setup");
+      this._initDraft("setup", "notif");
       this._renderSec("notifications"); this._done("notifications", this._d.setup);
       return true;
     } catch (e) { this._fail(this._errText(e), "notifications"); return false; }
@@ -1634,14 +1676,17 @@ class FdSettings extends HTMLElement {
       const resp = await this._hass.callApi("PUT", `${DOMAIN}/assignments`, body);
       this._error = "";
       this._saving = false;
-      const changed = (this._data.accounts || []).some((a) => (a.owner || "") !== (this._draft.owners[a.key] || "") || !!a.household !== !!this._draft.households[a.key] || JSON.stringify(a.card_owners || {}) !== JSON.stringify(cardMap(a)));
+      const ownersChanged = (this._data.accounts || []).some((a) => (a.owner || "") !== (this._draft.owners[a.key] || "") || !!a.household !== !!this._draft.households[a.key] || JSON.stringify(a.card_owners || {}) !== JSON.stringify(cardMap(a)));
+      // Adding or removing a person re-derives too (their corrections stop counting).
+      const names = (list) => JSON.stringify((list || []).map((p) => p.name).sort());
+      const changed = ownersChanged || names(this._data.persons) !== names(body.persons);
       this.data = resp;
       this._toast(tr("settings.saved_assign"), "success");
       if (changed) this._toast(tr("settings.recalculated"), "success");
       this.dispatchEvent(new CustomEvent("fd-assignments-saved", { bubbles: true, composed: true, detail: { payload: resp } }));
       // Names changed: owner pickers elsewhere on the page show the nickname.
-      this._loaded.delete("setup");
-      if (this._isPage) { this._ensure("payday"); this._ensure("goals"); }
+      this._stale.add("setup");
+      if (this._isPage) for (const s of ["payday", "region", "notifications", "goals"]) this._ensure(s);
       return true;
     } catch (e) {
       this._saving = false;

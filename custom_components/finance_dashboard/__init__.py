@@ -123,37 +123,53 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     return True
 
 
-async def _async_has_api_credentials(hass: HomeAssistant) -> bool:
-    """Whether Enable Banking credentials are stored (local read, no bank call).
+async def _async_credentials_problem(hass: HomeAssistant) -> str | None:
+    """``missing`` / ``invalid_pem`` for the stored Enable Banking key, else None.
 
-    A storage error counts as present: it is not the user's key, so it must
-    not start a reauth; the refresh path reports it as before.
+    Local only (storage read, PEM parsing), never a request. A storage error
+    is not the user's key, so it must not start a reauth; the refresh path
+    reports it as before.
     """
     from .connect import async_credentials
+    from .enablebanking_client import EnableBankingClient
 
     try:
         cred = await async_credentials(hass)
-        return bool(await cred.async_get_api_credentials())
+        stored = await cred.async_get_api_credentials()
     except Exception:  # storage trouble: see docstring
         _LOGGER.exception("Could not read the stored Enable Banking credentials")
-        return True
+        return None
+    if not stored:
+        return "missing"
+    try:
+        # Only parses the key: without a request no session is ever opened.
+        EnableBankingClient(stored["application_id"], stored["private_key_pem"])
+    except (ValueError, TypeError) as exc:
+        _LOGGER.error("Stored Enable Banking private key is invalid (%s)", type(exc).__name__)
+        return "invalid_pem"
+    return None
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: FinanceDashboardConfigEntry) -> bool:
     """Set up Finance Dashboard from a config entry."""
     from homeassistant.exceptions import ConfigEntryAuthFailed
 
-    # Without an application key nothing can ever reach Enable Banking: ask
-    # for it through the reauth flow instead of a non-fixable repair later.
-    if not await _async_has_api_credentials(hass):
+    # The reauth flow replaced the credentials repairs of older versions.
+    from .repairs import clear_credentials_issues
+
+    clear_credentials_issues(hass)
+
+    # Without a usable application key nothing can ever reach Enable Banking:
+    # ask for it through the reauth flow.
+    problem = await _async_credentials_problem(hass)
+    if problem == "missing":
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key="credentials_missing"
         )
-
-    # The key is there: a stale "credentials missing" repair from an older version goes.
-    from .repairs import clear_credentials_issues
-
-    clear_credentials_issues(hass, ("missing",))
+    if problem == "invalid_pem":
+        raise ConfigEntryAuthFailed(
+            translation_domain=DOMAIN, translation_key="credentials_invalid_pem"
+        )
 
     # Initialize the manager (core business logic)
     from .manager import FinanceDashboardManager
@@ -221,7 +237,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: FinanceDashboardConfigEn
         stats = await async_reconcile_account_entities(hass, entry, DOMAIN)
         if stats["migrated"] or stats["removed"]:
             _LOGGER.info(
-                "Account entities reconciled — %d migrated, %d duplicates removed",
+                "Account entities reconciled — %d migrated, %d stale removed",
                 stats["migrated"],
                 stats["removed"],
             )
@@ -231,6 +247,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: FinanceDashboardConfigEn
 
     # Forward platform setup — sensors/numbers/selects will register themselves
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    # Bank and account devices the layout no longer creates (the virtual
+    # legacy bank after migration, an account a re-link dropped) go, with
+    # their entities.  After forwarding, so the live devices exist.
+    from .entity import async_prune_stale_devices
+
+    try:
+        pruned = await async_prune_stale_devices(hass, entry, manager)
+        if pruned:
+            _LOGGER.info("Removed %d stale bank/account device(s)", pruned)
+    except Exception:
+        _LOGGER.exception("Stale device cleanup failed — continuing setup")
 
     # Load cached data into coordinator — NO external API calls.
     # Entities are populated immediately from the transaction cache
@@ -271,6 +299,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: FinanceDashboardConfigEn
 
     _LOGGER.info("Finance Dashboard v%s loaded", entry.version)
     return True
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: FinanceDashboardConfigEntry, device_entry
+) -> bool:
+    """Allow deleting a bank or account device the current layout no longer has.
+
+    The main device and every device a linked bank or account still uses
+    stay; anything else would only come back on the next reload anyway.
+    Without a loaded entry nothing is known, so nothing is deleted.
+    """
+    from .entity import async_bank_layout, is_layout_managed, layout_device_identifiers
+
+    identifiers = set(device_entry.identifiers)
+    if not is_layout_managed(identifiers):
+        return False
+    runtime = getattr(entry, "runtime_data", None)
+    manager = getattr(runtime, "manager", None)
+    if manager is None:
+        return False
+    wanted = layout_device_identifiers(entry, await async_bank_layout(manager, entry))
+    return not (identifiers & wanted)
 
 
 def _entry_update_listener(signature: tuple, manager, coordinator):

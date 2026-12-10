@@ -231,7 +231,8 @@ def _kind_of(item: dict[str, Any]) -> str:
 
 
 def _monthly(item: dict[str, Any]) -> float:
-    return abs(float(item.get("monthly_equivalent") or 0))
+    """The monthly cost the row shows (with an expected settlement)."""
+    return abs(float(item.get("monthly_total", item.get("monthly_equivalent")) or 0))
 
 
 def _haystack(item: dict[str, Any]) -> str:

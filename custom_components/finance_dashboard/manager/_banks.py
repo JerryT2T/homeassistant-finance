@@ -140,7 +140,8 @@ class BankMixin:
         ``blocked_until`` (ISO or None), ``last_success``, ``last_error``
         (class-level text), ``last_attended_at`` (last uncapped fetch the
         user started), ``consent_valid_until``, ``consent_state``
-        (ok / expiring / expired).
+        (ok / expiring / expired; expired also when the bank rejected the
+        consent before its date).  For display: no fetch is gated on it.
         """
         info = dict(getattr(self, "_bank_info", {}) or {})
         for sub in self._bank_subentries():
@@ -155,7 +156,12 @@ class BankMixin:
         for bank_id, bank in info.items():
             status = self._budget.status(bank_id, consent_valid_until=bank.get("valid_until"))
             status["title"] = bank.get("title", "")
-            status["consent_state"] = self._consent_state(bank.get("valid_until"))
+            valid_until = bank.get("valid_until")
+            status["consent_state"] = (
+                "expired"
+                if self._consent_rejected(bank_id, valid_until)
+                else self._consent_state(valid_until)
+            )
             out.append(status)
         return out
 
@@ -184,6 +190,10 @@ class BankMixin:
         """
         self._consent_errors[bank_id] = str(valid_until or "")
 
+    def _consent_rejected(self, bank_id: str, valid_until: Any) -> bool:
+        """Whether the bank itself rejected the consent that is stored now."""
+        return self._consent_errors.get(bank_id) == str(valid_until or "")
+
     async def async_update_consent_issues(self) -> None:
         """Create/delete ``consent_expiring_<id>`` / ``consent_expired_<id>`` issues.
 
@@ -205,7 +215,7 @@ class BankMixin:
                 continue  # no subentry to fix yet
             valid_until = bank["valid_until"]
             state = self._consent_state(valid_until)
-            if self._consent_errors.get(bank_id) == str(valid_until or ""):
+            if self._consent_rejected(bank_id, valid_until):
                 state = "expired"  # the bank itself rejected the session
 
             placeholders = {"bank": bank["title"] or "Bank"}
@@ -428,6 +438,8 @@ class BankMixin:
                 tx["_series_owner"] = _known(memory.series_owner(tx)) if memory else None
                 tx["_ai_tendency"] = memory.tendency(tx) if memory else None
                 tx["_household_categories"] = hh_categories
+                if memory and memory.paypal_link_rejected(tx):
+                    tx["_paypal_link_rejected"] = True  # counted: no PayPal mirror
             tx_by_account[uid] = txs
 
         flat = [tx for txs in tx_by_account.values() for tx in txs]
@@ -441,6 +453,7 @@ class BankMixin:
 
         # A contract's category is what its bookings count under (#177).
         apply_contract_categories(flat, getattr(self, "_contract_categories", None))
+        self._contract_cat_applied_to = flat  # remember_contract_categories skips a no-op
 
         self._tx_by_account = tx_by_account
         self._transactions = flat

@@ -6,12 +6,41 @@
  * The export keywords also remain for future ES-module migration.
  */
 
-/** EUR currency formatter (German locale). */
+// hass.locale.number_format -> a locale that writes numbers that way ("system" = the browser's).
+const _NUM_LOCALES = {
+  comma_decimal: "en-US", decimal_comma: "de-DE", space_comma: "fr-FR", quote_decimal: "de-CH", none: "en-US", system: undefined,
+};
+const _numFmts = new Map();
+
+/** Locale of every number and amount: the number format of the HA profile, else the UI language. */
+export function numLocale(hass) {
+  const h = hass || (window._fd && window._fd._hass) || {};
+  const { number_format: fmt, language } = h.locale || {};
+  if (fmt in _NUM_LOCALES) return _NUM_LOCALES[fmt];
+  return language || h.language || navigator.language || "en";
+}
+
+/** The one Intl.NumberFormat per locale and options; hass defaults to the panel's. */
+export function numFmt(opts = {}, hass) {
+  const loc = numLocale(hass);
+  const h = hass || (window._fd && window._fd._hass) || {};
+  const o = (h.locale || {}).number_format === "none" ? { useGrouping: false, ...opts } : opts;
+  const key = `${loc}|${JSON.stringify(o)}`;
+  let f = _numFmts.get(key);
+  if (!f) _numFmts.set(key, (f = new Intl.NumberFormat(loc, o)));
+  return f;
+}
+
+/** The one currency formatter. dec = fixed decimals (default: the currency's own). */
+export function money(v, { dec, currency = "EUR" } = {}, hass) {
+  const opts = { style: "currency", currency };
+  if (dec != null) opts.minimumFractionDigits = opts.maximumFractionDigits = dec;
+  return numFmt(opts, hass).format(Number(v) || 0);
+}
+
+/** EUR amount with cents. */
 export function eur(v) {
-  return new Intl.NumberFormat("de-DE", {
-    style: "currency",
-    currency: "EUR",
-  }).format(v || 0);
+  return money(v);
 }
 
 /** Percentage formatter. */
@@ -390,6 +419,8 @@ textarea:focus-visible,
 /* A small button keeps the 44px target where the pointer is a finger. */
 @media (pointer: coarse) { .btn.sm { min-height: var(--fd-touch); } }
 .btn:disabled { opacity: .5; cursor: default; }
+/* A page that re-reads what it shows (see refreshing()): the content stays, dimmed when it takes a moment. */
+:host([aria-busy="true"]) .root { opacity: .6; transition: opacity var(--fd-dur-fast) var(--fd-ease) .2s; }
 @media (hover: hover) {
   .btn:not(:disabled):hover { background: var(--fd-a-fill-hi); }
   .btn.ghost:not(:disabled):hover, .btn.text:not(:disabled):hover, .btn.danger:not(:disabled):hover {
@@ -754,6 +785,17 @@ function keyOf(el, attrs) {
   return "";
 }
 
+/**
+ * Run a page's reload() while its content stays on screen: the host carries
+ * aria-busy (dimmed by SHARED_CSS) until the last running reload has ended.
+ */
+async function refreshing(el, load) {
+  el._refreshes = (el._refreshes || 0) + 1;
+  el.setAttribute("aria-busy", "true");
+  try { return await load(); }
+  finally { if (!--el._refreshes) el.removeAttribute("aria-busy"); }
+}
+
 /** Focus the control behind key again; a gone or disabled one falls back to fallbackSel. */
 function restoreFocus(root, key, fallbackSel) {
   if (!root || !key) return false;
@@ -774,6 +816,9 @@ window._fd = {
   escHtml,
   esc,
   eur,
+  money,
+  numFmt,
+  numLocale,
   pct,
   CAT_COLORS,
   CAT_LABELS,
@@ -803,6 +848,7 @@ window._fd = {
   focusKey,
   keyOf,
   restoreFocus,
+  refreshing,
   _hass: null,  // Set by panel shell: window._fd._hass = hass
 };
 

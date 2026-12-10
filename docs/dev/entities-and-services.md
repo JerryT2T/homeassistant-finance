@@ -4,17 +4,29 @@ Read this before adding or changing entities, services, events or HTTP endpoints
 
 ## Entities
 
-- Devices: one per bank, one per account (`entity.py`).
-- Sensors per account: balance (with bank logo, IBAN masked), available balance, last update.
+- Devices: one per bank, one per account (`entity.py`). With bank subentries, only accounts a
+  subentry references get a device; on every setup the bank and account devices the layout no
+  longer creates are removed with their entities, and `async_remove_config_entry_device` lets the
+  user delete one by hand.
+- Sensors per account: balance (with bank logo, IBAN masked), available balance, last update
+  (diagnostic, disabled by default).
 - Sensors per bank: consent valid-until, consent state, budget used, blocked-until, last error.
-- Button: one `refresh` button on the main device (`button.py`, admin only). A press has no HTTP
+  Budget used and blocked-until are diagnostic and disabled by default (the panel shows both);
+  consent state and last error stay enabled because the repairs build on them.
+- Button: one `refresh` button, named "Neu importieren" / "Import again", on the main device
+  (`button.py`, admin only). A press has no HTTP
   request behind it, so it is a *background* fetch: it spends one of each bank's 4 daily slots and
   skips a bank that is blocked or spent. The panel's "Neu importieren" is the attended path.
 - Aggregates: `total_balance` (optional), `monthly_summary`. There are no per-person sensors.
+  Account sensors use the account's currency; the aggregates and the budget numbers use the Home
+  Assistant currency. `total_balance` never adds two currencies: with mixed currencies it sums the
+  accounts in the HA currency and lists the others in `excluded_accounts`.
 - Number per category: budget limit, translation key `budget_limit_<category>` (name and icon in
   `icons.json`). Selects: `split_model` and `remainder_mode` (`select.py`). All three are
   `EntityCategory.CONFIG`; the numbers stay enabled because `budget_limits.py` reads their state.
-- Unique ids go through `account_identity.py` (IBAN-based), never the raw uid.
+- Unique ids go through `account_identity.py` (IBAN-based), never the raw uid. Registry
+  reconciliation only touches per-account ids (`account_suffix_of`); `total_balance` also ends in
+  `_balance` and must never be a removal candidate.
 - Balance history is imported as long-term statistics (`balance_statistics.py`).
 
 ## Services (see `services.yaml`)
@@ -41,7 +53,8 @@ applied live without a reload, serialised with imports and reprocesses on `_refr
 switching off re-derives from the ledger). In demo mode nothing reads the real ledger:
 `reprocess_data` and `POST /reprocess` answer `outcome`/`reason` `demo`/`demo_mode`, the derive
 step keeps the demo data, contracts use an in-memory store of their own, and
-`PUT /accounts/{key}/savings` returns 400 `demo_mode`; `enable_total_balance_sensor` reloads the entry.
+`PUT /accounts/{key}/savings`, `PUT /transactions/{id}/labels` and `PUT`/`DELETE
+/refunds/{id}` return 400 `demo_mode` (demo booking refs never reach the real stores); `enable_total_balance_sensor` reloads the entry.
 
 Admin-only (like `POST /refresh`): `refresh_accounts`, `refresh_transactions`,
 `categorize_transactions`, `set_budget_limit`, `export_csv`, `toggle_demo`, `import_spreadsheet`,
@@ -85,7 +98,7 @@ split, refresh errors as a count; `categories` and `last_refresh_stats` are not 
 | `finance_dashboard_recurring_detected` | a newly confirmed detected series; once per series | `creditor` (display name), `amount` (plan or last amount, positive), `frequency` |
 | `finance_dashboard_notice_due` | a contract's notice deadline is within 30 days; once per deadline | `series_id`, `creditor`, `display_name`, `deadline`, `effective_end`, `days_left`, `owner` |
 | `finance_dashboard_exception` | an exception of an enabled kind (below); once per exception | `kind`, `person` (owner or `shared`), `merchant`, `amount` (left out for consent kinds), `date`; `price_increase` adds `previous`, `change_pct`, `special_termination` |
-| `finance_dashboard_weekly_digest` | once per ISO week when the digest is on | `week`, `status`, `top_changes` (`category`, `delta`), `questions_open`, `text` (German summary with the cycle's free amount) |
+| `finance_dashboard_weekly_digest` | once per ISO week when the digest is on | `week`, `status`, `top_changes` (`category`, `delta`), `questions_open`, `text` (summary in the HA language, de/en, with the cycle's free amount) |
 | `finance_dashboard_points_awarded` | every seventh answered question (`merchants.POINT_EVERY`) | `user_id`, `person`, `points`, `answered_total` |
 
 No event carries an IBAN or account number.
@@ -155,12 +168,12 @@ to the last 4 digits everywhere. `tests/test_docs_routes.py` fails when a regist
 | Method | Path | Access | Kind | Purpose |
 |---|---|---|---|---|
 | GET | `/balances` | all (reduced) | cache | Balances; non-admins see their own and shared accounts, IBAN last 4 only |
-| GET | `/transactions` | all (reduced) | cache | Admin: filtered, paged rows with `counted`, `movement`, owner fields; non-admin: aggregates |
+| GET | `/transactions` | all (reduced) | cache | Admin: filtered, paged rows with `counted`, `movement`, owner fields (`sortable=1`: counted, no chain leg); non-admin: aggregates |
 | GET | `/export.csv` | admin | cache | The list's filter as a CSV download built in memory (no file) |
 | GET | `/summary` | all (reduced) | cache | Counted figures of one income cycle; non-admin: aggregates only |
 | GET | `/household_summary` | all (reduced) | cache | Cycle summary (`?cycle=current|previous`); other persons as totals |
-| GET | `/refresh_status` | all (reduced) | cache | Refresh snapshot; non-admins get the stats without free text |
-| POST | `/refresh` | admin | **bank** | User import; needs `{"trigger": "user_import"}` (else 400), attended with PSU headers |
+| GET | `/refresh_status` | all (reduced) | cache | Refresh snapshot plus `import` (id, running, outcome) of the user import; errors are codes with parameters (`shell.err.<code>` in the panel locales), non-admins get only their number |
+| POST | `/refresh` | admin | **bank** | User import; needs `{"trigger": "user_import"}` (else 400), attended with PSU headers; starts the import and returns at once |
 | POST | `/reprocess` | admin | write | "Aktualisieren": rebuild from the stored raw data, no bank call |
 | GET | `/freshness` | all (reduced) | cache | Data freshness, import log, monthly validity; non-admin: `as_of` / `last_import` / `daily_refresh` |
 | GET | `/bank_status` | all | cache | Per-bank consent, fetch budget, block, last error (no IBANs, no bookings) |
@@ -192,7 +205,7 @@ to the last 4 digits everywhere. `tests/test_docs_routes.py` fails when a regist
 | POST | `/questions/answer` | admin | write | Answer a merchant, contract, price or transfer card |
 | GET, PUT | `/setup` | admin | cache / write | Setup wizard state; PUT also paydays, region, nicknames |
 | GET | `/setup/payday_suggestions` | admin | cache | Payday suggestions from booked salaries |
-| GET, POST | `/setup/pot_suggestions` | admin | cache / write | Pot suggestions; POST accepts a subset |
+| GET, POST | `/setup/pot_suggestions` | admin | cache / write | Pot suggestions (none from accounts without an owner); POST accepts a subset |
 | GET, PUT | `/setup/split` | admin | cache / write | Per-category split override (`category_overrides`) |
 | GET, POST | `/setup/plan_prefill` | admin | cache / write | Plan positions proposed from detected contracts; POST accepts |
 | GET, POST | `/setup/goals` | admin | cache / write | Savings goals |
@@ -225,6 +238,7 @@ to the last 4 digits everywhere. `tests/test_docs_routes.py` fails when a regist
 | GET | `/review/report` | admin | cache | Review report |
 | POST | `/review/start` | admin | write | Store the before-snapshot |
 | POST | `/review/confirm` | admin | write | Confirm a group (writes the rule) |
+| POST | `/review/link` | admin | write | Undo or restore one automatic PayPal pair |
 | POST | `/review/ai` | admin | **AI** | AI review pass for the given groups |
 | POST | `/review/complete` | admin | write | Store `reviewed_at` and the seen groups |
 
@@ -243,10 +257,14 @@ Home screen (`api/home.py`, `home.py`, `pots.py`, `cycle.py`):
   for the current cycle, plan sign, own items only. `source: "plan"` when the plan has income or
   positions for the person: `budget` = own net plan income - own fixed costs, `spent` = own booked
   expenses in the cycle except categories an own fixed position already covers. `source: "history"`
-  otherwise: `budget` = own income booked in the cycle (previous cycle if none yet), `spent` = all
-  own booked expenses. `remaining = budget - spent`; transfers, chain bookings and pending items
+  otherwise: `budget` = own income booked in the cycle (previous cycle if none yet; `income_window`
+  `current` | `previous` says which), `spent` = all own booked expenses. `remaining = budget - spent`; transfers, chain bookings and pending items
   are excluded. The key is absent in the household view. (Demo payloads do not carry the new
   fields yet.)
+  `cycle` also carries `household_start` / `household_end`, the household's cycle that
+  `/household_summary` counts (in the person view `start` / `end` are the person's own cycle).
+  Household view only: `unassigned {income, expenses}` = the cycle's booked money on accounts
+  without an owner. It is in `totals` but never in a pot, `recent`, `next` or `did_you_know`.
 - `POST|PUT|DELETE /pots` - pot CRUD. Admins manage every pot; other users only their own
   personal pots (also checked against the existing owner on update/delete, so a pot cannot be
   taken over). Ids are server-generated on create. `PUT` is a partial edit: a field the body leaves out
@@ -265,7 +283,8 @@ Home screen (`api/home.py`, `home.py`, `pots.py`, `cycle.py`):
   validates (unique names <= 40 chars, existing HA users, one person per user, owner shared or a
   person, known account keys; else 400 `{error, detail}`), stores `persons` in the config entry and
   writes `type`/`person`/`household_use`/`ha_users` onto the accounts (user-owned fields, kept on bank
-  re-link) and, when an owner set changed, re-derives the stored bookings from the ledger (no bank call).
+  re-link) and, when an owner set or the set of person names changed, re-derives the stored bookings
+  from the ledger (no bank call), so corrections naming a removed person stop counting at once.
   `/home` carries `setup {persons, user_mapped, accounts_total, accounts_assigned, pots}`.
 - Demo mode (`manager.demo_mode`, or `demo=1`) serves the same payload from invented data
   (`demo.generate_demo_home`).
@@ -331,7 +350,8 @@ Year view and benchmark (cache only, `year_view.py`, `benchmark.py`):
   variable, through, cycles_counted}` year to date; `categories` top 8 `{category, amount, share,
   delta_prev?}` (`delta_prev` only with a complete prior year; `categories_scope` `own` | `shared`);
   `fixed_year` `{yearly, monthly, count, link: "contracts", items}`; `split` `{shared, persons: {name: total},
-  open?, own?: {person, total, shared_share}}` (other persons as totals only); `outliers` `{count, total,
+  open?, own?: {person, total, shared_share}}` (other persons as totals only; `shared_share` charges each cycle's shared spending by the
+  configured split model, as the split card does); `outliers` `{count, total,
   items}` (items admin only, each with `ledger_id`, `owner`, `owner_source`, `owner_confidence`);
   `vs_last_year` `{through, spent, spent_last_year, delta, delta_pct, income(_last_year), saved(_last_year)}`
   **only present** when every counted account has bookings from before the prior-year window opens;
@@ -348,7 +368,7 @@ Reconciliation review (`review.py`, `api/review.py`, admin only, cache only; `?d
 household and stores nothing):
 - `GET /review[?since=last]` -> `{steps: [acc, links, fixed, owner, cat, check], start_step, window, reviewed_at,
   threshold}`; a step is `{id, open_count, auto_count, new_count, open_amount, group_ids, groups}`; a group is
-  `{group_id "<kind>:<key>", kind series|merchant|category|account|chain|position|link, label, amount, count,
+  `{group_id "<kind>:<key>", kind series|merchant|category|account|chain|position|link|paypal, label, amount, count,
   owner, source, confidence, reason, auto (confidence >= 85), confirmed, category, bookings[<=20 with ledger_id,
   owner, owner_source, owner_confidence]}`. `check` carries `criteria` `accounts, open_ownership (>50 EUR),
   transfers, reconcile (difference to the cent + group ids), plan (shortfalls)` and `ok`.
@@ -357,8 +377,15 @@ household and stores nothing):
   booking owners) and marks the group done at 95; `POST /review/ai` `{group_ids}` runs the AI review pass for
   those groups' merchants (consent + monthly budget; `reason` when refused) and returns `{..., groups}`;
   `POST /review/complete` stores `reviewed_at` and the seen groups.
+- `POST /review/link` `{booking "<account_key>|<ledger_id>" of the bank debit, action reject|restore}` undoes one
+  automatic PayPal pair (kind `paypal`): rejected, the debit and its PayPal line both count, a funding credit in the
+  pair stays a top-up. Stored in the merchant
+  memory, stamped `_paypal_link_rejected` when the ledger is derived.
 - `GET /review/report` -> `{hh_year, hh_cycle (plan vs actual per position), p_year, p_cycle (full detail for the
-  viewer, totals for others), settle {cycle, year}, diff (before/after/delta), reviewed_at}`.
+  viewer, totals for others), settle {cycle, year}, diff (before/after/delta), reviewed_at}`. "Year" is the same
+  span everywhere in the review (groups, snapshots, `settle.year`, `diff`): the cycles the year view counts
+  (`year_view.year_span`), so a December salary opens January's cycle here too, and a cycle the ledger starts
+  in the middle of (`before_history`) is left out of both. While no cycle counts yet, the begun ones stand in.
 - `GET /transactions` (admin) rows carry `ledger_id` (`"<account_key>|<id>"`, accepted by `/ownership/correct`),
   `owner` (`"shared"` | person | `""`), `owner_source`, `owner_confidence`.
 

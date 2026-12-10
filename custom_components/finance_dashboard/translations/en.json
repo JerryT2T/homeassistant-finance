@@ -7,6 +7,10 @@
         "data": {
           "application_id": "Application ID",
           "private_key_pem": "Private Key (PEM)"
+        },
+        "data_description": {
+          "application_id": "The application ID from the Enable Banking control panel, shown on the confirmation page after you register the application.",
+          "private_key_pem": "The complete private key including the BEGIN and END lines. It is stored encrypted and never shown again."
         }
       },
       "reconfigure": {
@@ -15,6 +19,10 @@
         "data": {
           "application_id": "Application ID",
           "private_key_pem": "Private Key (PEM)"
+        },
+        "data_description": {
+          "application_id": "The application ID from the Enable Banking control panel, shown on the confirmation page after you register the application.",
+          "private_key_pem": "The complete private key including the BEGIN and END lines. It is stored encrypted and never shown again."
         }
       },
       "reauth_confirm": {
@@ -23,6 +31,10 @@
         "data": {
           "application_id": "Application ID",
           "private_key_pem": "Private Key (PEM)"
+        },
+        "data_description": {
+          "application_id": "The application ID from the Enable Banking control panel, shown on the confirmation page after you register the application.",
+          "private_key_pem": "The complete private key including the BEGIN and END lines. It is stored encrypted and never shown again."
         }
       }
     },
@@ -30,6 +42,7 @@
       "missing_credentials": "Please enter both Application ID and Private Key.",
       "invalid_key_format": "The private key could not be loaded. Make sure you paste the complete PEM content including the -----BEGIN/END PRIVATE KEY----- lines.",
       "invalid_credentials": "Enable Banking rejected the credentials (HTTP 401/403). Check that the Application ID matches the private key and the application is activated.",
+      "clock_skew": "The Home Assistant system clock is wrong by more than 30 seconds, so Enable Banking rejects every request. Fix the time synchronization (NTP) and try again; the key does not need to be replaced.",
       "no_institutions": "No banks found.",
       "connection_failed": "Connection to Enable Banking failed. Please check your internet connection."
     },
@@ -51,6 +64,8 @@
           "show_household": "Show household budget in the panel"
         },
         "data_description": {
+          "enable_total_balance_sensor": "Adds a sensor with the sum of your account balances; only balances in the same currency are added up. Like every entity it is visible to all Home Assistant users.",
+          "demo_mode": "Shows synthetic sample data. Your real data is kept and comes back when you switch demo mode off.",
           "raw_retention_days": "Raw responses are kept encrypted so the data can be re-processed whenever the processing changes. 0 keeps them for life (recommended); otherwise at least 30 days.",
           "show_household": "Hides the household split in the panel when you only track accounts."
         }
@@ -156,36 +171,25 @@
     }
   },
   "issues": {
-    "restart_required": {
-      "title": "Finance Update — Restart Required",
-      "fix_flow": {
-        "step": {
-          "init": {
-            "title": "Restart Home Assistant",
-            "description": "Finance has been updated to version {version}. A restart is required to apply the new version.\n\nFinance has been updated to version {version}. Home Assistant must be restarted to apply the update.\n\nClick **Submit** to restart now."
-          }
-        }
-      }
-    },
-    "reconfigure_required": {
-      "title": "Finance: Reconfiguration Required",
-      "description": "Finance has switched from GoCardless to Enable Banking. Please reconfigure with your Enable Banking credentials via Settings > Integrations."
-    },
-    "credentials_missing": {
-      "title": "Finance: API Credentials Missing",
-      "description": "No Enable Banking API credentials are stored. The integration cannot fetch banking data until you reconfigure it via Settings > Devices & Services."
-    },
-    "credentials_invalid_pem": {
-      "title": "Finance: Invalid Private Key",
-      "description": "The stored Enable Banking private key could not be loaded. Reconfigure the integration via Settings > Devices & Services and paste the full PEM key including the BEGIN/END lines."
-    },
     "storage_corrupt": {
-      "title": "Finance: Transaction Cache Corrupt",
-      "description": "The transaction cache file `{storage_key}` could not be read ({error_class}). The integration has started with an empty cache. Trigger a manual refresh to repopulate the cache."
+      "title": "Finance: Stored bank data damaged",
+      "description": "The stored file `{storage_key}` could not be read ({error_class}). Finance started without it and rebuilt the bookings from the stored bank responses as far as possible. If something is missing, open Data status in the Finance panel and choose \"Refresh\"; that does not contact the bank."
+    },
+    "storage_corrupt_unwritable": {
+      "title": "Finance: Bank data is not being saved",
+      "description": "The stored file `{storage_key}` could not be read ({error_class}). It is kept unchanged: until it can be read again, changes to bookings are not saved and \"Refresh\" in Data status is not available. Restart Home Assistant. If the notice comes back, restore the file from a backup."
+    },
+    "raw_archive_unreadable": {
+      "title": "Finance: Stored bank responses damaged",
+      "description": "Part of the stored bank responses cannot be read: {files}. Your bookings are kept, new imports keep working (they are stored separately), and \"Refresh\" skips the damaged part.\n\nTo fix it, restore the files in the `.storage` folder from a backup, or delete them if you have no backup. Restart Home Assistant, then open Data status in the Finance panel and choose \"Refresh\": the notice disappears."
     },
     "storage_read_only": {
       "title": "Finance: Stored data could not be read",
       "description": "The stored file `{storage_key}` could not be read ({error_class}). It is kept unchanged: Finance runs without that data and refuses every change to it, so nothing overwrites it. Check the file and the Home Assistant log, then restart Home Assistant."
+    },
+    "clock_skew": {
+      "title": "Finance: System clock is wrong",
+      "description": "The Home Assistant clock differs by about {seconds} seconds from the time at Enable Banking, so every request is rejected. Replacing the key or reconnecting a bank does not help. Check the time synchronization (NTP) of the system, then choose \"Import again\" in the Finance panel."
     },
     "consent_expiring": {
       "title": "Finance: bank connection expires soon",
@@ -231,12 +235,18 @@
           "description": "Choose the country of your bank.\n\nBefore you continue, make sure this redirect URL is registered for your application at Enable Banking: `{redirect_url}`",
           "data": {
             "aspsp_country": "Country (ISO code, e.g. DE)"
+          },
+          "data_description": {
+            "aspsp_country": "Two-letter country code of your bank; the next step offers the banks of that country."
           }
         },
         "bank": {
           "title": "Choose your bank",
           "data": {
             "aspsp_name": "Bank"
+          },
+          "data_description": {
+            "aspsp_name": "The banks Enable Banking reaches in the chosen country."
           }
         },
         "reconfigure": {
@@ -260,6 +270,7 @@
         "no_credentials": "No Enable Banking credentials are stored. Reconfigure the integration first.",
         "rate_limited": "The bank's request limit is reached. Please try again later.",
         "invalid_credentials": "Enable Banking rejected the credentials. Replace them via Reconfigure on the integration.",
+        "clock_skew": "The Home Assistant system clock is wrong by more than 30 seconds, so Enable Banking rejects every request. Fix the time synchronization (NTP) and try again; the key does not need to be replaced.",
         "bank_error": "The bank or Enable Banking returned an error. Please try again later.",
         "connection_failed": "Connection to Enable Banking failed. Please check your internet connection.",
         "no_url_available": "No Home Assistant URL is available. Configure an internal or external URL first.",
@@ -316,7 +327,7 @@
     },
     "button": {
       "refresh": {
-        "name": "Refresh"
+        "name": "Import again"
       }
     },
     "number": {
@@ -387,10 +398,10 @@
       "message": "The Finance integration is not loaded. Enable or set up the entry and try again."
     },
     "demo_active": {
-      "message": "Refreshing is disabled while demo mode is active."
+      "message": "Importing from the bank is disabled while demo mode is active."
     },
     "refresh_failed": {
-      "message": "The refresh failed. See the Home Assistant log for details."
+      "message": "The import failed. See the Home Assistant log for details."
     },
     "path_required": {
       "message": "Enter the path to the .xlsx file."
@@ -410,8 +421,14 @@
     "credentials_missing": {
       "message": "No Enable Banking credentials are stored. Re-authenticate the Finance integration."
     },
+    "credentials_invalid_pem": {
+      "message": "The stored Enable Banking private key could not be loaded. Re-authenticate the Finance integration."
+    },
     "storage_read_only": {
       "message": "Not saved: the stored file {storage_key} could not be read and is protected from being overwritten. See the repair notice."
+    },
+    "update_failed": {
+      "message": "The finance data could not be updated ({error})."
     }
   }
 }

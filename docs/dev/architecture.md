@@ -47,9 +47,18 @@ custom_components/finance_dashboard/
    `raw_retention_days`, `show_household`). The daily refresh time (`daily_refresh_*`) is read but
    not offered in the UI yet; it stays at the 06:30 default.
 4. Reauth flow (`reauth_confirm`, same credentials form): setup raises `ConfigEntryAuthFailed`
-   when no key is stored; a refresh in which every bank that was called answered 401/403 probes
-   the quota-free `/aspsps` catalog once and, if that is rejected too, starts reauth instead of
-   marking each bank's consent expired. Removing a bank deletes its consent repairs.
+   when the stored key is missing or cannot be parsed; a refresh in which every bank that was
+   called answered 401/403 probes the quota-free `/aspsps` catalog once and, if that is rejected
+   too, starts reauth instead of marking each bank's consent expired. When the rejection's `Date`
+   header shows the local clock off by more than `CLOCK_SKEW_TOLERANCE_SECONDS` (30), the client
+   raises `ClockSkewError`: the refresh raises the `clock_skew` repair instead of a reauth, and the
+   flows report `clock_skew` instead of `invalid_credentials`. One bank reporting the skew is
+   enough for the probe; if the probe proves nothing (network), the repair uses the bank's own
+   skew and that consent is not marked. A bank's own rejection of a consent
+   is kept in ledger meta `consent_errors` (per bank, for the `valid_until` it applied to) until
+   the consent is renewed or any account of that bank is fetched; a rejected account next to one
+   that answered never marks the consent. Meanwhile the bank's `consent_state` is `expired`, which
+   never gates a fetch. Removing a bank deletes its consent repairs.
 
 ## Refresh and rate limit (per bank)
 
@@ -68,9 +77,11 @@ custom_components/finance_dashboard/
   extends a running block, never shortens it. State is persisted across restarts.
 
 Flow: "Neu importieren" -> `POST /api/finance_dashboard/refresh` (attended, PSU headers from the
-request) -> `manager.async_refresh_transactions()` (lock-guarded) -> balances + transactions per
-bank in one round -> stats written to cache -> coordinator pushes to entities -> notification pass
--> endpoint returns `{ok, status}`. The `refresh_transactions` service and the refresh button call
+request) starts a background task and returns `{ok, started, status}` at once ->
+`manager.async_refresh_transactions()` (lock-guarded) -> balances + transactions per
+bank in one round -> stats written to cache -> coordinator pushes to entities -> notification pass.
+The panel polls `GET /refresh_status` (cache only) until `import.running` is false and reports
+`import.outcome`; a panel opened meanwhile follows the same import, a second POST joins it. The `refresh_transactions` service and the refresh button call
 the manager directly, without a request and so as background fetches. Cache-read endpoints (`/balances`, `/transactions`, `/summary`, `/refresh_status`)
 never hit the bank.
 
@@ -103,7 +114,8 @@ Fernet encryption, decryption and parsing run in the executor. The on-disk envel
   forever by default (option `raw_retention_days`, 0 = lifelong). Each snapshot carries replay
   metadata (`account_key`, `fetch_id`, `date_from`); a `transactions_window` snapshot closes a fetch
   with its `truncated` flag. A flush keeps unwritten snapshots queued and never overwrites a month
-  it cannot decrypt: new snapshots go to `<month>_recovered` and a `storage_corrupt` repair is raised.
+  it cannot decrypt: new snapshots go to `<month>_recovered` and a `raw_archive_unreadable` repair
+  names the file. A full read without an unreadable month ("Aktualisieren") clears it.
 - **Ledger layer**: processed, deduplicated per-account transactions and balance time series,
   lifelong (no pruning, no cap). Categories, summaries and splits are derived, never stored here.
   A fetch is evidence only for the span the bank reported: a bank that answers a long request
@@ -114,19 +126,47 @@ Fernet encryption, decryption and parsing run in the executor. The on-disk envel
   live code path (no bank call); the old ledger is saved to `…_ledger_backup_v<old>_<UTC stamp>`
   first (the last three are kept, plus the newest one taken across a version change, so repeated
   "Aktualisieren" never removes the pre-upgrade copy; listed in ledger meta `ledger_backups`), and
-  an unreadable archive aborts the rebuild. An old booked row the rebuild lacks is dropped only
-  when an untruncated archived window spanning its date left it out, or when the rebuild holds a
+  an unreadable or missing archive month is skipped (with no readable snapshot at all the rebuild
+  aborts). A rebuild that lost a month takes no window as proof that a booking is gone, and keeps
+  the old ledger's pending rows and that month's balance points. Otherwise an old booked row
+  the rebuild lacks is dropped only when an untruncated archived window spanning its date left it out, or when the rebuild holds a
   booking with the same amount and currency no old row claims, dated the same or within
   `REIDENTIFY_DAYS` (7; changed identity and date, exact dates claimed first); every other row,
-  e.g. one whose snapshot was lost, is carried over. Stats report `carried` and `dropped`.
+  e.g. one whose snapshot was lost, is carried over. Stats report `carried`, `dropped` and
+  `renamed`. A dropped row matched to its re-identified successor (also one dropped inside an
+  untruncated window, matched against what the carried rows left) takes its one-off answers,
+  series membership, labels, manual refunds and contract assignments along: the old→new ids go
+  to ledger meta `lid_renames` with the rebuilt ledger and are cleared once every store has
+  followed, so a crash halfway is retried at the next start. Imported rows are never renamed.
   Service `reprocess_data` forces it.
-- **Unreadable plain stores** (`storage_guard.py`): a budget plan or merchant memory whose file
-  cannot be read (OS error, file from a newer version) runs on an empty in-memory state, refuses
-  every save with `StorageReadOnlyError` (checked before anything is edited; HTTP 409
-  `storage_read_only`) and raises a `storage_read_only` repair; the AI pass is skipped meanwhile. The file is kept.
+- **Unreadable plain stores** (`storage_guard.py`): a budget plan, merchant memory, contract store
+  or contract-overrides store whose file cannot be read (OS error, file from a newer version) runs
+  on an empty in-memory state, refuses every save with `StorageReadOnlyError` (checked before
+  anything is edited; HTTP 409 `storage_read_only` on the plan, question, owner, review, contract
+  and label endpoints alike) and raises a `storage_read_only` repair; the AI pass is skipped
+  meanwhile. The file is kept. Background contract saves (learned aliases, notified markers) are
+  skipped instead of raised: they stay in memory, so no page load overwrites the file and no
+  event fires twice before a restart.
+- **Data-version cache** (`manager/_derived.py`): contract detection, the refund matcher, the
+  counted view, the movement reasons and the booking list's netted totals are built once per data
+  version and served as copies. The key holds `_derive_version` (every re-derive),
+  `_contract_cat_rev` (contract categories rewritten in place), the label / refund stores'
+  `revision` (bumped inside their own saves), the ledger list, accounts, transfer overrides and
+  the day; the contract list also keys on the contract store's state. Read the key in the same
+  synchronous step as the build. `GET /home` reads contracts with `persist=False`: it never
+  saves. Demo mode
+  bypasses it. A new input to one of these views must become part of that key.
 - **History backfill**: the first attended fetch of an account per bank session requests
-  `HISTORY_BACKFILL_DAYS` (3650 → 730 → 365 → 90, stepping down on HTTP 400/422). Background fetches
-  never backfill (each rejected window would spend the 4/day cap). Later fetches are incremental.
+  `HISTORY_BACKFILL_DAYS` (3650 → 730 → 365 → 90, stepping down on HTTP 400/422, a timeout or a
+  5xx). Background fetches never backfill (each rejected window would spend the 4/day cap). Later
+  fetches are incremental. A bank too slow for the long window is asked for it again after
+  `BACKFILL_RETRY_DAYS`; when no step succeeds the same round falls back to the incremental window.
+- **Broken-off fetches**: a failure on a later transaction page keeps the pages before it (ingested
+  merge-only); `ledger.meta["refetch_from"]` makes the next window cover the hole; during a backfill
+  it also steps the window down. An attended GET
+  is retried once on 502/503/504, timeout or connection loss; a background call never (it would
+  spend the cap). Bank errors are kept per account (`fetch_budget`), so one account's success never
+  clears a sibling's; a run is `rate_limited` only when no account was fetched, else `partial`.
 
 ## Entities and devices
 

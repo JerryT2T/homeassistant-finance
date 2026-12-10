@@ -346,7 +346,8 @@ def suggest_pots(
     refund lowers its category and the owner is the one chain's (a matched
     plan position or a correction overrides the account). ``clf`` is that
     chain's :class:`household_summary.Classifier`; without one the account
-    owner decides. Unassigned spending is the household's.
+    owner decides. Spending on an account without an owner suggests nothing: it
+    reaches no pot until somebody owns the account (``home.py``).
     """
     from .const import OWNER_SHARED
     from .household_summary import OWNER_OPEN, Classifier, closed_windows, figures
@@ -356,9 +357,9 @@ def suggest_pots(
     spent: dict[tuple[str, str], list[float]] = defaultdict(lambda: [0.0] * len(windows))
     for i, window in enumerate(windows):
         for (owner, cat), value in figures(transactions, window, clf)["categories"].items():
-            if cat in _SKIP or cat in _NOT_VARIABLE:
+            if owner == OWNER_OPEN or cat in _SKIP or cat in _NOT_VARIABLE:
                 continue
-            key = "shared" if owner in (OWNER_SHARED, OWNER_OPEN) else owner
+            key = "shared" if owner == OWNER_SHARED else owner
             spent[(key, cat)][i] += value
     covered = {(p.owner, k) for p in existing for k in p.category_keys}
     out = []

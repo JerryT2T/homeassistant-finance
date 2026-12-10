@@ -18,7 +18,6 @@ from custom_components.finance_dashboard.data_store import (
     EncryptedStore,
     Ledger,
     RawArchive,
-    StorageDecryptError,
 )
 from custom_components.finance_dashboard.enablebanking_client import EnableBankingClient
 from custom_components.finance_dashboard.reprocess import merge_uncovered, replay
@@ -115,7 +114,7 @@ async def test_raw_archive_keeps_everything_by_default():
     )
     await archive.async_flush(datetime(2026, 3, 1, tzinfo=UTC))
     assert await archive.async_read_month("2014_01")
-    assert [s["fetched_at"][:4] for s in await archive.async_read_all()] == ["2014"]
+    assert [s["fetched_at"][:4] for s in (await archive.async_read_all()).snapshots] == ["2014"]
 
 
 # ---------------------------------------------------------------------------
@@ -350,7 +349,7 @@ async def test_first_attended_fetch_asks_for_full_history_and_steps_down():
     assert hist["backfilled"] and hist["earliest_booked"] == "2024-11-02"
 
     # The archive carries everything a replay needs.
-    snaps = await raw.async_read_all()
+    snaps = (await raw.async_read_all()).snapshots
     window = [s for s in snaps if s["kind"] == "transactions_window"]
     assert len(window) == 1 and window[0]["meta"]["account_key"] == "iban:DE00"
 
@@ -422,7 +421,7 @@ async def test_rebuild_on_version_change_backs_up_and_matches_live():
 
 
 @pytest.mark.asyncio
-async def test_rebuild_is_skipped_when_current_and_aborts_on_unreadable_archive():
+async def test_rebuild_is_skipped_when_current_and_aborts_without_a_readable_month():
     raw = _archive()
     mgr = _manager(_client([]), raw)
     mgr._ledger.meta["processing_version"] = PROCESSING_VERSION
@@ -430,9 +429,10 @@ async def test_rebuild_is_skipped_when_current_and_aborts_on_unreadable_archive(
 
     mgr._ledger.meta["processing_version"] = 0
     mgr._ledger.data["accounts"]["K"] = {"transactions": [{"_ledger_id": "keep"}], "balances": []}
-    raw.async_read_all = AsyncMock(side_effect=StorageDecryptError("raw: InvalidToken"))
+    await raw._index_store.async_save({"months": ["2026_01"]})
+    raw._month_store("2026_01")._store._data = {"enc": "damaged"}
     result = await mgr.async_reprocess()
-    assert result["outcome"] == "error"
+    assert result == {"outcome": "error", "reason": "raw_unreadable"}
     assert mgr._ledger.data["accounts"]["K"]["transactions"] == [{"_ledger_id": "keep"}]
     assert mgr._ledger.meta["processing_version"] == 0  # retried next start
 
@@ -477,7 +477,7 @@ async def test_raw_and_ledger_are_secured_even_when_derivation_fails():
     mgr._derive_from_ledger = MagicMock(side_effect=TypeError("boom"))
     with pytest.raises(TypeError):
         await mgr.async_refresh_transactions(psu_ip="10.0.0.9")
-    assert any(s["kind"] == "transactions" for s in await raw.async_read_all())
+    assert any(s["kind"] == "transactions" for s in (await raw.async_read_all()).snapshots)
     assert raw._pending == []  # flushed to disk, not only queued
     assert mgr._ledger._store._data["accounts"]["iban:DE00"]["transactions"]
 

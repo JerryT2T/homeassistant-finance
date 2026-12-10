@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -58,7 +59,12 @@ def _request(body, is_admin=True):
     user = MagicMock(is_admin=is_admin)
     request = MagicMock()
     request.get.side_effect = lambda k, d=None: user if k == "hass_user" else d
-    request.app = {"hass": MagicMock(data={})}
+    hass = MagicMock(data={})
+    request.tasks = []
+    hass.async_create_background_task = lambda coro, name: request.tasks.append(
+        asyncio.ensure_future(coro)
+    )
+    request.app = {"hass": hass}
     request.remote = "10.0.0.5"
     request.headers = {"User-Agent": "Mozilla/5.0 (Test)"}
     if isinstance(body, Exception):
@@ -106,10 +112,10 @@ async def test_post_refresh_with_explicit_trigger_calls_bank_attended():
     from custom_components.finance_dashboard.api import FinanceDashboardRefreshTriggerView
 
     manager = _manager()
+    request = _request({"trigger": "user_import"})
     with patch("custom_components.finance_dashboard.api.refresh._get_manager", return_value=manager):
-        response = await _view(FinanceDashboardRefreshTriggerView).post(
-            _request({"trigger": "user_import"})
-        )
+        response = await _view(FinanceDashboardRefreshTriggerView).post(request)
+    await asyncio.gather(*request.tasks)
 
     assert response._data["ok"] is True
     # The PSU's own browser UA travels with its IP; nothing is invented.
@@ -137,6 +143,7 @@ async def test_post_refresh_never_invents_or_forwards_a_bad_user_agent(headers, 
     target = "custom_components.finance_dashboard.api.refresh._get_manager"
     with patch(target, return_value=manager):
         await _view(FinanceDashboardRefreshTriggerView).post(request)
+    await asyncio.gather(*request.tasks)
 
     manager.async_refresh_transactions.assert_awaited_once_with(psu_ip="10.0.0.5", psu_ua=expected)
 

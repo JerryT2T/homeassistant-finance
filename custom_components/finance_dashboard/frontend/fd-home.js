@@ -428,8 +428,14 @@ class FdHome extends HTMLElement {
     this._cycle = null;       // last known cycle (segment sub-labels)
     this._sum = {};           // household_summary per view (Spielraum fallback)
     this._acc = undefined;    // {accounts, assign} for the Konten column
+    this._gen = 0;            // bumped by reload(): what was read before it is old, but stays on screen
+    this._sumGen = {};        // per view: the generation _sum holds
+    this._sumPend = {};       // per view: the generation being fetched
+    this._accGen = -1;
+    this._accPend = -1;
     this._wide = false;
     this._cd = null;          // fd-cycle-detail instance
+    this._cdGen = -1;
     this._cdKey = "";
   }
 
@@ -452,13 +458,19 @@ class FdHome extends HTMLElement {
     v = !!v;
     if (v === this._demo) return;
     this._demo = v;
+    // Real figures never stand in for demo ones (nor the other way round).
+    this._sum = {};
+    this._acc = undefined;
     if (this._hass) this.reload();
   }
 
-  /** Re-read everything from the cache (after a save, an import or a reprocess). */
+  /**
+   * Re-read everything from the cache (after a save, an import or a reprocess).
+   * The last figures stay on screen until the new ones land; fd-cycle-detail
+   * follows with the next paint (_placeCycleDetail).
+   */
   reload() {
-    this._sum = {};
-    this._acc = undefined;
+    this._gen++;
     return this._load();
   }
 
@@ -496,29 +508,38 @@ class FdHome extends HTMLElement {
     this._paint(dir);
     const d = this._data;
     if (d && !this._err && this._horizon !== "year" && this._needsSummary(d)) this._loadSummary(d.view);
-    if (d && this._wide && this._acc === undefined) this._loadAccounts();
+    if (d && this._wide && this._needsAccounts()) this._loadAccounts();
     if (d && !this._err && this._horizon !== "year") this._loadHint();
   }
 
   _needsSummary(d) {
     if (this._budgetTotals(d).budget > 0) return false;
     if (d.view === "person" && d.person_budget && d.person_budget.budget > 0) return false;
-    return this._sum[d.view] === undefined;
+    return this._sumGen[d.view] !== this._gen && this._sumPend[d.view] !== this._gen;
   }
 
+  _needsAccounts() { return this._accGen !== this._gen && this._accPend !== this._gen; }
+
   async _loadSummary(view) {
-    this._sum[view] = null;
+    const gen = this._gen;
+    this._sumPend[view] = gen;
+    if (this._sum[view] === undefined) this._sum[view] = null;
+    let sum;
     try {
-      const s = await this._hass.callApi("GET", `${DOMAIN}/household_summary?cycle=current${view === "person" ? "&view=person" : ""}`);
-      this._sum[view] = s || null;
+      sum = await this._hass.callApi("GET", `${DOMAIN}/household_summary?cycle=current${view === "person" ? "&view=person" : ""}`) || null;
     } catch (e) {
-      this._sum[view] = false;
+      sum = false;
     }
+    if (gen !== this._gen) return; // reload() ran meanwhile: its own answer counts
+    this._sum[view] = sum;
+    this._sumGen[view] = gen;
     if (this._data && this._data.view === view) this._paint();
   }
 
   async _loadAccounts() {
-    this._acc = null;
+    const gen = this._gen;
+    this._accPend = gen;
+    if (this._acc === undefined) this._acc = null;
     let accounts = [], assign = null;
     try {
       const b = await this._hass.callApi("GET", `${DOMAIN}/balances`);
@@ -527,7 +548,9 @@ class FdHome extends HTMLElement {
     if (this._isAdmin) {
       try { assign = await this._hass.callApi("GET", `${DOMAIN}/assignments`); } catch (e) { /* admin only */ }
     }
+    if (gen !== this._gen) return;
     this._acc = { accounts, assign };
+    this._accGen = gen;
     this._paintSide();
   }
 
@@ -560,10 +583,7 @@ class FdHome extends HTMLElement {
   get _isAdmin() { return !!(this._hass && this._hass.user && this._hass.user.is_admin); }
   _e(s) { return window._fd.escHtml(s); }
   _m(v, dec) {
-    return new Intl.NumberFormat("de-DE", {
-      style: "currency", currency: "EUR",
-      minimumFractionDigits: dec ? 2 : 0, maximumFractionDigits: dec ? 2 : 0,
-    }).format(v || 0);
+    return window._fd.money(v, { dec: dec ? 2 : 0 });
   }
   _lang() { return (this._hass && this._hass.language) || navigator.language || "de"; }
   _date(iso) { return new Date(`${iso}T12:00:00`); }
@@ -673,7 +693,7 @@ class FdHome extends HTMLElement {
     const wide = r.width >= 760;
     if (wide !== this._wide) {
       this._wide = wide;
-      if (wide && this._data && this._acc === undefined) this._loadAccounts();
+      if (wide && this._data && this._needsAccounts()) this._loadAccounts();
       // The cycle-detail slot moves between main (mobile) and side (desktop).
       if (this._data && this._horizon === "cycle") this._paint();
     }
@@ -776,16 +796,20 @@ class FdHome extends HTMLElement {
       this._cd = document.createElement("fd-cycle-detail");
       this._cd.setAttribute("view", d.view === "person" ? "person" : "household");
       if (person) this._cd.setAttribute("person", person);
-      this._cd.hass = this._hass;
+      this._cd.hass = this._hass; // reads its data
       this._cdKey = key;
+      this._cdGen = this._gen;
     }
     this._cd.setAttribute("layout", this._wide ? "full" : "strip");
     // Person view without pots or plan: the hero's tiles ARE this cycle's income and
-    // spending, so the strip would repeat them; on phones nothing else is left to show.
+    // spending (when it counts the household's cycle), so the strip would repeat them; on
+    // phones nothing else is left to show.
     const same = this._heroIsCycleScope(d);
     this._cd.toggleAttribute("nostrip", same);
     if (same && !this._wide) { this._cd.remove(); return; }
     if (this._cd.parentNode !== slot) slot.appendChild(this._cd);
+    // reload() ran since it read its figures: it re-reads them, showing the old ones meanwhile.
+    if (this._cdGen !== this._gen) { this._cdGen = this._gen; this._cd.reload?.(); }
   }
 
   _notConfigured() {
@@ -860,7 +884,8 @@ class FdHome extends HTMLElement {
   /** One button per action the backend sent; an unknown action draws nothing. */
   _alertAction(x) {
     const id = x && x.id;
-    if (id === "renew_consent") return `<button class="btn sm" data-act="renew">${this._t("home.alert.renew")}</button>`;
+    // Renewing happens on HA's integration page, which is admin-only: a member only reads the alert.
+    if (id === "renew_consent") return this._isAdmin ? `<button class="btn sm" data-act="renew">${this._t("home.alert.renew")}</button>` : "";
     if (id === "open_bank_status") return `<button class="btn sm" data-act="fresh">${this._t("home.alert.open_status")}</button>`;
     return "";
   }
@@ -999,7 +1024,7 @@ class FdHome extends HTMLElement {
       return { kind: "own", budget, spent, remaining, status: this._statusOf(spent, budget * soll), ...(extra || {}) };
     };
     const pb = d.view === "person" ? d.person_budget : null;
-    if (pb && pb.budget > 0) return mk(pb.budget, pb.spent || 0, { source: pb.source });
+    if (pb && pb.budget > 0) return mk(pb.budget, pb.spent || 0, { source: pb.source, prevIncome: pb.income_window === "previous" });
     const s = this._sum[d.view];
     if (s === undefined || s === null) return { kind: "loading" };
     if (s === false) return { kind: "none" };
@@ -1008,7 +1033,7 @@ class FdHome extends HTMLElement {
       : s;
     if (!row) return { kind: "none" };
     const income = row.income || 0, exp = row.expenses || 0;
-    return mk(income, exp, { source: "history", pending: !!s.income_pending, expected: s.expected_income_date || null, noIncome: income <= 0 });
+    return mk(income, exp, { source: "history", fromSummary: true, pending: !!s.income_pending, expected: s.expected_income_date || null, noIncome: income <= 0 });
   }
 
   _srCaption(sr, d) {
@@ -1181,6 +1206,15 @@ class FdHome extends HTMLElement {
         <div class="tile"><span>${this._t("home.cycle.per_day")}</span><b>${this._m(Math.max(0, sr.remaining) / this._daysLeft(d), false)}</b></div></div></section>`;
   }
 
+  /** Household, phones: money on accounts nobody owns yet. Desktop names it in fd-cycle-detail. */
+  _unassigned(d) {
+    const u = d.unassigned;
+    if (this._wide || d.view !== "household" || !u || !(u.expenses || u.income)) return "";
+    const text = this._t("home.cycle.unassigned", { expenses: this._m(u.expenses, false), income: this._m(u.income, false) });
+    const link = this._isAdmin ? ` <button class="link" data-act="settings" data-section="accounts">${this._t("home.setup.assign_cta")}</button>` : "";
+    return `<div style="margin:0 0 12px" class="muted">${text}${link}</div>`;
+  }
+
   /** "Haushaltsplan erstellen" while the plan gate is open (or unknown); else the expected date.
    *  Nothing for non-admins: the plan wizard and its gate are admin-only (403 there is no "unknown"). */
   _planCta(cls) {
@@ -1290,7 +1324,7 @@ class FdHome extends HTMLElement {
   _cycle_(d) {
     // H1 · Held oben, Kassenbuch darunter: hero, then ledger | Als Nächstes + Einrichten.
     // fd-cycle-detail sits under the grid on mobile (desktop: analysis cards below, see _sideHtml).
-    return this._hero(d) + this._insight(d) + this._settle(d) + this._fixed(d) + this._goals(d)
+    return this._hero(d) + this._unassigned(d) + this._insight(d) + this._settle(d) + this._fixed(d) + this._goals(d)
       + `<div class="hl-grid"><div class="hl-main">${this._ledger(d)}</div><div class="hl-side">${this._next(d)}${this._strip(d)}</div></div>`
       + (this._wide ? "" : `<div id="cdslot"></div>`);
   }
@@ -1363,10 +1397,17 @@ class FdHome extends HTMLElement {
     return this._t(hh ? "home.hero.scope_accounts_hh" : "home.hero.scope_accounts");
   }
 
-  /** True when fd-cycle-detail's strip would repeat the hero's tiles (same scope, same figures). */
+  /**
+   * True when fd-cycle-detail's strip would repeat the hero's tiles: same scope and the same
+   * cycle. The hero follows the person's own payday, the detail the household's cycle; when
+   * the two differ, or the hero's income is last cycle's, the strip stays. Figures taken from
+   * /household_summary are the household cycle's by definition.
+   */
   _heroIsCycleScope(d) {
     const sr = this._spielraum(d);
-    return d.view === "person" && sr.kind === "own" && sr.source === "history";
+    const cy = d.cycle || {};
+    return d.view === "person" && sr.kind === "own" && sr.source === "history" && !sr.prevIncome
+      && (sr.fromSummary || (!!cy.start && cy.start === cy.household_start && cy.end === cy.household_end));
   }
 
   /** Recent bookings by day (admin only: the API sends no rows to anyone else). */
@@ -1405,7 +1446,7 @@ class FdHome extends HTMLElement {
     const out = [];
     if (admin && this._wizard === undefined) this._loadWizard();
     if (admin && this._wizard && !this._wizard.completed) out.push({ act: "wizard", blocker: true });
-    if (!this._demo && st.accounts_total === 0) out.push({ act: "connect", blocker: true });
+    if (admin && !this._demo && st.accounts_total === 0) out.push({ act: "connect", blocker: true });
     else if (admin && (st.persons === 0 || (st.accounts_total || 0) > (st.accounts_assigned || 0))) out.push({ act: "assign" });
     if (!(d.pots || []).length && !(d.reserves || []).length) out.push({ act: "addpot" });
     return out;
@@ -1422,7 +1463,7 @@ class FdHome extends HTMLElement {
     const first = this._todos(this._data || {})[0];
     if (!first) return;
     if (first.act === "wizard") this._nav("setup");
-    else if (first.act === "connect") window._fd.navigate(window._fd.INTEGRATION_PATH);
+    else if (first.act === "connect" && this._isAdmin) window._fd.navigate(window._fd.INTEGRATION_PATH);
     else if (first.act === "assign") this._nav("settings", { section: "accounts" });
     else this._openSheet(null);
   }
@@ -1625,7 +1666,7 @@ class FdHome extends HTMLElement {
       el.source = it.owner_source || "";
       el.confidence = it.owner_confidence;
       el.merchant = it.label;
-      el.addEventListener("fd-owner-changed", () => this._load());
+      el.addEventListener("fd-owner-changed", () => this.reload());
     });
   }
 
@@ -1714,7 +1755,7 @@ class FdHome extends HTMLElement {
     try {
       await this._hass.callApi("POST", `${DOMAIN}/pots/carry`, { id, action });
       this._toast(this._t(action === "drop" ? "home.carry.toast_drop" : "home.carry.toast_accept"));
-      this._load();
+      this.reload();
     } catch (e) {
       this._toast(this._t("home.pot.failed"));
     }
@@ -1796,11 +1837,11 @@ class FdHome extends HTMLElement {
       await put(to, Math.round(((to.cycle_budget || 0) + amt) * 100) / 100);
       this._adj = null;
       this._toast(this._t("home.adj.done", { amount: this._m(amt, false) }));
-      this._load();
+      this.reload();
     } catch (e) {
       // The source pot was already lowered: give the amount back so it is not lost.
       if (fromSaved) {
-        try { await put(from, from.cycle_budget || 0); } catch (_) { this._load(); }
+        try { await put(from, from.cycle_budget || 0); } catch (_) { this.reload(); }
       }
       this._adj.error = this._t("home.pot.failed");
       this._paintSide();
@@ -1926,7 +1967,7 @@ class FdHome extends HTMLElement {
       await this._hass.callApi(s.id ? "PUT" : "POST", `${DOMAIN}/pots`, body);
       this._closeSheet();
       this._toast(this._t("home.pot.saved"));
-      this._load();
+      this.reload();
     } catch (e) {
       s.error = this._t("home.pot.failed");
       this.shadowRoot.getElementById("sheeterr").textContent = s.error;
@@ -1939,7 +1980,7 @@ class FdHome extends HTMLElement {
     if (!p) return;
     try {
       await this._hass.callApi("DELETE", `${DOMAIN}/pots?id=${encodeURIComponent(id)}`);
-      this._load();
+      this.reload();
     } catch (e) {
       this._toast(this._t("home.pot.failed"));
     }
@@ -1982,7 +2023,7 @@ class FdHome extends HTMLElement {
         break;
       }
       case "renew":
-      case "connect": window._fd.navigate(window._fd.INTEGRATION_PATH, e); break;
+      case "connect": if (this._isAdmin) window._fd.navigate(window._fd.INTEGRATION_PATH, e); break;
       case "retry": this._load(); break;
       case "demo": this.dispatchEvent(new CustomEvent("fd-demo-toggle", { bubbles: true, composed: true })); break;
       case "flip": this._flipped = !this._flipped; this._paint(); break;

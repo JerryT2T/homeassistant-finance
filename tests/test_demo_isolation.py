@@ -211,6 +211,61 @@ async def test_savings_view_refuses_in_demo() -> None:
 
 
 @pytest.mark.asyncio
+async def test_booking_labels_refuse_in_demo_and_never_touch_the_real_store() -> None:
+    from custom_components.finance_dashboard.api.labels import FinanceDashboardBookingLabelsView
+
+    view = FinanceDashboardBookingLabelsView()
+    view.json = _FakeJsonMixin().json
+    demo_tx = {"_ledger_id": "id:d1", "_account_key": "demo-account"}
+    mgr = SimpleNamespace(demo_mode=True, _transactions=[demo_tx])
+    store = MagicMock()
+    store.async_save = AsyncMock()
+    get_store = AsyncMock(return_value=store)
+    req = _make_request(is_admin=True)
+    req.json = AsyncMock(return_value={"labels": ["urlaub"]})
+    with (
+        patch("custom_components.finance_dashboard.api.labels._get_manager", return_value=mgr),
+        patch("custom_components.finance_dashboard.api.labels.async_get_label_store", get_store),
+    ):
+        resp = await view.put(req, "demo-account|id:d1")
+    assert resp._status == 400 and resp._data["error"] == "demo_mode"
+    get_store.assert_not_called()
+    store.set_booking.assert_not_called()
+    store.async_save.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["put", "delete"])
+async def test_refund_writes_refuse_in_demo_and_never_touch_the_real_store(method) -> None:
+    from custom_components.finance_dashboard.api.refunds import FinanceDashboardRefundView
+
+    view = FinanceDashboardRefundView()
+    view.json = _FakeJsonMixin().json
+    mgr = SimpleNamespace(demo_mode=True, _transactions=[])
+    store = MagicMock()
+    store.async_save = AsyncMock()
+    get_store = AsyncMock(return_value=store)
+    req = _make_request(is_admin=True)
+    req.json = AsyncMock(return_value={"expenses": ["demo-account|id:d2"]})
+    with (
+        patch("custom_components.finance_dashboard.api.refunds._get_manager", return_value=mgr),
+        patch("custom_components.finance_dashboard.api.refunds.async_get_refund_store", get_store),
+        patch("custom_components.finance_dashboard.api.refunds.async_get_label_store", AsyncMock()),
+    ):
+        resp = await getattr(view, method)(req, "demo-account|id:d1")
+    assert resp._status == 400 and resp._data["error"] == "demo_mode"
+    get_store.assert_not_called()
+    store.set.assert_not_called()
+    store.clear.assert_not_called()
+    store.async_save.assert_not_called()
+
+
+def test_transactions_dialog_explains_a_demo_refusal() -> None:
+    src = _src("fd-transactions.js")
+    assert src.count('"demo_mode" ? "tx.demo_not_saved"') == 2  # labels and refunds
+
+
+@pytest.mark.asyncio
 async def test_demo_contract_store_is_separate_and_never_saved() -> None:
     from custom_components.finance_dashboard import contracts
 

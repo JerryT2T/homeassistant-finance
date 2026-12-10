@@ -8,7 +8,8 @@ from homeassistant.components.http import HomeAssistantView
 from ..const import DOMAIN
 from ..contracts import async_get_store
 from ..labels import LabelError, async_get_label_store, booking_key
-from ._helpers import _get_manager, admin_denied
+from ..storage_guard import StorageReadOnlyError, check_writable
+from ._helpers import _get_manager, admin_denied, read_only_response
 
 
 async def _json_body(request: web.Request) -> dict | None:
@@ -76,11 +77,17 @@ class FinanceDashboardLabelView(HomeAssistantView):
             return denied
         hass = request.app["hass"]
         store = await async_get_label_store(hass)
+        contracts = await async_get_store(hass)
+        try:
+            # the label leaves the contracts too: an unreadable contracts file
+            # would keep it on disk, so nothing is removed
+            check_writable(contracts)
+        except StorageReadOnlyError as err:
+            return read_only_response(self, err)
         try:
             store.remove(label_id)
         except LabelError as err:
             return _error(self, err)
-        contracts = await async_get_store(hass)
         changed = False
         for contract in contracts.contracts.values():
             if contract.labels and label_id in contract.labels:
@@ -106,6 +113,9 @@ class FinanceDashboardBookingLabelsView(HomeAssistantView):
         if body is None:
             return self.json({"error": "invalid_body"}, status_code=400)
         manager = _get_manager(request.app["hass"])
+        if getattr(manager, "demo_mode", False) is True:
+            # the demo bookings must never land in the real label store
+            return self.json({"error": "demo_mode"}, status_code=400)
         known = manager and any(
             booking_key(t) == ledger_id for t in manager._transactions  # noqa: SLF001
         )

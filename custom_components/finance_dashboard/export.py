@@ -235,12 +235,15 @@ async def _async_labels_of(
 
     try:
         labels = await async_get_label_store(hass)
-        store = await async_get_store(hass)
-        ledger = manager._transactions  # noqa: SLF001
-        accounts = manager._accounts  # noqa: SLF001
-        txns = counted_transactions(ledger, accounts) + pending_debits(ledger)
-        contracts = build_contracts(txns, store, own_names=own_account_names(accounts))
-        await store.async_save_if_changed()
+        if getattr(type(manager), "async_contracts", None) is not None:  # the memoised list
+            contracts = await manager.async_contracts()
+        else:
+            store = await async_get_store(hass)
+            ledger = manager._transactions  # noqa: SLF001
+            accounts = manager._accounts  # noqa: SLF001
+            txns = counted_transactions(ledger, accounts) + pending_debits(ledger)
+            contracts = build_contracts(txns, store, own_names=own_account_names(accounts))
+            await store.async_save_if_changed()
         resolved = resolve_bookings(transactions, contracts, labels.bookings)
         names = dict(labels.custom)
     except Exception:  # noqa: BLE001 - labels are an addition, the export must still work

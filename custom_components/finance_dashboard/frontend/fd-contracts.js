@@ -133,6 +133,8 @@ const FB = {
     "ct.next": "Nächste Zahlung $date",
     "ct.per_year": "$amount pro Jahr",
     "ct.per_month": "$amount pro Monat",
+    "ct.advance_back": "davon Abschläge $base, erwartete Nachzahlung $extra",
+    "ct.advance_refund": "Abschläge $base, abzüglich erwarteter Erstattung $extra",
     "ct.payments": "Letzte Zahlungen",
     "ct.interval.weekly": "wöchentlich",
     "ct.interval.monthly": "monatlich",
@@ -161,6 +163,7 @@ const FB = {
     "ct.cancel": "Abbrechen",
     "ct.saved": "Vertrag gespeichert",
     "ct.save_failed": "Speichern fehlgeschlagen",
+    "ct.err.read_only": "Nicht gespeichert: Die gespeicherten Verträge konnten nicht gelesen werden und sind vor dem Überschreiben geschützt. Siehe den Reparaturhinweis.",
     "ct.cat.telecom": "Telekommunikation",
     "rs.title": "Rücklagen für jährliche Zahlungen",
     "rs.intro": "Seltene Zahlungen, auf den Monat verteilt. So liegt das Geld bereit, wenn sie fällig werden.",
@@ -302,6 +305,8 @@ const FB = {
     "ct.next": "Next payment $date",
     "ct.per_year": "$amount per year",
     "ct.per_month": "$amount per month",
+    "ct.advance_back": "of which advances $base, expected back-payment $extra",
+    "ct.advance_refund": "advances $base, less an expected refund of $extra",
     "ct.payments": "Recent payments",
     "ct.interval.weekly": "weekly",
     "ct.interval.monthly": "monthly",
@@ -330,6 +335,7 @@ const FB = {
     "ct.cancel": "Cancel",
     "ct.saved": "Contract saved",
     "ct.save_failed": "Saving failed",
+    "ct.err.read_only": "Not saved: the stored contracts could not be read and are protected from being overwritten. See the repair notice.",
     "ct.cat.telecom": "Telecom",
     "rs.title": "Reserves for yearly payments",
     "rs.intro": "Rare payments spread over the months, so the money is ready when they fall due.",
@@ -421,6 +427,8 @@ const CHECKLIST = [
 ];
 
 const TERM_FIELDS = ["min_term_months", "renewal_months", "notice_value", "notice_unit", "notice_reference"];
+
+const READ_ONLY = "storage_read_only"; // a write refused: the stored file could not be read
 
 function tr(key, vars = {}) {
   let s = window._fd.tSync(key, vars);
@@ -613,7 +621,7 @@ class FdContracts extends HTMLElement {
   get _isAdmin() { return !!(this._hass && this._hass.user && this._hass.user.is_admin); }
 
   /** Subpage contract: the panel calls reload() after a wizard or dialog closes. */
-  reload() { return this.load(); }
+  reload() { return window._fd.refreshing(this, () => this.load()); }
 
   async load() {
     if (!this._hass) return;
@@ -623,9 +631,9 @@ class FdContracts extends HTMLElement {
     const stale = () => seq !== this._loadSeq;
     await window._fd.t("ct.title");
     if (stale()) return;
+    const failed = this._err;
     this._err = false;
-    this._items = null;
-    this._render();
+    if (failed || !this._items) this._render(); // "loading" only while there is no list yet
     // The pure filter logic is its own file; same cache-busting query as this module.
     // A failed import is cached per URL, so a retry asks with a fresh query (#150).
     if (!this._cf()) {
@@ -647,6 +655,7 @@ class FdContracts extends HTMLElement {
       this._f = this._cf().validateSpec({ ...this._cf().defaultSpec(), ...this._initSpec }).spec;
       this._initSpec = null;
       this._syncToolbar(true);
+      if (this._items) this._render(); // the list that is already shown follows the new filter
     }
     // The add-ons (AI search status, reserves, the account list) start now, in
     // parallel, and must not hold the contracts back: the list renders as soon
@@ -706,7 +715,7 @@ class FdContracts extends HTMLElement {
 
   // ---- formatting -------------------------------------------------------
   _m(v, dec = 0) {
-    return new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR", minimumFractionDigits: dec, maximumFractionDigits: dec }).format(v || 0);
+    return window._fd.money(v, { dec });
   }
   _lang() { return (this._hass && this._hass.language) || navigator.language || "de"; }
   _date(iso, long = false) {
@@ -1294,7 +1303,7 @@ class FdContracts extends HTMLElement {
     const e = window._fd.escHtml;
     const rows = cands.map((c) => {
       const why = ((c.confidence && c.confidence.reasons) || []).map((r) => tr(`ct.reason.${r}`)).join(" · ");
-      const sub = [tr(`ct.interval.${c.interval}`), tr("ct.per_month", { amount: this._m(c.monthly_equivalent, 2) })].join(" · ");
+      const sub = [tr(`ct.interval.${c.interval}`), tr("ct.per_month", { amount: this._m(this._monthly(c), 2) })].join(" · ");
       const busy = this._reviewing === c.id ? " disabled" : "";
       return `<div class="rv"><div class="l1"><span class="nm"><i aria-hidden="true">${this._catIcon(c.category)}</i><span>${e(c.display_name || c.creditor)}</span></span>
   <span class="badge info" data-tip="${e(why)}" aria-label="${e(tr("ct.review.why") + ": " + why)}">${e(tr("ct.review.why"))}</span></div>
@@ -1323,11 +1332,16 @@ class FdContracts extends HTMLElement {
       // "Kein Vertrag" can be taken back for a few seconds (#158): the answer is reset to "not asked".
       else this._offerUndo(id, cand ? cand.display_name || cand.creditor : "");
     } catch (e) {
-      this._toast(tr("ct.review.failed"), "error");
+      this._toast(this._errText(e, "ct.review.failed"), "error");
     } finally {
       this._reviewing = null;
       this._render();
     }
+  }
+
+  /** The error text of a refused write: a contracts file that could not be read has its own (HTTP 409). */
+  _errText(err, key) {
+    return err && err.body && err.body.error === READ_ONLY ? tr("ct.err.read_only") : tr(key);
   }
 
   _offerUndo(id, name) {
@@ -1346,7 +1360,7 @@ class FdContracts extends HTMLElement {
       this._restored(u.id, await this._hass.callApi("PUT", `${DOMAIN}/contracts/${encodeURIComponent(u.id)}`, { review: null }));
       this._toast(tr("ct.review.restored"), "success");
     } catch (e) {
-      this._toast(tr("ct.review.failed"), "error");
+      this._toast(this._errText(e, "ct.review.failed"), "error");
     } finally {
       this._reviewing = null;
       this._render();
@@ -1400,7 +1414,7 @@ class FdContracts extends HTMLElement {
       this._restored(id, await this._hass.callApi("PUT", `${DOMAIN}/contracts/${encodeURIComponent(id)}`, { review: null }));
       this._toast(tr("ct.review.restored"), "success");
     } catch (e) {
-      d.error = tr("ct.review.failed");
+      d.error = this._errText(e, "ct.review.failed");
     }
     d.busy = null;
     this._render();
@@ -1475,6 +1489,18 @@ class FdContracts extends HTMLElement {
     return [tr(`ct.interval.${c.interval}`), ended ? "" : next, this._ownerLabel(c.owner)].filter(Boolean).join(" · ");
   }
 
+  /** What a contract costs: one figure in the row, the detail, the totals and the year card. */
+  _monthly(c) { return c.monthly_total ?? c.monthly_equivalent; }
+  _yearly(c) { return c.annual_total ?? c.annual_cost; }
+
+  /** Muted line: how much of the yearly cost is advance and how much the expected settlement. */
+  _advanceNote(c) {
+    const extra = Number(c.annual_total ?? c.annual_cost) - Number(c.annual_cost);
+    if (!(Math.abs(extra) >= 0.01)) return "";
+    const text = tr(extra > 0 ? "ct.advance_back" : "ct.advance_refund", { base: this._m(c.annual_cost), extra: this._m(Math.abs(extra)) });
+    return `<div class="hint">${window._fd.escHtml(text)}</div>`;
+  }
+
   _row(c, oneKind) {
     const e = window._fd.escHtml;
     const ended = c.status === "ended";
@@ -1483,7 +1509,7 @@ class FdContracts extends HTMLElement {
     const name = c.display_name || c.creditor;
     const edit = this._isAdmin && c.contract;
     const inner = `<div class="l1"><span class="nm"><i aria-hidden="true">${this._catIcon(c.category)}</i><span>${e(name)}</span></span>
-  <span class="amt"><b>${e(tr("ct.per_month", { amount: this._m(c.monthly_equivalent, 2) }))}</b><span class="muted">${e(tr("ct.per_year", { amount: this._m(c.annual_cost) }))}</span></span><span class="chev" aria-hidden="true">›</span></div>
+  <span class="amt"><b>${e(tr("ct.per_month", { amount: this._m(this._monthly(c), 2) }))}</b><span class="muted">${e(tr("ct.per_year", { amount: this._m(this._yearly(c)) }))}</span></span><span class="chev" aria-hidden="true">›</span></div>
 ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : ""}
 <div class="l3"><span class="muted">${e(this._subLine(c))}</span>${this._spark(c)}</div>`;
     const cls = `ct${ended ? " ended" : ""}`;
@@ -1701,7 +1727,8 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
       const field = { manual_duplicate: "#a-name", invalid_name: "#a-name", invalid_amount: "#a-amt", invalid_start: "#a-start" }[code];
       const known = code && tr(`ct.add.err.${code}`) !== `ct.add.err.${code}`;
       const detail = (err && err.body && err.body.detail) || code;
-      a.error = known ? tr(`ct.add.err.${code}`) : detail ? `${tr("ct.save_failed")}: ${detail}` : tr("ct.save_failed");
+      a.error = code === READ_ONLY ? tr("ct.err.read_only")
+        : known ? tr(`ct.add.err.${code}`) : detail ? `${tr("ct.save_failed")}: ${detail}` : tr("ct.save_failed");
       this._paintSheet();
       this.shadowRoot.querySelector(field || '[data-act="add-save"]')?.focus();
     }
@@ -1723,7 +1750,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
       this._reloadReserves();
     } catch (err) {
       s.saving = false;
-      s.error = tr("ct.save_failed");
+      s.error = this._errText(err, "ct.save_failed");
       this._paintSheet();
     }
   }
@@ -1790,6 +1817,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
   <div class="opts" role="radiogroup" aria-label="${e(tr("ct.f.plan_mode"))}">${PLAN_MODES.map((m) => opt("plan_mode", m, tr(`ct.mode.${m}`), d.plan_mode)).join("")}</div>`}
   ${d.plan_mode === "fixed" ? `<label for="f-fixed">${e(tr(manual ? "ct.f.amount" : "ct.f.fixed"))}</label><input id="f-fixed" type="number" min="0" step="0.01" data-f="plan_fixed_amount" value="${e(String(d.plan_fixed_amount ?? ""))}">` : ""}
   <div class="hint" id="planprev">${e(this._previewText(s))}</div>
+  ${this._advanceNote(s.c) ? `<div class="hint">${e(tr("ct.total_year"))}: ${e(this._m(this._yearly(s.c)))}</div>${this._advanceNote(s.c)}` : ""}
   ${notice ? `<label for="f-start">${e(tr("ct.f.start"))}</label><input id="f-start" type="date" data-f="start" value="${e(d.start)}">
   <label for="f-term">${e(tr("ct.f.min_term"))}</label><input id="f-term" type="number" min="0" max="240" data-f="min_term_months" value="${d.min_term_months ?? ""}">
   <label for="f-ren">${e(tr("ct.f.renewal"))}</label><input id="f-ren" type="number" min="1" max="240" data-f="renewal_months" value="${d.renewal_months ?? ""}">
@@ -1838,8 +1866,9 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
   <h3 id="vw-h">${e(c.display_name || c.creditor)}</h3>
   <p class="muted" style="margin:0">${e(this._catLabel(c.category))} · ${e(tr(`ct.kind.${this._kindOf(c)}`))}</p>
   <div class="l2 sb">${this._badges(c).filter((b) => b.prio !== 9).map((b) => b.html).join("")}</div>
-  ${row(tr("ct.total_month"), this._m(c.monthly_equivalent, 2))}
-  ${row(tr("ct.total_year"), this._m(c.annual_cost))}
+  ${row(tr("ct.total_month"), this._m(this._monthly(c), 2))}
+  ${row(tr("ct.total_year"), this._m(this._yearly(c)))}
+  ${this._advanceNote(c)}
   ${row(tr("ct.f.interval"), tr(`ct.interval.${c.interval}`))}
   ${c.status === "ended" ? "" : row(tr("ct.next_label"), c.next_expected ? this._date(c.next_expected) : tr("ct.next_open"))}
   ${row(tr("ct.f.owner"), this._ownerLabel(c.owner))}
@@ -1918,6 +1947,17 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
       <span class="hit"><button type="button" class="btn ghost" data-st="unassign" data-key="${e(a.key)}" aria-label="${e(`${tr("ct.st.unassign")}: ${a.name}, ${this._date(a.date, true)}`)}"${busy}>✕</button></span></div>`).join("")
       : `<p class="muted" style="margin:4px 0">${e(tr("ct.st.none"))}</p>`;
     h += `<label for="f-bq">${e(tr("ct.st.search"))}</label><input id="f-bq" type="search" autocomplete="off" value="${e(s.q || "")}" placeholder="${e(tr("ct.st.search_ph"))}">`;
+    h += `<div id="bq-hits">${this._bqHitsHtml(s)}</div>`;
+    return `${h}<div class="err" role="alert">${e(s.structError || "")}</div></div>`;
+  }
+
+  /** The hits of the booking search; repainted on their own while typing (#150). */
+  _bqHitsHtml(s) {
+    const e = window._fd.escHtml;
+    const c = s.c;
+    const busy = s.structBusy ? " disabled" : "";
+    const money = (v) => this._m(Math.abs(v), 2);
+    let h = "";
     const own = new Set(c.ledger_ids || []);
     const hits = (s.hits || []).filter((x) => x.ledger_id && !own.has(x.ledger_id));
     if (s.hits) {
@@ -1927,7 +1967,14 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
         <span class="hit"><button type="button" class="btn ghost" data-st="assign" data-key="${e(x.ledger_id)}" aria-label="${e(`${tr("ct.st.assign")}: ${who}, ${this._date(x.date, true)}`)}"${busy}>${e(tr("ct.st.assign"))}</button></span></div>`;
       }).join("") : `<p class="muted" style="margin:4px 0">${e(tr("ct.st.no_hits"))}</p>`;
     }
-    return `${h}<div class="err" role="alert">${e(s.structError || "")}</div></div>`;
+    return h;
+  }
+
+  /** The booking search has new hits: the field itself keeps its caret and any composition. */
+  _paintBqHits(s) {
+    const box = this.shadowRoot.getElementById("bq-hits");
+    if (box) box.innerHTML = this._bqHitsHtml(s);
+    this._keepFocusInSheet();
   }
 
   _search(q) {
@@ -1935,17 +1982,17 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
     if (!s) return;
     s.q = q;
     clearTimeout(this._qTimer);
-    if (q.trim().length < 2) { s.hits = null; return this._paintKeep("#f-bq"); }
+    if (q.trim().length < 2) { s.hits = null; return this._paintBqHits(s); }
     this._qTimer = setTimeout(async () => {
       try {
         const r = await this._hass.callApi("GET", `${DOMAIN}/transactions?q=${encodeURIComponent(q.trim())}&limit=8`);
         if (this._sheet !== s || s.q !== q) return;
         s.hits = (r && r.transactions) || (r && r.items) || [];
       } catch (_) {
-        if (this._sheet !== s) return;
+        if (this._sheet !== s || s.q !== q) return;
         s.hits = [];
       }
-      this._paintKeep("#f-bq");
+      this._paintBqHits(s);
     }, 300);
   }
 
@@ -2005,7 +2052,8 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
     } catch (err) {
       s.structBusy = false;
       const code = err && err.body && err.body.error;
-      s.structError = code && tr(`ct.st.err.${code}`) !== `ct.st.err.${code}` ? tr(`ct.st.err.${code}`) : tr("ct.save_failed");
+      s.structError = code === READ_ONLY ? tr("ct.err.read_only")
+        : code && tr(`ct.st.err.${code}`) !== `ct.st.err.${code}` ? tr(`ct.st.err.${code}`) : tr("ct.save_failed");
       this._paintKeep(from);
     }
   }
@@ -2083,7 +2131,8 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
     } catch (err) {
       s.saving = false;
       const detail = (err && err.body && (err.body.detail || err.body.error)) || "";
-      s.error = detail ? `${tr("ct.save_failed")}: ${detail}` : tr("ct.save_failed");
+      s.error = err && err.body && err.body.error === READ_ONLY ? tr("ct.err.read_only")
+        : detail ? `${tr("ct.save_failed")}: ${detail}` : tr("ct.save_failed");
       this._paintSheet();
     }
   }

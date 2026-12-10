@@ -9,11 +9,14 @@ must not write that empty state over the user's file.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class StorageReadOnlyError(HomeAssistantError):
@@ -49,3 +52,36 @@ def check_writable(store: Any) -> None:
     check = getattr(store, "check_writable", None)
     if check is not None:
         check()
+
+
+def raise_read_only_issue(hass: Any, storage_key: str, error_class: str) -> None:
+    """The persistent ``storage_read_only`` repair for a store loaded outside the manager.
+
+    Same issue id and wording as the manager's (``storage_corrupt_<key>``):
+    only the storage key and the exception class, never data.
+    """
+    try:
+        from homeassistant.helpers import issue_registry as ir
+
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            f"storage_corrupt_{storage_key}",
+            is_fixable=False,
+            is_persistent=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="storage_read_only",
+            translation_placeholders={"storage_key": storage_key, "error_class": error_class},
+        )
+    except Exception:  # noqa: BLE001 - the store still runs read-only without the notice
+        _LOGGER.debug("Could not create storage_read_only repair issue", exc_info=True)
+
+
+def clear_read_only_issue(hass: Any, storage_key: str) -> None:
+    """Drop the repair of a store that loads fine again."""
+    try:
+        from homeassistant.helpers import issue_registry as ir
+
+        ir.async_delete_issue(hass, DOMAIN, f"storage_corrupt_{storage_key}")
+    except Exception:  # noqa: BLE001
+        _LOGGER.debug("Could not clear storage_read_only repair issue", exc_info=True)

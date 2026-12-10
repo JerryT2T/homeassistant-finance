@@ -108,7 +108,7 @@
     return c.candidate && raw !== "ended" ? "candidate" : raw;
   }
   const kindOf = (c) => c.kind || "contract";
-  const monthly = (c) => Math.abs(Number(c.monthly_equivalent || 0));
+  const monthly = (c) => Math.abs(Number(c.monthly_total ?? c.monthly_equivalent ?? 0));
   const nameOf = (c) => fold(c.display_name || c.creditor);
   const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   const round2 = (x) => Number(x.toFixed(2));

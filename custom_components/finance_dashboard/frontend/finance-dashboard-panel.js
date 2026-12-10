@@ -58,6 +58,12 @@ const SUBPAGES = {
   plan: { tag: "fd-budget-plan", title: "sub.plan", header: false },
 };
 
+// Following a running import: cache-only status reads, never a bank call.
+const IMPORT_POLL_MS = 3000;
+const IMPORT_POLL_FIRST_MS = 1000;   // the first few: most imports take seconds
+const IMPORT_POLL_MAX_MS = 20 * 60000;
+const IMPORT_POLL_FAILS = 10;        // status unreachable this often in a row: give up
+
 /** Subpages that read sample data themselves (?demo=1) while the demo is on. */
 const DEMO_AWARE = new Set(["freshness", "benchmark", "review"]);
 
@@ -73,7 +79,10 @@ class FinanceDashboardPanel extends HTMLElement {
     this._rendered = false;
     this._sub = null;       // open subpage target or null
     this._subEl = null;     // its body element
+    this._subPath = "";     // the path it was opened on
+    this._leaveConfirmed = false; // one-shot: _back() asked already
     this._importing = false;
+    this._importRun = 0;    // bumped on disconnect: ends the status polling
     this._reprocessing = false;
     this._demo = false;
     this._demoServer = false; // true: the system-wide demo (entry option), else a view-only demo
@@ -92,8 +101,17 @@ class FinanceDashboardPanel extends HTMLElement {
     }
   }
 
-  connectedCallback() { window.addEventListener("popstate", this._onPop); }
-  disconnectedCallback() { window.removeEventListener("popstate", this._onPop); }
+  connectedCallback() {
+    window.addEventListener("popstate", this._onPop);
+    if (this._rendered) this._loadDemoState(); // re-attached: picks up a running import
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener("popstate", this._onPop);
+    this._importRun++;
+    this._importing = false;
+    if (this._rendered) this._syncBusy();
+  }
 
   set hass(hass) {
     this._hass = hass;
@@ -212,7 +230,10 @@ ${SHARED_CSS}
       if (d.target === "back" || d.target === "settings-closed") this._back();
       else if (d.target === "setup") this._openSetup();
       else if (d.target === "plan-wizard") this._openPlanWizard();
-      else if (SUBPAGES[d.target]) this._openSub(d.target, d, true);
+      else if (SUBPAGES[d.target]) {
+        if (d.target !== this._sub && !this._leaveSettingsOk()) return;
+        this._openSub(d.target, d, true);
+      }
     });
     // Legacy close events of components that predate fd-subpage-header.
     sh.addEventListener("fd-questions-close", () => this._back());
@@ -285,6 +306,7 @@ ${SHARED_CSS}
       el.hass = this._hass;
       host.append(el);
       this._subEl = el;
+      this._syncBusy(); // Datenstand opened during an import shows it running
       if (target === "plan") this._feedPlanActuals(el);
     } else if (target === "settings" && detail && detail.section) {
       this._subEl.setAttribute("section", detail.section);
@@ -293,10 +315,12 @@ ${SHARED_CSS}
       this._reloadSub();
     }
     this._sub = target;
+    this._subPath = location.pathname;
     sh.getElementById("viewHome").hidden = true;
     host.hidden = false;
     this.toggleAttribute("sub", true);
-    if (push) {
+    // The page that is already open has its entry: a second one would make back do nothing.
+    if (push && fresh) {
       try { history.pushState({ fdSub: target }, "", `${location.pathname}${location.search}#sub=${target}`); }
       catch (_) { /* sandboxed iframe: the in-page back button still works */ }
     }
@@ -436,11 +460,11 @@ ${SHARED_CSS}
     if (this._backPending) return;
     this._backPending = true;
     setTimeout(() => { this._backPending = false; }, 300);
-    // Settings keeps edits in a draft until Save: ask before throwing it away.
-    if (this._sub === "settings" && this._subEl?.hasUnsaved?.()
-      && !window.confirm(window._fd.tSync("settings.leave_unsaved"))) return;
-    if (history.state && history.state.fdSub) history.back();
-    else {
+    if (!this._leaveSettingsOk()) return;
+    if (history.state && history.state.fdSub) {
+      this._leaveConfirmed = true; // the popstate this causes must not ask again
+      history.back();
+    } else {
       this._closeSub();
       if (location.hash.startsWith("#sub=")) {
         try { history.replaceState(null, "", `${location.pathname}${location.search}`); } catch (_) { /* ignore */ }
@@ -448,11 +472,29 @@ ${SHARED_CSS}
     }
   }
 
+  /** Settings keeps edits in a draft until Save: ask before throwing it away. False = the user stays. */
+  _leaveSettingsOk() {
+    return !(this._sub === "settings" && this._subEl?.hasUnsaved?.())
+      || window.confirm(window._fd.tSync("settings.leave_unsaved"));
+  }
+
   /** Browser back/forward and a reload with #sub=… */
   _syncFromLocation() {
     if (!this._rendered) return;
+    const confirmed = this._leaveConfirmed;
+    this._leaveConfirmed = false;
     const m = /^#sub=([a-z]+)/.exec(location.hash || "");
     const target = m && SUBPAGES[m[1]] ? m[1] : null;
+    // Browser or Android back: the entry is gone already, so staying puts it back.
+    // On another path HA is leaving the panel; its history is not ours to change.
+    if (this._sub === "settings" && target !== "settings" && !confirmed
+      && location.pathname === this._subPath && !this._leaveSettingsOk()) {
+      try { history.pushState({ fdSub: "settings" }, "", `${location.pathname}${location.search}#sub=settings`); } catch (_) { /* ignore */ }
+      return;
+    }
+    // Settings is open already (an HA dialog over the panel popped its own entry):
+    // opening it again would reload it and drop the draft.
+    if (target === "settings" && this._sub === "settings" && this._subEl) return;
     if (target) this._openSub(target, {}, false);
     else this._closeSub();
   }
@@ -462,6 +504,7 @@ ${SHARED_CSS}
   _openSetup() {
     const sh = this.shadowRoot;
     if (sh.querySelector("fd-setup") || !this._hass) return;
+    if (!this._leaveSettingsOk()) return; // closing the wizard reloads Settings
     const wiz = document.createElement("fd-setup");
     wiz.hass = this._hass;
     const opener = this._opener();
@@ -558,8 +601,8 @@ ${SHARED_CSS}
   /**
    * "Neu importieren": the one attended live bank fetch. The explicit trigger
    * body is required by the backend; the request itself carries the PSU
-   * context, so the bank's unattended 4/day cap does not apply. A debounced or
-   * rate-limited answer is reported, not retried.
+   * context, so the bank's unattended 4/day cap does not apply. The POST only
+   * starts the import (or joins a running one); it is never retried.
    */
   async _import() {
     if (this._importing || this._reprocessing || !this._hass) return;
@@ -567,30 +610,81 @@ ${SHARED_CSS}
     if (this._demo) { this._toast(tSync("shell.toast.demo"), "info"); return; }
     this._importing = true;
     this._syncBusy();
-    let detail;
+    let failed = null;
     try {
       const resp = await this._hass.callApi("POST", `${DOMAIN}/refresh`, { trigger: "user_import" });
-      const status = resp && resp.status;
-      detail = {
-        status,
-        reason: resp && resp.ok === false
-          ? (resp.reason || "error")
-          : (status && status.stats && status.stats.outcome) || "ok",
-      };
+      if (!resp || resp.ok === false) failed = (resp && resp.reason) || "error";
     } catch (e) {
       const denied = e && (e.status_code === 403 || (e.body && e.body.error === "admin_required"));
-      detail = { reason: denied ? "admin_required" : "error" };
-    } finally {
+      failed = denied ? "admin_required" : "error";
+    }
+    if (failed) {
       this._importing = false;
       this._syncBusy();
+      this._toastImport({ reason: failed });
+      this._afterDataChange();
+      return;
     }
-    this._toastImport(detail);
-    this._afterDataChange();
+    if (this.isConnected) await this._followImport(true);
+  }
+
+  /** Keep the busy state until the running import is done, then report (`toast`) and reload. */
+  async _followImport(toast) {
+    const run = ++this._importRun;
+    this._importing = true;
+    this._syncBusy();
+    const detail = await this._awaitImport(run);
+    if (run !== this._importRun) return; // left the panel: _loadDemoState resumes on return
+    this._importing = false;
+    this._syncBusy();
+    if (toast) this._toastImport(detail);
+    if (detail.reason !== "running") this._afterDataChange();
+  }
+
+  /** Poll GET /refresh_status (cache only) until no import runs; resolves to a _toastImport detail. */
+  async _awaitImport(run) {
+    const end = Date.now() + IMPORT_POLL_MAX_MS;
+    let fails = 0;
+    for (let n = 0; run === this._importRun && Date.now() < end; n++) {
+      await new Promise((done) => setTimeout(done, n < 5 ? IMPORT_POLL_FIRST_MS : IMPORT_POLL_MS));
+      if (run !== this._importRun) break;
+      let r;
+      try { r = await this._hass.callApi("GET", `${DOMAIN}/refresh_status`); } catch (_) {
+        if (++fails >= IMPORT_POLL_FAILS) return { reason: "error" };
+        continue;
+      }
+      // no `import`: no manager answered (the entry is reloading), not "finished"
+      if (!r || !r.import) {
+        if (++fails >= IMPORT_POLL_FAILS) return { reason: "error" };
+        continue;
+      }
+      fails = 0;
+      const imp = r.import;
+      // no outcome: the import ended with a Home Assistant restart; only its own
+      // stats are shown, never those of an earlier run
+      if (!r.is_refreshing && !imp.running) {
+        return { status: imp.fresh ? r : undefined, reason: imp.outcome || "error" };
+      }
+    }
+    return { reason: "running" };
+  }
+
+  /** " a · b" for the first import errors: {code, ...params}; a plain string is from an older version. */
+  _importErrors(errors) {
+    const { tSync } = window._fd;
+    const texts = errors.map((e) => {
+      if (!e || typeof e !== "object") return String(e || "");
+      const key = `shell.err.${e.code}`;
+      const s = tSync(key, e);
+      return s === key ? String(e.code) : s;
+    }).filter(Boolean).slice(0, 2);
+    return texts.length ? ` ${texts.join(" · ")}` : "";
   }
 
   _toastImport(d) {
     const { tSync } = window._fd;
     const s = (d.status && d.status.stats) || {};
+    const errors = Array.isArray(s.errors) ? s.errors : [];
     const reason = d.reason || s.outcome || "error";
     if (reason === "ok") {
       this._toast(tSync("shell.toast.import_ok", {
@@ -600,20 +694,22 @@ ${SHARED_CSS}
         duration: `${((s.duration_ms || 0) / 1000).toFixed(1)} s`,
       }), "success");
     } else if (reason === "partial") {
-      const errs = (s.errors || []).slice(0, 2).join(" · ");
-      this._toast(`${tSync("shell.toast.import_partial", { accounts: s.accounts || 0, tx: s.transactions || 0 })}${errs ? ` ${errs}` : ""}`, "warn");
+      this._toast(tSync("shell.toast.import_partial", { accounts: s.accounts || 0, tx: s.transactions || 0 }) + this._importErrors(errors), "warn");
     } else if (reason === "debounced") {
       this._toast(tSync("shell.toast.import_debounced"), "info");
+    } else if (reason === "running") {
+      this._toast(tSync("shell.toast.import_running"), "info");
     } else if (reason === "rate_limited") {
-      this._toast(tSync("shell.toast.import_rate_limited"), "warn");
+      // another bank's expired consent must not hide behind the limit
+      const rest = errors.filter((e) => e && typeof e === "object" && !["rate_limited", "budget_exhausted"].includes(e.code));
+      this._toast(tSync("shell.toast.import_rate_limited") + this._importErrors(rest), "warn");
     } else if (reason === "admin_required") {
       this._toast(tSync("shell.toast.admin"), "warn");
     } else if (reason === "demo" || reason === "demo_mode") {
       // the backend ran its demo branch: no bank call, no failure
       this._toast(tSync("shell.toast.demo"), "info"); // _afterDataChange re-reads the state
     } else {
-      const errs = (s.errors || []).slice(0, 2).join(" · ");
-      this._toast(`${tSync("shell.toast.import_error")}${errs ? ` ${errs}` : ""}`, "error");
+      this._toast(tSync("shell.toast.import_error") + this._importErrors(errors), "error");
     }
   }
 
@@ -651,13 +747,18 @@ ${SHARED_CSS}
   /**
    * The persisted demo state: one cache-only GET (refresh_status carries
    * demo_mode, never a bank call). A view-only demo (no manager, or a member)
-   * is not on the server and stays as it is.
+   * is not on the server and stays as it is. The same answer shows an import
+   * that is already running (panel reopened, daily fetch): follow it.
    */
   async _loadDemoState() {
     if (!this._hass) return;
     let r = null;
     try { r = await this._hass.callApi("GET", `${DOMAIN}/refresh_status`); } catch (_) { return; }
     if (!r || typeof r.demo_mode !== "boolean") return;
+    const userImport = !!(r.import && r.import.running);
+    if ((userImport || r.is_refreshing) && !this._importing && this.isConnected) {
+      this._followImport(userImport && !!this._hass.user?.is_admin);
+    }
     if (r.demo_mode) this._setDemo(true, true);
     else if (this._demoServer) this._setDemo(false, false);
   }
