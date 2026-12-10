@@ -190,8 +190,7 @@ ${SHARED_CSS}
 .subbody { min-width: 0; min-height: 60vh; }
 /* Store link: a quiet footer for desktop pointers only - a phone never sees it. */
 .foot { display: none; margin-top: 48px; text-align: right; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
-.foot a { color: inherit; text-decoration: none; }
-.foot a:hover { color: var(--fd-a-tx); text-decoration: underline; }
+.foot a { color: var(--fd-t2); font-weight: 400; text-decoration: none; }
 @media (hover: hover) and (pointer: fine) and (min-width: 900px) { .foot { display: block; } }
 /* Toast host: one for the whole panel, above the bottom pill. */
 .toast { position: fixed; left: 50%; bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--fd-nav-h) + 16px); z-index: 70;
@@ -215,7 +214,7 @@ ${SHARED_CSS}
   <div class="demo" id="demoBar" role="status" hidden><b>${tSync("shell.demo.badge")}</b><span>${tSync("shell.demo.body")}</span><button type="button" class="btn ghost sm" id="demoStop">${tSync("shell.demo.stop")}</button></div>
   <div id="viewHome"><fd-home><ha-menu-button id="menu" slot="menu" hidden></ha-menu-button></fd-home></div>
   <div id="viewSub" role="region" hidden></div>
-  <div class="foot">Finance ${VERSION ? `v${VERSION} · ` : ""}<a id="storeLink" href="${HACS_REPO_PATH}" data-tip="${tSync("panel.footer.store_title")}">${tSync("panel.footer.store")}</a></div>
+  <div class="foot">Finance ${VERSION ? `v${VERSION} · ` : ""}<a class="lnk" id="storeLink" href="${HACS_REPO_PATH}" data-tip="${tSync("panel.footer.store_title")}">${tSync("panel.footer.store")}</a></div>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>`;
 
@@ -550,7 +549,9 @@ ${SHARED_CSS}
     box.style.cssText = "width:min(720px,100%);max-height:90dvh;overflow:auto;border-radius:var(--fd-r-lg);background:var(--fd-card);";
     const close = document.createElement("button");
     close.textContent = tSync("home.alert.close");
-    close.style.cssText = "display:block;margin:8px 8px 0 auto;min-height:44px;padding:0 16px;border:0;border-radius:var(--fd-r-pill);background:transparent;color:var(--fd-a-tx);font:inherit;cursor:pointer;";
+    close.type = "button";
+    close.className = "btn text";
+    close.style.cssText = "display:flex;margin:8px 8px 0 auto;";
     const card = document.createElement("fd-categorize");
     card.setConfig?.({});
     card.hass = this._hass;

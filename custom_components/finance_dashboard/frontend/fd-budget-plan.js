@@ -66,9 +66,8 @@ function status(plan, actual) {
 const EDIT_CSS = `
 .h .sub .btn { margin-left: 8px; }
 tr.ed { cursor: pointer; }
-@media (hover: hover) { tr.ed:hover td { background: var(--fd-sunk); } }
-.rowbtn { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.rowbtn:focus-visible, .sheet button:focus-visible, .sheet input:focus-visible, .sheet select:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
+tr.ed td { padding-top: 0; padding-bottom: 0; } /* the 44px name button sets the height */
+.rowbtn { padding: 0; border: 0; background: none; text-align: left; --fd-hover: transparent; }
 .scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: var(--fd-scrim); }
 .sheet { box-sizing: border-box; width: min(480px, 100%); max-height: 90dvh; overflow: auto; padding: 16px; border-radius: var(--fd-r-xl) var(--fd-r-xl) 0 0; background: var(--fd-card); color: var(--fd-t1); box-shadow: var(--fd-sh2); font-size: var(--fd-fs-body); }
 .sheet:focus { outline: none; }
@@ -163,7 +162,7 @@ class FdBudgetPlan extends HTMLElement {
       const when = g.ready_from ? window._fd.fmtDate(g.ready_from) : "";
       return `<span class="muted" role="status">${when ? tr("home.plan.gate", { date: when }) : tr("home.plan.gate_nodata", { required: g.required || 3 })}</span>`;
     }
-    return `<button type="button" data-act="planwizard" style="min-height:var(--fd-touch);padding:0 16px;border:0;border-radius:var(--fd-r-pill);background:var(--fd-a-fill);color:var(--fd-on-accent);font:inherit;font-weight:500;cursor:pointer">${tr("hh.plan.cta")}</button>`;
+    return `<button type="button" class="btn" data-act="planwizard">${tr("hh.plan.cta")}</button>`;
   }
 
   /**
@@ -585,7 +584,7 @@ ${this._renderTransfer(escHtml)}
     const pct = (v) => `${(v || 0).toFixed(1)} %`;
     const admin = this._isAdmin;
     const rows = (plan.income || []).map((e) => `
-<tr${admin ? ` class="ed" data-inc="${escHtml(e.person)}"` : ""}><td>${admin ? `<button type="button" class="rowbtn" data-inc="${escHtml(e.person)}" aria-label="${escHtml(tr("hh.income.edit", { n: e.person }))}">${escHtml(e.person)}</button>` : escHtml(e.person)}</td><td>${eur(e.deposit)}</td><td>${eur(e.insurance_mandatory)}</td><td>${eur(e.tax_adjustment)}</td><td><strong>${eur(e.net)}</strong></td><td class="muted">${pct(e.share)}</td></tr>`).join("");
+<tr${admin ? ` class="ed tap" data-inc="${escHtml(e.person)}"` : ""}><td>${admin ? `<button type="button" class="rowbtn" data-inc="${escHtml(e.person)}" aria-label="${escHtml(tr("hh.income.edit", { n: e.person }))}">${escHtml(e.person)}</button>` : escHtml(e.person)}</td><td>${eur(e.deposit)}</td><td>${eur(e.insurance_mandatory)}</td><td>${eur(e.tax_adjustment)}</td><td><strong>${eur(e.net)}</strong></td><td class="muted">${pct(e.share)}</td></tr>`).join("");
     return `<div class="card dcard"><div class="h"><span>${tr("hh.income.title")} <span class="dtag">${tr("hh.desktop")}</span></span>
 <span class="sub">${eur(plan.income_net_total)} ${tr("hh.income.net_total")}</span></div>
 <div class="scroll"><table><thead><tr><th>${tr("hh.income.person")}</th><th>${tr("hh.income.deposit")}</th><th>${tr("hh.income.insurance")}</th><th>${tr("hh.income.tax")}</th><th>${tr("hh.income.net")}</th><th>${tr("hh.income.share")}</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
@@ -627,7 +626,7 @@ ${this._renderTransfer(escHtml)}
             ? `<button type="button" class="rowbtn" data-pos="${escHtml(p.id)}" aria-label="${escHtml(tr("hh.edit.open", { n: p.name }))}">${escHtml(p.name)}</button>`
             : escHtml(p.name);
           const cat = this._catKey(p.category);
-          return `<tr${admin ? ` class="ed" data-pos="${escHtml(p.id)}"` : ""}><td>${name}${tags.join("")}</td><td class="muted">${escHtml(window._fd.CAT_LABELS[cat] || p.category || "")}</td><td>${eur(p.effective_amount)}</td></tr>`;
+          return `<tr${admin ? ` class="ed tap" data-pos="${escHtml(p.id)}"` : ""}><td>${name}${tags.join("")}</td><td class="muted">${escHtml(window._fd.CAT_LABELS[cat] || p.category || "")}</td><td>${eur(p.effective_amount)}</td></tr>`;
         }).join("") || `<tr><td class="muted" colspan="3">${tr("hh.edit.empty_owner")}</td></tr>`;
         const add = admin
           ? `<button type="button" class="btn ghost sm" data-add="${escHtml(owner)}">${tr("hh.edit.add")}</button>`
@@ -822,7 +821,7 @@ ${amount}
 <label for="e-cat">${tr("hh.edit.category")}</label><select id="e-cat" data-f="category">${this._catChoices(d.category).map((k) => opt(k, window._fd.CAT_LABELS[k] || k, d.category)).join("")}</select>
 <div class="two"><div><label for="e-from">${tr("hh.edit.valid_from")}</label><input id="e-from" type="month" data-f="valid_from" value="${val(d.valid_from)}"></div>
 <div><label for="e-until">${tr("hh.edit.valid_until")}</label><input id="e-until" type="month" data-f="valid_until" value="${val(d.valid_until)}"></div></div>
-<label class="chk"><input type="checkbox" data-f="suspended"${d.suspended ? " checked" : ""}>${tr("hh.edit.suspended")}</label>
+<label class="chk tap"><input type="checkbox" data-f="suspended"${d.suspended ? " checked" : ""}>${tr("hh.edit.suspended")}</label>
 <label for="e-note">${tr("hh.edit.note")}</label><input id="e-note" type="text" maxlength="200" data-f="note" value="${val(d.note)}">
 <div class="err" role="alert">${e(s.error)}</div>
 ${confirm}

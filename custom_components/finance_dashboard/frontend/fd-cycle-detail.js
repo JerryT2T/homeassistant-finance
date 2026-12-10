@@ -42,16 +42,10 @@ const tr = (key, vars) => window._fd.tSync(key, vars);
 const CSS = `
 :host { display: block; min-width: 0; }
 .root { container: cd / inline-size; color: var(--fd-t1); font-size: var(--fd-fs-body); line-height: 1.4; min-width: 0; overflow-wrap: anywhere; }
-button { font: inherit; color: inherit; cursor: pointer; }
-button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .head { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .head h3 { margin: 0; font-size: var(--fd-fs-sub); font-weight: 500; }
 .sub, .lab { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
-.seg { display: inline-flex; max-width: 100%; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); overflow: hidden; }
-.seg button { min-height: 36px; padding: 0 12px; border: 0; background: transparent; white-space: nowrap; }
-.seg button:hover:not([aria-checked="true"]) { background: var(--fd-sunk); }
-.seg button[aria-checked="true"] { background: var(--fd-a50); color: var(--fd-a900); font-weight: 500; }
-.seg button:disabled { opacity: .5; cursor: default; background: transparent; }
+.head .seg > button { flex: 1 1 auto; white-space: nowrap; }
 .strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .cell { min-width: 0; padding: 8px 10px; border-radius: var(--fd-r-md); background: var(--fd-sunk); }
 .cell .val { margin: 2px 0; font-size: clamp(var(--fd-fs-body), 4.7cqw, var(--fd-fs-figure)); font-weight: 500; line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -65,7 +59,6 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 :host([layout="strip"]) .cell .val { grid-row: 1 / span 2; grid-column: 2; margin: 0; font-size: var(--fd-fs-title); text-align: right; }
 :host([layout="strip"]) .cell .dl { grid-column: 1; }
 .quiet { margin: 8px 0 0; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
-.link { display: inline-flex; align-items: center; min-height: var(--fd-touch); padding: 0 4px; border: 0; background: transparent; color: var(--fd-a-tx); font-weight: 500; }
 .dtag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-desktop-bg); color: var(--fd-desktop-tx); white-space: nowrap; }
 .dtag::before { content: "\\25C6"; font-size: var(--fd-fs-cap); }
 .dsk { display: none; }
@@ -199,10 +192,10 @@ class FdCycleDetail extends HTMLElement {
     if (this._state === "loading") body = `<div class="card"><p class="quiet" style="margin:0">${tr("cd.loading")}</p></div>`;
     else if (this._state === "nc") {
       body = `<div class="card"><p class="quiet" style="margin:0">${tr("cd.nc")}</p>
-        <button class="link" data-act="setup">${tr("cd.nc.action")}</button></div>`;
+        <button class="lnk" data-act="setup">${tr("cd.nc.action")}</button></div>`;
     } else if (this._state === "error") {
       body = `<div class="card"><p class="quiet" style="margin:0">${tr("cd.error")}</p>
-        <button class="link" data-act="retry">${tr("cd.retry")}</button></div>`;
+        <button class="lnk" data-act="retry">${tr("cd.retry")}</button></div>`;
     } else body = this._body(this._sum || {});
     this.shadowRoot.innerHTML = `<style>${SHARED_CSS}${CSS}</style><div class="root">${body}</div>`;
   }
@@ -225,9 +218,9 @@ class FdCycleDetail extends HTMLElement {
     const head = `<div class="head">
   <div><h3>${e(titleTxt)}</h3>
     <div class="sub">${e(tr(isPerson ? "cd.scope.person" : "cd.scope.household"))} · ${e(tr("cd.cycle"))} ${e(range)}${isCur && c.day ? ` · ${e(tr("cd.day", { current: c.day, total: c.days }))}` : ""}</div></div>
-  <div class="seg" role="radiogroup" aria-label="${e(tr("cd.cycle"))}">
-    <button role="radio" data-cycle="current" aria-checked="${this._cycle === "current"}">${e(tr("cd.cycle.current"))}</button>
-    <button role="radio" data-cycle="previous" aria-checked="${this._cycle === "previous"}"${noPrev ? ` disabled title="${e(tr("cd.no_prev_cycle"))}"` : ""}>${e(tr("cd.cycle.previous"))}</button>
+  <div class="seg" role="group" aria-label="${e(tr("cd.cycle"))}">
+    <button type="button" data-cycle="current" aria-pressed="${this._cycle === "current"}">${e(tr("cd.cycle.current"))}</button>
+    <button type="button" data-cycle="previous" aria-pressed="${this._cycle === "previous"}"${noPrev ? ` disabled title="${e(tr("cd.no_prev_cycle"))}"` : ""}>${e(tr("cd.cycle.previous"))}</button>
   </div>
 </div>`;
 
@@ -243,7 +236,7 @@ class FdCycleDetail extends HTMLElement {
   ${cell(tr("cd.expenses"), money(expenses), this._delta(L.expenses))}
   ${cell(tr("cd.surplus"), money(surplus), this._delta(L.surplus), surplus >= 0 ? "ok" : "")}
 </div>
-${empty ? `<p class="quiet">${e(tr("cd.empty"))} <button class="link" data-act="freshness">${e(tr("cd.empty.action"))}</button></p>` : ""}`;
+${empty ? `<p class="quiet">${e(tr("cd.empty"))} <button class="lnk inline" data-act="freshness">${e(tr("cd.empty.action"))}</button></p>` : ""}`;
 
     // nostrip: the host already shows these figures for the same scope (Start hero).
     const top = this.hasAttribute("nostrip") ? "" : `<section class="card">${head}${strip}</section>`;
@@ -291,7 +284,7 @@ ${empty ? `<p class="quiet">${e(tr("cd.empty"))} <button class="link" data-act="
       const openExp = sum("open");
       parts.push(`<section class="card dcard"><h4><span>${e(tr("cd.owners"))}</span></h4>${rows.join("")}
   ${expenses > 0 ? `<p class="quiet">${e(tr("cd.owners.say", { shared: eur(sum("shared")), persons: eur(sum("person")) }))}</p>` : ""}
-  ${openExp > 0 ? `<div class="act"><span>${e(tr("cd.open.say", { amount: eur(openExp) }))}</span><button class="link" data-act="assign">${e(tr("cd.open.action"))}</button></div>` : ""}
+  ${openExp > 0 ? `<div class="act"><span>${e(tr("cd.open.say", { amount: eur(openExp) }))}</span><button class="lnk" data-act="assign">${e(tr("cd.open.action"))}</button></div>` : ""}
   ${restricted ? `<p class="quiet">${e(tr("cd.restricted"))}</p>` : ""}</section>`);
     }
 
@@ -317,7 +310,7 @@ ${empty ? `<p class="quiet">${e(tr("cd.empty"))} <button class="link" data-act="
       if (g && !g.ready) {
         return `<p class="quiet">${e(tr("cd.plan.empty"))} ${e(g.ready_from ? tr("cd.plan.gate", { date: window._fd.fmtDate(g.ready_from) }) : tr("cd.plan.gate_nodata"))}</p>`;
       }
-      return `<p class="quiet">${e(tr("cd.plan.empty"))} <button class="link" data-act="planwizard">${e(tr("cd.plan.action"))}</button></p>`;
+      return `<p class="quiet">${e(tr("cd.plan.empty"))} <button class="lnk inline" data-act="planwizard">${e(tr("cd.plan.action"))}</button></p>`;
     }
     const month = pva && pva.month
       ? new Date(pva.year || new Date().getFullYear(), pva.month - 1, 1).toLocaleDateString(this._lang(), { month: "long" })

@@ -189,7 +189,7 @@ export const MEMBER_COLORS = [
  *   ----------------------  -------------------------  --------------------------------------------
  *   accent                  --fd-a500 / --fd-a700      selected tab, bar fill, focus ring, lines
  *   accent text             --fd-a-tx                  links, ghost buttons: accent as text
- *   accent fill             --fd-a-fill                primary actions (.btn), selected chips: the
+ *   accent fill             --fd-a-fill                primary actions (.btn), selected chips, segments and switches: the
  *                                                      fill behind --fd-on-accent text
  *   good                    --fd-ok / --fd-ok-bg       on-plan verdict, credits, 'Aktuell' chip
  *   near                    --fd-near / --fd-near-bg   tight verdict ('knapp'), stale data
@@ -373,6 +373,11 @@ ${SCALE_TOKENS}  /* Motion (#152): one set of durations and one easing. */
   --fd-dur: .2s;
   --fd-dur-slow: .3s;
   --fd-ease: cubic-bezier(.2, 0, 0, 1);
+  /* State of a control (#153): the tint on hover and while pressed, and how far a press dips.
+     currentColor resolves where the token is used, so the tint is the control's own text colour. */
+  --fd-hover: color-mix(in srgb, currentColor 8%, transparent);
+  --fd-press: color-mix(in srgb, currentColor 14%, transparent);
+  --fd-dip: .98;
   display: block;
   /* The Home Assistant font, so the panel matches the rest of HA (#154). */
   font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, Roboto, system-ui, sans-serif));
@@ -410,6 +415,7 @@ small { font-size: var(--fd-fs-cap); }
    inside the dashboard panel. Removes the dotted browser default in favour
    of a clear, theme-tinted ring. */
 button:focus-visible,
+summary:focus-visible,
 a:focus-visible,
 [tabindex]:focus-visible,
 input:focus-visible,
@@ -421,13 +427,47 @@ textarea:focus-visible,
   /* no border-radius here: the outline follows the element's own shape, so pills,
      chips and switches keep their form while focused (#153) */
 }
-/* Buttons (#153): the one definition; a component only adds what differs. */
+/* ---- Controls (#153): buttons, chips, segments, switches, links. Each is defined here and
+   nowhere else (tests/test_design_system.py); a component adds layout or a modifier. ----
+   44px is the default target of every control: :where() has no weight, so a component's own
+   size still wins. A control that has to look smaller takes .hit. */
+:where(button, select, summary, textarea, input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"])) {
+  box-sizing: border-box; min-height: var(--fd-touch);
+}
+:where(button) { font: inherit; color: inherit; cursor: pointer; }
+:where(button, select, summary, label, a[href], [role="button"], .tap) { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+/* A smaller look with a 44px target. It is ::before (a tooltip is ::after), so the element
+   itself must not clip. */
+.hit, .lnk.inline { position: relative; }
+.hit::before, .lnk.inline::before {
+  content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: max(100%, var(--fd-touch)); height: max(100%, var(--fd-touch));
+}
+/* Feedback for everything that can be clicked: a tint of the control's own text colour over
+   whatever background it has, stronger while pressed, and a small dip. .tap marks a whole row,
+   card or banner that acts as one button: it tints, but a wide surface does not shrink. The
+   !important keeps a component's background shorthand from wiping the tint. */
+:where(button, summary, a[href], [role="button"], .chip-btn, .tap) {
+  transition: background-color var(--fd-dur-fast) var(--fd-ease), border-color var(--fd-dur-fast) var(--fd-ease),
+    color var(--fd-dur-fast) var(--fd-ease), scale var(--fd-dur-fast) var(--fd-ease);
+}
+.tap, summary, [role="button"] { --fd-dip: 1; }
+@media (hover: hover) {
+  :is(button, summary, a[href], [role="button"], .chip-btn, .tap):not(:disabled, [aria-disabled="true"]):hover {
+    background-image: linear-gradient(var(--fd-hover), var(--fd-hover)) !important;
+  }
+  :is(select, textarea, input):not(:disabled, :focus):hover { border-color: var(--fd-a300); }
+}
+:is(button, summary, a[href], [role="button"], .chip-btn, .tap):not(:disabled, [aria-disabled="true"]):active:not(:has(:is(button, a, label, select, fd-owner-chip):active)) {
+  background-image: linear-gradient(var(--fd-press), var(--fd-press)) !important;
+  scale: var(--fd-dip);
+}
+/* Buttons: a component only adds what differs. */
 .btn {
   box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   min-height: var(--fd-touch); padding: 0 16px; border: 1px solid transparent; border-radius: var(--fd-r-pill);
   background: var(--fd-a-fill); color: var(--fd-on-accent); font: inherit; font-weight: 500;
   text-decoration: none; cursor: pointer;
-  transition: background-color var(--fd-dur-fast) var(--fd-ease), border-color var(--fd-dur-fast) var(--fd-ease), transform var(--fd-dur-fast) var(--fd-ease);
 }
 .btn.ghost { background: transparent; color: var(--fd-a-tx); border-color: var(--fd-a100); }
 .btn.text { background: transparent; color: var(--fd-t2); padding: 0 12px; }
@@ -436,47 +476,86 @@ textarea:focus-visible,
 /* A small button keeps the 44px target where the pointer is a finger. */
 @media (pointer: coarse) { .btn.sm { min-height: var(--fd-touch); } }
 .btn:disabled { opacity: .5; cursor: default; }
-/* A page that re-reads what it shows (see refreshing()): the content stays, dimmed when it takes a moment. */
-:host([aria-busy="true"]) .root { opacity: .6; transition: opacity var(--fd-dur-fast) var(--fd-ease) .2s; }
-@media (hover: hover) {
-  .btn:not(:disabled):hover { background: var(--fd-a-fill-hi); }
-  .btn.ghost:not(:disabled):hover, .btn.text:not(:disabled):hover, .btn.danger:not(:disabled):hover {
-    background: color-mix(in srgb, currentColor 8%, transparent);
-  }
+/* Icon button: a bare glyph on a round 44px target (back, close, settings, info, add). */
+.ib {
+  flex: none; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
+  min-width: var(--fd-touch); min-height: var(--fd-touch); padding: 0; border: 0; border-radius: var(--fd-r-pill);
+  background: transparent; cursor: pointer;
 }
-.btn:not(:disabled):active { transform: scale(.98); }
-@media (prefers-reduced-motion: reduce) {
-  .btn { transition: none; }
-  .btn:not(:disabled):active { transform: none; }
+/* Text link as a control. .inline sits in running text: the line keeps its height, the finger its target. */
+.lnk {
+  display: inline-flex; align-items: center; min-height: var(--fd-touch); padding: 0 4px;
+  border: 0; border-radius: var(--fd-r-sm); background: transparent; color: var(--fd-a-tx); font: inherit; font-weight: 500;
+  text-align: left; text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
 }
-/* Choice chips (#153): the one definition for pick-one / pick-many buttons (and a
-   <label> wrapping a checkbox). A 44px target, one font weight so a selection never
-   reflows the row, and selected = filled + check, never a faint tint alone. */
+.lnk.inline { min-height: 0; padding: 0; }
+/* Choice chips: the one definition for pick-one / pick-many buttons (and a <label>
+   wrapping a checkbox). A 44px target, one font weight so a selection never reflows the
+   row, and selected = filled + check, never a faint tint alone. */
 .chip-btn {
-  box-sizing: border-box; position: relative; display: inline-flex; align-items: center; gap: 6px;
-  max-width: 100%; min-height: var(--fd-touch); padding: 0 14px;
+  box-sizing: border-box; position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-width: var(--fd-touch); max-width: 100%; min-height: var(--fd-touch); padding: 0 14px;
   border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill);
-  background: transparent; color: var(--fd-t1); font: inherit; font-weight: 500; text-align: left;
+  background: transparent; color: var(--fd-t1); font: inherit; font-size: var(--fd-fs-body); font-weight: 500; text-align: left;
   cursor: pointer;
-  transition: background-color var(--fd-dur-fast) var(--fd-ease), border-color var(--fd-dur-fast) var(--fd-ease), transform var(--fd-dur-fast) var(--fd-ease);
 }
-.chip-btn[aria-pressed="true"], .chip-btn[aria-checked="true"], .chip-btn:has(> input:checked) {
+.chip-btn:is([aria-pressed="true"], [aria-checked="true"], [aria-current="true"], [aria-current="step"], :has(> input:checked)) {
   background: var(--fd-a-fill); border-color: var(--fd-a-fill); color: var(--fd-on-accent);
 }
-.chip-btn[aria-pressed="true"]::before, .chip-btn[aria-checked="true"]::before, .chip-btn:has(> input:checked)::before {
-  content: "✓"; flex: none;
-}
+.chip-btn:is([aria-pressed="true"], [aria-checked="true"], :has(> input:checked))::before { content: "✓"; flex: none; }
+/* A chip that adds something (a person, a pot) instead of selecting it. */
+.chip-btn.add { border-style: dashed; border-color: var(--fd-a300); color: var(--fd-a-tx); }
 .chip-btn:disabled { opacity: .5; cursor: default; }
+.chip-btn > input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.chip-btn:has(> input:focus-visible) { outline: 2px solid var(--fd-a700); outline-offset: 2px; }
+/* Segmented control: 2-4 short options of which exactly one is on (views, periods, tabs).
+   The selected segment is filled; weight never changes, so nothing moves. State comes from
+   the role: aria-selected on tabs, aria-checked on radios, aria-pressed on plain buttons. */
+.seg {
+  box-sizing: border-box; display: flex; gap: 2px; min-width: 0; max-width: 100%; padding: 3px;
+  border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: var(--fd-sunk);
+}
+.seg > button {
+  flex: 1 1 0; box-sizing: border-box; min-width: 0; min-height: var(--fd-touch); padding: 4px 12px;
+  border: 0; border-radius: var(--fd-r-pill); background: transparent; color: var(--fd-t1);
+  font: inherit; font-weight: 500; line-height: 1.2; text-align: center; cursor: pointer;
+}
+.seg > button:is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"]) { background: var(--fd-a-fill); color: var(--fd-on-accent); }
+.seg > button:disabled { opacity: .5; cursor: default; }
+/* Switch (role="switch"): a 52x32 track centred in a 44px target. */
+.sw {
+  flex: none; box-sizing: border-box; position: relative; width: 52px; min-width: 52px; height: var(--fd-touch); min-height: var(--fd-touch);
+  margin: 0; padding: 0; border: 0; border-radius: var(--fd-r-pill); background: transparent; cursor: pointer;
+  --fd-hover: transparent; --fd-press: transparent;
+}
+.sw::before {
+  content: ""; box-sizing: border-box; position: absolute; left: 0; right: 0; top: calc(50% - 16px); height: 32px;
+  border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: var(--fd-sunk);
+  transition: background-color var(--fd-dur-fast) var(--fd-ease), border-color var(--fd-dur-fast) var(--fd-ease);
+}
+.sw::after {
+  content: ""; position: absolute; left: 4px; top: calc(50% - 12px); width: 24px; height: 24px; border-radius: 50%;
+  background: var(--fd-t3); transition: transform var(--fd-dur-fast) var(--fd-ease), background-color var(--fd-dur-fast) var(--fd-ease);
+}
+.sw[aria-checked="true"]::before { background: var(--fd-a-fill); border-color: var(--fd-a-fill); }
+.sw[aria-checked="true"]::after { transform: translateX(20px); background: var(--fd-on-accent); }
+.sw:disabled { opacity: .5; cursor: default; }
+.sw:focus-visible { outline: none; }
+.sw:focus-visible::before { outline: 2px solid var(--fd-a700); outline-offset: 2px; }
+@media (hover: hover) { .sw:not(:disabled):hover::before { border-color: var(--fd-a500); } }
+.sw:not(:disabled):active::before { border-color: var(--fd-a700); }
+/* On an accent fill the state deepens the fill: a tint of the text would fade it. */
+.btn:not(.ghost, .text, .danger), .chip-btn:is([aria-pressed="true"], [aria-checked="true"], [aria-current="true"], [aria-current="step"], :has(> input:checked)),
+.seg > button:is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"]) {
+  --fd-hover: transparent; --fd-press: color-mix(in srgb, var(--fd-a-away) 18%, transparent);
+}
 @media (hover: hover) {
-  .chip-btn:not(:disabled):hover { background: color-mix(in srgb, var(--fd-t1) 6%, transparent); }
-  .chip-btn[aria-pressed="true"]:not(:disabled):hover, .chip-btn[aria-checked="true"]:not(:disabled):hover,
-  .chip-btn:has(> input:checked):hover { background: var(--fd-a-fill-hi); }
+  .btn:not(.ghost, .text, .danger):not(:disabled):hover { background: var(--fd-a-fill-hi); }
+  .chip-btn:is([aria-pressed="true"], [aria-checked="true"], [aria-current="true"], [aria-current="step"], :has(> input:checked)):not(:disabled):hover { background: var(--fd-a-fill-hi); }
+  .seg > button:is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"]):not(:disabled):hover { background: var(--fd-a-fill-hi); }
 }
-.chip-btn:not(:disabled):active { transform: scale(.98); }
-@media (prefers-reduced-motion: reduce) {
-  .chip-btn { transition: none; }
-  .chip-btn:not(:disabled):active { transform: none; }
-}
+/* A page that re-reads what it shows (see refreshing()): the content stays, dimmed when it takes a moment. */
+:host([aria-busy="true"]) .root { opacity: .6; transition: opacity var(--fd-dur-fast) var(--fd-ease) .2s; }
 /* Suppress the legacy :focus ring when :focus-visible is supported to avoid
    a doubled outline on mouse clicks. */
 button:focus:not(:focus-visible),
@@ -518,6 +597,7 @@ a:focus:not(:focus-visible),
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  :host { --fd-dip: 1; }
   *,
   *::before,
   *::after {
@@ -756,6 +836,8 @@ function _tipTarget(ev) {
 }
 if (!window.__fdTipClamp && typeof document !== "undefined") {
   window.__fdTipClamp = true;
+  // iOS WebKit applies :active only where a touch listener exists: the pressed state (#153).
+  document.addEventListener("touchstart", () => {}, { passive: true });
   for (const type of ["pointerover", "focusin"]) {
     document.addEventListener(type, (ev) => { const el = _tipTarget(ev); if (el) clampTip(el); }, true);
   }

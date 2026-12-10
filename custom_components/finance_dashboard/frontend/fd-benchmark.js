@@ -29,7 +29,6 @@ const STATES = {
 const CSS = `
 :host { display: block; }
 .root { overflow-wrap: anywhere; container: bench / inline-size; color: var(--fd-t1); font-size: var(--fd-fs-body); line-height: 1.4; }
-button, a { font: inherit; }
 h3 { margin: 0 0 4px; font-size: var(--fd-fs-sub); font-weight: 500; }
 .muted { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .msg { padding: 28px 12px; text-align: center; color: var(--fd-t2); }
@@ -54,9 +53,7 @@ h3 { margin: 0 0 4px; font-size: var(--fd-fs-sub); font-weight: 500; }
 .rows { list-style: none; margin: 0; padding: 0; }
 .row { border-top: 1px solid var(--fd-line); }
 .row:first-child { border-top: 0; }
-.rowbtn { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 10px 2px; cursor: pointer; border-radius: var(--fd-r-sm); }
-.rowbtn:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
-.rowbtn:hover { background: var(--fd-sunk); }
+.rowbtn { all: unset; box-sizing: border-box; display: block; width: 100%; min-height: var(--fd-touch); padding: 10px 2px; cursor: pointer; border-radius: var(--fd-r-sm); }
 .top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; }
 .top b { font-weight: 500; font-size: var(--fd-fs-body); }
 .badge { font-size: var(--fd-fs-cap); font-weight: 500; padding: 0 8px; border-radius: var(--fd-r-pill); white-space: nowrap; }
@@ -86,7 +83,6 @@ h3 { margin: 0 0 4px; font-size: var(--fd-fs-sub); font-weight: 500; }
 .src { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin-top: 4px; }
 .pill { display: inline-flex; padding: 0 8px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-sunk); color: var(--fd-t2); }
 .pill.fb { background: var(--fd-near-bg); color: color-mix(in srgb, var(--fd-near) 72%, var(--fd-t1)); }
-a { color: var(--fd-a-tx); display: inline-flex; align-items: center; min-height: 28px; }
 .mean { margin-top: 6px; padding: 8px 10px; border-left: 4px solid var(--fd-a500); border-radius: var(--fd-r-sm); background: var(--fd-a50); color: var(--fd-a900); font-size: var(--fd-fs-cap); }
 .mean b { display: block; font-size: var(--fd-fs-cap); letter-spacing: .06em; text-transform: uppercase; color: var(--fd-a-tx); }
 .ref + .ref, .un + .un { border-top: 1px solid var(--fd-line); }
@@ -96,8 +92,6 @@ a { color: var(--fd-a-tx); display: inline-flex; align-items: center; min-height
 .floor { border-left: 4px solid var(--fd-gold); padding-left: 10px; }
 .un { padding: 6px 0; }
 details.more > summary { cursor: pointer; min-height: var(--fd-touch); display: flex; align-items: center; font-weight: 500; font-size: var(--fd-fs-body); }
-details.more > summary:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
-a:focus-visible, button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 @container bench (min-width: 760px) {
   .rowbtn { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(260px, 2fr) minmax(200px, 1fr); align-items: center; gap: 4px 16px; }
   .rowbtn .top { display: block; }
@@ -223,7 +217,7 @@ class FdBenchmark extends HTMLElement {
     if (x.derived) bits.push(`<span class="pill">${e(tr("bm.derived"))}</span>`);
     // Only http(s) links: the URL comes from the bundled dataset, but never render javascript: URLs.
     if (x.source_url && /^https?:\/\//i.test(x.source_url)) {
-      bits.push(`<a href="${e(x.source_url)}" target="_blank" rel="noopener noreferrer">${e(tr("bm.source"))}${x.publisher ? ": " + e(x.publisher) : ""} ↗</a>`);
+      bits.push(`<a class="lnk" href="${e(x.source_url)}" target="_blank" rel="noopener noreferrer">${e(tr("bm.source"))}${x.publisher ? ": " + e(x.publisher) : ""} ↗</a>`);
     }
     return `<div class="src">${bits.join("")}</div>`;
   }
@@ -257,7 +251,7 @@ class FdBenchmark extends HTMLElement {
     if (c.basis === "plan") notes.push(`<span class="pill">${e(tr("bm.on_plan"))}</span>`);
     const id = `det${i}`;
     const aria = `${this._label(c)}: ${this._devText(c)}`;
-    return `<li class="row"><button type="button" class="rowbtn" aria-expanded="false" aria-controls="${id}" aria-label="${e(aria)}">
+    return `<li class="row"><button type="button" class="rowbtn tap" aria-expanded="false" aria-controls="${id}" aria-label="${e(aria)}">
   <span class="top"><b>${e(this._label(c))}</b><span><span class="badge ${band}">${e(this._devText(c))}</span><span class="chev" aria-hidden="true">›</span></span></span>
   <span class="scale" aria-hidden="true"><span class="rail"></span><span class="band"></span><span class="mid"></span>${pp != null ? `<span class="plan" style="left:${pp}%"></span>` : ""}<span class="dot ${band}" style="left:${pos}%"></span></span>
   <span class="vals">${bits.join("")}</span>

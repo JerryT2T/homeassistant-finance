@@ -44,12 +44,8 @@ const tr = (key, vars) => window._fd.tSync(key, vars);
 const CSS = `
 :host { display: block; }
 .root { color: var(--fd-t1); font-size: var(--fd-fs-sub); line-height: 1.4; max-width: 560px; margin: 0 auto; padding: 8px 12px 24px; box-sizing: border-box; }
-button { font: inherit; color: inherit; cursor: pointer; }
-button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .bar { display: flex; align-items: center; gap: 8px; min-height: var(--fd-touch); }
 .bar h2 { flex: 1; margin: 0; font-size: var(--fd-fs-title); font-weight: 500; }
-.ghost { min-height: var(--fd-touch); min-width: var(--fd-touch); padding: 0 14px; border: 0; border-radius: var(--fd-r-pill); background: transparent; color: var(--fd-a-tx); font-weight: 500; }
-.ghost:hover { background: var(--fd-a50); }
 .prog { margin: 4px 0 12px; padding: 10px 12px; }
 .prog .row { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .prog .row b { color: var(--fd-t1); font-weight: 500; white-space: nowrap; }
@@ -76,12 +72,9 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .bk .flow { color: var(--fd-t1); overflow-wrap: anywhere; }
 .bk .l2 { color: var(--fd-t2); font-size: var(--fd-fs-cap); overflow-wrap: anywhere; margin-top: 2px; }
 .bk .l2.none { color: var(--fd-t2); font-style: italic; }
-.toggle { margin-top: 6px; min-height: var(--fd-touch); padding: 0; border: 0; background: transparent; color: var(--fd-a-tx); font-weight: 500; font-size: var(--fd-fs-body); }
 .prompt { margin: 16px 0 8px; font-weight: 500; }
 .cats { display: grid; gap: 8px; }
 .cat { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 0 16px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-lg); background: var(--fd-sunk); text-align: left; font-size: var(--fd-fs-title); }
-.cat:hover:not(:disabled) { border-color: var(--fd-a300); background: var(--fd-a50); }
-.cat:active:not(:disabled) { transform: scale(.985); }
 .cat:disabled { opacity: .6; cursor: default; }
 .cat .ic { font-size: var(--fd-fs-figure); width: 28px; text-align: center; }
 .cat .dot { width: 8px; height: 28px; border-radius: var(--fd-r-pill); flex: none; }
@@ -89,26 +82,24 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 @media (hover: hover) { .cat kbd { display: inline-block; } .cat:hover kbd, .cat:focus-visible kbd { opacity: 1; } }
 .picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-top: 8px; }
 .picker .cat { min-height: 48px; font-size: var(--fd-fs-sub); padding: 0 12px; }
-.more { margin-top: 8px; width: 100%; min-height: var(--fd-touch); border: 1px dashed var(--fd-line); border-radius: var(--fd-r-lg); background: transparent; color: var(--fd-a-tx); font-weight: 500; }
-.more:hover { background: var(--fd-a50); }
+.wide { width: 100%; margin-top: 8px; }
 .sub { margin: 16px 0 6px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
-.seg { display: flex; flex-wrap: wrap; gap: 6px; }
-.seg button { min-height: var(--fd-touch); padding: 0 14px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: var(--fd-card); }
+.opts { display: flex; flex-wrap: wrap; gap: 6px; }
 .bk .cat { width: 100%; height: auto; padding: 8px 10px; text-align: left; display: block; }
-.bk .cat[aria-pressed=true] { background: var(--fd-a100); border-color: var(--fd-a500); }
+.bk .cat[aria-pressed="true"] { background: var(--fd-a-fill); border-color: var(--fd-a-fill); color: var(--fd-on-accent); --fd-hover: transparent; }
+.bk .cat[aria-pressed="true"] :is(.flow, .l2) { color: inherit; }
+.bk .cat[aria-pressed="true"] .flow::before { content: "✓ "; }
 .rfq { width: 100%; box-sizing: border-box; min-height: var(--fd-touch); margin-top: 8px; padding: 0 12px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); background: var(--fd-card); color: var(--fd-t1); font: inherit; font-size: var(--fd-fs-sub); }
-.rfq:focus { outline: 2px solid var(--fd-a500); outline-offset: 1px; }
 .rfmore { margin: 8px 0 0; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
-.seg button[aria-pressed=true] { background: var(--fd-a100); border-color: var(--fd-a500); font-weight: 500; }
-.seg .pd { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+.opts .pd { flex: none; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; }
+/* the dot keeps its edge on the accent fill */
+.opts [aria-pressed="true"] .pd { box-shadow: 0 0 0 2px var(--fd-on-accent); }
 .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; gap: 8px; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .msg { margin: 12px 0 0; padding: 10px 12px; border-radius: var(--fd-r-md); background: var(--fd-over-bg); font-size: var(--fd-fs-body); }
 .center { text-align: center; padding: 36px 16px; }
 .center h3 { margin: 12px 0 6px; font-size: var(--fd-fs-figure); font-weight: 500; }
 .center p { margin: 0 auto 16px; max-width: 34ch; color: var(--fd-t2); }
 .big { font-size: var(--fd-fs-glyph); line-height: 1; color: var(--fd-ok-tx); }
-.primary { min-height: var(--fd-touch); padding: 0 22px; border: 0; border-radius: var(--fd-r-pill); background: var(--fd-a-fill); color: var(--fd-on-accent); font-weight: 500; }
-.primary:hover { background: var(--fd-a-fill-hi); }
 .desk { display: none; margin-top: 10px; text-align: center; }
 @media (hover: hover) and (min-width: 900px) { .desk { display: block; } }
 .celebrate { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; background: var(--fd-scrim); padding: 16px; overflow: hidden; }
@@ -248,14 +239,14 @@ class FdQuestions extends HTMLElement {
       body = `<div class="prompt">${tr("questions.rf_pick")}</div>
   <input class="rfq" id="rfq" type="search" autocomplete="off" value="${escHtml(this._rfQuery || "")}" placeholder="${escHtml(tr("questions.rf_search"))}" aria-label="${escHtml(tr("questions.rf_search"))}">
   <div id="rfres">${this._rfResHtml(c)}</div>
-  <div class="cats"><button class="cat" data-rf="send" ${dis || !this._rfPick.size ? "disabled" : ""}>${tr("questions.rf_send")}</button>
-  <button class="cat" data-rf="back" ${dis}>${tr("questions.rf_back")}</button></div>`;
+  <div class="cats"><button class="cat tap" data-rf="send" ${dis || !this._rfPick.size ? "disabled" : ""}>${tr("questions.rf_send")}</button>
+  <button class="cat tap" data-rf="back" ${dis}>${tr("questions.rf_back")}</button></div>`;
     } else {
       body = `<ul class="bk">${c.proposed.map((b) => `<li>${line(b)}${b.refunded != null ? `<div class="l2">${escHtml(tr("questions.rf_paid", { sum: eur(b.refunded) }))}</div>` : ""}</li>`).join("")}</ul>
   <div class="prompt">${tr("questions.rf_prompt")}</div>
-  <div class="cats"><button class="cat" data-rf="confirm" ${dis}>${tr("questions.rf_confirm")}</button>
-  <button class="cat" data-rf="other" ${dis}>${tr("questions.rf_other")}</button>
-  <button class="cat" data-rf="no" ${dis}>${tr("questions.rf_no")}</button></div>`;
+  <div class="cats"><button class="cat tap" data-rf="confirm" ${dis}>${tr("questions.rf_confirm")}</button>
+  <button class="cat tap" data-rf="other" ${dis}>${tr("questions.rf_other")}</button>
+  <button class="cat tap" data-rf="no" ${dis}>${tr("questions.rf_no")}</button></div>`;
     }
     return `<div class="card enter" id="card">
   <div class="cnt">${tr("questions.card_of", { n: this._i + 1, m: this._q.length })}</div>
@@ -264,7 +255,7 @@ class FdQuestions extends HTMLElement {
   ${c.refund.description ? `<div class="hist">${escHtml(c.refund.description)}</div>` : ""}
   ${body}
   ${this._msg ? `<div class="msg" role="alert">${escHtml(this._msg)}</div>` : ""}
-  <div class="foot"><span>${tr("questions.skip_hint")}</span><button class="ghost" data-act="skip" ${this._q.length < 2 ? "hidden" : ""}>${tr("questions.skip")}</button></div>
+  <div class="foot"><span>${tr("questions.skip_hint")}</span><button class="btn text" data-act="skip" ${this._q.length < 2 ? "hidden" : ""}>${tr("questions.skip")}</button></div>
 </div>`;
   }
 
@@ -279,7 +270,7 @@ class FdQuestions extends HTMLElement {
     const { rows, more } = this._rfRows(c);
     const dis = this._busy ? "disabled" : "";
     const line = (b) => this._rfLine(b);
-    return `${rows.length ? `<ul class="bk" role="group" aria-label="${tr("questions.rf_pick")}">${rows.map((b) => `<li><button class="cat" data-rfpick="${escHtml(b.id)}" aria-pressed="${this._rfPick.has(b.id)}" ${dis}>${line(b)}</button></li>`).join("")}</ul>` : `<p class="muted">${tr("questions.rf_none")}</p>`}${more ? `<p class="rfmore">${escHtml(tr("questions.rf_more", { n: more }))}</p>` : ""}`;
+    return `${rows.length ? `<ul class="bk" role="group" aria-label="${tr("questions.rf_pick")}">${rows.map((b) => `<li><button class="cat tap" data-rfpick="${escHtml(b.id)}" aria-pressed="${this._rfPick.has(b.id)}" ${dis}>${line(b)}</button></li>`).join("")}</ul>` : `<p class="muted">${tr("questions.rf_none")}</p>`}${more ? `<p class="rfmore">${escHtml(tr("questions.rf_more", { n: more }))}</p>` : ""}`;
   }
 
   /** The search changed: only the hits are replaced, so the field keeps its caret and any composition. */
@@ -318,7 +309,7 @@ class FdQuestions extends HTMLElement {
   _catBtn(c, key) {
     const { CAT_LABELS, CAT_ICONS, CAT_COLORS, escHtml } = window._fd;
     const ic = CAT_ICONS && CAT_ICONS[c];
-    return `<button class="cat" data-cat="${escHtml(c)}" ${this._busy ? "disabled" : ""}>${ic ? `<span class="ic" aria-hidden="true">${ic}</span>` : `<span class="dot" style="background:${CAT_COLORS[c] || "var(--fd-t3)"}"></span>`}<span>${escHtml(CAT_LABELS[c] || c)}</span>${key ? `<kbd aria-hidden="true">${key}</kbd>` : ""}</button>`;
+    return `<button class="cat tap" data-cat="${escHtml(c)}" ${this._busy ? "disabled" : ""}>${ic ? `<span class="ic" aria-hidden="true">${ic}</span>` : `<span class="dot" style="background:${CAT_COLORS[c] || "var(--fd-t3)"}"></span>`}<span>${escHtml(CAT_LABELS[c] || c)}</span>${key ? `<kbd aria-hidden="true">${key}</kbd>` : ""}</button>`;
   }
 
   _fmtDates(dates) {
@@ -349,7 +340,7 @@ class FdQuestions extends HTMLElement {
         <div class="l2${b.text ? "" : " none"}">${escHtml(this._fmtDay(b.date))} · ${escHtml(b.text || tr("questions.no_text"))}</div></li>`;
     }).join("")}</ul>` : "";
     return `${hist ? `<div class="hist">${escHtml(hist)}</div>` : ""}${list}
-  <button class="toggle" data-act="details" aria-expanded="${this._details}">${tr(this._details ? "questions.details_hide" : "questions.details")}</button>`;
+  <button class="lnk" data-act="details" aria-expanded="${this._details}">${tr(this._details ? "questions.details_hide" : "questions.details")}</button>`;
   }
 
   _progressHtml() {
@@ -387,7 +378,7 @@ class FdQuestions extends HTMLElement {
       prompt = tr("questions.c_prompt");
     }
     const btns = this._contractOptions(c).map(([v, key, ic], n) =>
-      `<button class="cat" data-ans="${v}" ${this._busy ? "disabled" : ""}><span class="ic" aria-hidden="true">${ic}</span><span>${escHtml(tr(key))}</span><kbd aria-hidden="true">${n + 1}</kbd></button>`).join("");
+      `<button class="cat tap" data-ans="${v}" ${this._busy ? "disabled" : ""}><span class="ic" aria-hidden="true">${ic}</span><span>${escHtml(tr(key))}</span><kbd aria-hidden="true">${n + 1}</kbd></button>`).join("");
     return `<div class="card enter" id="card">
   <div class="cnt">${tr("questions.card_of", { n: this._i + 1, m: this._q.length })} · ${escHtml(tr(c.type === "price" ? "questions.price_kind" : "questions.c_kind"))}</div>
   <h3 class="merchant">${escHtml(c.merchant)}</h3>
@@ -395,7 +386,7 @@ class FdQuestions extends HTMLElement {
   <div class="prompt">${escHtml(prompt)}</div>
   <div class="cats">${btns}</div>
   ${this._msg ? `<div class="msg" role="alert">${escHtml(this._msg)}</div>` : ""}
-  <div class="foot"><span>${tr("questions.skip_hint")}</span><button class="ghost" data-act="skip" ${this._q.length < 2 ? "hidden" : ""}>${tr("questions.skip")}</button></div>
+  <div class="foot"><span>${tr("questions.skip_hint")}</span><button class="btn text" data-act="skip" ${this._q.length < 2 ? "hidden" : ""}>${tr("questions.skip")}</button></div>
 </div>`;
   }
 
@@ -410,10 +401,10 @@ class FdQuestions extends HTMLElement {
   <h3 class="merchant">${tr("questions.tr_title")}</h3>
   <ul class="bk">${line(c.out)}${line(c.in)}</ul>
   <div class="prompt">${tr("questions.tr_prompt")}</div>
-  <div class="cats"><button class="cat" data-rf="confirm" ${dis}>${tr("questions.tr_confirm")}</button>
-  <button class="cat" data-rf="no" ${dis}>${tr("questions.tr_no")}</button></div>
+  <div class="cats"><button class="cat tap" data-rf="confirm" ${dis}>${tr("questions.tr_confirm")}</button>
+  <button class="cat tap" data-rf="no" ${dis}>${tr("questions.tr_no")}</button></div>
   ${this._msg ? `<div class="msg" role="alert">${escHtml(this._msg)}</div>` : ""}
-  <div class="foot"><span>${tr("questions.skip_hint")}</span><button class="ghost" data-act="skip" ${this._q.length < 2 ? "hidden" : ""}>${tr("questions.skip")}</button></div>
+  <div class="foot"><span>${tr("questions.skip_hint")}</span><button class="btn text" data-act="skip" ${this._q.length < 2 ? "hidden" : ""}>${tr("questions.skip")}</button></div>
 </div>`;
   }
 
@@ -435,28 +426,28 @@ class FdQuestions extends HTMLElement {
   ${this._detailsHtml(c)}
   <div class="prompt">${tr("questions.prompt")}</div>
   <div class="cats">${cats.map((k, n) => this._catBtn(k, String(n + 1))).join("")}</div>
-  <button class="cat own" data-own="1" ${this._busy ? "disabled" : ""}>${tr("questions.own_account")}</button>
-  <button class="more" data-act="more" aria-expanded="${this._more}">${this._more ? tr("questions.other_hide") : tr("questions.other")}</button>
+  <button class="cat tap own" data-own="1" ${this._busy ? "disabled" : ""}>${tr("questions.own_account")}</button>
+  <button class="btn ghost wide" data-act="more" aria-expanded="${this._more}">${this._more ? tr("questions.other_hide") : tr("questions.other")}</button>
   ${this._more ? `<div class="picker">${rest.map((k) => this._catBtn(k)).join("")}</div>` : ""}
   ${this._isBooking(c) ? "" : `<div class="sub">${tr("questions.reach")}</div>
-  <div class="seg" role="group" aria-label="${tr("questions.reach")}">
-    <button data-reach="merchant" aria-pressed="${this._reach === "merchant"}">${tr("questions.reach_merchant", { merchant: escHtml(c.merchant) })}</button>
-    <button data-reach="booking" aria-pressed="${this._reach === "booking"}">${c.count > 1 ? tr("questions.reach_booking_n", { n: c.count }) : tr("questions.reach_booking")}</button>
+  <div class="opts" role="group" aria-label="${tr("questions.reach")}">
+    <button class="chip-btn" data-reach="merchant" aria-pressed="${this._reach === "merchant"}">${tr("questions.reach_merchant", { merchant: escHtml(c.merchant) })}</button>
+    <button class="chip-btn" data-reach="booking" aria-pressed="${this._reach === "booking"}">${c.count > 1 ? tr("questions.reach_booking_n", { n: c.count }) : tr("questions.reach_booking")}</button>
   </div>`}
   ${people.length ? `<div class="sub">${tr("questions.owner")}</div>
-  <div class="seg" role="group" aria-label="${tr("questions.owner")}">
-    <button data-owner="" aria-pressed="${!owners.includes(this._owner)}">${tr("questions.owner_none")}</button>
-    ${people.map((p, n) => `<button data-owner="${escHtml(p)}" aria-pressed="${this._owner === p}"><span class="pd" style="background:${PERSON_COLORS[n % PERSON_COLORS.length]}"></span>${escHtml(p)}</button>`).join("")}
-    <button data-owner="shared" aria-pressed="${this._owner === "shared"}"><span class="pd" style="background:var(--fd-household)"></span>${tr("questions.owner_shared")}</button>
+  <div class="opts" role="group" aria-label="${tr("questions.owner")}">
+    <button class="chip-btn" data-owner="" aria-pressed="${!owners.includes(this._owner)}">${tr("questions.owner_none")}</button>
+    ${people.map((p, n) => `<button class="chip-btn" data-owner="${escHtml(p)}" aria-pressed="${this._owner === p}"><span class="pd" style="background:${PERSON_COLORS[n % PERSON_COLORS.length]}"></span>${escHtml(p)}</button>`).join("")}
+    <button class="chip-btn" data-owner="shared" aria-pressed="${this._owner === "shared"}"><span class="pd" style="background:var(--fd-household)"></span>${tr("questions.owner_shared")}</button>
   </div>` : ""}
   ${this._msg ? `<div class="msg" role="alert">${escHtml(this._msg)}</div>` : ""}
-  <div class="foot"><span>${tr("questions.skip_hint")}</span><button class="ghost" data-act="skip" ${this._q.length < 2 ? "hidden" : ""}>${tr("questions.skip")}</button></div>
+  <div class="foot"><span>${tr("questions.skip_hint")}</span><button class="btn text" data-act="skip" ${this._q.length < 2 ? "hidden" : ""}>${tr("questions.skip")}</button></div>
 </div>`;
   }
 
   _doneHtml() {
     return `<div class="card center"><div class="big" aria-hidden="true">✓</div><h3>${tr("questions.done_title")}</h3><p>${tr("questions.done_body")}</p>
-<button class="primary" data-act="close">${tr("questions.back")}</button></div>`;
+<button class="btn" data-act="close">${tr("questions.back")}</button></div>`;
   }
 
   _celebrateHtml() {
@@ -468,7 +459,7 @@ class FdQuestions extends HTMLElement {
 <div class="center"><span class="star" aria-hidden="true">${week ? "🎉" : "★"}</span>
 <h3>${tr(week ? "questions.done_week" : "questions.point_title")}</h3>
 <p>${week ? tr("questions.done_week_body", { n: this._session }) : tr("questions.point_body")}</p>
-<button class="primary" data-act="${more ? "continue" : "close"}" id="celebrateBtn">${more ? tr("questions.continue") : tr("questions.back")}</button></div></div>`;
+<button class="btn" data-act="${more ? "continue" : "close"}" id="celebrateBtn">${more ? tr("questions.continue") : tr("questions.back")}</button></div></div>`;
   }
 
   _tabsHtml() {
@@ -493,31 +484,31 @@ class FdQuestions extends HTMLElement {
     const { escHtml, CAT_LABELS } = window._fd;
     const h = this._hist;
     if (!h) return `<div class="load">…</div>`;
-    if (h.error) return `<div class="card center"><p>${tr("questions.load_error")}</p><button class="primary" data-act="history">${tr("questions.retry")}</button></div>`;
+    if (h.error) return `<div class="card center"><p>${tr("questions.load_error")}</p><button class="btn" data-act="history">${tr("questions.retry")}</button></div>`;
     if (!h.total && !h.bookings) return `<div class="card center"><p>${tr("questions.hist_empty")}</p></div>`;
     const f = this._hfilter;
     const items = (h.items || []).filter((i) => f === "all" || i.source === f);
-    const fb = (id, key) => `<button data-hfilter="${id}" aria-pressed="${f === id}">${tr(key)}</button>`;
+    const fb = (id, key) => `<button class="chip-btn" data-hfilter="${id}" aria-pressed="${f === id}">${tr(key)}</button>`;
     const row = (i) => `<div class="hrow"><span class="src ${i.source}">${tr(i.source === "ai" ? "questions.hist_src_ai" : "questions.hist_src_user")}</span>
   <span class="m">${escHtml(i.merchant)}${i.owner ? `<small>${escHtml(i.owner === "shared" ? tr("questions.owner_shared") : i.owner)}</small>` : ""}</span>
   <span class="ch">${escHtml(CAT_LABELS[i.category] || i.category || "")}</span></div>`;
     const head = items.slice(0, 40).map(row).join("");
     const rest = items.length > 40 ? `<details><summary>${tr("questions.hist_more", { n: items.length - 40 })}</summary>${items.slice(40).map(row).join("")}</details>` : "";
     return `<p class="hsay">${escHtml(tr("questions.hist_say", { n: h.total, user: h.by_user, ai: h.by_ai, b: h.bookings }))}</p>
-<div class="seg tabs" role="group">${fb("all", "questions.hist_all")}${fb("user", "questions.hist_user")}${fb("ai", "questions.hist_ai")}</div>
+<div class="opts tabs" role="group" aria-label="${tr("questions.tab_history")}">${fb("all", "questions.hist_all")}${fb("user", "questions.hist_user")}${fb("ai", "questions.hist_ai")}</div>
 <div class="card hlist">${head || `<p class="hsay">${tr("questions.hist_empty")}</p>`}${rest}</div>`;
   }
 
   _render() {
     let body;
     if (this._state === "loading") body = `<div class="load">…</div>`;
-    else if (this._state === "denied") body = `<div class="card center"><p>${tr("questions.denied")}</p><button class="primary" data-act="close">${tr("questions.back")}</button></div>`;
-    else if (this._state === "error") body = `<div class="card center"><p>${tr("questions.load_error")}</p><button class="primary" data-act="retry">${tr("questions.retry")}</button></div>`;
+    else if (this._state === "denied") body = `<div class="card center"><p>${tr("questions.denied")}</p><button class="btn" data-act="close">${tr("questions.back")}</button></div>`;
+    else if (this._state === "error") body = `<div class="card center"><p>${tr("questions.load_error")}</p><button class="btn" data-act="retry">${tr("questions.retry")}</button></div>`;
     else if (this._tab === "history") body = this._historyHtml();
     else if (!this._card) body = this._doneHtml();
     else body = this._progressHtml() + `<div class="stage">${this._cardHtml()}</div>`;
     if (this._state === "ready") body = this._tabsHtml() + body;
-    const desk = this._state === "ready" && this._tab === "open" ? `<div class="desk"><button class="ghost" data-act="all">${tr("questions.all")}</button></div>` : "";
+    const desk = this._state === "ready" && this._tab === "open" ? `<div class="desk"><button class="btn ghost" data-act="all">${tr("questions.all")}</button></div>` : "";
     this.shadowRoot.innerHTML = `<style>${window._fd.SHARED_CSS}${CSS}</style>
 <div class="root">
   <fd-subpage-header title="${window._fd.escHtml(tr("questions.title"))}"></fd-subpage-header>

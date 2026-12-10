@@ -23,6 +23,13 @@
 const CARD_REFRESH_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes
 const CARD_ERROR_RETRY_MS = 60 * 1000; // back-off after a failed (non-404) load
 
+// The warning link: a pill that is a 44px target, with the hover and pressed tint of the panel's controls (#153).
+const CARD_CSS = `
+finance-dashboard-card .fdw { box-sizing: border-box; display: inline-flex; align-items: center; min-height: 44px; margin-top: 8px; padding: 3px 14px; border: 1px solid var(--warning-color, #ffa000); border-radius: var(--fd-r-pill); color: color-mix(in srgb, var(--warning-color, #ffa000) 50%, var(--primary-text-color)); font-size: var(--fd-fs-cap); text-decoration: none; }
+@media (hover: hover) { finance-dashboard-card .fdw:hover { background: color-mix(in srgb, currentColor 8%, transparent); } }
+finance-dashboard-card .fdw:active { background: color-mix(in srgb, currentColor 14%, transparent); }
+`;
+
 class FinanceDashboardCard extends HTMLElement {
   constructor() {
     super();
@@ -36,7 +43,7 @@ class FinanceDashboardCard extends HTMLElement {
     if (!this.content) {
       this.innerHTML = `
         <ha-card header="Finance">
-          <style>finance-dashboard-card {${(window._fd && window._fd.SCALE_TOKENS) || ""}}</style>
+          <style>finance-dashboard-card {${(window._fd && window._fd.SCALE_TOKENS) || ""}}${CARD_CSS}</style>
           <div class="card-content" id="fd-card-content">
             <p style="color: var(--secondary-text-color);">&#8230;</p>
           </div>
@@ -113,8 +120,7 @@ class FinanceDashboardCard extends HTMLElement {
         : null;
       if (key) {
         const path = window._fd ? window._fd.INTEGRATION_PATH : "/config/integrations/integration/finance_dashboard";
-        warn = `<a href="${path}" data-fd-nav style="display:inline-block;margin-top:8px;padding:3px 10px;border-radius:var(--fd-r-pill);
-          border:1px solid var(--warning-color,#ffa000);color:color-mix(in srgb,var(--warning-color,#ffa000) 50%,var(--primary-text-color));font-size:var(--fd-fs-cap);text-decoration:none;">${esc(tr(key))}</a>`;
+        warn = `<a class="fdw" href="${path}" data-fd-nav>${esc(tr(key))}</a>`;
       }
 
       if (!accounts.length) {

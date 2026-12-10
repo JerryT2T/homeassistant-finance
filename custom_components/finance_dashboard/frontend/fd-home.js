@@ -47,15 +47,12 @@ const PERSON_COLORS = window._fd.MEMBER_COLORS;
 const CSS = `
 :host { display: block; }
 .root { container: home / inline-size; position: relative; min-width: 0; color: var(--fd-t1); font-size: var(--fd-fs-body); line-height: 1.4; }
-button { font: inherit; color: inherit; cursor: pointer; }
 .top { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); grid-template-areas: "tl tc tr" "seg seg seg"; align-items: center; gap: 6px; padding: 4px 0 0; }
 .tl { grid-area: tl; } .tc { grid-area: tc; } .tr { grid-area: tr; } .top > .seg { grid-area: seg; }
 .tl, .tr { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .tr { justify-content: flex-end; }
 .tc { min-width: 0; display: flex; justify-content: center; }
-.ib { display: inline-flex; align-items: center; justify-content: center; min-width: var(--fd-touch); min-height: var(--fd-touch); border: 0; background: transparent; border-radius: var(--fd-r-pill); padding: 0; }
-.ib:hover { background: var(--fd-sunk); }
-.fresh { gap: 6px; padding: 0 10px 0 8px; min-width: 0; max-width: 100%; }
+.fresh { flex: 0 1 auto; gap: 6px; padding: 0 10px 0 8px; min-width: 0; max-width: 100%; }
 .fresh i { flex: none; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; font-style: normal; font-size: var(--fd-fs-body); background: var(--fd-ok-bg); color: var(--fd-ok-tx); }
 .fresh.stale i { background: var(--fd-near-bg); color: var(--fd-near-tx); }
 .fresh.error i { background: var(--fd-over-bg); color: var(--fd-over-tx); }
@@ -71,18 +68,16 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .ask .ring span { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 50%; font-size: var(--fd-fs-sub); background: var(--fd-card); color: var(--fd-a-tx); }
 .ask b { position: absolute; top: 0; right: 0; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); line-height: 18px; text-align: center; background: var(--fd-a-fill); color: var(--fd-on-accent); }
 .gear svg { width: 22px; height: 22px; fill: var(--fd-t2); }
-.gear:hover svg { fill: var(--fd-a700); }
 .tr [data-tip]::after { left: auto; right: 0; transform: none; }
 .panel { padding: 8px; }
 .alert { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-left: 4px solid var(--fd-a500); border-radius: var(--fd-r-sm); }
 .alert > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .alert.warn { border-left-color: var(--fd-attn); }
 .alert + .alert { margin-top: 6px; }
-.seg { display: flex; gap: 2px; margin: 0 0 12px; border-bottom: 1px solid var(--fd-line); }
-.seg button { flex: 1 1 0; min-width: 0; min-height: var(--fd-touch); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; padding: 4px 2px; border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px; background: transparent; color: var(--fd-t2); font-size: var(--fd-fs-sub); line-height: 1.2; }
-.seg button small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
-.seg button[aria-selected="true"] { color: var(--fd-a900); font-weight: 500; border-bottom-color: var(--fd-a500); }
-.seg button[aria-selected="true"] small { color: var(--fd-t2); font-weight: 400; }
+.top > .seg { margin: 0 0 12px; }
+.seg > button { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 4px 2px; font-size: var(--fd-fs-sub); }
+.seg > button small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+.seg > button:not([aria-selected="true"]) small { color: var(--fd-t2); }
 .seg .wide { display: none; }
 .layout { display: block; }
 .side { display: none; }
@@ -111,15 +106,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .pot > span { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .pot > span b { font-weight: 500; overflow-wrap: anywhere; }
 .pot > em { font-style: normal; font-size: var(--fd-fs-title); font-weight: 500; color: var(--cfg); white-space: nowrap; }
-.add { flex: none; width: var(--fd-touch); height: var(--fd-touch); margin: -10px -10px -10px 0; border: 0; border-radius: 50%; background: transparent; color: var(--fd-t2); font-size: var(--fd-fs-figure); line-height: 1; }
-.add:hover { background: var(--fd-sunk); color: var(--fd-a-tx); }
+.add { margin: -10px -10px -10px 0; color: var(--fd-t2); font-size: var(--fd-fs-figure); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.sgc { min-height: var(--fd-touch); padding: 0 14px; border: 1px dashed var(--fd-a300); border-radius: var(--fd-r-pill); background: transparent; color: var(--fd-a-tx); font-size: var(--fd-fs-cap); }
 .band { margin: -12px -14px 12px; padding: 14px; border-radius: var(--fd-card-r) var(--fd-card-r) 0 0; background: var(--cbg); }
 .band .big { font-size: var(--fd-fs-hero); }
 .vrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .sugd > summary { display: flex; align-items: center; min-height: var(--fd-touch); margin-top: 8px; font-size: var(--fd-fs-sub); font-weight: 500; cursor: pointer; }
-.sugd > summary:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .carry { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 8px 10px; border-radius: var(--fd-r-md); background: var(--fd-a50); color: var(--fd-a900); font-size: var(--fd-fs-cap); }
 .carry b { flex: none; padding: 3px 9px; border-radius: var(--fd-r-pill); background: var(--fd-card); }
 .chart { position: relative; height: 130px; border-radius: var(--fd-r-md); background: var(--fd-sunk); }
@@ -147,8 +139,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .row .amt { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tag { padding: 0 7px; border: 1px dashed var(--fd-t3); border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); color: var(--fd-t2); white-space: nowrap; }
 .more { display: flex; align-items: center; width: 100%; min-height: var(--fd-touch); margin-top: 2px; padding: 0; border: 0; border-top: 1px solid var(--fd-line); background: transparent; color: var(--fd-a-tx); text-align: left; }
-.link { min-height: var(--fd-touch); padding: 0 4px; border: 0; background: transparent; color: var(--fd-a-tx); font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }
-.info { flex: none; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: var(--fd-touch); height: var(--fd-touch); margin: -10px 0 -10px -6px; border: 0; border-radius: 50%; background: transparent; color: var(--fd-a-tx); font-size: var(--fd-fs-sub); vertical-align: middle; }
+.info { margin: -10px 0 -10px -6px; color: var(--fd-a-tx); font-size: var(--fd-fs-sub); vertical-align: middle; }
 .know { display: flex; gap: 10px; align-items: flex-start; border-left: 4px solid var(--fd-a500); }
 .know b { display: block; margin-bottom: 2px; font-size: var(--fd-fs-cap); letter-spacing: .06em; text-transform: uppercase; color: var(--fd-a-tx); }
 .cmp { height: 8px; margin: 4px 0; border-radius: var(--fd-r-pill); background: var(--fd-sunk); overflow: hidden; }
@@ -174,8 +165,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .legend i.s-fut { display: inline-block; width: 12px; height: 8px; border-radius: var(--fd-r-xs); border: 1px dashed var(--fd-t3); background: transparent; }
 .ycyc { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 3px; margin-top: 4px; }
 .yc { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; padding: 2px 0; border: 0; border-radius: var(--fd-r-sm); background: transparent; color: var(--fd-t2); }
-.yc:hover, .yc.on { background: var(--fd-sunk); }
-.yc:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 1px; }
+.yc.on { background: var(--fd-sunk); }
 .yc em { height: 14px; font-style: normal; font-size: var(--fd-fs-cap); line-height: 14px; color: var(--ct, var(--fd-t2)); font-weight: 700; }
 .yc.st-ok { --c: var(--fd-ok); --ct: var(--fd-ok-tx); } .yc.st-near { --c: var(--fd-near); --ct: var(--fd-near-tx); } .yc.st-over { --c: var(--fd-over); --ct: var(--fd-over-tx); }
 .yc .col { position: relative; display: flex; align-items: flex-end; width: 100%; max-width: 26px; height: 120px; border-radius: var(--fd-r-sm) var(--fd-r-sm) var(--fd-r-xs) var(--fd-r-xs); background: var(--fd-sunk); }
@@ -213,8 +203,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .ol { min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
 .oh .amt { flex: none; font-variant-numeric: tabular-nums; }
 .ybm { display: block; width: 100%; text-align: left; color: inherit; font: inherit; cursor: pointer; }
-.ybm:hover { box-shadow: var(--fd-sh2); }
-.ybm:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .ybm .h { margin-bottom: 2px; }
 .bmr { padding: 8px 0 2px; }
 .bmr .row { padding: 0; }
@@ -241,9 +229,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .entry > span { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .dtag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-desktop-bg); color: var(--fd-desktop-tx); white-space: nowrap; }
 .dtag::before { content: "\\25C6"; font-size: var(--fd-fs-cap); line-height: 1; }
-.btn.dsk { background: var(--fd-a-fill); color: var(--fd-on-accent); }
-.btn.dsk.ghost { background: transparent; color: var(--fd-a-tx); border: 1px solid var(--fd-a100); }
-.btn:disabled { cursor: not-allowed; }
 .setup h3 { margin: 0 0 6px; font-size: var(--fd-fs-title); font-weight: 600; }
 .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .msg { padding: 32px 12px; text-align: center; color: var(--fd-t2); }
@@ -266,10 +251,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .sheet label, .lbl { display: block; margin: 12px 0 4px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 input[type=text], input[type=number], select { box-sizing: border-box; width: 100%; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); background: var(--fd-page); color: var(--fd-t1); font: inherit; }
 select { appearance: none; -webkit-appearance: none; padding-right: 32px; background-image: linear-gradient(45deg, transparent 50%, var(--fd-t2) 50%), linear-gradient(135deg, var(--fd-t2) 50%, transparent 50%); background-position: calc(100% - 17px) 50%, calc(100% - 12px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
-input:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 1px; }
 .opts { display: flex; flex-wrap: wrap; gap: 6px; }
-.opts button { min-height: var(--fd-touch); padding: 0 14px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: transparent; }
-.opts button[aria-pressed="true"], .opts button[aria-checked="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); font-weight: 500; }
 .err { margin-top: 8px; color: var(--fd-danger-tx); font-size: var(--fd-fs-cap); }
 .mg { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; }
 .mg + .mg { border-top: 1px solid var(--fd-line); }
@@ -339,7 +321,6 @@ input:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a500); o
 .moreset > summary::after { content: "\\25B8"; color: var(--fd-t2); transition: transform var(--fd-dur-fast) var(--fd-ease); }
 .moreset[open] > summary { margin-bottom: 12px; }
 .moreset[open] > summary::after { transform: rotate(90deg); }
-.moreset > summary:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .more-in { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; align-items: start; }
 .lday { margin: 14px 0 4px; font-size: var(--fd-fs-cap); letter-spacing: .06em; text-transform: uppercase; color: var(--fd-t2); }
 .lday:first-child { margin-top: 0; }
@@ -354,7 +335,6 @@ input:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a500); o
 .lmore { display: flex; align-items: center; justify-content: center; width: 100%; min-height: var(--fd-touch); border: 0; background: transparent; color: var(--fd-a-tx); font-weight: 500; }
 .strip { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 11px 14px; border: 1px dashed var(--fd-line); border-radius: var(--fd-r-md); color: var(--fd-t2); }
 .strip > span:first-child { flex: 1; min-width: 0; }
-.strip .btn { min-height: 36px; background: transparent; color: var(--fd-a-tx); border-color: var(--fd-a500); }
 .hl .side { margin-top: 4px; }
 @container home (min-width: 640px) {
   .hero-in { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 18px; }
@@ -376,17 +356,16 @@ input:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a500); o
   .layout.hl .side #cdslot { grid-column: 1 / -1; }
   .top { grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "tl seg tc tr"; gap: 10px; padding-bottom: 12px; }
   .tc { justify-content: flex-end; }
-  .top > .seg { margin: 0; padding: 4px; gap: 4px; border: 0; border-radius: var(--fd-r-pill); background: var(--fd-sunk); width: max-content; }
-  .top > .seg button { flex: none; flex-direction: row; min-height: 36px; padding: 0 16px; margin: 0; border: 0; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-body); }
-  .top > .seg button small { display: none; }
-  .top > .seg button[aria-selected="true"] { background: var(--fd-a-fill); color: var(--fd-on-accent); }
-  .fresh { background: var(--cbg, var(--fd-sunk)); color: var(--cfg, var(--fd-t2)); min-height: 36px; }
+  .top > .seg { margin: 0; width: max-content; }
+  .top > .seg > button { flex: none; padding: 0 16px; font-size: var(--fd-fs-body); }
+  .top > .seg > button small { display: none; }
+  .fresh { background: var(--cbg, var(--fd-sunk)); color: var(--cfg, var(--fd-t2)); }
   .fresh i { background: transparent; color: inherit; }
   .fresh .t, .fresh .tm { color: inherit; }
   .fresh.ok { --cbg: var(--fd-ok-bg); --cfg: color-mix(in srgb, var(--fd-ok) 72%, var(--fd-t1)); }
   .fresh.stale { --cbg: var(--fd-near-bg); --cfg: color-mix(in srgb, var(--fd-near) 72%, var(--fd-t1)); }
   .fresh.error { --cbg: var(--fd-over-bg); --cfg: color-mix(in srgb, var(--fd-over) 72%, var(--fd-t1)); }
-  .ask { width: auto; height: 36px; padding: 0 14px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); }
+  .ask { width: auto; padding: 0 14px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); }
   .ask .ring, .ask b { display: none; }
   .hhchip { display: inline-flex; }
   .ask .qt { display: inline; font-size: var(--fd-fs-cap); font-weight: 500; color: var(--fd-t2); }
@@ -1087,11 +1066,11 @@ class FdHome extends HTMLElement {
       const sug = this._suggestions(d).slice(0, 2);
       const cats = window._fd.CAT_LABELS || {};
       empty = `<div class="muted">${this._t(hh ? "home.pots.empty_household" : "home.pots.empty")} ${this._t("home.pots.explain")}</div>
-        ${sug.length ? `<div class="chips">${sug.map((k) => `<button class="sgc" data-act="sugcreate" data-k="${this._e(k)}">+ ${this._e(cats[k] || k)}</button>`).join("")}</div>`
+        ${sug.length ? `<div class="chips">${sug.map((k) => `<button class="chip-btn add" data-act="sugcreate" data-k="${this._e(k)}">+ ${this._e(cats[k] || k)}</button>`).join("")}</div>`
           : `<div class="acts" style="justify-content:flex-start"><button class="btn ghost sm" data-act="addpot">+ ${this._t("home.pot.new")}</button></div>`}`;
     }
     return `<section class="card"><div class="h"><span>${this._t(hh ? "home.pots.household" : "home.pots.person")}</span>
-      <button class="add" data-act="addpot" data-tip="${this._t("home.pots.add")}" aria-label="${this._t("home.pots.add")}">+</button></div>
+      <button class="ib add" data-act="addpot" data-tip="${this._t("home.pots.add")}" aria-label="${this._t("home.pots.add")}">+</button></div>
       ${pots.length ? this._potRows(pots) : empty}
       ${persons.length ? `<div class="h" style="margin-top:10px"><span class="muted">${this._t("home.persons.title")}</span></div>${personRows}` : ""}</section>`;
   }
@@ -1178,7 +1157,7 @@ class FdHome extends HTMLElement {
     const u = d.unassigned;
     if (this._wide || d.view !== "household" || !u || !(u.expenses || u.income)) return "";
     const text = this._t("home.cycle.unassigned", { expenses: this._m(u.expenses, false), income: this._m(u.income, false) });
-    const link = this._isAdmin ? ` <button class="link" data-act="settings" data-section="accounts">${this._t("home.setup.assign_cta")}</button>` : "";
+    const link = this._isAdmin ? ` <button class="lnk inline" data-act="settings" data-section="accounts">${this._t("home.setup.assign_cta")}</button>` : "";
     return `<div style="margin:0 0 12px" class="muted">${text}${link}</div>`;
   }
 
@@ -1197,7 +1176,7 @@ class FdHome extends HTMLElement {
 
   _fixed(d) {
     if (d.fixed_costs_covered === null || d.fixed_costs_covered === undefined) {
-      return `<div style="margin:0 0 12px" class="muted">${this._t("home.cycle.fixed_noplan")} ${this._planCta("link")}</div>`;
+      return `<div style="margin:0 0 12px" class="muted">${this._t("home.cycle.fixed_noplan")} ${this._planCta("lnk inline")}</div>`;
     }
     return `<div style="margin:0 0 12px"><span class="chip ${d.fixed_costs_covered ? "st-ok" : "st-near"}">${d.fixed_costs_covered ? "✓ " : ""}${this._t(d.fixed_costs_covered ? "home.cycle.fixed_ok" : "home.cycle.fixed_no")}</span></div>`;
   }
@@ -1275,8 +1254,8 @@ class FdHome extends HTMLElement {
     const items = this._moreNext ? all : (d.next || []).slice(0, 3);
     const hidden = Math.max(0, total - items.length);
     const toggle = hidden > 0
-      ? `<button class="more" data-act="more">${this._t("home.next.more", { n: hidden })}</button>`
-      : (this._moreNext && total > 3 ? `<button class="more" data-act="more">${this._t("home.next.less")}</button>` : "");
+      ? `<button class="more tap" data-act="more">${this._t("home.next.more", { n: hidden })}</button>`
+      : (this._moreNext && total > 3 ? `<button class="more tap" data-act="more">${this._t("home.next.less")}</button>` : "");
     return this._upcoming(items, this._t("home.next.title"), undefined, toggle);
   }
 
@@ -1350,7 +1329,7 @@ class FdHome extends HTMLElement {
         <b class="tg" style="left:${x}"></b><span class="lbl lt ${anc}">${this._e(day)}</span><span class="lbl lb ${anc}">${this._t("home.hero.target")}: ${money(target)}</span></div>
         <span class="ax" aria-hidden="true">${money(sr.budget)}</span></div>` : "";
     return `<section class="card hero ${this._cls(isOver ? "over" : sr.status)}"><div class="hero-in"><div>
-      <div class="hcap"><span>${cap}</span><button class="info" data-act="flip" data-tip="${this._e(infoLbl)}" aria-label="${this._e(infoLbl)}" aria-pressed="${this._flipped}">${this._flipped ? "×" : "ⓘ"}</button></div>${rule}
+      <div class="hcap"><span>${cap}</span><button class="ib info" data-act="flip" data-tip="${this._e(infoLbl)}" aria-label="${this._e(infoLbl)}" aria-pressed="${this._flipped}">${this._flipped ? "×" : "ⓘ"}</button></div>${rule}
       <div class="hbig"><span class="big">${money(free)}</span><span class="vpill">${this._t("home.cycle.verdict." + vkey)}</span>${gapTxt}</div>
       ${chart}${sr.kind === "own" && sr.noIncome ? this._srNote(sr) : ""}</div>
       <div class="kside"><div class="kscope">${this._e(this._heroScope(d, sr))}</div><div class="kpis">${tiles}</div></div></div></section>`;
@@ -1403,7 +1382,7 @@ class FdHome extends HTMLElement {
     return groups.map((g) => `<div class="lday">${this._e(dayName(g.date))}</div><div class="card lcard">${g.rows.map((r) => `
       <div class="lrow"><span>${this._e(r.label)}${r.category ? ` <span class="lc2">· ${this._e(cat(r.category))}</span>` : ""}${r.pending ? `<span class="tag">${this._t("home.pending")}</span>` : ""}</span>
         <span class="amt${r.amount > 0 ? " in" : ""}">${amt(r.amount)}</span></div>`).join("")}</div>`).join("")
-      + `<button class="lmore" data-act="nav" data-target="transactions">${this._t("home.ledger.all")} ▸</button>`;
+      + `<button class="lmore tap" data-act="nav" data-target="transactions">${this._t("home.ledger.all")} ▸</button>`;
   }
 
   /** What is still open to set up (blockers first). One strip instead of the pot / suggestion / accounts cards. */
@@ -1423,7 +1402,7 @@ class FdHome extends HTMLElement {
     const todos = this._todos(d);
     if (!todos.length) return "";
     return `<div class="strip${todos.some((x) => x.blocker) ? " blocker" : ""}${top ? " top" : ""}"><span>⚑ ${this._t("home.strip.title", { n: todos.length })}</span>
-      <button class="btn sm" data-act="setupopen">${this._t("home.strip.open")}</button></div>`;
+      <button class="btn ghost sm" data-act="setupopen">${this._t("home.strip.open")}</button></div>`;
   }
 
   _openSetup() {
@@ -1447,7 +1426,7 @@ class FdHome extends HTMLElement {
       this._yHero(y), this._settle(d), this._yCycles(y, hh), this._yVs(y), this._yCats(y), this._yFixed(y),
       this._ySplit(y, hh), this._yOutliers(y), this._yBench(y),
     ];
-    const entry = (target, icon, title, sub) => `<button class="card entry" data-act="nav" data-target="${target}"><i aria-hidden="true">${icon}</i><span><b>${this._t(title)}</b><small class="muted">${this._t(sub)}</small></span><span aria-hidden="true">›</span></button>`;
+    const entry = (target, icon, title, sub) => `<button class="card entry tap" data-act="nav" data-target="${target}"><i aria-hidden="true">${icon}</i><span><b>${this._t(title)}</b><small class="muted">${this._t(sub)}</small></span><span aria-hidden="true">›</span></button>`;
     const rv = y.reviewed_at ? new Date(y.reviewed_at) : null;
     const reviewed = rv && !isNaN(rv) ? `<p class="reviewed muted">${this._t("home.year.reviewed", { date: this._e(rv.toLocaleDateString(this._lang(), { day: "numeric", month: "long", year: "numeric" })) })}</p>` : "";
     return `${this._hintChip(y.review_hint)}<div class="ygrid">${blocks.join("")}</div>
@@ -1550,7 +1529,7 @@ class FdHome extends HTMLElement {
     return `<section class="card"><div class="h"><span>${this._t(title)}</span></div>
       <div class="yrow"><span class="big sm">${this._m(f.yearly, false)}</span></div>
       <div class="cap">${this._plural("home.year.fixed_sub", f.count || 0, { monthly: this._m(f.monthly, false) })}</div>${items}
-      <button class="more" data-act="nav" data-target="${this._e(f.link || "contracts")}"${owner}>${this._t("home.year.fixed_open")} ›</button></section>`;
+      <button class="more tap" data-act="nav" data-target="${this._e(f.link || "contracts")}"${owner}>${this._t("home.year.fixed_open")} ›</button></section>`;
   }
 
   /** Shared first, then each person as a total; the bar shows the proportions. */
@@ -1585,7 +1564,7 @@ class FdHome extends HTMLElement {
   _yBench(y) {
     const rows = (y.benchmark_teaser || []).filter(Boolean).slice(0, 3);
     const head = `<div class="h"><span>${this._t("home.year.benchmark")}</span><span aria-hidden="true">›</span></div><div class="cap" style="margin:-4px 0 8px">${this._t("home.year.benchmark_sub")}</div>`;
-    if (!rows.length) return `<button class="card ybm" data-act="nav" data-target="benchmark">${head}</button>`;
+    if (!rows.length) return `<button class="card ybm tap" data-act="nav" data-target="benchmark">${head}</button>`;
     const POS = { below: 0.17, typical: 0.5, above: 0.83 };
     const body = rows.map((r) => {
       const band = POS[r.band] != null ? r.band : "typical";
@@ -1597,7 +1576,7 @@ class FdHome extends HTMLElement {
         <div class="bmt" role="img" aria-label="${this._e(`${r.label}: ${word} ${pct}`)}"><i></i><i class="mid"></i><i></i><b style="left:${(pos * 100).toFixed(1)}%;background:${col}"></b></div>
         <div class="bml"><span>${this._t("home.year.bm_below")}</span><span>${this._t("home.year.bm_typical")}</span><span>${this._t("home.year.bm_above")}</span></div></div>`;
     }).join("");
-    return `<button class="card ybm" data-act="nav" data-target="benchmark" aria-label="${this._e(this._t("home.year.benchmark"))}">${head}${body}<span class="more2">${this._t("home.year.bm_more")} ›</span></button>`;
+    return `<button class="card ybm tap" data-act="nav" data-target="benchmark" aria-label="${this._e(this._t("home.year.benchmark"))}">${head}${body}<span class="more2">${this._t("home.year.bm_more")} ›</span></button>`;
   }
 
   /** Review hint (G7): new unreviewed groups; opens the review route. Admin only. */
@@ -1714,8 +1693,8 @@ class FdHome extends HTMLElement {
       const txt = this._t(dec === "drop" ? "home.carry.dropped" : "home.carry.accepted", { amount: amt });
       return `<div class="hcarry"><span>${txt}</span>${this._isAdmin ? `<button class="btn sm ghost" data-act="carry" data-id="${this._e(p.id)}" data-do="${other}">${this._t(other === "drop" ? "home.carry.drop" : "home.carry.accept")}</button>` : ""}</div>`;
     }
-    return `<div class="hcarry"><span>${this._t("home.carry.line", { amount: amt })}</span>${this._isAdmin ? `<span class="btns"><button class="btn sm dsk" data-act="carry" data-id="${this._e(p.id)}" data-do="accept">${this._t("home.carry.accept")}</button>
-      <button class="btn sm dsk ghost" data-act="carry" data-id="${this._e(p.id)}" data-do="drop">${this._t("home.carry.drop")}</button></span>` : ""}</div>`;
+    return `<div class="hcarry"><span>${this._t("home.carry.line", { amount: amt })}</span>${this._isAdmin ? `<span class="btns"><button class="btn sm" data-act="carry" data-id="${this._e(p.id)}" data-do="accept">${this._t("home.carry.accept")}</button>
+      <button class="btn sm ghost" data-act="carry" data-id="${this._e(p.id)}" data-do="drop">${this._t("home.carry.drop")}</button></span>` : ""}</div>`;
   }
 
   async _doCarry(id, action) {
@@ -1735,8 +1714,8 @@ class FdHome extends HTMLElement {
     let body;
     if (!pots.length) {
       body = `<p class="muted" style="margin:0">${this._t("home.opt.no_pots")}</p>
-        <div class="acts" style="justify-content:flex-start"><button class="btn sm dsk" data-act="addpot">+ ${this._t("home.pot.new")}</button>
-        ${d.fixed_costs_covered === null || d.fixed_costs_covered === undefined ? this._planCta("btn sm dsk ghost") : ""}</div>`;
+        <div class="acts" style="justify-content:flex-start"><button class="btn sm" data-act="addpot">+ ${this._t("home.pot.new")}</button>
+        ${d.fixed_costs_covered === null || d.fixed_costs_covered === undefined ? this._planCta("btn sm ghost") : ""}</div>`;
     } else {
       const ranked = pots.map((p) => {
         const linear = (p.cycle_budget || 0) * soll;
@@ -1751,9 +1730,9 @@ class FdHome extends HTMLElement {
           ? this._t("home.opt.over", { amount: this._m(dev, false), proj: this._m(Math.max(0, proj), false) })
           : this._t("home.opt.under", { amount: this._m(Math.abs(dev), false) });
         const acts = light ? "" : `<div class="acts">
-          <button class="btn sm dsk ghost" data-act="editpot" data-id="${this._e(p.id)}">${this._t("home.opt.adjust")}</button>
-          ${over && this._isAdmin ? `<button class="btn sm dsk ghost" data-act="nav" data-target="questions">${this._t("home.opt.rule")}</button>` : ""}
-          ${cats.some((c) => CONTRACT_CATS.has(c)) ? `<button class="btn sm dsk ghost" data-act="nav" data-target="contracts">${this._t("home.opt.contract")}</button>` : ""}</div>`;
+          <button class="btn sm ghost" data-act="editpot" data-id="${this._e(p.id)}">${this._t("home.opt.adjust")}</button>
+          ${over && this._isAdmin ? `<button class="btn sm ghost" data-act="nav" data-target="questions">${this._t("home.opt.rule")}</button>` : ""}
+          ${cats.some((c) => CONTRACT_CATS.has(c)) ? `<button class="btn sm ghost" data-act="nav" data-target="contracts">${this._t("home.opt.contract")}</button>` : ""}</div>`;
         return `<div class="opt ${this._cls(p.status)}"><div class="row"><span><b>${this._e(p.name)}</b></span><span class="amt">${this._m(p.spent, false)} / ${this._m(p.cycle_budget, false)}</span></div>
           <p><span class="chip">${over ? "+" : "−"}${this._m(Math.abs(dev), false)}</span> ${reading}</p>${acts}</div>`;
       }).join("");
@@ -1775,7 +1754,7 @@ class FdHome extends HTMLElement {
       <div><label class="lbl" for="adjTo">${this._t("home.adj.to")}</label><select id="adjTo" data-adj="to">${opt(to)}</select></div></div>
       <label class="lbl" for="adjAmt">${this._t("home.adj.amount")}</label><input id="adjAmt" type="number" inputmode="decimal" min="1" step="1" value="${this._e(String(a.amount || ""))}">
       <div class="err" role="alert">${this._e(a.error || "")}</div>
-      <div class="acts"><button class="btn sm dsk" data-act="adjust">${this._t("home.adj.move")}</button></div></section>`;
+      <div class="acts"><button class="btn sm" data-act="adjust">${this._t("home.adj.move")}</button></div></section>`;
   }
 
   async _doAdjust() {
@@ -1869,7 +1848,7 @@ class FdHome extends HTMLElement {
         <span class="btns"><button class="btn ghost sm" data-act="editpot" data-id="${this._e(p.id)}">${this._t("home.pot.edit_btn")}</button>
         <button class="btn danger sm" data-act="delpot" data-id="${this._e(p.id)}">${this._t("home.pot.delete")}</button></span></div>`).join("")
         : `<div class="muted">${this._t("home.pots.none")} ${this._t("home.pots.explain")}</div>`}
-      <div class="acts"><button class="btn dsk" data-act="addpot">+ ${this._t("home.pot.new")}</button></div>
+      <div class="acts"><button class="btn" data-act="addpot">+ ${this._t("home.pot.new")}</button></div>
       ${sug.length ? `<details class="sugd" id="sugd"${this._sugOpen ? " open" : ""}><summary>${this._t("home.desk.suggest_count", { n: sug.length })}</summary>
       ${sug.map((k) => `<div class="sug"><div>${this._t("home.desk.suggest_text", { category: this._e(cats[k] || k) })}</div>
         <div class="acts" style="margin-top:6px"><button class="btn ghost sm" data-act="sugdismiss" data-k="${this._e(k)}">${this._t("home.desk.suggest_dismiss")}</button>
@@ -1906,9 +1885,9 @@ class FdHome extends HTMLElement {
       <div class="h"><span>${this._t(s.id ? "home.pot.edit" : "home.pot.new")}</span></div>
       <label for="pn">${this._t("home.pot.name")}</label><input id="pn" type="text" maxlength="60" value="${this._e(s.name)}" autocomplete="off">
       <label for="pb">${this._t("home.pot.budget")}</label><input id="pb" type="number" inputmode="decimal" min="0" step="1" value="${this._e(String(s.budget))}">
-      <div class="lbl">${this._t("home.pot.kind")}</div><div class="opts" role="radiogroup">${["spend", "reserve"].map((k) => `<button type="button" role="radio" data-kind="${k}" aria-checked="${s.kind === k}">${this._t("home.pot.kind." + k)}</button>`).join("")}</div>
-      <div class="lbl">${this._t("home.pot.owner")}</div><div class="opts" role="radiogroup">${owners.map(([v, l]) => `<button type="button" role="radio" data-owner="${this._e(v)}" aria-checked="${s.owner === v}">${this._e(l)}</button>`).join("")}</div>
-      <div class="lbl">${this._t("home.pot.categories")}</div><div class="opts">${cats.map(([k, l]) => `<button type="button" data-cat="${k}" aria-pressed="${s.cats.includes(k)}">${this._e(l)}</button>`).join("")}</div>
+      <div class="lbl">${this._t("home.pot.kind")}</div><div class="opts" role="radiogroup">${["spend", "reserve"].map((k) => `<button type="button" class="chip-btn" role="radio" data-kind="${k}" aria-checked="${s.kind === k}">${this._t("home.pot.kind." + k)}</button>`).join("")}</div>
+      <div class="lbl">${this._t("home.pot.owner")}</div><div class="opts" role="radiogroup">${owners.map(([v, l]) => `<button type="button" class="chip-btn" role="radio" data-owner="${this._e(v)}" aria-checked="${s.owner === v}">${this._e(l)}</button>`).join("")}</div>
+      <div class="lbl">${this._t("home.pot.categories")}</div><div class="opts">${cats.map(([k, l]) => `<button type="button" class="chip-btn" data-cat="${k}" aria-pressed="${s.cats.includes(k)}">${this._e(l)}</button>`).join("")}</div>
       <div class="err" id="sheeterr" role="alert">${this._e(s.error)}</div>
       <div class="acts"><button type="button" class="btn ghost" data-act="cancel">${this._t("home.pot.cancel")}</button><button type="submit" class="btn">${this._t("home.pot.save")}</button></div></form></div>`;
     const form = host.querySelector("[data-form]");

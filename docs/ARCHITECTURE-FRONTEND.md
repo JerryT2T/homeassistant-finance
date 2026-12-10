@@ -185,9 +185,25 @@ the same `?v=<VERSION>` query for cache-busting.
   Persons always come from `MEMBER_COLORS` (no component keeps its own list). Text on a status fill uses
   `--fd-on-status` (the card colour, the readable opposite of the theme-mixed hue in light and dark themes), text
   on a person or household fill `--fd-on-person`; sheet and dialog backdrops use `--fd-scrim`.
-- Buttons: `.btn` (`.ghost`, `.text`, `.danger`, `.sm`) for actions and `.chip-btn` for choices (pick-one with
-  `role="radio"`/`aria-checked`, pick-many with `aria-pressed` or a `<label>` around a checkbox). A chip is 44 px,
-  keeps one font weight and shows its selection as a fill plus a check, never as a faint tint alone (#153).
+- Controls (#153) are drawn once, in fd-shared-styles; a component rule on them sets layout only (flex, width,
+  margin, padding), never background, colour, weight, height or border. `tests/test_design_system.py` fails otherwise.
+  - `.btn` (`.ghost`, `.text`, `.danger`, `.sm`): an action. `.ib`: a bare icon on a round target. `.lnk`: a text
+    link as a control, `.lnk.inline` inside a sentence.
+  - `.chip-btn`: a choice (pick-one with `role="radio"`/`aria-checked`, pick-many with `aria-pressed` or a `<label>`
+    around a checkbox). One font weight; selected is a fill plus a check, never a faint tint alone. `.add` is the
+    dashed chip that adds something.
+  - `.seg`: two to four short options of which exactly one is on (horizon, period, tabs). Selected is a fill; the
+    state is `aria-selected` on tabs, `aria-checked` on radios, `aria-pressed` on plain buttons.
+  - `.sw`: a switch (`role="switch"`), a 52x32 track in a 44 px target.
+  - Target: every button, select, summary and field is at least 44 px high by default. `.btn.sm` is 36 px with a mouse
+    and 44 px on touch; anything else that looks smaller takes `.hit`, an invisible 44 px area (the element must not
+    clip). Exempt: links in running text, and the year chart's twelve columns, which share the phone's width.
+  - Feedback: every control gets the same tint of its own text colour on hover (`--fd-hover`, only where a pointer
+    hovers) and stronger while pressed (`--fd-press`, plus a 2 % dip that reduced motion drops); on an accent fill the
+    fill deepens instead. A row, card or banner that acts as one button takes `.tap`.
+  - Focus: one ring for everything, 2 px `--fd-a700` at offset 2; a component may only pull it inward
+    (`outline-offset`) where a scroll container would clip it.
+  - The Lovelace cards have no SHARED_CSS and style their few controls themselves, with the same 44 px and feedback.
 - Type and radius scale (#181, #154): `SCALE_TOKENS` in fd-shared-styles is the only place a size is a number.
   Text: `--fd-fs-cap` 12 / `-body` 13 / `-sub` 14 / `-title` 16 px; `-figure` 20 (amounts, icon glyphs), `-hero` 30
   and `-display` 40 (the one big number of a page), `-glyph` 64 (emoji art). Radius: `--fd-r-xs` 3 (swatches, key

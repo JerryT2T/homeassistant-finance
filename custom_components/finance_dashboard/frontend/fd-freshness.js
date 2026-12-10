@@ -28,7 +28,6 @@ const tr = (key, vars) => window._fd.tSync(key, vars);
 const CSS = `
 :host { display: block; }
 .root { color: var(--fd-t1); font-size: var(--fd-fs-body); line-height: 1.4; }
-button { font: inherit; color: inherit; cursor: pointer; }
 h3.hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .bk { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; }
 .bk + .bk { border-top: 1px solid var(--fd-line); }

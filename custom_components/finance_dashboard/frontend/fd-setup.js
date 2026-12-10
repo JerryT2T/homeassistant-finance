@@ -42,7 +42,6 @@ const tr = (key, vars) => window._fd.tSync(key, vars);
 const CSS = `
 :host { display: block; position: fixed; inset: 0; z-index: 60; background: var(--fd-page); overflow-y: auto; overscroll-behavior: contain; }
 .root { box-sizing: border-box; min-height: 100%; display: flex; flex-direction: column; color: var(--fd-t1); font-size: var(--fd-fs-sub); line-height: 1.45; container: wiz / inline-size; }
-button { font: inherit; color: inherit; cursor: pointer; }
 .top { display: flex; align-items: center; gap: 10px; padding: 10px 14px; max-width: 680px; width: 100%; box-sizing: border-box; margin: 0 auto; }
 .top .lbl { flex: 1; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .dots { display: flex; gap: 6px; padding: 0 14px 4px; max-width: 680px; width: 100%; box-sizing: border-box; margin: 0 auto; list-style: none; }
@@ -57,23 +56,16 @@ h2 { margin: 0 0 4px; font-size: var(--fd-fs-title); font-weight: 500; outline: 
 .foot > div { max-width: 680px; margin: 0 auto; display: flex; align-items: center; gap: 8px; }
 .foot .sp { flex: 1; }
 .err { color: var(--fd-danger-tx); font-size: var(--fd-fs-cap); margin: 8px 0 0; min-height: 0; }
-button:focus-visible, input:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .row { display: flex; align-items: center; gap: 10px; min-height: var(--fd-touch); padding: 8px 0; flex-wrap: wrap; }
 .row + .row { border-top: 1px solid var(--fd-line); }
 .row .who { flex: 1 1 150px; min-width: 0; display: flex; flex-direction: column; }
 .row .who b { font-weight: 500; overflow-wrap: anywhere; }
 .row .who span { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
-.sw { box-sizing: border-box; flex: none; position: relative; width: 52px; height: 32px; border-radius: var(--fd-r-pill); border: 1px solid var(--fd-line); background: var(--fd-sunk); padding: 0; }
-.sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: var(--fd-t3); transition: transform .15s, background .15s; }
-.sw[aria-checked="true"] { background: var(--fd-a-fill); border-color: var(--fd-a-fill); }
-.sw[aria-checked="true"]::after { transform: translateX(20px); background: var(--fd-on-accent); }
-.hit { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 52px; min-height: var(--fd-touch); }
 input[type=number] { box-sizing: border-box; width: 92px; min-height: var(--fd-touch); padding: 0 10px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); background: var(--fd-page); color: var(--fd-t1); font: inherit; text-align: right; }
 .chip { display: inline-flex; align-items: center; padding: 1px 9px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-a50); color: var(--fd-a900); }
 .states { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-bottom: 8px; }
 @container (min-width: 520px) { .states { grid-template-columns: repeat(3, 1fr); } }
-.states button { min-height: var(--fd-touch); padding: 4px 10px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); background: transparent; text-align: left; overflow-wrap: anywhere; }
-.states button[aria-checked="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); box-shadow: inset 0 0 0 1px var(--fd-a500); }
+.states .chip-btn { justify-content: flex-start; width: 100%; border-radius: var(--fd-r-md); overflow-wrap: anywhere; }
 input[type=text] { box-sizing: border-box; width: 110px; min-height: var(--fd-touch); padding: 0 10px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); background: var(--fd-page); color: var(--fd-t1); font: inherit; text-align: right; }
 .sum { display: flex; justify-content: space-between; gap: 10px; padding: 9px 0; }
 .sum + .sum { border-top: 1px solid var(--fd-line); }
@@ -86,7 +78,6 @@ input[type=text] { box-sizing: border-box; width: 110px; min-height: var(--fd-to
 code { font-size: var(--fd-fs-cap); background: var(--fd-sunk); padding: 1px 5px; border-radius: var(--fd-r-xs); overflow-wrap: anywhere; }
 h3.alt { margin: 18px 0 4px; font-size: var(--fd-fs-sub); font-weight: 500; }
 .card h3 { margin: 0 0 2px; font-size: var(--fd-fs-sub); font-weight: 500; }
-button:disabled { cursor: default; }
 .msg { text-align: center; padding: 40px 14px; color: var(--fd-t2); }
 `;
 
@@ -226,7 +217,7 @@ class FdSetup extends HTMLElement {
 
   _body(step) {
     const { escHtml } = window._fd;
-    const sw = (id, on, label) => `<div class="row"><div class="who"><b>${escHtml(label)}</b></div><span class="hit"><button type="button" class="sw" role="switch" aria-checked="${on}" data-sw="${id}" aria-label="${escHtml(label)}"></button></span></div>`;
+    const sw = (id, on, label) => `<div class="row"><div class="who"><b>${escHtml(label)}</b></div><button type="button" class="sw" role="switch" aria-checked="${on}" data-sw="${id}" aria-label="${escHtml(label)}"></button></div>`;
     switch (step) {
       case "persons": case "accounts": case "points": case "ai":
         return `${this._head(step)}<div id="embed"></div>`;
@@ -278,7 +269,7 @@ class FdSetup extends HTMLElement {
   _regionBody() {
     const { escHtml } = window._fd;
     const r = this._draft.region || {};
-    const chips = STATES.map(([code, name]) => `<button type="button" role="radio" aria-checked="${r.state === code}" data-state="${code}">${escHtml(name)}</button>`).join("");
+    const chips = STATES.map(([code, name]) => `<button type="button" class="chip-btn" role="radio" aria-checked="${r.state === code}" data-state="${code}">${escHtml(name)}</button>`).join("");
     return `${this._head("region")}<div class="states" role="radiogroup" aria-label="${escHtml(tr("setup.region.state"))}">${chips}</div>
       <div class="row"><div class="who"><b>${escHtml(tr("setup.region.postcode"))}</b></div>
       <input type="text" inputmode="numeric" maxlength="5" autocomplete="postal-code" data-postcode value="${escHtml(r.postcode || "")}" aria-label="${escHtml(tr("setup.region.postcode"))}"></div>`;

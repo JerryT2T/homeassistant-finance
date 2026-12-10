@@ -34,8 +34,6 @@ const tr = (key, vars) => window._fd.tSync(key, vars);
 const CSS = `
 :host { display: block; }
 .root { container: rv / inline-size; overflow-wrap: anywhere; color: var(--fd-t1); font-size: var(--fd-fs-body); line-height: 1.4; }
-button { font: inherit; color: inherit; cursor: pointer; }
-button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 h2 { margin: 0; font-size: var(--fd-fs-title); font-weight: 500; }
 h3 { margin: 0 0 4px; font-size: var(--fd-fs-sub); font-weight: 500; }
 h4 { margin: 12px 0 4px; font-size: var(--fd-fs-cap); font-weight: 500; letter-spacing: .04em; text-transform: uppercase; color: var(--fd-t2); }
@@ -45,13 +43,11 @@ h4 { margin: 12px 0 4px; font-size: var(--fd-fs-cap); font-weight: 500; letter-s
 /* stepper */
 .stepper { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .stepper li { display: contents; }
-.stp { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px 0 6px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: var(--fd-card); font-size: var(--fd-fs-cap); }
-.stp .n { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: var(--fd-sunk); font-size: var(--fd-fs-cap); font-weight: 600; }
-.stp.cur { border-color: var(--fd-a500); background: var(--fd-a50); color: var(--fd-a900); font-weight: 500; }
-.stp.cur .n { background: var(--fd-a-fill); color: var(--fd-on-accent); }
+.stp { justify-content: center; min-width: var(--fd-touch); padding: 0 12px 0 6px; }
+.stp .n { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: var(--fd-sunk); color: var(--fd-t1); font-size: var(--fd-fs-cap); font-weight: 600; }
 .stp.done .n { background: var(--fd-ok-bg); color: color-mix(in srgb, var(--fd-ok) 72%, var(--fd-t1)); }
 .stp .k { min-width: 18px; padding: 0 5px; border-radius: var(--fd-r-pill); background: var(--fd-near-bg); color: color-mix(in srgb, var(--fd-near) 72%, var(--fd-t1)); font-size: var(--fd-fs-cap); font-weight: 600; text-align: center; }
-@media (max-width: 519px) { .stp .t { display: none; } .stp.cur .t { display: inline; } .stp { padding-right: 8px; } .stp.cur { padding-right: 12px; } }
+@media (max-width: 519px) { .stp .t { display: none; } .stp.cur .t { display: inline; } .stp { padding: 0 8px; } .stp.cur { padding: 0 12px 0 8px; } }
 .progress { margin: 0 0 4px; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 
 /* step header */
@@ -72,8 +68,7 @@ h4 { margin: 12px 0 4px; font-size: var(--fd-fs-cap); font-weight: 500; letter-s
 .grp[aria-busy="true"] .act, .grp[aria-busy="true"] .pick { opacity: .6; pointer-events: none; }
 .btn[aria-busy="true"] { opacity: .5; cursor: progress; }
 .grp.hl { border-color: var(--fd-near); box-shadow: 0 0 0 2px var(--fd-near-bg); }
-.gh { all: unset; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; width: 100%; cursor: pointer; border-radius: var(--fd-r-sm); }
-.gh:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
+.gh { all: unset; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; min-height: var(--fd-touch); justify-content: space-between; gap: 2px 10px; width: 100%; cursor: pointer; border-radius: var(--fd-r-sm); }
 .gh .nm { font-weight: 500; font-size: var(--fd-fs-sub); min-width: 0; }
 .gh .am { font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .gh .chev { color: var(--fd-t3); margin-left: 6px; display: inline-block; transition: transform .15s; }
@@ -366,7 +361,7 @@ class FdReview extends HTMLElement {
       const cur = k === this._i;
       const c = sid === "check" ? 0 : openCount(sid);
       const done = sid !== "check" && c === 0 && k !== this._i;
-      return `<li><button type="button" class="stp${cur ? " cur" : ""}${done ? " done" : ""}" data-step="${k}" ${cur ? 'aria-current="step"' : ""}>
+      return `<li><button type="button" class="chip-btn stp${cur ? " cur" : ""}${done ? " done" : ""}" data-step="${k}" ${cur ? 'aria-current="step"' : ""}>
         <span class="n" aria-hidden="true">${done ? "✓" : k + 1}</span><span class="t">${e(tr("review.step." + sid))}</span>${c ? `<span class="k" aria-label="${e(tr("review.open_n", { n: c, amount: this._eur(this._counts(this._stepData(sid)).amount) }))}">${c}</span>` : ""}</button></li>`;
     }).join("")}</ol>`;
   }
@@ -458,7 +453,7 @@ class FdReview extends HTMLElement {
     metas.push(`<span class="muted">${e(g.source === "ai" || g.reason === "ai" ? tr("review.reason.ai") : this._reason(g))}</span>`);
     const bcount = !g.count ? tr("review.no_booking") : g.count === 1 ? tr("review.bookings_one") : tr("review.bookings", { n: g.count });
     return `<li class="card grp${g.confirmed ? " done" : ""}${this._hl.has(g.group_id) ? " hl" : ""}" data-g="${gid}"${busy ? ' aria-busy="true"' : ""}>
-      <button type="button" class="gh" data-toggle="${gid}" aria-expanded="${expanded}" aria-controls="bk-${gid}">
+      <button type="button" class="gh tap" data-toggle="${gid}" aria-expanded="${expanded}" aria-controls="bk-${gid}">
         <span class="nm">${e(g.label || g.key)} <span class="muted">· ${e(bcount)}</span></span>
         <span><span class="am">${e(this._eur(g.amount))}</span><span class="chev" aria-hidden="true">›</span></span></button>
       <div class="meta">${metas.join("")}</div>

@@ -93,8 +93,8 @@ class FdBudgetConfig extends HTMLElement {
   .bcc-label { color: var(--secondary-text-color); font-size: var(--fd-fs-body); flex: 0 0 auto; }
   .bcc-select { min-width: 0; max-width: 60%; background: var(--card-background-color);
     color: var(--primary-text-color); border: 1px solid var(--divider-color);
-    border-radius: var(--fd-r-sm); padding: 6px 10px; font-size: var(--fd-fs-body); }
-  @media (pointer: coarse) { .bcc-select { min-height: 44px; } }
+    border-radius: var(--fd-r-sm); min-height: 44px; padding: 6px 10px; font-size: var(--fd-fs-body); }
+  @media (hover: hover) { .bcc-select:hover { border-color: var(--primary-color); } }
   .bcc-missing { color: color-mix(in srgb, var(--warning-color, #ffa000) 50%, var(--primary-text-color)); font-size: var(--fd-fs-cap); overflow-wrap: anywhere; }
 </style>
 <div class="bcc">${rows}</div>

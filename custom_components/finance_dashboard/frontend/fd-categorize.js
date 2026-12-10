@@ -43,7 +43,7 @@ const CSS = `
 .fdc-txn .pick { display: flex; gap: 8px; align-items: center; }
 .fdc-txn .pick .fdc-btn { margin-top: 0; flex: none; }
 .fdc-btn:disabled { opacity: .5; cursor: default; }
-.fdc-txn select { flex: 1 1 auto; width: 100%; min-width: 0; min-height: 40px; padding: 0 8px; border: 1px solid var(--divider-color); border-radius: var(--fd-r-sm); background: var(--card-background-color); color: var(--primary-text-color); font: inherit; }
+.fdc-txn select { flex: 1 1 auto; width: 100%; min-width: 0; min-height: 44px; padding: 0 8px; border: 1px solid var(--divider-color); border-radius: var(--fd-r-sm); background: var(--card-background-color); color: var(--primary-text-color); font: inherit; }
 .fdc-cat { padding: 10px 12px; border: 2px dashed var(--divider-color); border-radius: var(--fd-r-md); min-height: 44px; box-sizing: border-box; transition: border-color .2s, background .2s; }
 .fdc-cat.over { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 8%, transparent); }
 .fdc-cat .cat-label { font-weight: 600; font-size: var(--fd-fs-cap); display: flex; align-items: center; gap: 6px; }
@@ -55,7 +55,11 @@ const CSS = `
 .fdc-learned h4 { margin: 0 0 6px; font-size: var(--fd-fs-cap); }
 .fdc-rule { font-size: var(--fd-fs-cap); color: var(--secondary-text-color); padding: 2px 0; }
 .fdc-none { color: var(--secondary-text-color); font-size: var(--fd-fs-cap); text-align: center; padding: 20px; }
-.fdc-btn { min-height: 40px; margin-top: 8px; padding: 0 16px; border: 0; border-radius: var(--fd-r-pill); background: color-mix(in srgb, var(--primary-color) 62%, #000); color: var(--text-primary-color, #fff); font: inherit; cursor: pointer; }
+.fdc-btn { min-height: 44px; margin-top: 8px; padding: 0 16px; border: 0; border-radius: var(--fd-r-pill); background: color-mix(in srgb, var(--primary-color) 62%, #000); color: var(--text-primary-color, #fff); font: inherit; cursor: pointer; }
+/* hover and pressed (#153), here because a Lovelace card has no SHARED_CSS */
+@media (hover: hover) { .fdc-btn:not(:disabled):hover { background: color-mix(in srgb, var(--primary-color) 53%, #000); } }
+.fdc-btn:not(:disabled):active { background: color-mix(in srgb, var(--primary-color) 45%, #000); scale: .98; }
+@media (prefers-reduced-motion: reduce) { .fdc-btn:not(:disabled):active { scale: none; } }
 `;
 
 class FdCategorize extends HTMLElement {

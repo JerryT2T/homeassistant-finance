@@ -233,10 +233,13 @@ class FinanceStatusChip extends HTMLElement {
   border-color: color-mix(in srgb, var(--chip-dg) 30%, transparent);
   background: color-mix(in srgb, var(--chip-dg) 6%, transparent);
 }
-.chip.error:hover {
-  border-color: color-mix(in srgb, var(--chip-dg) 50%, transparent);
-  background: color-mix(in srgb, var(--chip-dg) 10%, transparent);
+/* hover and pressed feedback of the clickable states (#153) */
+@media (hover: hover) {
+  .chip.warn:hover { background: color-mix(in srgb, var(--chip-wn) 14%, transparent); }
+  .chip.error:hover { background: color-mix(in srgb, var(--chip-dg) 12%, transparent); }
 }
+.chip.warn:active { background: color-mix(in srgb, var(--chip-wn) 20%, transparent); }
+.chip.error:active { background: color-mix(in srgb, var(--chip-dg) 18%, transparent); }
 
 /* The clickable states keep the 32px pill; an invisible 44px hit area around it gives
    the project's touch target (--fd-touch) without moving the dashboard layout. */

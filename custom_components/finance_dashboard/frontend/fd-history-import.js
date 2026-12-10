@@ -24,7 +24,7 @@ const MAX_BYTES = 5 * 1024 * 1024;
 const CSS = `
 :host { display: block; min-width: 0; }
 .root { color: var(--fd-t1); font-size: var(--fd-fs-body); line-height: 1.4; min-width: 0; }
-button, select { font: inherit; color: inherit; cursor: pointer; }
+select { font: inherit; color: inherit; cursor: pointer; }
 .muted { color: var(--fd-t2); font-size: var(--fd-fs-cap); margin: 0 0 8px; overflow-wrap: anywhere; }
 .note { padding: 12px; border-radius: var(--fd-r-md); background: var(--fd-sunk); color: var(--fd-t2); font-size: var(--fd-fs-cap); margin: 8px 0; overflow-wrap: anywhere; }
 .note h4 { margin: 0 0 4px; color: var(--fd-t1); font-size: var(--fd-fs-body); }
@@ -32,7 +32,6 @@ button, select { font: inherit; color: inherit; cursor: pointer; }
 .f { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; min-width: 0; }
 .f > label { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 select { box-sizing: border-box; min-height: var(--fd-touch); padding: 0 10px; border-radius: var(--fd-r-md); border: 1px solid var(--fd-line); background: var(--fd-card); max-width: 100%; }
-.btn:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a700); outline-offset: 2px; }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
 .err { color: var(--fd-danger-tx); font-size: var(--fd-fs-cap); overflow-wrap: anywhere; }

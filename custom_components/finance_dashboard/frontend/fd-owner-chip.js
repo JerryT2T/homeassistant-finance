@@ -31,10 +31,7 @@ const tr = (key, vars) => window._fd.tSync(key, vars);
 
 const CSS = `
 :host { display: inline-block; max-width: 100%; vertical-align: middle; }
-button { font: inherit; color: inherit; cursor: pointer; }
-button:focus-visible, input:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 28px; padding: 0 10px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: var(--fd-sunk); color: var(--fd-t1); font-size: var(--fd-fs-cap); font-weight: 500; }
-button.chip:hover { border-color: var(--fd-a500); }
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--fd-t3)); }
 .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .src { color: var(--fd-t2); font-weight: 400; white-space: nowrap; }
@@ -43,18 +40,12 @@ button.chip:hover { border-color: var(--fd-a500); }
 .pop { position: fixed; z-index: 60; box-sizing: border-box; width: min(320px, calc(100vw - 16px)); padding: 12px; border-radius: var(--fd-r-lg); background: var(--fd-card); color: var(--fd-t1); border: 1px solid var(--fd-line); box-shadow: var(--fd-sh2); font-size: var(--fd-fs-body); }
 .pop h5 { margin: 0 0 8px; font-size: var(--fd-fs-body); font-weight: 600; padding-right: 40px; }
 .opts { display: flex; flex-wrap: wrap; gap: 6px; }
-.opts .chip-btn { padding: 0 12px; }
 .opts .chip-btn[aria-checked="true"] kbd { color: inherit; border-color: currentColor; }
 .opts kbd { font: inherit; font-size: var(--fd-fs-cap); color: var(--fd-t2); border: 1px solid var(--fd-line); border-radius: var(--fd-r-xs); padding: 0 4px; }
 @media (pointer: coarse) { .opts kbd { display: none; } }
 .rem { display: flex; align-items: center; gap: 10px; margin-top: 10px; min-height: var(--fd-touch); color: var(--fd-t2); overflow-wrap: anywhere; }
-.rem .sw { box-sizing: border-box; flex: none; position: relative; width: 52px; min-width: 52px; height: 32px; border-radius: var(--fd-r-pill); border: 1px solid var(--fd-line); background: var(--fd-sunk); padding: 0; margin: 0; cursor: pointer; }
-.rem .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: var(--fd-t3); transition: transform .15s, background .15s; }
-.rem .sw[aria-checked="true"] { background: var(--fd-a-fill); border-color: var(--fd-a-fill); }
-.rem .sw[aria-checked="true"]::after { transform: translateX(20px); background: var(--fd-on-accent); }
-.rem .sw:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .msg { margin-top: 8px; color: var(--fd-danger-tx); font-size: var(--fd-fs-cap); }
-.x { position: absolute; top: 4px; right: 4px; min-width: var(--fd-touch); min-height: var(--fd-touch); border: 0; background: transparent; color: var(--fd-t2); font-size: var(--fd-fs-figure); }
+.x { position: absolute; top: 4px; right: 4px; color: var(--fd-t2); font-size: var(--fd-fs-figure); }
 .scrim { position: fixed; inset: 0; z-index: 59; background: transparent; }
 @media (max-width: 519px) {
   .pop { left: 0 !important; right: 0; bottom: 0; top: auto !important; width: auto; border-radius: var(--fd-r-xl) var(--fd-r-xl) 0 0; padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
@@ -177,7 +168,7 @@ class FdOwnerChip extends HTMLElement {
     const edit = this.editable && this._o.ledgerId;
     const aria = `${this._ownerLabel()}${hint ? ", " + hint : ""}`;
     this.shadowRoot.innerHTML = `${this._style}${edit
-      ? `<button type="button" class="chip${o ? "" : " open"}" aria-haspopup="dialog" aria-expanded="${this._open}" aria-label="${e(aria)}" data-tip="${e(tr("ownchip.title"))}">${inner}</button>`
+      ? `<button type="button" class="chip hit${o ? "" : " open"}" aria-haspopup="dialog" aria-expanded="${this._open}" aria-label="${e(aria)}" data-tip="${e(tr("ownchip.title"))}">${inner}</button>`
       : `<span class="chip${o ? "" : " open"}">${inner}</span>`}${this._open ? this._popHtml() : ""}`;
     const b = this.shadowRoot.querySelector("button.chip");
     if (b) b.addEventListener("click", (ev) => { ev.stopPropagation(); this._toggle(); });
@@ -196,7 +187,7 @@ class FdOwnerChip extends HTMLElement {
     const opts = this._optList().map((x, i) => `<button type="button" class="chip-btn" role="radio" aria-checked="${x.v !== null && x.v === this._o.owner}" data-v="${x.v === null ? "" : e(x.v)}" data-auto="${x.v === null ? 1 : 0}" style="--c:${x.c}" ${this._busy ? "disabled" : ""}><span class="dot" style="--c:${x.c}" aria-hidden="true"></span>${e(x.l)}${i < 9 ? `<kbd aria-hidden="true">${i + 1}</kbd>` : ""}</button>`).join("");
     const rem = this._o.merchant ? `<div class="rem"><button type="button" class="sw" role="switch" id="rem" aria-checked="${!!this._remember}" aria-labelledby="remt"></button><span id="remt">${e(tr("ownchip.remember", { merchant: this._o.merchant }))}</span></div>` : "";
     return `<div class="scrim" id="scrim"></div><div class="pop" role="dialog" aria-label="${e(tr("ownchip.title"))}" id="pop">
-<button type="button" class="x" id="x" aria-label="${e(tr("ownchip.close"))}">×</button>
+<button type="button" class="ib x" id="x" aria-label="${e(tr("ownchip.close"))}">×</button>
 <h5>${e(tr("ownchip.title"))}</h5><div class="opts" role="radiogroup" aria-label="${e(tr("ownchip.title"))}">${opts}</div>${rem}
 ${this._msg ? `<div class="msg" role="alert">${e(this._msg)}</div>` : ""}</div>`;
   }

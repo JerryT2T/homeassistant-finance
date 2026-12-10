@@ -82,7 +82,7 @@ def test_cards_come_from_the_shared_class() -> None:
         if path.name == "fd-shared-styles.js":
             continue
         for sel, body in _css_rules(path.read_text(encoding="utf-8")):
-            where = f"{path.name}: {sel} - use class=\"card\" and keep only spacing here"
+            where = f'{path.name}: {sel} - use class="card" and keep only spacing here'
             if re.search(r"(^|[\s>])\.card$", sel):
                 assert not drawn.search(body), where
             own_box = (
@@ -200,3 +200,120 @@ def test_subpage_motion_and_scroll_restore() -> None:
     chip = _src("finance-status-chip.js")
     assert re.search(r"prefers-reduced-motion: reduce\)\s*\{\s*\.spinner", chip)
     assert "transition: width" not in _src("fd-questions.js")
+
+
+CONTROLS = r"\.(?:btn|chip-btn|seg|sw|ib|lnk)"
+
+
+def _flat_rules(src: str) -> list[tuple[str, str]]:
+    """(one selector, declarations), rules inside @media and @container included."""
+    src = re.sub(r"/\*.*?\*/", "", src, flags=re.S)
+    out = []
+    for sels, body in re.findall(r"([^{};`]*)\{([^{}]*)\}", src):
+        out += [(s.strip(), body) for s in re.split(r",(?![^(]*\))", sels) if s.strip()]
+    return out
+
+
+def test_controls_are_drawn_once() -> None:
+    """#153: button, chip, segment, switch, icon button and link look the same on every page."""
+    shared = _src("fd-shared-styles.js")
+    for rule in (".btn {", ".chip-btn {", ".seg {", ".seg > button {", ".sw {", ".ib {", ".lnk {"):
+        assert len(re.findall(r"^" + re.escape(rule), shared, re.M)) == 1, rule
+    target = re.compile(rf"{CONTROLS}(?![\w-])[^\s>+~]*(?:\s*>?\s*button(?![\w-])[^\s>+~]*)?$")
+    look = re.compile(
+        r"(?<![-\w])(background(?:-color)?|color|font-weight|min-height|height|transition"
+        r"|border|box-shadow|opacity|outline):"
+    )
+    # the AI button inside a text field: smaller to fit, .hit gives it the 44px target
+    allowed = {("fd-contracts.js", ".aib.btn")}
+    for path in sorted(FRONTEND.glob("*.js")):
+        if path.name == "fd-shared-styles.js":
+            continue
+        for sel, body in _flat_rules(path.read_text(encoding="utf-8")):
+            if not target.search(sel) or (path.name, sel) in allowed or "[aria-busy" in sel:
+                continue
+            found = look.findall(body)
+            assert not found, f"{path.name}: {sel} sets {found} - that belongs to the shared class"
+
+
+def test_control_look_alikes_stay_gone() -> None:
+    """#153: the per-page copies of the shared controls."""
+    gone = {
+        "fd-contracts.js": r"fbtn",
+        "fd-home.js": r"sgc",
+        "fd-questions.js": r"primary|ghost|toggle|link",
+        "fd-cycle-detail.js": r"link",
+    }
+    for name, classes in gone.items():
+        assert not re.search(rf'class="(?:{classes})["\s]', _src(name)), name
+    assert 'class="btn" data-act="planwizard"' in _src("fd-budget-plan.js")
+
+
+def test_every_control_is_a_44px_target() -> None:
+    """#153: no control shrinks its target, whatever its look."""
+    shared = _src("fd-shared-styles.js")
+    base = re.search(
+        r"^:where\(button, select, summary, textarea, input[^{]*\{([^}]*)\}", shared, re.M
+    )
+    assert base is not None and "min-height: var(--fd-touch)" in base.group(1)
+    assert "@media (pointer: coarse) { .btn.sm { min-height: var(--fd-touch); } }" in shared
+    # these look smaller; the note says where the target comes from
+    smaller = {
+        ("fd-contracts.js", "aib"): 'class="btn ghost sm hit aib"',
+        ("fd-owner-chip.js", "chip"): "chip hit",
+        ("finance-status-chip.js", "chip"): '.chip[role="button"]::before',
+    }
+    tag = re.compile(r"<(?:button|select|summary|textarea|a|label)\b[^>]*?class=\"([^\"]*)\"")
+    for path in sorted(FRONTEND.glob("*.js")):
+        if path.name == "fd-shared-styles.js":
+            continue
+        src = path.read_text(encoding="utf-8")
+        used = {c for m in tag.findall(src) for c in re.findall(r"[a-z][\w-]*", m)}
+        for sel, body in _flat_rules(src):
+            last = re.split(r"[\s>+~]+", sel)[-1]
+            if "::" in last or "clip-path:" in body or "clip:" in body:  # not a target at all
+                continue
+            hits = [c for c in re.findall(r"\.([\w-]+)", last) if c in used]
+            if not hits and not re.match(r"(button|select|summary|textarea)\b", last):
+                continue
+            for px in re.findall(r"(?<![-\w])(?:min-|max-)?height:\s*(\d+)px", body):
+                if int(px) >= 44:
+                    continue
+                note = next((v for c in hits if (v := smaller.get((path.name, c)))), None)
+                assert note and note in src, f"{path.name}: {sel} is {px}px high (min. 44px)"
+
+
+def test_every_control_reacts_to_hover_and_press() -> None:
+    """#153: one shared tint; hover never sticks on a touch screen."""
+    shared = _src("fd-shared-styles.js")
+    every = r":is\(button, summary, a\[href\], \[role=\"button\"\], \.chip-btn, \.tap\)"
+    assert re.search(every + r":not\([^{]*:hover \{\s*background-image: [^;]*--fd-hover", shared)
+    assert re.search(
+        every + r":not\([^{]*:active[^{]*\{\s*background-image: [^;]*--fd-press", shared
+    )
+    assert re.search(r"prefers-reduced-motion: reduce\) \{\s*:host \{ --fd-dip: 1; \}", shared)
+    for path in sorted(FRONTEND.glob("*.js")):
+        src = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.S)
+        media = re.compile(r"@media \(hover: hover\)[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}")
+        src = media.sub("", src)
+        for sel, _ in _flat_rules(src):
+            if sel.startswith("[data-tip"):  # the tooltip's own :not(:hover)
+                continue
+            assert ":hover" not in sel, f"{path.name}: {sel} - put it inside @media (hover: hover)"
+
+
+def test_one_focus_ring() -> None:
+    """#153: a component may pull the ring inward, never restyle or remove it on a control."""
+    shared = _src("fd-shared-styles.js")
+    ring = re.search(r"^button:focus-visible,(.*?)\}", shared, re.M | re.S)
+    assert ring is not None and "outline: 2px solid var(--fd-a700)" in ring.group(1)
+    # receive focus only from script (dialog, list, page heading); the status chip has no SHARED_CSS
+    scripted = {".sheet:focus", "#list:focus", ".ttl h1:focus", ".ttl h1:focus-visible"}
+    for path in sorted(FRONTEND.glob("*.js")):
+        if path.name in ("fd-shared-styles.js", "finance-status-chip.js"):
+            continue
+        for sel, body in _flat_rules(path.read_text(encoding="utf-8")):
+            if ":focus" in sel and sel not in scripted:
+                assert not re.search(r"outline(?:-color|-style|-width)?:", body), (
+                    f"{path.name}: {sel}"
+                )

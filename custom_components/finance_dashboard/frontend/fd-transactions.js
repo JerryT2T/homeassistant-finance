@@ -34,9 +34,7 @@ const tr = (key, vars) => window._fd.tSync(key, vars);
 const CSS = `
 :host { display: block; min-width: 0; }
 .root { container: tx / inline-size; color: var(--fd-t1); font-size: var(--fd-fs-body); line-height: 1.4; min-width: 0; }
-button, input, select { font: inherit; color: inherit; }
-button { cursor: pointer; }
-button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
+input, select { font: inherit; color: inherit; }
 .muted { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .empty { padding: 24px 12px; text-align: center; color: var(--fd-t2); }
 .empty .btn { margin-top: 10px; }
@@ -47,7 +45,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .filters .btn { flex: 0 0 auto; }
 .exerr { flex: 1 0 100%; margin: 0; }
 .qf { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
-.qf .chip-btn { font-size: var(--fd-fs-cap); }
 .exerr:empty { display: none; }
 @media (max-width: 1023px) { #export, .exerr { display: none; } }
 /* Paging scrolls here: clear of the sticky page header. */
@@ -88,8 +85,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .pager { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 8px; border-top: 1px solid var(--fd-line); }
 .pager .btns { display: flex; gap: 6px; }
 .row[data-i] { cursor: pointer; border-radius: var(--fd-r-sm); }
-.row[data-i]:hover { background: var(--fd-sunk); }
-.row[data-i]:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: -2px; }
+.row[data-i]:focus-visible { outline-offset: -2px; }
 .row .cat { color: var(--fd-t2); font-size: var(--fd-fs-cap); overflow-wrap: anywhere; }
 .row .cat i { font-style: normal; }
 .row .lb { grid-column: 1 / -1; min-width: 0; }
@@ -100,9 +96,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .dlg h3 { margin: 0 0 2px; font-size: var(--fd-fs-sub); font-weight: 500; overflow-wrap: anywhere; }
 .dlg .sec { margin: 12px 0 4px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .pick { display: flex; flex-wrap: wrap; gap: 6px; }
-.pick .chip-btn { font-size: var(--fd-fs-cap); }
-.pick input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
-.pick label:has(input:focus-visible) { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .newrow { display: flex; gap: 8px; margin-top: 8px; }
 .newrow select { flex: 1 1 auto; min-width: 0; min-height: var(--fd-touch); padding: 0 8px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); background: var(--fd-page); color: var(--fd-t1); font: inherit; }
 .newrow input { flex: 1 1 auto; min-width: 0; box-sizing: border-box; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); background: var(--fd-page); color: var(--fd-t1); }
