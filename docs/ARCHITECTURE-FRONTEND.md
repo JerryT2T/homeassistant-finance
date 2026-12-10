@@ -36,7 +36,7 @@ are separate and not part of the panel. None of them reads sensor attributes: `f
 drives the split/remainder select entities and takes its option list from them. They sit on a dashboard next to
 other cards, so they keep Home Assistant's `<ha-card>` (the status chip is a bare pill) and never use the panel's
 `.card`. They have no SHARED_CSS: each puts `window._fd.SCALE_TOKENS` on its own element to get the type and
-radius scale.
+radius scale; the two that move add `MOTION_TOKENS` and their own reduced-motion rule.
 
 ## Start (`fd-home.js`)
 
@@ -58,7 +58,7 @@ Horizons (person view = own items only; household view = shared pots + persons a
 |---|---|
 | Heute | coloured "noch frei" figure with the verdict pill of the Zyklus hero (Gut dabei / Knapp im Rahmen / Über dem Rahmen; none without a budget or income to judge by), meter of what is left, today's spend, per day; "Deine/Gemeinsame Töpfe" with "+", one sentence on what a pot is and up to two suggestion chips (or "+ Neuer Topf") when empty; persons totals in the household view |
 | Woche | verdict band with the same verdict pill, carry-over "+x € aus KW nn mitgenommen", day bars vs. the Soll line, thin dashed zero-carry line, day amounts for past days only, "wird diese Woche noch abgebucht" |
-| Zyklus | **hero** (free money = budget − spent until cycle end, verdict pill + distance to the Soll line, bar from 0 to the budget with one dashed line = today's Soll, labelled with the day above and the Soll amount below; ONE row of three KPI tiles under a scope label ("Deine Töpfe", "Dein Budget aus dem Haushaltsplan", "Deine Konten", household variants); household with pots: shared pots + each person's own pots; ⓘ flips to the cycle rule), Fixkosten gedeckt or "Plan fehlt", then two columns: **ledger** of the last 14 days by day (`recent` in `/home`, admin only; link "Alle Buchungen" to fd-transactions) and Als Nächstes (top 3 + mehr) + one **Einrichten · N offen** strip (hidden on phones unless a blocker) replacing the setup cards; fd-cycle-detail under the grid (mobile, as a named-scope list, not a second tile row) or in the desktop cards below; when the hero already shows the same scope and cycle (person view without pots or plan, `cycle.start/end` = `cycle.household_start/end`, this cycle's income) fd-cycle-detail gets `nostrip` and is left out on phones |
+| Zyklus | **hero** (free money = budget − spent until cycle end, verdict pill + distance to the Soll line, bar from 0 to the budget with one dashed line = today's Soll, labelled with the day above and the Soll amount below; ONE row of three KPI tiles under a scope label ("Deine Töpfe", "Dein Budget aus dem Haushaltsplan", "Deine Konten", household variants); household with pots: shared pots + each person's own pots; ⓘ flips to the cycle rule), "Fixkosten gedeckt" (only with a plan), then two columns: **ledger** of the last 14 days by day (`recent` in `/home`, admin only and left out for members; link "Alle Buchungen" to fd-transactions) and Als Nächstes (top 3 + mehr) + the one **Einrichten · N offen** strip; fd-cycle-detail under the grid (mobile, as a named-scope list, not a second tile row) or in the desktop cards below; when the hero already shows the same scope and cycle (person view without pots or plan, `cycle.start/end` = `cycle.household_start/end`, this cycle's income) fd-cycle-detail gets `nostrip` and is left out on phones |
 | Jahr | Jan–Dec status squares of the calendar year ("keine Daten" for empty months), vs. Vorjahr, entries Verträge · Vergleich · Haushaltsplan |
 
 **Spielraum without pots** (spec § 1.4): with no pot budget the screen never collapses to "Noch keine Töpfe".
@@ -67,10 +67,16 @@ else `GET household_summary?cycle=current[&view=person]` — the viewer's own ow
 household totals (household view): income − expenses, Soll-Linie over the cycle, "Gehalt erwartet am …" while
 income is pending.
 
-Setup lives in the one **Einrichten · N offen** strip on Heute, Woche and Zyklus (#178): wizard not completed,
-accounts unassigned (→ Einstellungen › accounts), no pots yet. A full setup card above the content remains only
-for the blocking case — no bank connected (wizard CTA while it is open, else "Bank verbinden"). Empty cards
-(Rücklagen, Töpfe) say in one sentence what they would show and offer their one action.
+Setup lives in the one **Einrichten · N offen** strip on Heute, Woche and Zyklus (#178), on every width: wizard
+not completed, accounts unassigned (→ Einstellungen › accounts), no pots yet and, on Zyklus (the payload that says
+so), no plan. It is a `<details>`, closed by default, and "Für jetzt ausblenden" hides its current hints for the session
+(`sessionStorage` `fd_home_strip_off`; a new hint brings it back). A full setup card above the content remains only
+for the blocking case — no bank connected (wizard CTA while it is open, else "Bank verbinden").
+
+An empty card either says in one sentence what it will show and offers its one action (Als Nächstes → Verträge,
+Buchungen → Datenstand, Rücklagen, Töpfe, Konten, Jahresbilanz), or is left out (a pot's history without carry-over,
+fixed/variable and plan-vs-actual without data, Budget anpassen with fewer than two pots). A member never gets an
+action the backend would refuse: no setup, plan or import buttons, and pot buttons only for their own pots.
 
 Desktop side column (`@container ≥ 760 px`, purple ◆ marker):
 
@@ -95,8 +101,10 @@ Desktop side column (`@container ≥ 760 px`, purple ◆ marker):
 
 Opening a subpage pushes a history entry `#sub=<target>`; browser back and the header's back button close it, and
 a reload with the hash reopens it. Esc closes it too. A subpage opened by the user fades up (`#viewSub.enter`), its
-body reserves 60vh so the loading state does not shift the page, focus lands on its title, and closing it scrolls
-Start back to where it was. Legacy close events `fd-questions-close` and
+body reserves 60vh so the loading state does not shift the page, focus lands on its title. Closing it shows Start at
+once, scrolled back to where it was; the subpage fades out over it (`#viewSub.leave`: fixed, inert, emptied when the
+fade or a 400 ms timer ends, and before the next subpage opens). Every subpage uses the shell's width (1200 px);
+Fragen centres its cards in a 560 px column inside it. Legacy close events `fd-questions-close` and
 `fd-freshness-back` are honoured.
 
 The Haushaltsplan subpage gets its actuals from `GET /household_summary` (mapped onto the `data` shape
@@ -132,7 +140,7 @@ Settings -> Konten (`fd-settings.js`) offers per account one person OR Haushalt 
 | Event | Source | Handled by | Purpose |
 |---|---|---|---|
 | `fd-navigate {target, section?}` | fd-home, fd-freshness, fd-subpage-header, fd-cycle-detail, fd-settings, … | shell | subpage router (above) |
-| `fd-open-plan-wizard` | fd-setup (done step), fd-home, fd-budget-plan, fd-cycle-detail | shell | open the plan wizard ("Haushaltsplan erstellen"); entry points show the expected date instead of a button while `GET /plan_wizard/gate` is not ready |
+| `fd-open-plan-wizard` | fd-setup (done step), fd-home, fd-budget-plan | shell | open the plan wizard ("Haushaltsplan erstellen"); entry points show the expected date instead of a button while `GET /plan_wizard/gate` is not ready |
 | `fd-refresh-requested` | fd-freshness | shell | Neu importieren (attended bank fetch) |
 | `fd-reprocess-requested` | fd-freshness | shell | Aktualisieren (`POST /reprocess`) |
 | `fd-toast {message, type}` | any | shell | toast host |
@@ -214,8 +222,19 @@ the same `?v=<VERSION>` query for cache-busting.
   4.3:1 on `--fd-sunk` / `--fd-a50` in the default light theme. It holds at least 4.5:1 on the card, the page and
   every tint (`tests/test_contrast_tokens.py`). Captions are never dimmed with `opacity`. `--fd-t3` is for decoration
   (chevrons, dots), never for text.
-- Motion (#152): durations and easing come from `--fd-dur-fast/--fd-dur/--fd-dur-slow` and `--fd-ease`; progress
-  bars grow by `transform`, not `width`; the global `prefers-reduced-motion` rule in SHARED_CSS stops the rest.
+- Motion (#152): `MOTION_TOKENS` in fd-shared-styles is the only place a duration or easing is a number:
+  `--fd-dur-fast/--fd-dur/--fd-dur-slow`, `--fd-ease`, one named token per long loop (`-spin`, `-shimmer`, `-pop`,
+  `-star`, `-confetti`) and the delays (`--fd-delay-*`). The `prefers-reduced-motion` rule in SHARED_CSS stops
+  everything. `tests/test_design_system.py` holds the rules below.
+  - Layers: a `.scrim` fades in, the `.sheet`/`.dlg` on it and a `.pop` rise. This runs once per node, so a component
+    that repaints an open layer keeps the node (or marks the new one `.still`). Closing goes through
+    `window._fd.leaveLayer(el, slot)`: the layer stays for one short fade as an inert picture without ids or
+    data attributes, so nothing finds or clicks it.
+  - Bars: `window._fd.fillBar(key, ratio, color)` draws the fill in a positioned track (clipped, scaled with
+    `transform`), `playFills(root, map)` after the paint grows it from its last value; an unchanged bar stays still.
+    Stacked bars size their parts by width and do not move.
+  - Loading: `window._fd.skeleton(text, shape)` draws blocks of about the coming size (one letter each: `s` row,
+    `m` card, `l` tall card); the text is for screen readers.
 
 ## Security
 

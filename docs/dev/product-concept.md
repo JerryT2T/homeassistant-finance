@@ -36,6 +36,20 @@ real-time, blaming a person for spending.
 
 Not chosen for now: voice answers, tax export.
 
+### The three status words
+
+Spending is judged against the **target line** (Soll): the budget of the period, spread evenly over
+its days, up to today. `pots.status_for` and `_statusOf` in `fd-home.js` hold the limits.
+
+| Word | When |
+|---|---|
+| Gut dabei / passt | spent up to the target line |
+| Knapp im Rahmen / knapp | up to 110 % of it |
+| Über dem Rahmen / drüber | above that, and always once the free money is below zero |
+
+Without a budget or an income to judge by there is no word. The plan page compares whole positions
+instead of a day's target, so it allows 2 % rounding before "knapp"; its upper limit is the same.
+
 ## Household and privacy
 
 - N persons supported; presentation optimised for two.

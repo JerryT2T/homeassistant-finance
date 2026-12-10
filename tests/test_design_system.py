@@ -1,4 +1,4 @@
-"""Static guards for the design system (#152, #153, #154, #181, #182).
+"""Static guards for the design system (#152, #153, #154, #178, #181, #182, #183).
 
 The frontend has no JS test runner; these read the component sources and keep
 the shared tokens and classes from drifting back into per-component copies.
@@ -342,3 +342,145 @@ def test_one_focus_ring() -> None:
                 assert not re.search(r"outline(?:-color|-style|-width)?:", body), (
                     f"{path.name}: {sel}"
                 )
+
+
+# ---- Motion (#152) ---------------------------------------------------------
+def _no_comments(src: str) -> str:
+    return re.sub(r"^\s*//.*$", "", re.sub(r"/\*.*?\*/", "", src, flags=re.S), flags=re.M)
+
+
+def test_motion_uses_the_tokens() -> None:
+    """#152: every duration and easing is a token; only the token block holds numbers."""
+    tokens = re.search(r"MOTION_TOKENS = `(.*?)`", _src("fd-shared-styles.js"), re.S)
+    assert tokens is not None
+    defined = set(re.findall(r"(--fd-[\w-]+)\s*:", tokens.group(1)))
+    for path in sorted(FRONTEND.glob("*.js")):
+        src = _no_comments(path.read_text(encoding="utf-8")).replace(tokens.group(0), "")
+        for decl in re.findall(r"(?:transition|animation)[\w-]*\s*:\s*[^;}`]+", src):
+            if "0.01ms !important" in decl:  # the reduced-motion rule
+                continue
+            # an inline `--x:${n}s` the sheet reads, e.g. a random confetti duration, is no literal
+            literal = re.search(r"(?<![\w.-])\d*\.?\d+m?s\b", decl)
+            assert literal is None, f"{path.name}: {decl} - use a --fd-dur-*/--fd-delay-* token"
+            easing = re.search(r"(?<![\w-])(ease(-in)?(-out)?|cubic-bezier|steps)(?![\w-])", decl)
+            assert easing is None, f"{path.name}: {decl} - use --fd-ease or --fd-ease-pop"
+        used = set(re.findall(r"var\((--fd-(?:dur|delay|ease)[\w-]*)", src))
+        assert used <= defined, f"{path.name}: undefined motion token {used - defined}"
+
+
+def test_every_shadow_root_honours_reduced_motion() -> None:
+    """#152: the shared rule travels with SHARED_CSS; a Lovelace card that moves brings its own."""
+    shared = _src("fd-shared-styles.js")
+    rule = re.search(
+        r"prefers-reduced-motion: reduce\) \{[^}]*\}\s*\*,\s*\*::before[^{]*\{([^}]*)\}", shared
+    )
+    assert rule is not None and "animation-duration: 0.01ms !important" in rule.group(1)
+    for path in sorted(FRONTEND.glob("*.js")):
+        src = _no_comments(path.read_text(encoding="utf-8"))
+        moves = bool(re.search(r"(?:transition|animation)[\w-]*\s*:", src))
+        if path.name in LOVELACE_CARDS:
+            if moves:
+                assert "MOTION_TOKENS" in src, f"{path.name}: moves without the motion tokens"
+                assert "prefers-reduced-motion: reduce" in src, (
+                    f"{path.name}: no reduced-motion rule"
+                )
+        elif moves or "attachShadow(" in src:
+            assert "SHARED_CSS" in src, f"{path.name}: shadow root without SHARED_CSS"
+
+
+def test_layers_open_and_close_the_same_way() -> None:
+    """#152: one enter animation for every scrim, sheet, dialog and popover; closing fades."""
+    shared = _src("fd-shared-styles.js")
+    assert re.search(r"^\.scrim \{ animation: fd-fade ", shared, re.M)
+    assert re.search(
+        r"^\.scrim > :is\(\.sheet, \.dlg\), \.pop \{ animation: fd-rise ", shared, re.M
+    )
+    for path in sorted(FRONTEND.glob("*.js")):
+        if path.name == "fd-shared-styles.js":
+            continue
+        src = _no_comments(path.read_text(encoding="utf-8"))
+        for sel, body in _flat_rules(src):
+            if re.search(r"\.(?:scrim|sheet|dlg|pop)$", sel):
+                assert "animation" not in body, f"{path.name}: {sel} animates itself"
+        if re.search(r"class=\\?\"scrim", src) or '"scrim"' in src:
+            assert "leaveLayer(" in src, f"{path.name}: its layer does not fade out (leaveLayer)"
+
+
+def test_closed_layers_cannot_get_stuck() -> None:
+    """#152: an exit is cut short by a timer and skipped under reduced motion."""
+    shared = _src("fd-shared-styles.js")
+    layer = re.search(r"^function leaveLayer\(.*?^\}", shared, re.M | re.S).group(0)
+    assert "if (calm())" in layer and "setTimeout(" in layer and "inert = true" in layer
+    shell = _src("finance-dashboard-panel.js")
+    close = re.search(r"\n  _closeSub\(\) \{(.*?)\n  \}\n", shell, re.S).group(1)
+    assert "calm()" in close and "setTimeout(() => this._endLeave()" in close
+    assert "host.inert = true" in close, "the fading subpage must not take input"
+    opened = re.search(r"\n  _openSub\(.*?\) \{(.*?)\n  \}\n", shell, re.S).group(1)
+    assert "this._endLeave()" in opened, "opening again must end a running exit"
+    assert re.search(r"#viewSub\.leave \{[^}]*pointer-events: none", shell)
+
+
+def test_bars_grow_by_transform() -> None:
+    """#152: a fill is fillBar() + playFills(); only a stacked bar sizes its parts by width."""
+    stacked = {"fd-cycle-detail.js": 1, "fd-home.js": 2}
+    for path in sorted(FRONTEND.glob("*.js")):
+        src = _no_comments(path.read_text(encoding="utf-8"))
+        lines = [ln for ln in src.splitlines() if re.search(r"style=\\?\"width:\$\{", ln)]
+        assert len(lines) <= stacked.get(path.name, 0), (
+            f"{path.name}: use fillBar():\n" + "\n".join(lines)
+        )
+        assert not re.search(r"transition(?:-property)?:[^;}]*\b(?:width|height)\b", src), path.name
+        if "fillBar(" in src and path.name != "fd-shared-styles.js":
+            assert "playFills(" in src, f"{path.name}: fillBar() without playFills()"
+
+
+def test_loading_pages_keep_their_place() -> None:
+    """#152: a page that loads shows blocks of the coming size, not one line that jumps."""
+    pages = "home contracts transactions budget-plan benchmark review freshness settings questions"
+    for page in f"{pages} cycle-detail history-import".split():
+        name = f"fd-{page}.js"
+        src = _src(name)
+        assert "skeleton(" in src, f"{name}: no skeleton while loading"
+        line = re.search(r"class=\"(?:msg|empty|muted)\"[^>]*>\$\{[^}]*loading\"\)", src)
+        assert line is None, f"{name}: one-line loading state"
+
+
+def test_subpages_share_one_width() -> None:
+    """#183: the shell sets the width; a subpage's frame never narrows it."""
+    shell = _src("finance-dashboard-panel.js")
+    assert re.search(r"^\.fd \{[^}]*max-width: 1200px", shell, re.M)
+    # full-screen layers of their own, and a chip
+    other = ("fd-setup.js", "fd-plan-wizard.js", "fd-owner-chip.js")
+    for path in sorted(FRONTEND.glob("fd-*.js")):
+        if path.name in other:
+            continue
+        for sel, body in _flat_rules(_no_comments(path.read_text(encoding="utf-8"))):
+            if sel in (":host", ".root"):
+                assert not re.search(r"(?<![\w-])max-width", body), (
+                    f"{path.name}: {sel} has its own width"
+                )
+
+
+# ---- Start (#178) ----------------------------------------------------------
+def test_status_words_share_their_limits() -> None:
+    """#178: "Knapp" ends at 110 % of the target line, in Python and in the panel alike."""
+    pots = (FRONTEND.parent / "pots.py").read_text(encoding="utf-8")
+    tolerance = float(re.search(r"^KNAPP_TOLERANCE = ([\d.]+)", pots, re.M).group(1))
+    fn = re.search(
+        r"\n  _statusOf\(spent, linear\) \{(.*?)\n  \}\n", _src("fd-home.js"), re.S
+    ).group(1)
+    assert (
+        float(re.search(r"linear \* ([\d.]+) \? \"knapp\" : \"over\"", fn).group(1))
+        == 1 + tolerance
+    )
+    concept = (ROOT / "docs" / "dev" / "product-concept.md").read_text(encoding="utf-8")
+    assert "110 %" in concept, "docs/dev/product-concept.md names the limit of 'Knapp im Rahmen'"
+
+
+def test_setup_hints_live_in_one_strip() -> None:
+    """#178: one collapsible strip for every setup hint; it can be dismissed for the session."""
+    src = _src("fd-home.js")
+    assert src.count('<details class="strip"') == 1
+    assert 'data-act="stripoff"' in src and "sessionStorage" in src
+    for hint in ("wizard", "connect", "assign", "pot", "plan", "history"):
+        assert f'add("{hint}"' in src, f"the {hint} hint left the strip"
