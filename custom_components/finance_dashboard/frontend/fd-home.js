@@ -35,6 +35,7 @@ const HORIZONS = ["today", "week", "cycle", "year"];
 const DISMISS_KEY = "fd_home_dismissed_suggestions";
 const INSIGHT_KEY = "fd_home_dismissed_insights";
 const INSIGHT_KEEP = 50;
+const STRIP_KEY = "fd_home_strip_off";
 const SUGGEST_SKIP = { has: (k) => k === "other" || k === "transfers" || String(k).startsWith("income") };
 const CONTRACT_CATS = new Set(["housing_cold", "housing_warm", "media", "finance", "health"]);
 // What identifies a control across a repaint (window._fd.focusKey): a repaint
@@ -99,7 +100,6 @@ const CSS = `
 .big { font-size: var(--fd-fs-display); font-weight: 500; line-height: 1.05; color: var(--cfg, var(--fd-t1)); overflow-wrap: anywhere; }
 .cap { margin-top: 4px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .meter { position: relative; height: 12px; margin: 14px 0 6px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); overflow: hidden; }
-.meter > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: var(--fd-r-pill); background: var(--c); }
 .pot { display: grid; grid-template-columns: 4px minmax(0, 1fr) auto; align-items: center; column-gap: 10px; padding: 9px 0; }
 .pot + .pot { border-top: 1px solid var(--fd-line); }
 .pot > i { align-self: stretch; border-radius: var(--fd-r-pill); background: var(--c); }
@@ -142,9 +142,7 @@ const CSS = `
 .info { margin: -10px 0 -10px -6px; color: var(--fd-a-tx); font-size: var(--fd-fs-sub); vertical-align: middle; }
 .know { display: flex; gap: 10px; align-items: flex-start; border-left: 4px solid var(--fd-a500); }
 .know b { display: block; margin-bottom: 2px; font-size: var(--fd-fs-cap); letter-spacing: .06em; text-transform: uppercase; color: var(--fd-a-tx); }
-.cmp { height: 8px; margin: 4px 0; border-radius: var(--fd-r-pill); background: var(--fd-sunk); overflow: hidden; }
-.cmp i { display: block; height: 100%; border-radius: var(--fd-r-pill); background: var(--fd-a500); }
-.cmp.prev i { background: var(--fd-t3); }
+.cmp { position: relative; height: 8px; margin: 4px 0; border-radius: var(--fd-r-pill); background: var(--fd-sunk); }
 .ygrid { display: block; }
 .yrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .ycap { font-size: var(--fd-fs-cap); color: var(--fd-t2); margin: -2px 0 4px; }
@@ -267,7 +265,6 @@ select { appearance: none; -webkit-appearance: none; padding-right: 32px; backgr
 .hist .hb { fill: var(--fd-a500); }
 .hist .hb.over { fill: var(--fd-over); }
 .hist .hl { stroke: var(--fd-t3); stroke-width: 1; stroke-dasharray: 2 2; }
-.hist-none { font-size: var(--fd-fs-cap); }
 .hcarry { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; font-size: var(--fd-fs-cap); min-width: 0; }
 .hcarry > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .hcarry .btns { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -299,7 +296,6 @@ select { appearance: none; -webkit-appearance: none; padding-right: 32px; backgr
 .hchart { display: flex; align-items: center; gap: 8px; margin: 32px 0 30px; }
 .hchart > .ax { flex: none; font-size: var(--fd-fs-cap); color: var(--fd-t2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .hbar { position: relative; flex: 1; min-width: 0; height: 10px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); }
-.hbar > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: var(--fd-r-pill); background: var(--bar, var(--fd-a500)); }
 .hbar > .tg { position: absolute; top: -8px; bottom: -8px; width: 0; margin-left: -1px; border-left: 2px dashed var(--fd-t1); }
 .hbar .lbl { position: absolute; margin: 0; font-size: var(--fd-fs-cap); color: var(--fd-t1); white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* Labels sit at the line but never leave the bar: anchored left early in the cycle, right late. */
@@ -315,12 +311,13 @@ select { appearance: none; -webkit-appearance: none; padding-right: 32px; backgr
 .kpi b { display: block; font-size: var(--fd-fs-title); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hl-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
 .hl-side { min-width: 0; }
+.hl-grid.one { grid-template-columns: minmax(0, 1fr); }
 .moreset { grid-column: 1 / -1; margin-bottom: 12px; }
-.moreset > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: var(--fd-touch); margin: 0; padding: 0 14px; font-weight: 500; cursor: pointer; list-style: none; }
-.moreset > summary::-webkit-details-marker { display: none; }
-.moreset > summary::after { content: "\\25B8"; color: var(--fd-t2); transition: transform var(--fd-dur-fast) var(--fd-ease); }
+.moreset > summary, .strip > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: var(--fd-touch); margin: 0; padding: 0 14px; font-weight: 500; cursor: pointer; list-style: none; }
+.moreset > summary::-webkit-details-marker, .strip > summary::-webkit-details-marker { display: none; }
+.moreset > summary::after, .strip > summary::after { content: "\\25B8"; color: var(--fd-t2); transition: transform var(--fd-dur-fast) var(--fd-ease); }
 .moreset[open] > summary { margin-bottom: 12px; }
-.moreset[open] > summary::after { transform: rotate(90deg); }
+:is(.moreset, .strip)[open] > summary::after { transform: rotate(90deg); }
 .more-in { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; align-items: start; }
 .lday { margin: 14px 0 4px; font-size: var(--fd-fs-cap); letter-spacing: .06em; text-transform: uppercase; color: var(--fd-t2); }
 .lday:first-child { margin-top: 0; }
@@ -333,15 +330,13 @@ select { appearance: none; -webkit-appearance: none; padding-right: 32px; backgr
 .lrow .amt { flex: none; min-width: 84px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .lrow .amt.in { color: var(--fd-ok-tx); }
 .lmore { display: flex; align-items: center; justify-content: center; width: 100%; min-height: var(--fd-touch); border: 0; background: transparent; color: var(--fd-a-tx); font-weight: 500; }
-.strip { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 11px 14px; border: 1px dashed var(--fd-line); border-radius: var(--fd-r-md); color: var(--fd-t2); }
-.strip > span:first-child { flex: 1; min-width: 0; }
+.strip { margin: 0 0 12px; border: 1px dashed var(--fd-line); border-radius: var(--fd-r-md); color: var(--fd-t2); }
+.strip-in { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 2px 14px 12px; }
+.strip-in p { flex: 1 1 100%; margin: 0; }
 .hl .side { margin-top: 4px; }
 @container home (min-width: 640px) {
   .hero-in { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 18px; }
   .hl-grid { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); }
-}
-@container home (max-width: 639px) {
-  .strip:not(.blocker):not(.top) { display: none; }
 }
 @container home (min-width: 760px) {
   .layout { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: 16px; align-items: start; }
@@ -352,6 +347,7 @@ select { appearance: none; -webkit-appearance: none; padding-right: 32px; backgr
   .seg .wide { display: inline; }
   .seg .narrow { display: none; }
   .layout.hl { display: block; }
+  .layout.hl .main { min-height: 0; padding-bottom: 0; } /* the side column follows below and keeps clear of the pill */
   .layout.hl .side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; align-items: start; }
   .layout.hl .side #cdslot { grid-column: 1 / -1; }
   .top { grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "tl seg tc tr"; gap: 10px; padding-bottom: 12px; }
@@ -405,6 +401,10 @@ class FdHome extends HTMLElement {
     this._cd = null;          // fd-cycle-detail instance
     this._cdGen = -1;
     this._cdKey = "";
+    this._fills = new Map();  // bar values already shown (window._fd.playFills)
+    this._stripOpen = false;
+    this._stripOff = [];      // setup to-dos hidden for this session
+    try { this._stripOff = JSON.parse(sessionStorage.getItem(STRIP_KEY) || "[]"); } catch (_) { /* this page only */ }
   }
 
   set hass(h) {
@@ -711,12 +711,15 @@ class FdHome extends HTMLElement {
     let body;
     if (this._err === "nc" && !d) body = this._notConfigured();
     else if (this._err && !d) body = `<div class="msg">${this._t("home.error")}<br><button class="btn" data-act="retry">${this._t("home.retry")}</button></div>`;
-    else if (!d) body = `<div class="msg">${this._t("home.loading")}</div>`;
+    else if (!d) body = window._fd.skeleton(this._t("home.loading"), "lmm");
     else body = this._body(d);
     main.innerHTML = body;
+    const strip = sh.getElementById("strip");
+    strip?.addEventListener("toggle", () => { this._stripOpen = strip.open; });
     this._hydrateChips();
     this._paintSide();
     this._paintToggle();
+    window._fd.playFills(main, this._fills);
     if (keep && !sh.activeElement) window._fd.restoreFocus(sh, keep);
   }
 
@@ -893,15 +896,13 @@ class FdHome extends HTMLElement {
   /**
    * Heute / Woche: the same one-line setup strip as Zyklus (#178). The full
    * card stays only for the blocking case: no bank connected at all. Members
-   * get no setup to-dos, so they keep the calm "setup not finished" note. The
-   * strip is the only setup entry on these horizons, so it stays visible on
-   * phones (`top`), unlike the Zyklus side-column strip.
+   * cannot finish the setup, so they keep the calm "setup not finished" note.
    */
   _setupTop(d) {
     const st = d.setup || {};
     if (!this._demo && st.accounts_total === 0) return this._setupCard(d);
-    if (!this._isAdmin) return this._wizardCard(d) || this._strip(d, true);
-    return this._strip(d, true);
+    if (!this._isAdmin) return this._wizardCard(d) || this._strip(d);
+    return this._strip(d);
   }
 
   /** Verdict pill next to a big number, the words of the Zyklus hero; none without a budget to judge by.
@@ -920,10 +921,6 @@ class FdHome extends HTMLElement {
     if (!this._demo && st.accounts_total === 0) {
       return `<section class="card setup"><h3>${this._t("home.setup.bank_title")}</h3><p class="muted">${this._t("home.setup.bank_body")}</p>
   <div class="acts">${this._isAdmin ? `<button class="btn" data-act="connect">${this._t("home.nc.connect")}</button>` : ""}${this._demoBtn()}</div></section>`;
-    }
-    if (st.persons === 0 || (st.accounts_total || 0) > (st.accounts_assigned || 0)) {
-      return `<section class="card setup"><h3>${this._t("home.setup.assign_title")}</h3><p class="muted">${this._t("home.setup.assign_body")}</p>
-  <div class="acts"><button class="btn" data-act="settings" data-section="accounts">${this._t("home.setup.assign_cta")}</button></div></section>`;
     }
     return "";
   }
@@ -1023,9 +1020,27 @@ class FdHome extends HTMLElement {
   }
 
   _srEmpty(sr) {
-    if (sr.kind === "loading") return `<section class="card"><div class="muted">${this._t("home.loading")}</div></section>`;
-    return `<section class="card"><div class="h"><span>${this._t("home.sr.none_title")}</span></div><p class="muted" style="margin:0">${this._t("home.sr.none_body")}</p></section>`;
+    if (sr.kind === "loading") return `<div style="margin:0 0 12px">${window._fd.skeleton(this._t("home.loading"), "l")}</div>`;
+    return `<section class="card"><div class="h"><span>${this._t("home.sr.none_title")}</span></div><p class="muted" style="margin:0">${this._t("home.sr.none_body")}</p>${this._emptyAct(this._accountsAct())}</section>`;
   }
+
+  /** The one action of an empty card; none when there is none this user may take. */
+  _emptyAct(btn) {
+    return btn ? `<div class="acts" style="justify-content:flex-start">${btn}</div>` : "";
+  }
+
+  /** Where accounts come from: connect a bank, then say whose account is whose (both admin only). */
+  _accountsAct() {
+    if (!this._isAdmin) return "";
+    const st = (this._data && this._data.setup) || {};
+    return st.accounts_total === 0
+      ? `<button class="btn ghost sm" data-act="connect">${this._t("home.nc.connect")}</button>`
+      : `<button class="btn ghost sm" data-act="settings" data-section="accounts">${this._t("home.setup.assign_cta")}</button>`;
+  }
+
+  /** Pots (see POST /pots): an admin edits every pot, a member only their own personal ones. */
+  _mayEditPot(p) { return this._isAdmin || (!!this._me && p.owner === this._ownerKey()); }
+  _mayAddPot(d) { return this._isAdmin || (d.view === "person" && !!this._me); }
 
   _today(d) {
     const sr = this._spielraum(d);
@@ -1033,13 +1048,12 @@ class FdHome extends HTMLElement {
     const c = this._cls(sr.status);
     const t = d.today || {};
     const left = Math.max(0, sr.remaining);
-    const pctFill = sr.budget > 0 ? Math.min(100, (left / sr.budget) * 100) : 0;
     const daily = sr.kind === "pots" && t.daily_budget > 0 ? t.daily_budget : left / this._daysLeft(d);
     const days = sr.kind === "pots" && t.daily_budget > 0 ? Math.floor(left / t.daily_budget) : null;
     const end = d.cycle && d.cycle.end ? this._day(d.cycle.end) : "";
     return `<section class="card ${c}">
   <div class="vrow"><div class="big">${this._m(sr.remaining, false)}</div>${this._vpill(sr.status, sr.budget, sr.remaining, sr.kind === "own" && sr.noIncome)}</div><div class="cap">${this._srCaption(sr, d)}${end ? ` · ${this._t("home.today.until", { date: this._e(end) })}` : ""}</div>
-  ${sr.budget > 0 ? `<div class="meter" role="img" aria-label="${this._e(this._t("home.today.bar"))}: ${this._m(left, false)} / ${this._m(sr.budget, false)}"><i style="width:${pctFill.toFixed(1)}%"></i></div>
+  ${sr.budget > 0 ? `<div class="meter" role="img" aria-label="${this._e(this._t("home.today.bar"))}: ${this._m(left, false)} / ${this._m(sr.budget, false)}">${window._fd.fillBar("today", left / sr.budget, "var(--c)")}</div>
     <div class="muted">${this._t("home.today.bar_of", { amount: this._m(sr.budget, false) })}</div>` : ""}
   ${this._srNote(sr)}
   <div class="tiles two">
@@ -1057,12 +1071,14 @@ class FdHome extends HTMLElement {
   _potsCard(d) {
     const hh = d.view === "household";
     const pots = d.pots || [];
+    const may = this._mayAddPot(d);
+    if (!pots.length && !may && !(hh && (d.persons || []).length)) return "";
     const persons = hh ? (d.persons || []) : [];
     const personRows = persons.map((p) => `<div class="pot ${this._cls(p.status)}"><i></i>
       <span><b>${this._e(p.display_name || p.name)}</b><small class="muted">${this._t("home.persons.left")}</small></span>
       <em>${this._m(p.balance, false)}</em></div>`).join("");
     let empty = "";
-    if (!pots.length) {
+    if (!pots.length && may) {
       const sug = this._suggestions(d).slice(0, 2);
       const cats = window._fd.CAT_LABELS || {};
       empty = `<div class="muted">${this._t(hh ? "home.pots.empty_household" : "home.pots.empty")} ${this._t("home.pots.explain")}</div>
@@ -1070,7 +1086,7 @@ class FdHome extends HTMLElement {
           : `<div class="acts" style="justify-content:flex-start"><button class="btn ghost sm" data-act="addpot">+ ${this._t("home.pot.new")}</button></div>`}`;
     }
     return `<section class="card"><div class="h"><span>${this._t(hh ? "home.pots.household" : "home.pots.person")}</span>
-      <button class="ib add" data-act="addpot" data-tip="${this._t("home.pots.add")}" aria-label="${this._t("home.pots.add")}">+</button></div>
+      ${may ? `<button class="ib add" data-act="addpot" data-tip="${this._t("home.pots.add")}" aria-label="${this._t("home.pots.add")}">+</button>` : ""}</div>
       ${pots.length ? this._potRows(pots) : empty}
       ${persons.length ? `<div class="h" style="margin-top:10px"><span class="muted">${this._t("home.persons.title")}</span></div>${personRows}` : ""}</section>`;
   }
@@ -1084,7 +1100,7 @@ class FdHome extends HTMLElement {
 
   _upcoming(items, title, sum, tail) {
     return `<section class="card"><div class="h"><span>${title}</span>${sum !== undefined ? `<span class="sub">${this._m(sum, true)}</span>` : ""}</div>
-      ${this._nextRows(items) || `<div class="muted">${this._t("home.upcoming.none")}</div>`}${tail || ""}</section>`;
+      ${this._nextRows(items) || `<div class="muted">${this._t("home.upcoming.none")}</div>${this._emptyAct(`<button class="btn ghost sm" data-act="nav" data-target="contracts">${this._t("home.upcoming.open")}</button>`)}`}${tail || ""}</section>`;
   }
 
   _week(d) {
@@ -1157,27 +1173,11 @@ class FdHome extends HTMLElement {
     const u = d.unassigned;
     if (this._wide || d.view !== "household" || !u || !(u.expenses || u.income)) return "";
     const text = this._t("home.cycle.unassigned", { expenses: this._m(u.expenses, false), income: this._m(u.income, false) });
-    const link = this._isAdmin ? ` <button class="lnk inline" data-act="settings" data-section="accounts">${this._t("home.setup.assign_cta")}</button>` : "";
-    return `<div style="margin:0 0 12px" class="muted">${text}${link}</div>`;
-  }
-
-  /** "Haushaltsplan erstellen" while the plan gate is open (or unknown); else the expected date.
-   *  Nothing for non-admins: the plan wizard and its gate are admin-only (403 there is no "unknown"). */
-  _planCta(cls) {
-    if (!this._isAdmin) return "";
-    const g = this._gate;
-    if (g && !g.ready) {
-      const when = g.ready_from ? window._fd.fmtDate(g.ready_from) : "";
-      // Older bookings close the gate sooner than waiting: link the history import.
-      return `<span class="muted" role="status">${when ? this._t("home.plan.gate", { date: when }) : this._t("home.plan.gate_nodata", { required: g.required || 3 })}</span> <button class="${cls}" data-act="settings" data-section="history">${this._t("home.plan.history")}</button>`;
-    }
-    return `<button class="${cls}" data-act="planwizard">${this._t("home.cycle.plan_create")}</button>`;
+    return `<div style="margin:0 0 12px" class="muted">${text}</div>`; // the strip has the action
   }
 
   _fixed(d) {
-    if (d.fixed_costs_covered === null || d.fixed_costs_covered === undefined) {
-      return `<div style="margin:0 0 12px" class="muted">${this._t("home.cycle.fixed_noplan")} ${this._planCta("lnk inline")}</div>`;
-    }
+    if (d.fixed_costs_covered === null || d.fixed_costs_covered === undefined) return ""; // no plan yet: see _todos
     return `<div style="margin:0 0 12px"><span class="chip ${d.fixed_costs_covered ? "st-ok" : "st-near"}">${d.fixed_costs_covered ? "✓ " : ""}${this._t(d.fixed_costs_covered ? "home.cycle.fixed_ok" : "home.cycle.fixed_no")}</span></div>`;
   }
 
@@ -1261,6 +1261,7 @@ class FdHome extends HTMLElement {
 
   _reserves(d) {
     const r = d.reserves || [];
+    if (!r.length && !this._mayAddPot(d)) return "";
     return `<section class="card"><div class="h"><span>${this._t("home.reserves.title")}</span></div>
       ${r.length ? r.map((p) => `<div class="pot st-ok"><i></i><span><b>${this._e(p.name)}</b><small class="muted">${this._t("home.pots.per_day", { amount: this._m(p.per_day, true) })}</small></span><em style="color:var(--fd-t1)">${this._m(p.balance, false)}</em></div>`).join("")
         : `<div class="muted">${this._t("home.reserves.empty_body")}</div>
@@ -1270,8 +1271,9 @@ class FdHome extends HTMLElement {
   _cycle_(d) {
     // H1 · Held oben, Kassenbuch darunter: hero, then ledger | Als Nächstes + Einrichten.
     // fd-cycle-detail sits under the grid on mobile (desktop: analysis cards below, see _sideHtml).
+    const ledger = this._ledger(d);
     return this._hero(d) + this._unassigned(d) + this._insight(d) + this._settle(d) + this._fixed(d) + this._goals(d)
-      + `<div class="hl-grid"><div class="hl-main">${this._ledger(d)}</div><div class="hl-side">${this._next(d)}${this._strip(d)}</div></div>`
+      + `<div class="hl-grid${ledger ? "" : " one"}">${ledger ? `<div class="hl-main">${ledger}</div>` : ""}<div class="hl-side">${this._next(d)}${this._strip(d)}</div></div>`
       + (this._wide ? "" : `<div id="cdslot"></div>`);
   }
 
@@ -1325,7 +1327,7 @@ class FdHome extends HTMLElement {
       ? `<span class="hgap">${Math.abs(gap) < 0.5 ? this._t("home.hero.on_target") : this._t(gap > 0 ? "home.hero.under" : "home.hero.over", { amount: money(Math.abs(gap)) })}</span>` : "";
     const aria = `${cap}: ${money(free)}. ${this._t("home.hero.kpi_spent")} ${money(sr.spent)} / ${money(sr.budget)}. ${day}, ${this._t("home.hero.target")} ${money(target)}.`;
     const chart = sr.budget > 0 ? `<div class="hchart" role="img" aria-label="${this._e(aria)}"><span class="ax" aria-hidden="true">${money(0)}</span>
-        <div class="hbar" style="--bar:${bar};--x:${x}" aria-hidden="true"><i style="width:${(frac * 100).toFixed(1)}%"></i>
+        <div class="hbar" style="--x:${x}" aria-hidden="true">${window._fd.fillBar("hero", frac, bar)}
         <b class="tg" style="left:${x}"></b><span class="lbl lt ${anc}">${this._e(day)}</span><span class="lbl lb ${anc}">${this._t("home.hero.target")}: ${money(target)}</span></div>
         <span class="ax" aria-hidden="true">${money(sr.budget)}</span></div>` : "";
     return `<section class="card hero ${this._cls(isOver ? "over" : sr.status)}"><div class="hero-in"><div>
@@ -1359,10 +1361,10 @@ class FdHome extends HTMLElement {
   /** Recent bookings by day (admin only: the API sends no rows to anyone else). */
   _ledger(d) {
     const head = `<div class="h"><span>${this._t("home.ledger.title")}</span></div>`;
-    if (d.recent === undefined || !this._isAdmin) {
-      return `<section class="card">${head}<div class="muted">${this._t(this._isAdmin ? "home.ledger.none" : "home.ledger.admin_only")}</div></section>`;
+    if (!this._isAdmin) return "";
+    if (!(d.recent || []).length) {
+      return `<section class="card">${head}<div class="muted">${this._t("home.ledger.none")}</div>${this._emptyAct(`<button class="btn ghost sm" data-act="fresh">${this._t("home.fresh.open")}</button>`)}</section>`;
     }
-    if (!d.recent.length) return `<section class="card">${head}<div class="muted">${this._t("home.ledger.none")}</div></section>`;
     const now = new Date();
     const key = (dt) => `${dt.getFullYear()}-${dt.getMonth()}-${dt.getDate()}`;
     const yest = new Date(now); yest.setDate(now.getDate() - 1);
@@ -1385,33 +1387,53 @@ class FdHome extends HTMLElement {
       + `<button class="lmore tap" data-act="nav" data-target="transactions">${this._t("home.ledger.all")} ▸</button>`;
   }
 
-  /** What is still open to set up (blockers first). One strip instead of the pot / suggestion / accounts cards. */
+  /**
+   * What is still open to set up, most urgent first: {id, btn, note?}. The strip is the only
+   * place for setup hints, so nothing here is offered to a user who may not do it.
+   */
   _todos(d) {
     const st = d.setup || {};
     const admin = this._isAdmin;
     const out = [];
+    const add = (id, attrs, label, note) =>
+      out.push({ id, note, btn: `<button class="btn ghost sm" ${attrs}>${this._t(label)}</button>` });
     if (admin && this._wizard === undefined) this._loadWizard();
-    if (admin && this._wizard && !this._wizard.completed) out.push({ act: "wizard", blocker: true });
-    if (admin && !this._demo && st.accounts_total === 0) out.push({ act: "connect", blocker: true });
-    else if (admin && (st.persons === 0 || (st.accounts_total || 0) > (st.accounts_assigned || 0))) out.push({ act: "assign" });
-    if (!(d.pots || []).length && !(d.reserves || []).length) out.push({ act: "addpot" });
-    return out;
+    if (admin && this._wizard && !this._wizard.completed) {
+      const started = Object.values(this._wizard.steps || {}).some((s) => s && s !== "pending");
+      add("wizard", 'data-act="wizard"', started ? "home.setup.resume_cta" : "home.setup.start_cta");
+    }
+    if (admin && !this._demo && st.accounts_total === 0) add("connect", 'data-act="connect"', "home.nc.connect");
+    else if (admin && (st.persons === 0 || (st.accounts_total || 0) > (st.accounts_assigned || 0))) {
+      add("assign", 'data-act="settings" data-section="accounts"', "home.setup.assign_cta");
+    }
+    if (this._mayAddPot(d) && !this._allPots(d).length) add("pot", 'data-act="addpot"', "home.pots.add");
+    // Only the Zyklus payload says whether there is a plan: null = none. Its wizard is admin-only.
+    if (admin && d.fixed_costs_covered === null) {
+      const g = this._gate;
+      if (g && !g.ready) {
+        // Older bookings open the gate sooner than waiting: the history import.
+        const when = g.ready_from ? window._fd.fmtDate(g.ready_from) : "";
+        add("history", 'data-act="settings" data-section="history"', "home.plan.history",
+          when ? this._t("home.plan.gate", { date: when }) : this._t("home.plan.gate_nodata", { required: g.required || 3 }));
+      } else add("plan", 'data-act="planwizard"', "home.cycle.plan_create");
+    }
+    return out.filter((x) => !this._stripOff.includes(x.id));
   }
 
-  _strip(d, top = false) {
+  /** "Einrichten · N offen": folded to one line; hidden for the session on request. */
+  _strip(d) {
     const todos = this._todos(d);
     if (!todos.length) return "";
-    return `<div class="strip${todos.some((x) => x.blocker) ? " blocker" : ""}${top ? " top" : ""}"><span>⚑ ${this._t("home.strip.title", { n: todos.length })}</span>
-      <button class="btn ghost sm" data-act="setupopen">${this._t("home.strip.open")}</button></div>`;
+    const notes = todos.map((x) => x.note).filter(Boolean).map((n) => `<p class="muted">${this._e(n)}</p>`).join("");
+    return `<details class="strip" id="strip"${this._stripOpen ? " open" : ""}><summary id="stripsum"><span>⚑ ${this._t("home.strip.title", { n: todos.length })}</span></summary>
+      <div class="strip-in">${todos.map((x) => x.btn).join("")}<button class="btn text sm" data-act="stripoff" data-ids="${todos.map((x) => x.id).join()}">${this._t("home.strip.dismiss")}</button>${notes}</div></details>`;
   }
 
-  _openSetup() {
-    const first = this._todos(this._data || {})[0];
-    if (!first) return;
-    if (first.act === "wizard") this._nav("setup");
-    else if (first.act === "connect" && this._isAdmin) window._fd.navigate(window._fd.INTEGRATION_PATH);
-    else if (first.act === "assign") this._nav("settings", { section: "accounts" });
-    else this._openSheet(null);
+  _hideStrip(ids) {
+    this._stripOff = [...new Set([...this._stripOff, ...ids])];
+    try { sessionStorage.setItem(STRIP_KEY, JSON.stringify(this._stripOff)); } catch (_) { /* this page only */ }
+    this._paint();
+    this.shadowRoot.querySelector('#seg [aria-selected="true"]')?.focus({ preventScroll: true });
   }
 
   // ---- Jahr (Haushalt → Jahr, Person → Jahr) ------------------------------
@@ -1438,7 +1460,7 @@ class FdHome extends HTMLElement {
   _yHero(y) {
     const b = y.balance;
     if (!b || !b.cycles_counted) {
-      return `<section class="card yfull"><div class="h"><span>${this._t("home.year.title", { year: y.year || new Date().getFullYear() })}</span></div><div class="muted">${this._t("home.year.nobal")}</div></section>`;
+      return `<section class="card yfull"><div class="h"><span>${this._t("home.year.title", { year: y.year || new Date().getFullYear() })}</span></div><div class="muted">${this._t("home.year.nobal")}</div>${this._emptyAct(`<button class="btn ghost sm" data-h="cycle">${this._t("home.year.nobal_cta")}</button>`)}</section>`;
     }
     const neg = b.saved < 0;
     const rate = b.savings_rate == null ? null : Math.round(b.savings_rate * 100);
@@ -1493,8 +1515,8 @@ class FdHome extends HTMLElement {
     const metric = (k, now, prev) => {
       const m = mx(now, prev);
       return `<div class="vsm"><span class="vsl">${this._t("home.year.vs_" + k)}</span>
-        <div class="vsb"><div class="cmp"><i style="width:${(Math.abs(now) / m) * 100}%"></i></div><b>${this._m(now, false)}</b></div>
-        <div class="vsb prev"><div class="cmp prev"><i style="width:${(Math.abs(prev) / m) * 100}%"></i></div><span>${this._m(prev, false)}</span></div></div>`;
+        <div class="vsb"><div class="cmp">${window._fd.fillBar(`vs:${k}`, Math.abs(now) / m)}</div><b>${this._m(now, false)}</b></div>
+        <div class="vsb prev"><div class="cmp">${window._fd.fillBar(`vsprev:${k}`, Math.abs(prev) / m, "var(--fd-t3)")}</div><span>${this._m(prev, false)}</span></div></div>`;
     };
     const less = v.delta <= 0;
     return `<section class="card"><div class="h"><span>${this._t("home.year.vs")}</span><span class="sub">${this._t("home.year.vs_through", { date: this._e(this._day(v.through)) })}</span></div>
@@ -1513,7 +1535,7 @@ class FdHome extends HTMLElement {
       const delta = typeof dv === "number" && Math.abs(dv) >= 0.5
         ? `<small class="dl ${dv > 0 ? "up" : "down"}">${dv > 0 ? "▲" : "▼"} ${this._t(dv > 0 ? "home.year.delta_up" : "home.year.delta_down", { amount: this._m(Math.abs(dv), false) })}</small>` : "";
       return `<div class="crow"><div class="row"><span>${this._e(lab(c.category))}</span><span class="amt">${this._m(c.amount, false)}</span></div>
-        <div class="cmp" role="img" aria-label="${Math.round((c.share || 0) * 100)} %"><i style="width:${(((c.share || 0) / mx) * 100).toFixed(1)}%"></i></div>${delta}</div>`;
+        <div class="cmp" role="img" aria-label="${Math.round((c.share || 0) * 100)} %">${window._fd.fillBar(`cat:${c.category}`, (c.share || 0) / mx)}</div>${delta}</div>`;
     }).join("");
     return `<section class="card"><div class="h"><span>${this._t("home.year.cats")}</span><span class="sub">${this._t(y.categories_scope === "own" ? "home.year.cats_own" : "home.year.cats_all")}</span></div>${rows}</section>`;
   }
@@ -1661,7 +1683,9 @@ class FdHome extends HTMLElement {
     if (!pots.length) return "";
     const rows = pots.map((p) => {
       const h = p.history || [];
-      let chart = `<span class="muted hist-none">${this._t("home.hist.none")}</span>`;
+      let chart = "";
+      const carry = this._carryAction(p);
+      if (!h.length && !carry) return ""; // nothing to show for this pot yet
       if (h.length) {
         const top = Math.max(1, ...h.map((c) => Math.max(c.spent || 0, c.budget || 0)));
         const w = 8, gap = 4, H = 28;
@@ -1677,8 +1701,9 @@ class FdHome extends HTMLElement {
         });
         chart = `<svg class="hist" viewBox="0 0 ${h.length * (w + gap)} ${H}" role="img" aria-label="${this._e(label)}" preserveAspectRatio="xMinYMax meet"><line x1="0" x2="${h.length * (w + gap)}" y1="${line}" y2="${line}" class="hl"/>${bars}</svg>`;
       }
-      return `<div class="hrow"><span class="hn"><b>${this._e(p.name)}</b></span>${chart}${this._carryAction(p)}</div>`;
+      return `<div class="hrow"><span class="hn"><b>${this._e(p.name)}</b></span>${chart}${carry}</div>`;
     }).join("");
+    if (!rows) return "";
     return `<section class="card">${this._dhead("home.hist.title")}${rows}</section>`;
   }
 
@@ -1712,10 +1737,12 @@ class FdHome extends HTMLElement {
     const pots = (d.pots || []).filter((p) => (p.cycle_budget || 0) > 0);
     const soll = this._soll(d);
     let body;
-    if (!pots.length) {
+    if (!pots.length && !this._mayAddPot(d)) {
+      if (!light) return "";
+      body = "";
+    } else if (!pots.length) {
       body = `<p class="muted" style="margin:0">${this._t("home.opt.no_pots")}</p>
-        <div class="acts" style="justify-content:flex-start"><button class="btn sm" data-act="addpot">+ ${this._t("home.pot.new")}</button>
-        ${d.fixed_costs_covered === null || d.fixed_costs_covered === undefined ? this._planCta("btn sm ghost") : ""}</div>`;
+        ${this._emptyAct(`<button class="btn ghost sm" data-act="addpot">+ ${this._t("home.pot.new")}</button>`)}`;
     } else {
       const ranked = pots.map((p) => {
         const linear = (p.cycle_budget || 0) * soll;
@@ -1730,7 +1757,7 @@ class FdHome extends HTMLElement {
           ? this._t("home.opt.over", { amount: this._m(dev, false), proj: this._m(Math.max(0, proj), false) })
           : this._t("home.opt.under", { amount: this._m(Math.abs(dev), false) });
         const acts = light ? "" : `<div class="acts">
-          <button class="btn sm ghost" data-act="editpot" data-id="${this._e(p.id)}">${this._t("home.opt.adjust")}</button>
+          ${this._mayEditPot(p) ? `<button class="btn sm ghost" data-act="editpot" data-id="${this._e(p.id)}">${this._t("home.opt.adjust")}</button>` : ""}
           ${over && this._isAdmin ? `<button class="btn sm ghost" data-act="nav" data-target="questions">${this._t("home.opt.rule")}</button>` : ""}
           ${cats.some((c) => CONTRACT_CATS.has(c)) ? `<button class="btn sm ghost" data-act="nav" data-target="contracts">${this._t("home.opt.contract")}</button>` : ""}</div>`;
         return `<div class="opt ${this._cls(p.status)}"><div class="row"><span><b>${this._e(p.name)}</b></span><span class="amt">${this._m(p.spent, false)} / ${this._m(p.cycle_budget, false)}</span></div>
@@ -1743,8 +1770,8 @@ class FdHome extends HTMLElement {
 
   /** Budget anpassen: move cycle budget from one spend pot to another (two PUT /pots). */
   _adjust(d) {
-    const pots = (d.pots || []).filter((p) => p.kind !== "reserve");
-    if (pots.length < 2) return `<section class="card">${this._dhead("home.adj.title")}<p class="muted" style="margin:0">${this._t("home.adj.need_two")}</p></section>`;
+    const pots = (d.pots || []).filter((p) => p.kind !== "reserve" && this._mayEditPot(p));
+    if (pots.length < 2) return ""; // it takes two pots to move budget between
     const a = this._adj || {};
     const opt = (sel) => pots.map((p) => `<option value="${this._e(p.id)}" ${sel === p.id ? "selected" : ""}>${this._e(p.name)} · ${this._m(p.cycle_budget, false)}</option>`).join("");
     const from = a.from || pots[0].id, to = a.to || pots[1].id;
@@ -1800,8 +1827,9 @@ class FdHome extends HTMLElement {
   _accounts(d) {
     const head = this._dhead("home.acc.title");
     const a = this._acc;
-    if (a === undefined || a === null) return `<section class="card">${head}<div class="muted">${this._t("home.loading")}</div></section>`;
-    if (!a.accounts.length) return `<section class="card">${head}<div class="muted">${this._t("home.acc.empty")}</div></section>`;
+    if (a === undefined || a === null) return `<section class="card">${head}${window._fd.skeleton(this._t("home.loading"), "ss")}</section>`;
+    const none = (key) => (this._isAdmin ? `<section class="card">${head}<div class="muted">${this._t(key)}</div>${this._emptyAct(this._accountsAct())}</section>` : "");
+    if (!a.accounts.length) return none("home.acc.empty");
     const sum = (list) => list.reduce((s, x) => { const v = x.booked ? parseFloat(x.booked.amount) : NaN; return isNaN(v) ? s : s + v; }, 0);
     const rows = (list) => list.map((x) => {
       const v = x.booked ? parseFloat(x.booked.amount) : NaN;
@@ -1834,21 +1862,23 @@ class FdHome extends HTMLElement {
       const open = mine("");
       if (open.length) html += group("var(--fd-t3)", this._t("home.acc.open"), open, true);
     }
-    return `<section class="card">${head}${html || `<div class="muted">${this._t("home.acc.empty")}</div>`}</section>`;
+    return html ? `<section class="card">${head}${html}</section>` : none("home.acc.none_yours");
   }
 
   _manage(d) {
     const pots = this._allPots(d);
-    const sug = this._suggestions(d);
+    const may = this._mayAddPot(d);
+    if (!pots.length && !may) return "";
+    const sug = may ? this._suggestions(d) : [];
     const cats = window._fd.CAT_LABELS || {};
     return `<section class="card">${this._dhead("home.desk.manage")}
       ${pots.length ? pots.map((p) => this._confirmId === p.id ? `<div class="mg" role="alertdialog" aria-label="${this._e(this._t("home.pot.delete_confirm", { name: p.name }))}"><span>${this._e(this._t("home.pot.delete_confirm", { name: p.name }))}</span>
         <span class="btns"><button class="btn ghost sm" data-act="delno">${this._t("home.pot.cancel")}</button>
         <button class="btn danger sm" data-act="delyes" data-id="${this._e(p.id)}">${this._t("home.pot.delete")}</button></span></div>` : `<div class="mg"><span><b>${this._e(p.name)}</b><small class="muted">${this._m(p.cycle_budget, false)} · ${p.owner === "shared" ? this._t("home.pot.owner.shared") : this._e(p.owner)}</small></span>
-        <span class="btns"><button class="btn ghost sm" data-act="editpot" data-id="${this._e(p.id)}">${this._t("home.pot.edit_btn")}</button>
-        <button class="btn danger sm" data-act="delpot" data-id="${this._e(p.id)}">${this._t("home.pot.delete")}</button></span></div>`).join("")
+        ${this._mayEditPot(p) ? `<span class="btns"><button class="btn ghost sm" data-act="editpot" data-id="${this._e(p.id)}">${this._t("home.pot.edit_btn")}</button>
+        <button class="btn danger sm" data-act="delpot" data-id="${this._e(p.id)}">${this._t("home.pot.delete")}</button></span>` : ""}</div>`).join("")
         : `<div class="muted">${this._t("home.pots.none")} ${this._t("home.pots.explain")}</div>`}
-      <div class="acts"><button class="btn" data-act="addpot">+ ${this._t("home.pot.new")}</button></div>
+      ${may ? `<div class="acts"><button class="btn" data-act="addpot">+ ${this._t("home.pot.new")}</button></div>` : ""}
       ${sug.length ? `<details class="sugd" id="sugd"${this._sugOpen ? " open" : ""}><summary>${this._t("home.desk.suggest_count", { n: sug.length })}</summary>
       ${sug.map((k) => `<div class="sug"><div>${this._t("home.desk.suggest_text", { category: this._e(cats[k] || k) })}</div>
         <div class="acts" style="margin-top:6px"><button class="btn ghost sm" data-act="sugdismiss" data-k="${this._e(k)}">${this._t("home.desk.suggest_dismiss")}</button>
@@ -1870,33 +1900,41 @@ class FdHome extends HTMLElement {
 
   _closeSheet() {
     this._sheet = null;
-    this.shadowRoot.getElementById("sheet").innerHTML = "";
+    const host = this.shadowRoot.getElementById("sheet");
+    window._fd.leaveLayer(host.firstElementChild, host);
     if (this._returnFocus && this._returnFocus.focus) this._returnFocus.focus();
   }
 
+  /** Scrim and form stay across repaints, so opening animates once and nothing scrolls or loses focus. */
   _paintSheet() {
     const s = this._sheet;
     const host = this.shadowRoot.getElementById("sheet");
-    if (!s) { host.innerHTML = ""; return; }
-    const owners = [["shared", this._t("home.pot.owner.shared")]];
+    let form = host.querySelector("[data-form]");
+    const opened = !form;
+    if (opened) {
+      host.innerHTML = `<div class="scrim" data-act="scrim"><form class="sheet" role="dialog" aria-modal="true" data-form></form></div>`;
+      form = host.querySelector("[data-form]");
+      form.addEventListener("submit", (e) => { e.preventDefault(); this._savePot(); });
+      form.addEventListener("input", () => {
+        if (!this._sheet) return;
+        this._sheet.name = form.querySelector("#pn").value;
+        this._sheet.budget = form.querySelector("#pb").value;
+      });
+    }
+    const keep = opened ? "#pn" : window._fd.focusKey(this.shadowRoot, ["data-kind", "data-owner", "data-cat"]);
+    const owners = this._isAdmin || s.owner === "shared" ? [["shared", this._t("home.pot.owner.shared")]] : [];
     if (this._me) owners.unshift([this._ownerKey(), this._shortName(this._me)]);
     const cats = Object.entries(window._fd.CAT_LABELS || {}).filter(([k]) => !SUGGEST_SKIP.has(k));
-    host.innerHTML = `<div class="scrim" data-act="scrim"><form class="sheet" role="dialog" aria-modal="true" aria-label="${this._t(s.id ? "home.pot.edit" : "home.pot.new")}" data-form>
-      <div class="h"><span>${this._t(s.id ? "home.pot.edit" : "home.pot.new")}</span></div>
+    form.setAttribute("aria-label", this._t(s.id ? "home.pot.edit" : "home.pot.new"));
+    form.innerHTML = `<div class="h"><span>${this._t(s.id ? "home.pot.edit" : "home.pot.new")}</span></div>
       <label for="pn">${this._t("home.pot.name")}</label><input id="pn" type="text" maxlength="60" value="${this._e(s.name)}" autocomplete="off">
       <label for="pb">${this._t("home.pot.budget")}</label><input id="pb" type="number" inputmode="decimal" min="0" step="1" value="${this._e(String(s.budget))}">
       <div class="lbl">${this._t("home.pot.kind")}</div><div class="opts" role="radiogroup">${["spend", "reserve"].map((k) => `<button type="button" class="chip-btn" role="radio" data-kind="${k}" aria-checked="${s.kind === k}">${this._t("home.pot.kind." + k)}</button>`).join("")}</div>
       <div class="lbl">${this._t("home.pot.owner")}</div><div class="opts" role="radiogroup">${owners.map(([v, l]) => `<button type="button" class="chip-btn" role="radio" data-owner="${this._e(v)}" aria-checked="${s.owner === v}">${this._e(l)}</button>`).join("")}</div>
       <div class="lbl">${this._t("home.pot.categories")}</div><div class="opts">${cats.map(([k, l]) => `<button type="button" class="chip-btn" data-cat="${k}" aria-pressed="${s.cats.includes(k)}">${this._e(l)}</button>`).join("")}</div>
       <div class="err" id="sheeterr" role="alert">${this._e(s.error)}</div>
-      <div class="acts"><button type="button" class="btn ghost" data-act="cancel">${this._t("home.pot.cancel")}</button><button type="submit" class="btn">${this._t("home.pot.save")}</button></div></form></div>`;
-    const form = host.querySelector("[data-form]");
-    form.addEventListener("submit", (e) => { e.preventDefault(); this._savePot(); });
-    form.addEventListener("input", () => {
-      s.name = host.querySelector("#pn").value;
-      s.budget = host.querySelector("#pb").value;
-    });
-    host.querySelector("#pn")?.focus();
+      <div class="acts"><button type="button" class="btn ghost" data-act="cancel">${this._t("home.pot.cancel")}</button><button type="submit" class="btn">${this._t("home.pot.save")}</button></div>`;
+    window._fd.restoreFocus(form, keep);
   }
 
   async _savePot() {
@@ -1976,7 +2014,7 @@ class FdHome extends HTMLElement {
       case "more": this._moreNext = !this._moreNext; this._paint(); break;
       case "addpot": this._openSheet(null, t.dataset.kind ? { kind: t.dataset.kind } : undefined); break;
       case "wizard": this._nav("setup"); break;
-      case "setupopen": this._openSetup(); break;
+      case "stripoff": this._hideStrip(t.dataset.ids.split(",")); break;
       case "planwizard": this.dispatchEvent(new CustomEvent("fd-open-plan-wizard", { bubbles: true, composed: true })); break;
       case "editpot": this._openSheet(pot(t.dataset.id)); break;
       case "delpot": this._confirmId = t.dataset.id; this._paintSide(); break;

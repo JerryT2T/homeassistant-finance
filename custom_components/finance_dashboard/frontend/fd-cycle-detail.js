@@ -82,7 +82,6 @@ const CSS = `
 .cat .top b { font-weight: 500; min-width: 0; }
 .cat .top span { flex: none; font-variant-numeric: tabular-nums; }
 .cmp { position: relative; height: 8px; margin-top: 6px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); }
-.cmp > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: var(--fd-r-pill); background: var(--c); }
 .cmp > b { position: absolute; top: -3px; width: 2px; height: 14px; margin-left: -1px; background: var(--fd-t1); }
 .st-ok { --c: var(--fd-ok); --ct: var(--fd-ok-tx); }
 .st-near { --c: var(--fd-near); --ct: var(--fd-near-tx); }
@@ -106,6 +105,7 @@ class FdCycleDetail extends HTMLElement {
     this._state = "loading"; // loading | ok | nc | error
     this._seq = 0;
     this._built = false;
+    this._fills = new Map(); // bar values already shown (window._fd.playFills)
   }
 
   set hass(h) {
@@ -138,12 +138,11 @@ class FdCycleDetail extends HTMLElement {
     const person = this._view === "person";
     const call = (p) => this._hass.callApi("GET", `${DOMAIN}/${p}`);
     try {
-      const [sum, pva, plan, gate] = await Promise.all([
+      const [sum, pva, plan] = await Promise.all([
         call(`household_summary?cycle=${this._cycle}${person ? "&view=person" : ""}`),
         // The same cycle as the summary: the server picks the period, never the client.
         person ? Promise.resolve(null) : call(`plan_vs_actual?cycle=${this._cycle}`).catch(() => null),
         call("budget_plan").catch(() => null),
-        window._fd.planGate(this._hass),
       ]);
       if (seq !== this._seq) return;
       // No cycle before the first salary: the backend answers with the current one.
@@ -151,7 +150,6 @@ class FdCycleDetail extends HTMLElement {
       this._sum = sum;
       this._pva = pva;
       this._plan = plan;
-      this._gate = gate;
       this._state = "ok";
     } catch (e) {
       if (seq !== this._seq) return;
@@ -168,7 +166,6 @@ class FdCycleDetail extends HTMLElement {
       const nav = (detail) => this.dispatchEvent(new CustomEvent("fd-navigate", { bubbles: true, composed: true, detail }));
       switch (t.dataset.act) {
         case "setup": nav({ target: "setup" }); break;
-        case "planwizard": this.dispatchEvent(new CustomEvent("fd-open-plan-wizard", { bubbles: true, composed: true })); break;
         case "assign": nav({ target: "settings", section: "accounts" }); break;
         case "freshness": nav({ target: "freshness" }); break;
         case "retry": this.reload(); break;
@@ -183,21 +180,24 @@ class FdCycleDetail extends HTMLElement {
     return tr("cd.vs_prev", { delta: `${line.delta > 0 ? "+" : "−"}${window._fd.eur(Math.abs(line.delta))}` });
   }
 
+  get _isAdmin() { return !!(this._hass && this._hass.user && this._hass.user.is_admin); }
+
   _lang() { return window._fd.lang(this._hass); }
 
   _render() {
     if (!this._built) return;
     const { SHARED_CSS } = window._fd;
     let body;
-    if (this._state === "loading") body = `<div class="card"><p class="quiet" style="margin:0">${tr("cd.loading")}</p></div>`;
+    if (this._state === "loading") body = `<div style="margin:0 0 12px">${window._fd.skeleton(tr("cd.loading"), "l")}</div>`;
     else if (this._state === "nc") {
       body = `<div class="card"><p class="quiet" style="margin:0">${tr("cd.nc")}</p>
-        <button class="lnk" data-act="setup">${tr("cd.nc.action")}</button></div>`;
+        ${this._isAdmin ? `<button class="lnk" data-act="setup">${tr("cd.nc.action")}</button>` : ""}</div>`;
     } else if (this._state === "error") {
       body = `<div class="card"><p class="quiet" style="margin:0">${tr("cd.error")}</p>
         <button class="lnk" data-act="retry">${tr("cd.retry")}</button></div>`;
     } else body = this._body(this._sum || {});
     this.shadowRoot.innerHTML = `<style>${SHARED_CSS}${CSS}</style><div class="root">${body}</div>`;
+    window._fd.playFills(this.shadowRoot, this._fills);
   }
 
   _body(s) {
@@ -255,14 +255,13 @@ ${empty ? `<p class="quiet">${e(tr("cd.empty"))} <button class="lnk inline" data
     // Savings rate: never a number without income. The API always sends a fraction.
     const sav = s.savings_rate != null ? `${Math.round(s.savings_rate * 100)} %` : null;
 
-    // Fixed vs. variable (own figures; hidden when the API withholds the split).
-    if (fixed != null && variable != null) {
-      const tot = fixed + variable;
-      const fp = tot > 0 ? (fixed / tot) * 100 : 0;
+    // Fixed vs. variable (own figures; hidden while nothing is spent or when the API withholds the split).
+    const tot = (fixed || 0) + (variable || 0);
+    if (fixed != null && variable != null && tot > 0) {
+      const fp = (fixed / tot) * 100;
       parts.push(`<section class="card dcard"><h4><span>${e(tr("cd.fixvar"))}</span>${sav ? `<span class="sub">${e(tr("cd.savings"))} ${e(sav)}</span>` : ""}</h4>
-  ${tot > 0 ? `<div class="bar" role="img" aria-label="${e(tr("cd.fixvar"))}"><div style="width:${fp}%;background:var(--fd-a700)"></div><div style="width:${100 - fp}%;background:var(--fd-a300)"></div></div>
-  <div class="leg"><span><i style="background:var(--fd-a700)"></i>${e(tr("cd.fixed"))} <b>${e(eur(fixed))}</b></span><span><i style="background:var(--fd-a300)"></i>${e(tr("cd.variable"))} <b>${e(eur(variable))}</b></span></div>`
-    : `<p class="quiet" style="margin:0">${e(tr("cd.fixvar.none"))}</p>`}</section>`);
+  <div class="bar" role="img" aria-label="${e(tr("cd.fixvar"))}"><div style="width:${fp}%;background:var(--fd-a700)"></div><div style="width:${100 - fp}%;background:var(--fd-a300)"></div></div>
+  <div class="leg"><span><i style="background:var(--fd-a700)"></i>${e(tr("cd.fixed"))} <b>${e(eur(fixed))}</b></span><span><i style="background:var(--fd-a300)"></i>${e(tr("cd.variable"))} <b>${e(eur(variable))}</b></span></div></section>`);
     }
 
     // Owner split (household view only; the person view is one's own row).
@@ -284,46 +283,28 @@ ${empty ? `<p class="quiet">${e(tr("cd.empty"))} <button class="lnk inline" data
       const openExp = sum("open");
       parts.push(`<section class="card dcard"><h4><span>${e(tr("cd.owners"))}</span></h4>${rows.join("")}
   ${expenses > 0 ? `<p class="quiet">${e(tr("cd.owners.say", { shared: eur(sum("shared")), persons: eur(sum("person")) }))}</p>` : ""}
-  ${openExp > 0 ? `<div class="act"><span>${e(tr("cd.open.say", { amount: eur(openExp) }))}</span><button class="lnk" data-act="assign">${e(tr("cd.open.action"))}</button></div>` : ""}
+  ${openExp > 0 ? `<div class="act"><span>${e(tr("cd.open.say", { amount: eur(openExp) }))}</span>${this._isAdmin ? `<button class="lnk" data-act="assign">${e(tr("cd.open.action"))}</button>` : ""}</div>` : ""}
   ${restricted ? `<p class="quiet">${e(tr("cd.restricted"))}</p>` : ""}</section>`);
     }
 
     parts.push(this._planBlock());
+    if (!parts.some(Boolean)) return "";
     const mark = `<p class="sub" style="margin:0 0 8px"><span class="dtag">${window._fd.escHtml(tr("cd.desktop"))}</span> ${window._fd.escHtml(tr("cd.analysis"))}</p>`;
     return `<div class="dsk">${mark}${parts.join("")}</div>`;
   }
 
-  /** Plan vs. actual; an empty plan is one quiet line, not an empty box. */
+  /** Plan vs. actual; hidden while there is nothing to compare (no plan yet: the host's setup strip offers it). */
   _planBlock() {
     const { eur, escHtml: e, CAT_LABELS } = window._fd;
-    if (this._view === "person") return "";
-    const plan = this._plan;
     const pva = this._pva;
-    const planKnown = plan != null;
-    if (!planKnown || plan.is_empty) {
-      if (!planKnown && !pva) return "";
-      // The plan wizard is admin-only: its gate answers 403 (null) for everyone else.
-      if (!(this._hass && this._hass.user && this._hass.user.is_admin)) {
-        return `<p class="quiet">${e(tr("cd.plan.empty"))}</p>`;
-      }
-      const g = this._gate;
-      if (g && !g.ready) {
-        return `<p class="quiet">${e(tr("cd.plan.empty"))} ${e(g.ready_from ? tr("cd.plan.gate", { date: window._fd.fmtDate(g.ready_from) }) : tr("cd.plan.gate_nodata"))}</p>`;
-      }
-      return `<p class="quiet">${e(tr("cd.plan.empty"))} <button class="lnk inline" data-act="planwizard">${e(tr("cd.plan.action"))}</button></p>`;
-    }
-    const month = pva && pva.month
+    if (this._view === "person" || !this._plan || this._plan.is_empty) return "";
+    if (!pva || pva.restricted || !pva.has_actuals) return "";
+    const cats = (pva.categories || []).filter((x) => x.category !== "transfers" && !window._fd.isIncomeCat(x.category) && ((x.planned || 0) > 0 || (x.actual || 0) > 0));
+    if (!cats.length) return "";
+    const month = pva.month
       ? new Date(pva.year || new Date().getFullYear(), pva.month - 1, 1).toLocaleDateString(this._lang(), { month: "long" })
       : "";
     const title = `<h4><span>${e(tr("cd.pva"))}</span><span class="sub">${e(month ? tr("cd.pva.sub", { month }) : "")}</span></h4>`;
-    if (!pva) return "";
-    if (pva.restricted) {
-      return `<section class="card dcard">${title}<p class="quiet" style="margin:0">${e(tr("cd.pva.restricted"))}</p></section>`;
-    }
-    const cats = (pva.categories || []).filter((x) => x.category !== "transfers" && !window._fd.isIncomeCat(x.category) && ((x.planned || 0) > 0 || (x.actual || 0) > 0));
-    if (!cats.length || !pva.has_actuals) {
-      return `<section class="card dcard">${title}<p class="quiet" style="margin:0">${e(tr("cd.pva.none"))}</p></section>`;
-    }
     cats.sort((a, b) => Math.max(b.planned || 0, b.actual || 0) - Math.max(a.planned || 0, a.actual || 0));
     const planTot = cats.reduce((a, x) => a + (x.planned || 0), 0);
     const actTot = cats.reduce((a, x) => a + (x.actual || 0), 0);
@@ -338,7 +319,7 @@ ${empty ? `<p class="quiet">${e(tr("cd.empty"))} <button class="lnk inline" data
       const st = status(p, a);
       const label = CAT_LABELS[x.category] || x.category;
       return `<div class="cat st-${st}"><div class="top"><b>${e(label)}</b><span>${e(eur(a))} / ${e(eur(p))}</span></div>
-  <div class="cmp" role="img" aria-label="${e(label)}: ${e(tr(`cd.pva.${st}`))}"><i style="width:${(a / mx) * 100}%"></i><b style="left:${(p / mx) * 100}%"></b></div>
+  <div class="cmp" role="img" aria-label="${e(label)}: ${e(tr(`cd.pva.${st}`))}">${window._fd.fillBar(x.category, a / mx, "var(--c)")}<b style="left:${(p / mx) * 100}%"></b></div>
   <span class="chip">${e(tr(`cd.pva.${st}`))}</span></div>`;
     };
     const un = pva.unmatched_positions || 0;
