@@ -2,6 +2,12 @@
 
 All notable changes to the Finance will be documented in this file.
 
+## [0.50.2] — 2026-12-10
+
+### Fixed
+- Account devices link to their bank the way newer Home Assistant versions require, so the `via_device` deprecation warning is gone
+- The start page names a budget that comes from your contracts as such, instead of calling it the household plan
+
 ## [0.50.1] — 2026-12-10
 
 ### Fixed
