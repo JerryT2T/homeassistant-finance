@@ -36,6 +36,7 @@ class FinanceDashboardCard extends HTMLElement {
     if (!this.content) {
       this.innerHTML = `
         <ha-card header="Finance">
+          <style>finance-dashboard-card {${(window._fd && window._fd.SCALE_TOKENS) || ""}}</style>
           <div class="card-content" id="fd-card-content">
             <p style="color: var(--secondary-text-color);">&#8230;</p>
           </div>
@@ -93,9 +94,9 @@ class FinanceDashboardCard extends HTMLElement {
         total += amount;
         rows += `
           <div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:6px;">
-            <div style="font-size:13px;min-width:0;overflow-wrap:anywhere;">
+            <div style="font-size:var(--fd-fs-body);min-width:0;overflow-wrap:anywhere;">
               ${esc(account.account_name)}
-              <span style="color:var(--secondary-text-color);font-size:12px;">${esc(account.iban_masked)}</span>
+              <span style="color:var(--secondary-text-color);font-size:var(--fd-fs-cap);">${esc(account.iban_masked)}</span>
             </div>
             <div style="font-weight:600;white-space:nowrap;">${fmt(amount, chosen?.balanceAmount?.currency)}</div>
           </div>`;
@@ -112,8 +113,8 @@ class FinanceDashboardCard extends HTMLElement {
         : null;
       if (key) {
         const path = window._fd ? window._fd.INTEGRATION_PATH : "/config/integrations/integration/finance_dashboard";
-        warn = `<a href="${path}" data-fd-nav style="display:inline-block;margin-top:8px;padding:3px 10px;border-radius:999px;
-          border:1px solid var(--warning-color,var(--fd-near));color:var(--warning-color,var(--fd-near));font-size:12px;text-decoration:none;">${esc(tr(key))}</a>`;
+        warn = `<a href="${path}" data-fd-nav style="display:inline-block;margin-top:8px;padding:3px 10px;border-radius:var(--fd-r-pill);
+          border:1px solid var(--warning-color,#ffa000);color:color-mix(in srgb,var(--warning-color,#ffa000) 50%,var(--primary-text-color));font-size:var(--fd-fs-cap);text-decoration:none;">${esc(tr(key))}</a>`;
       }
 
       if (!accounts.length) {
@@ -121,8 +122,8 @@ class FinanceDashboardCard extends HTMLElement {
       } else {
         const count = accounts.length === 1 ? tr("card.account_one") : tr("card.accounts", { n: accounts.length });
         this.content.innerHTML = `
-          <div style="font-size:12px;color:var(--secondary-text-color);">${esc(tr("card.total"))} · ${esc(count)}</div>
-          <div style="font-size:28px;font-weight:700;color:var(--accent-color);margin-bottom:10px;">${fmt(total, "EUR")}</div>
+          <div style="font-size:var(--fd-fs-cap);color:var(--secondary-text-color);">${esc(tr("card.total"))} · ${esc(count)}</div>
+          <div style="font-size:var(--fd-fs-hero);font-weight:700;color:var(--accent-color);margin-bottom:10px;">${fmt(total, "EUR")}</div>
           ${rows}${warn}`;
       }
       const link = this.content.querySelector("[data-fd-nav]");

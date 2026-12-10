@@ -42,7 +42,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .top { display: flex; align-items: center; gap: 10px; padding: 10px 14px; max-width: 680px; width: 100%; box-sizing: border-box; margin: 0 auto; }
 .top .lbl { flex: 1; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .dots { display: flex; gap: 6px; padding: 0 14px 4px; max-width: 680px; width: 100%; box-sizing: border-box; margin: 0 auto; list-style: none; }
-.dots li { flex: 1; height: 5px; border-radius: 3px; background: var(--fd-line); }
+.dots li { flex: 1; height: 5px; border-radius: var(--fd-r-pill); background: var(--fd-line); }
 .dots li.on { background: var(--fd-a300); }
 .dots li.cur { background: var(--fd-a700); }
 main { flex: 1; width: 100%; max-width: 680px; box-sizing: border-box; margin: 0 auto; padding: 8px 14px 96px; }
@@ -62,12 +62,12 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--fd-a500); o
 .row .who { flex: 1 1 150px; min-width: 0; display: flex; flex-direction: column; }
 .row .who b { font-weight: 500; overflow-wrap: anywhere; }
 .row .who span { color: var(--fd-t2); font-size: var(--fd-fs-cap); }
-.sw { box-sizing: border-box; flex: none; position: relative; width: 52px; height: 32px; border-radius: 16px; border: 1px solid var(--fd-line); background: var(--fd-sunk); padding: 0; }
+.sw { box-sizing: border-box; flex: none; position: relative; width: 52px; height: 32px; border-radius: var(--fd-r-pill); border: 1px solid var(--fd-line); background: var(--fd-sunk); padding: 0; }
 .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: var(--fd-t3); transition: transform .15s, background .15s; }
 .sw[aria-checked="true"] { background: var(--fd-a-fill); border-color: var(--fd-a-fill); }
 .sw[aria-checked="true"]::after { transform: translateX(20px); background: var(--fd-on-accent); }
 .hit { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 52px; min-height: var(--fd-touch); }
-input[type=number] { box-sizing: border-box; width: 100px; min-height: var(--fd-touch); padding: 0 10px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; text-align: right; }
+input[type=number] { box-sizing: border-box; width: 100px; min-height: var(--fd-touch); padding: 0 10px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); background: var(--fd-page); color: var(--fd-t1); font: inherit; text-align: right; }
 .item.off { opacity: .6; }
 .item + .item { border-top: 1px solid var(--fd-line); }
 .item .row { border-top: 0; }
@@ -75,10 +75,10 @@ input[type=number] { box-sizing: border-box; width: 100px; min-height: var(--fd-
 .chips button { flex: none; scroll-snap-align: start; min-height: 36px; padding: 0 12px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: transparent; max-width: 100%; }
 .chips button[aria-checked="true"] { background: var(--fd-a50); border-color: var(--fd-a500); color: var(--fd-a900); font-weight: 500; }
 .chips .lb { display: block; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.note { padding: 12px; border-radius: 10px; background: var(--fd-sunk); color: var(--fd-t2); font-size: var(--fd-fs-body); margin: 8px 0; }
-.bad { padding: 12px; border-radius: 10px; background: var(--fd-sunk); color: var(--fd-danger-tx); font-weight: 500; margin: 10px 0; }
+.note { padding: 12px; border-radius: var(--fd-r-md); background: var(--fd-sunk); color: var(--fd-t2); font-size: var(--fd-fs-body); margin: 8px 0; }
+.bad { padding: 12px; border-radius: var(--fd-r-md); background: var(--fd-sunk); color: var(--fd-danger-tx); font-weight: 500; margin: 10px 0; }
 .imp { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
-.imp input[type=url] { box-sizing: border-box; flex: 1 1 220px; min-width: 0; min-height: var(--fd-touch); padding: 0 10px; border: 1px solid var(--fd-line); border-radius: 10px; background: var(--fd-page); color: var(--fd-t1); font: inherit; }
+.imp input[type=url] { box-sizing: border-box; flex: 1 1 220px; min-width: 0; min-height: var(--fd-touch); padding: 0 10px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); background: var(--fd-page); color: var(--fd-t1); font: inherit; }
 .imp label { width: 100%; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .cons ul { margin: 2px 0 8px; padding-left: 18px; }
 .cons .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }

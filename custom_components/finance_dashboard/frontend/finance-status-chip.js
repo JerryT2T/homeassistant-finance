@@ -185,7 +185,7 @@ class FinanceStatusChip extends HTMLElement {
 <style>
 :host {
   display: inline-flex;
-  --chip-bg: var(--card-background-color, #12121a);
+  ${window._fd.SCALE_TOKENS}  --chip-bg: var(--card-background-color, #12121a);
   --chip-bd: var(--divider-color, rgba(127,127,127,0.2));
   --chip-tx: var(--primary-text-color, #e0e0e0);
   --chip-tx2: var(--secondary-text-color, #9898a8);
@@ -205,11 +205,11 @@ class FinanceStatusChip extends HTMLElement {
   align-items: center;
   gap: 8px;
   padding: 6px 14px;
-  border-radius: 20px;
+  border-radius: var(--fd-r-pill);
   background: var(--chip-bg);
   border: 1px solid var(--chip-bd);
   font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, Roboto, system-ui, sans-serif));
-  font-size: 12px;
+  font-size: var(--fd-fs-cap);
   color: var(--chip-tx2);
   cursor: default;
   user-select: none;
@@ -257,11 +257,11 @@ class FinanceStatusChip extends HTMLElement {
 }
 
 .chip.loading {
-  border-color: rgba(78, 204, 163, 0.2);
+  border-color: color-mix(in srgb, var(--chip-ac) 20%, transparent);
 }
 
 .chip.success {
-  border-color: rgba(78, 204, 163, 0.4);
+  border-color: color-mix(in srgb, var(--chip-ac) 40%, transparent);
 }
 
 /* Icons */
@@ -290,7 +290,7 @@ class FinanceStatusChip extends HTMLElement {
 .spinner {
   width: 14px;
   height: 14px;
-  border: 2px solid rgba(78, 204, 163, 0.2);
+  border: 2px solid color-mix(in srgb, var(--chip-ac) 20%, transparent);
   border-top-color: var(--chip-ac);
   border-radius: 50%;
   animation: chip-spin 0.8s linear infinite;
@@ -455,7 +455,7 @@ class FinanceStatusChipEditor extends HTMLElement {
   setConfig(config) {
     this._config = Object.assign({}, config);
     if (!this.innerHTML) {
-      this.innerHTML = `<div style="padding:16px;color:var(--secondary-text-color);font-size:13px;">
+      this.innerHTML = `<div style="padding:16px;color:var(--secondary-text-color);">
         ${window._fd.escHtml(tr("chip.editor_hint"))}
       </div>`;
     }

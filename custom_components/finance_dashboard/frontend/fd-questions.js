@@ -50,22 +50,22 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .bar h2 { flex: 1; margin: 0; font-size: var(--fd-fs-title); font-weight: 500; }
 .ghost { min-height: var(--fd-touch); min-width: var(--fd-touch); padding: 0 14px; border: 0; border-radius: var(--fd-r-pill); background: transparent; color: var(--fd-a-tx); font-weight: 500; }
 .ghost:hover { background: var(--fd-a50); }
-.prog { margin: 4px 0 12px; padding: 10px 12px; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh1); }
+.prog { margin: 4px 0 12px; padding: 10px 12px; }
 .prog .row { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .prog .row b { color: var(--fd-t1); font-weight: 500; white-space: nowrap; }
 .meter { height: 8px; margin-top: 8px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); overflow: hidden; }
 /* Progress grows by transform, not width: no layout work per frame (#152). */
 .meter > i { display: block; width: 100%; height: 100%; background: var(--fd-a500); transform-origin: left center; transition: transform var(--fd-dur-slow) var(--fd-ease); }
 .pips { display: flex; gap: 4px; margin-top: 6px; }
-.pips i { flex: 1; height: 4px; border-radius: 2px; background: var(--fd-sunk); }
+.pips i { flex: 1; height: 4px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); }
 .pips i.on { background: var(--fd-a500); }
 .stage { position: relative; touch-action: pan-y; }
-.card { margin: 0; padding: 18px 16px 12px; border-radius: 20px; box-shadow: var(--fd-sh2); transition: transform var(--fd-dur) var(--fd-ease), opacity var(--fd-dur) var(--fd-ease); user-select: none; }
+.stage > .card { margin: 0; padding: 18px 16px 12px; transition: transform var(--fd-dur) var(--fd-ease), opacity var(--fd-dur) var(--fd-ease); user-select: none; }
 .card.leave { opacity: 0; transform: translateX(-60px) rotate(-3deg); }
 .card.enter { animation: enter var(--fd-dur-slow) var(--fd-ease); }
 @keyframes enter { from { opacity: 0; transform: translateY(14px) scale(.98); } to { opacity: 1; transform: none; } }
 .cnt { font-size: var(--fd-fs-cap); color: var(--fd-t2); }
-.merchant { margin: 2px 0 4px; font-size: 22px; font-weight: 500; overflow-wrap: anywhere; }
+.merchant { margin: 2px 0 4px; font-size: var(--fd-fs-figure); font-weight: 500; overflow-wrap: anywhere; }
 .facts { color: var(--fd-t2); font-size: var(--fd-fs-body); }
 .facts b { color: var(--fd-t1); font-weight: 500; }
 .hist { margin-top: 4px; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
@@ -79,59 +79,59 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .toggle { margin-top: 6px; min-height: var(--fd-touch); padding: 0; border: 0; background: transparent; color: var(--fd-a-tx); font-weight: 500; font-size: var(--fd-fs-body); }
 .prompt { margin: 16px 0 8px; font-weight: 500; }
 .cats { display: grid; gap: 8px; }
-.cat { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 0 16px; border: 1px solid var(--fd-line); border-radius: 14px; background: var(--fd-sunk); text-align: left; font-size: var(--fd-fs-title); }
+.cat { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 0 16px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-lg); background: var(--fd-sunk); text-align: left; font-size: var(--fd-fs-title); }
 .cat:hover:not(:disabled) { border-color: var(--fd-a300); background: var(--fd-a50); }
 .cat:active:not(:disabled) { transform: scale(.985); }
 .cat:disabled { opacity: .6; cursor: default; }
-.cat .ic { font-size: 22px; width: 28px; text-align: center; }
-.cat .dot { width: 8px; height: 28px; border-radius: 4px; flex: none; }
-.cat kbd { margin-left: auto; display: none; min-width: 20px; padding: 1px 6px; border: 1px solid var(--fd-line); border-radius: 6px; background: var(--fd-card); color: var(--fd-t2); font-size: var(--fd-fs-cap); line-height: 16px; text-align: center; opacity: 0; transition: opacity .15s .4s; }
+.cat .ic { font-size: var(--fd-fs-figure); width: 28px; text-align: center; }
+.cat .dot { width: 8px; height: 28px; border-radius: var(--fd-r-pill); flex: none; }
+.cat kbd { margin-left: auto; display: none; min-width: 20px; padding: 1px 6px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-sm); background: var(--fd-card); color: var(--fd-t2); font-size: var(--fd-fs-cap); line-height: 16px; text-align: center; opacity: 0; transition: opacity .15s .4s; }
 @media (hover: hover) { .cat kbd { display: inline-block; } .cat:hover kbd, .cat:focus-visible kbd { opacity: 1; } }
 .picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-top: 8px; }
 .picker .cat { min-height: 48px; font-size: var(--fd-fs-sub); padding: 0 12px; }
-.more { margin-top: 8px; width: 100%; min-height: var(--fd-touch); border: 1px dashed var(--fd-line); border-radius: 14px; background: transparent; color: var(--fd-a-tx); font-weight: 500; }
+.more { margin-top: 8px; width: 100%; min-height: var(--fd-touch); border: 1px dashed var(--fd-line); border-radius: var(--fd-r-lg); background: transparent; color: var(--fd-a-tx); font-weight: 500; }
 .more:hover { background: var(--fd-a50); }
 .sub { margin: 16px 0 6px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .seg { display: flex; flex-wrap: wrap; gap: 6px; }
 .seg button { min-height: var(--fd-touch); padding: 0 14px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-pill); background: var(--fd-card); }
 .bk .cat { width: 100%; height: auto; padding: 8px 10px; text-align: left; display: block; }
 .bk .cat[aria-pressed=true] { background: var(--fd-a100); border-color: var(--fd-a500); }
-.rfq { width: 100%; box-sizing: border-box; min-height: var(--fd-touch); margin-top: 8px; padding: 0 12px; border: 1px solid var(--fd-line); border-radius: 12px; background: var(--fd-card); color: var(--fd-t1); font: inherit; font-size: var(--fd-fs-sub); }
+.rfq { width: 100%; box-sizing: border-box; min-height: var(--fd-touch); margin-top: 8px; padding: 0 12px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); background: var(--fd-card); color: var(--fd-t1); font: inherit; font-size: var(--fd-fs-sub); }
 .rfq:focus { outline: 2px solid var(--fd-a500); outline-offset: 1px; }
 .rfmore { margin: 8px 0 0; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .seg button[aria-pressed=true] { background: var(--fd-a100); border-color: var(--fd-a500); font-weight: 500; }
 .seg .pd { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
 .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; gap: 8px; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
-.msg { margin: 12px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--fd-over-bg); font-size: var(--fd-fs-body); }
-.center { text-align: center; padding: 36px 16px; border-radius: 20px; background: var(--fd-card); box-shadow: var(--fd-sh1); }
-.center h3 { margin: 12px 0 6px; font-size: 20px; font-weight: 500; }
+.msg { margin: 12px 0 0; padding: 10px 12px; border-radius: var(--fd-r-md); background: var(--fd-over-bg); font-size: var(--fd-fs-body); }
+.center { text-align: center; padding: 36px 16px; }
+.center h3 { margin: 12px 0 6px; font-size: var(--fd-fs-figure); font-weight: 500; }
 .center p { margin: 0 auto 16px; max-width: 34ch; color: var(--fd-t2); }
-.big { font-size: 56px; line-height: 1; color: var(--fd-ok); }
+.big { font-size: var(--fd-fs-glyph); line-height: 1; color: var(--fd-ok-tx); }
 .primary { min-height: var(--fd-touch); padding: 0 22px; border: 0; border-radius: var(--fd-r-pill); background: var(--fd-a-fill); color: var(--fd-on-accent); font-weight: 500; }
 .primary:hover { background: var(--fd-a900); }
 .desk { display: none; margin-top: 10px; text-align: center; }
 @media (hover: hover) and (min-width: 900px) { .desk { display: block; } }
-.celebrate { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--fd-t1) 45%, transparent); padding: 16px; overflow: hidden; }
+.celebrate { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; background: var(--fd-scrim); padding: 16px; overflow: hidden; }
 .celebrate .center { position: relative; width: min(380px, 100%); box-sizing: border-box; animation: pop .5s cubic-bezier(.2,1.4,.4,1); }
-.star { display: inline-block; font-size: 72px; line-height: 1; color: var(--fd-gold); animation: spin 1.1s ease-out; filter: drop-shadow(0 4px 10px rgba(249,168,37,.5)); }
+.star { display: inline-block; font-size: var(--fd-fs-glyph); line-height: 1; color: var(--fd-gold); animation: spin 1.1s ease-out; filter: drop-shadow(0 4px 10px color-mix(in srgb, var(--fd-gold) 50%, transparent)); }
 @keyframes pop { from { transform: scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes spin { from { transform: rotate(-200deg) scale(.2); } to { transform: none; } }
-.confetti { position: absolute; top: -16px; width: 9px; height: 14px; border-radius: 2px; opacity: .9; animation: fall linear forwards; }
+.confetti { position: absolute; top: -16px; width: 9px; height: 14px; border-radius: var(--fd-r-xs); opacity: .9; animation: fall linear forwards; }
 @keyframes fall { to { transform: translateY(110vh) rotate(540deg); } }
 .tabs { margin: 0 0 10px; }
-.hlist { padding: 4px 14px; border-radius: var(--fd-r-card); background: var(--fd-card); box-shadow: var(--fd-sh1); }
+.hlist { padding: 4px 14px; }
 .hrow { display: flex; align-items: center; gap: 8px; padding: 9px 0; border-bottom: 1px solid var(--fd-line); font-size: var(--fd-fs-body); }
 .hrow:last-child { border-bottom: 0; }
 .hrow .m { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .hrow .m small { display: block; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .hrow .ch { flex: none; padding: 1px 10px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); font-size: var(--fd-fs-cap); font-weight: 500; white-space: nowrap; }
-.hrow .src { flex: none; min-width: 26px; padding: 1px 6px; border-radius: 6px; font-size: var(--fd-fs-cap); text-align: center; color: var(--fd-t2); border: 1px solid var(--fd-line); }
+.hrow .src { flex: none; min-width: 26px; padding: 1px 6px; border-radius: var(--fd-r-sm); font-size: var(--fd-fs-cap); text-align: center; color: var(--fd-t2); border: 1px solid var(--fd-line); }
 .hrow .src.ai { color: var(--fd-a-tx); border-color: var(--fd-a300); }
 .hsay { margin: 0 0 8px; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .hlist details summary { min-height: var(--fd-touch); display: flex; align-items: center; color: var(--fd-a-tx); font-weight: 500; cursor: pointer; }
 .load { padding: 40px; text-align: center; color: var(--fd-t2); }
 @media (prefers-reduced-motion: reduce) {
-  .card, .meter > i { transition: none; }
+  .stage > .card, .meter > i { transition: none; }
   .card.enter, .celebrate .center, .star { animation: none; }
   .confetti { display: none; }
 }
@@ -139,7 +139,7 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 
 // What identifies a control across _keepRender (window._fd.focusKey).
 const FOCUS_ATTRS = ["data-act", "data-rfpick", "data-rf", "data-reach", "data-owner", "data-tab", "data-hfilter", "data-cat", "data-ans"];
-const CONFETTI = ["#f9a825", "#00897b", "#c2185b", "#0277bd", "#7e57c2", "#ef6c00"];
+const CONFETTI = ["gold", "person-a", "person-b", "a500", "person-d", "a300"];
 
 class FdQuestions extends HTMLElement {
   constructor() {
@@ -317,7 +317,7 @@ class FdQuestions extends HTMLElement {
   _catBtn(c, key) {
     const { CAT_LABELS, CAT_ICONS, CAT_COLORS, escHtml } = window._fd;
     const ic = CAT_ICONS && CAT_ICONS[c];
-    return `<button class="cat" data-cat="${escHtml(c)}" ${this._busy ? "disabled" : ""}>${ic ? `<span class="ic" aria-hidden="true">${ic}</span>` : `<span class="dot" style="background:${CAT_COLORS[c] || "#6b7280"}"></span>`}<span>${escHtml(CAT_LABELS[c] || c)}</span>${key ? `<kbd aria-hidden="true">${key}</kbd>` : ""}</button>`;
+    return `<button class="cat" data-cat="${escHtml(c)}" ${this._busy ? "disabled" : ""}>${ic ? `<span class="ic" aria-hidden="true">${ic}</span>` : `<span class="dot" style="background:${CAT_COLORS[c] || "var(--fd-t3)"}"></span>`}<span>${escHtml(CAT_LABELS[c] || c)}</span>${key ? `<kbd aria-hidden="true">${key}</kbd>` : ""}</button>`;
   }
 
   _fmtDates(dates) {
@@ -357,7 +357,7 @@ class FdQuestions extends HTMLElement {
     const into = m.answered_total % every;
     const left = every - into;
     const week = Math.min(m.week_answered, WEEK_CAP);
-    return `<div class="prog" aria-live="polite">
+    return `<div class="card prog" aria-live="polite">
   <div class="row"><span>${left === 1 ? tr("questions.progress_point_one") : tr("questions.progress_point", { n: left })}</span><b>★ ${tr("questions.points", { n: m.points })}</b></div>
   <div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="${every}" aria-valuenow="${into}"><i style="transform:scaleX(${Math.max(0, Math.min(1, into / every))})"></i></div>
   <div class="row" style="margin-top:8px"><span>${tr("questions.progress_week", { n: week, m: WEEK_CAP })}</span></div>
@@ -454,17 +454,17 @@ class FdQuestions extends HTMLElement {
   }
 
   _doneHtml() {
-    return `<div class="center"><div class="big" aria-hidden="true">✓</div><h3>${tr("questions.done_title")}</h3><p>${tr("questions.done_body")}</p>
+    return `<div class="card center"><div class="big" aria-hidden="true">✓</div><h3>${tr("questions.done_title")}</h3><p>${tr("questions.done_body")}</p>
 <button class="primary" data-act="close">${tr("questions.back")}</button></div>`;
   }
 
   _celebrateHtml() {
     const week = this._celebrate === "week";
     const pieces = Array.from({ length: 36 }, (_, k) =>
-      `<span class="confetti" style="left:${(k * 37) % 100}%;background:${CONFETTI[k % CONFETTI.length]};animation-duration:${2.2 + (k % 5) * 0.4}s;animation-delay:${(k % 7) * 0.12}s"></span>`).join("");
+      `<span class="confetti" style="left:${(k * 37) % 100}%;background:var(--fd-${CONFETTI[k % CONFETTI.length]});animation-duration:${2.2 + (k % 5) * 0.4}s;animation-delay:${(k % 7) * 0.12}s"></span>`).join("");
     const more = this._i < this._q.length && !week;
     return `<div class="celebrate" role="dialog" aria-modal="true" aria-label="${tr(week ? "questions.done_week" : "questions.point_title")}">${pieces}
-<div class="center"><span class="star" aria-hidden="true">${week ? "🎉" : "★"}</span>
+<div class="card center"><span class="star" aria-hidden="true">${week ? "🎉" : "★"}</span>
 <h3>${tr(week ? "questions.done_week" : "questions.point_title")}</h3>
 <p>${week ? tr("questions.done_week_body", { n: this._session }) : tr("questions.point_body")}</p>
 <button class="primary" data-act="${more ? "continue" : "close"}" id="celebrateBtn">${more ? tr("questions.continue") : tr("questions.back")}</button></div></div>`;
@@ -492,8 +492,8 @@ class FdQuestions extends HTMLElement {
     const { escHtml, CAT_LABELS } = window._fd;
     const h = this._hist;
     if (!h) return `<div class="load">…</div>`;
-    if (h.error) return `<div class="center"><p>${tr("questions.load_error")}</p><button class="primary" data-act="history">${tr("questions.retry")}</button></div>`;
-    if (!h.total && !h.bookings) return `<div class="center"><p>${tr("questions.hist_empty")}</p></div>`;
+    if (h.error) return `<div class="card center"><p>${tr("questions.load_error")}</p><button class="primary" data-act="history">${tr("questions.retry")}</button></div>`;
+    if (!h.total && !h.bookings) return `<div class="card center"><p>${tr("questions.hist_empty")}</p></div>`;
     const f = this._hfilter;
     const items = (h.items || []).filter((i) => f === "all" || i.source === f);
     const fb = (id, key) => `<button data-hfilter="${id}" aria-pressed="${f === id}">${tr(key)}</button>`;
@@ -504,14 +504,14 @@ class FdQuestions extends HTMLElement {
     const rest = items.length > 40 ? `<details><summary>${tr("questions.hist_more", { n: items.length - 40 })}</summary>${items.slice(40).map(row).join("")}</details>` : "";
     return `<p class="hsay">${escHtml(tr("questions.hist_say", { n: h.total, user: h.by_user, ai: h.by_ai, b: h.bookings }))}</p>
 <div class="seg tabs" role="group">${fb("all", "questions.hist_all")}${fb("user", "questions.hist_user")}${fb("ai", "questions.hist_ai")}</div>
-<div class="hlist">${head || `<p class="hsay">${tr("questions.hist_empty")}</p>`}${rest}</div>`;
+<div class="card hlist">${head || `<p class="hsay">${tr("questions.hist_empty")}</p>`}${rest}</div>`;
   }
 
   _render() {
     let body;
     if (this._state === "loading") body = `<div class="load">…</div>`;
-    else if (this._state === "denied") body = `<div class="center"><p>${tr("questions.denied")}</p><button class="primary" data-act="close">${tr("questions.back")}</button></div>`;
-    else if (this._state === "error") body = `<div class="center"><p>${tr("questions.load_error")}</p><button class="primary" data-act="retry">${tr("questions.retry")}</button></div>`;
+    else if (this._state === "denied") body = `<div class="card center"><p>${tr("questions.denied")}</p><button class="primary" data-act="close">${tr("questions.back")}</button></div>`;
+    else if (this._state === "error") body = `<div class="card center"><p>${tr("questions.load_error")}</p><button class="primary" data-act="retry">${tr("questions.retry")}</button></div>`;
     else if (this._tab === "history") body = this._historyHtml();
     else if (!this._card) body = this._doneHtml();
     else body = this._progressHtml() + `<div class="stage">${this._cardHtml()}</div>`;

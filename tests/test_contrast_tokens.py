@@ -157,6 +157,18 @@ TEXT_PAIRS = [
     ("--fd-on-person", "--fd-person-d-fill"),
     ("--fd-on-person", "--fd-household-fill"),
     ("--fd-desktop-tx", "--fd-desktop-bg"),
+    # "something is missing" badges and the review banner
+    ("--fd-attn-tx", "--fd-attn-bg"),
+    # accent text on the stronger accent tint (badges)
+    ("--fd-a900", "--fd-a50"),
+    ("--fd-a900", "--fd-a100"),
+    # money in, on the card and on a hovered (sunk) row
+    ("--fd-ok-tx", "--fd-sunk"),
+    # captions (#181) on every surface and tint they are used on
+    *(
+        ("--fd-t2", f"--fd-{bg}")
+        for bg in ("card", "page", "sunk", "a50", "a100", "ok-bg", "near-bg", "over-bg", "attn-bg")
+    ),
 ]
 IDENTITY_HUES = (
     "--fd-person-a",
@@ -209,11 +221,19 @@ def test_accent_text_uses_the_text_token() -> None:
 
 
 def test_status_text_uses_the_text_tokens() -> None:
-    """#47: the raw near/over/danger hues are for bars and fills, never 12-13px text."""
-    raw = re.compile(r"(?<![-\w])color:\s*var\(--fd-(?:near|over|danger|desktop)\)")
+    """#47: the raw status hues are for bars and fills, never 12-13px text."""
+    raw = re.compile(r"(?<![-\w])color:\s*var\(--fd-(?:ok|near|over|danger|attn|desktop)[,)]")
     for path in sorted(FRONTEND.glob("fd-*.js")):
         for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             assert not raw.search(line), f"{path.name}:{n}"
+
+
+def test_decoration_colour_is_never_text() -> None:
+    """#181: --fd-t3 is under 4.5:1; only a chevron may take it as its colour."""
+    raw = re.compile(r"(?<![-\w])color:\s*var\(--fd-t3\b")
+    for path in sorted(FRONTEND.glob("*.js")):
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            assert not raw.search(line) or ".chev" in line, f"{path.name}:{n}"
 
 
 def test_status_chip_works_outside_the_panel() -> None:

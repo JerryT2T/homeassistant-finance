@@ -189,15 +189,14 @@ ${SHARED_CSS}
 /* Reserve the body's height so the loading -> content swap does not shift the page. */
 .subbody { min-width: 0; min-height: 60vh; }
 /* Store link: a quiet footer for desktop pointers only - a phone never sees it. */
-.foot { display: none; margin-top: 48px; text-align: right; font-size: var(--fd-fs-cap); color: var(--fd-t2); opacity: .45; }
-.foot:hover, .foot:focus-within { opacity: 1; }
+.foot { display: none; margin-top: 48px; text-align: right; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .foot a { color: inherit; text-decoration: none; }
 .foot a:hover { color: var(--fd-a-tx); text-decoration: underline; }
 @media (hover: hover) and (pointer: fine) and (min-width: 900px) { .foot { display: block; } }
 /* Toast host: one for the whole panel, above the bottom pill. */
 .toast { position: fixed; left: 50%; bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--fd-nav-h) + 16px); z-index: 70;
   box-sizing: border-box; max-width: min(480px, calc(100vw - 24px)); padding: 10px 16px;
-  border: 1px solid var(--fd-line); border-left: 4px solid var(--fd-a500); border-radius: 12px;
+  border: 1px solid var(--fd-line); border-left: 4px solid var(--fd-a500); border-radius: var(--fd-r-md);
   background: var(--fd-card); color: var(--fd-t1); box-shadow: var(--fd-sh2); font-size: var(--fd-fs-body);
   overflow-wrap: anywhere; opacity: 0; visibility: hidden; transform: translate(-50%, 8px);
   transition: opacity var(--fd-dur) var(--fd-ease), transform var(--fd-dur) var(--fd-ease), visibility var(--fd-dur); }
@@ -207,7 +206,7 @@ ${SHARED_CSS}
 .toast.error { border-left-color: var(--fd-danger); }
 /* Demo marker: stays visible on every view while sample data is shown. */
 .demo { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 12px; padding: 8px 12px;
-  border: 1px solid var(--fd-a100); border-left: 4px solid var(--fd-attn); border-radius: 12px;
+  border: 1px solid var(--fd-a100); border-left: 4px solid var(--fd-attn); border-radius: var(--fd-r-md);
   background: var(--fd-a50); color: var(--fd-t1); font-size: var(--fd-fs-cap); }
 .demo b { font-weight: 600; }
 .demo span { flex: 1 1 200px; min-width: 0; color: var(--fd-t2); }
@@ -546,12 +545,12 @@ ${SHARED_CSS}
     wrap.setAttribute("role", "dialog");
     wrap.setAttribute("aria-modal", "true");
     wrap.setAttribute("aria-label", tSync("home.categorize.title"));
-    wrap.style.cssText = "position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:var(--fd-scrim, rgba(0,0,0,.4));padding:12px;";
+    wrap.style.cssText = "position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:var(--fd-scrim);padding:12px;";
     const box = document.createElement("div");
-    box.style.cssText = "width:min(720px,100%);max-height:90dvh;overflow:auto;border-radius:16px;background:var(--fd-card);";
+    box.style.cssText = "width:min(720px,100%);max-height:90dvh;overflow:auto;border-radius:var(--fd-r-lg);background:var(--fd-card);";
     const close = document.createElement("button");
     close.textContent = tSync("home.alert.close");
-    close.style.cssText = "display:block;margin:8px 8px 0 auto;min-height:44px;padding:0 16px;border:0;border-radius:999px;background:transparent;color:var(--fd-a-tx);font:inherit;cursor:pointer;";
+    close.style.cssText = "display:block;margin:8px 8px 0 auto;min-height:44px;padding:0 16px;border:0;border-radius:var(--fd-r-pill);background:transparent;color:var(--fd-a-tx);font:inherit;cursor:pointer;";
     const card = document.createElement("fd-categorize");
     card.setConfig?.({});
     card.hass = this._hass;

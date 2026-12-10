@@ -201,11 +201,37 @@ export const MEMBER_COLORS = [
  *
  * Type floor (parity P11): no text below 12px; captions use --fd-t2.
  */
+/**
+ * Type and radius scale (#181, #154): the only place a text size or a corner radius is a
+ * number. SHARED_CSS carries it for the panel; a Lovelace card, which has no SHARED_CSS,
+ * puts it on its own element (window._fd.SCALE_TOKENS). tests/test_design_system.py guards both.
+ */
+export const SCALE_TOKENS = `
+  /* Type: caption is the floor, nothing smaller. figure = amounts and icon glyphs,
+     hero / display = the one big number of a page (phone / wide), glyph = emoji art. */
+  --fd-fs-cap: 12px;
+  --fd-fs-body: 13px;
+  --fd-fs-sub: 14px;
+  --fd-fs-title: 16px;
+  --fd-fs-figure: 20px;
+  --fd-fs-hero: 30px;
+  --fd-fs-display: 40px;
+  --fd-fs-glyph: 64px;
+  /* Radius: xs = legend swatches and key caps, sm = rows, md = fields and tiles,
+     lg = cards and notes, xl = sheets and dialogs, pill = chips, switches, bars. */
+  --fd-r-xs: 3px;
+  --fd-r-sm: 8px;
+  --fd-r-md: 10px;
+  --fd-r-lg: 14px;
+  --fd-r-xl: 18px;
+  --fd-r-pill: 999px;
+`;
+
 export const SHARED_CSS = `
 .lc { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 8px; border: 1px solid transparent; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lc-own { background: var(--fd-a50); color: var(--fd-a900); }
 .lc-inherited { background: var(--fd-sunk); color: var(--fd-t2); }
-.lc-inherited .lc-pre { opacity: .75; font-weight: 400; }
+.lc-inherited .lc-pre { font-weight: 400; }
 .lc-inherited .lc-pre::after { content: ":"; }
 .lc-auto { background: transparent; color: var(--fd-t2); border-color: var(--fd-line); }
 .lcs { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
@@ -231,7 +257,7 @@ export const SHARED_CSS = `
        over            --fd-over (+ -bg)              over budget, urgent deadline      buttons, identity, progress
        status text     --fd-ok-tx/-near-tx/-over-tx   the same statuses as body text    bars, borders, fills
                        --fd-danger-tx                 error messages, destructive label
-       attention       --fd-attn                      something waits for the user      progress, identity
+       attention       --fd-attn (+ -bg, -tx)         something waits for the user      progress, identity
                                                       (open questions, stale data)
        danger          --fd-danger                    destructive buttons (delete)      status
        reward          --fd-gold                      the finished-questions star       progress bars
@@ -248,18 +274,21 @@ export const SHARED_CSS = `
   --fd-sunk: color-mix(in srgb, var(--fd-t1) 6%, var(--fd-card));
   --fd-line: var(--divider-color, #e6e9ed);
   --fd-t1: var(--primary-text-color, #1b1f24);
-  --fd-t2: var(--secondary-text-color, #5b6470);
+  /* Caption text: HA's secondary colour alone is only 4.3:1 on --fd-sunk and --fd-a50 in the
+     light theme; mixed towards the text colour it holds >= 4.5:1 on every surface and tint. */
+  --fd-t2: color-mix(in srgb, var(--secondary-text-color, #5b6470) 75%, var(--fd-t1));
+  /* Decoration only (chevrons, dots, dashes), never text. */
   --fd-t3: color-mix(in srgb, var(--fd-t2) 70%, var(--fd-card));
   --fd-a500: var(--primary-color, #03a9f4);
   --fd-a700: color-mix(in srgb, var(--fd-a500) 78%, var(--fd-t1));
-  --fd-a900: color-mix(in srgb, var(--fd-a500) 55%, var(--fd-t1));
+  --fd-a900: color-mix(in srgb, var(--fd-a500) 52%, var(--fd-t1));
   --fd-a300: color-mix(in srgb, var(--fd-a500) 60%, var(--fd-card));
   --fd-a100: color-mix(in srgb, var(--fd-a500) 28%, var(--fd-card));
   --fd-a50: color-mix(in srgb, var(--fd-a500) 12%, var(--fd-card));
   /* Accent as text: --fd-a700 is a line colour; as 12-14px text it measured 3.8:1 on the
      card in HA's default light theme (#03a9f4). Mixed further towards the text colour it
      holds >= 4.5:1 on the card, --fd-a50 and --fd-sunk in light and dark themes. */
-  --fd-a-tx: color-mix(in srgb, var(--fd-a500) 58%, var(--fd-t1));
+  --fd-a-tx: color-mix(in srgb, var(--fd-a500) 56%, var(--fd-t1));
   /* Accent fill: the background behind --fd-on-accent text. --fd-a700 mixes towards the
      text colour, which lightens it on dark themes (white on it measured 2.3:1); the fill
      mixes away from the on-accent text instead, so it stays >= 6:1 with white on light
@@ -285,6 +314,8 @@ export const SHARED_CSS = `
   --fd-near-tx: color-mix(in srgb, #7cb342 55%, var(--fd-t1));
   --fd-over-tx: color-mix(in srgb, #ef6c00 55%, var(--fd-t1));
   --fd-attn: var(--warning-color, #ffa000);
+  --fd-attn-bg: color-mix(in srgb, var(--fd-attn) 18%, var(--fd-card));
+  --fd-attn-tx: color-mix(in srgb, var(--fd-attn) 48%, var(--fd-t1));
   --fd-danger: var(--error-color, #db4437);
   --fd-danger-tx: color-mix(in srgb, var(--fd-danger) 70%, var(--fd-t1));
   --fd-gold: #f9a825;
@@ -307,10 +338,9 @@ export const SHARED_CSS = `
   --fd-desktop-bg: color-mix(in srgb, var(--fd-desktop) 14%, var(--fd-card));
   /* The chip's text: the raw purple is 2.9:1 on its tint in the dark theme. */
   --fd-desktop-tx: color-mix(in srgb, var(--fd-desktop) 70%, var(--fd-t1));
-  --fd-r-card: 14px;
   /* One card (#154): the panel's .card follows a theme's ha-card settings when it sets them. */
   --fd-card-bg: var(--ha-card-background, var(--fd-card));
-  --fd-card-r: var(--ha-card-border-radius, var(--fd-r-card));
+  --fd-card-r: var(--ha-card-border-radius, var(--fd-r-lg));
   --fd-card-sh: var(--ha-card-box-shadow, var(--fd-sh1));
   --fd-card-bw: var(--ha-card-border-width, 1px);
   --fd-card-bc: var(--ha-card-border-color, var(--fd-line));
@@ -324,7 +354,6 @@ export const SHARED_CSS = `
        760px     two columns: side column, centred dialogs, desktop cards
        900px     Start "Jahr" grid
        1024px    viewport: desktop-only analysis (purple marker) */
-  --fd-r-pill: 999px;
   --fd-sh1: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
   --fd-sh2: 0 8px 24px rgba(16,24,40,.16);
   --fd-touch: 44px;
@@ -339,17 +368,7 @@ export const SHARED_CSS = `
   --fd-on-person: #fff;
   /* Modal backdrop behind sheets and dialogs (#154). */
   --fd-scrim: rgba(0, 0, 0, .4);
-  /* Type scale (#181): caption is the floor, nothing smaller. */
-  --fd-fs-cap: 12px;
-  --fd-fs-body: 13px;
-  --fd-fs-sub: 14px;
-  --fd-fs-title: 16px;
-  --fd-fs-hero: 30px;
-  /* Radius scale (#154). */
-  --fd-r-sm: 8px;
-  --fd-r-md: 10px;
-  --fd-r-lg: 14px;
-  /* Motion (#152): one set of durations and one easing. */
+${SCALE_TOKENS}  /* Motion (#152): one set of durations and one easing. */
   --fd-dur-fast: .12s;
   --fd-dur: .2s;
   --fd-dur-slow: .3s;
@@ -364,15 +383,20 @@ export const SHARED_CSS = `
 @supports (color: rgb(from red calc(255 - r) calc(255 - g) calc(255 - b))) {
   :host { --fd-a-away: rgb(from var(--fd-on-accent) calc(255 - r) calc(255 - g) calc(255 - b)); }
 }
-.pos { color: var(--fd-ok); }
+.pos { color: var(--fd-ok-tx); }
 .neg { color: var(--fd-over-tx); }
 .neu { color: var(--fd-t2); }
-/* The one card (#154). Components only override spacing where they differ. */
+/* The browser shrinks <small> below the caption floor (#181). */
+small { font-size: var(--fd-fs-cap); }
+/* The one card (#154). A component only overrides spacing and may add one accent (a left
+   border or a tint); border, radius, background and shadow come from here. */
 .card {
   min-width: 0; margin: 0 0 12px; padding: 12px 14px;
   border: var(--fd-card-bw) solid var(--fd-card-bc); border-radius: var(--fd-card-r);
   background: var(--fd-card-bg); box-shadow: var(--fd-card-sh);
 }
+/* A card only the desktop shows: the dashed outline of the colour-role table. */
+.card.dcard { border: 1px dashed var(--fd-desktop); box-shadow: none; }
 .card-h {
   padding: 14px 18px;
   border-bottom: 1px solid var(--fd-line);
@@ -475,7 +499,7 @@ a:focus:not(:focus-visible),
   content: attr(data-tip) attr(data-tip-info);
   position: absolute; left: 50%; top: calc(100% + 6px); transform: translateX(calc(-50% + var(--fd-tip-dx, 0px)));
   z-index: 30; width: max-content; max-width: 240px; padding: 5px 9px;
-  border-radius: 8px; font-size: var(--fd-fs-cap); font-weight: 400; line-height: 1.3;
+  border-radius: var(--fd-r-sm); font-size: var(--fd-fs-cap); font-weight: 400; line-height: 1.3;
   white-space: normal; text-align: left; pointer-events: none;
   background: var(--fd-card); color: var(--fd-t1);
   border: 1px solid var(--fd-line); border-left: 3px solid var(--fd-a500);
@@ -648,7 +672,7 @@ function layerToast(el, message, type) {
     box.id = "wtoast";
     box.setAttribute("role", "status");
     box.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:5;"
-      + "max-width:min(360px,calc(100vw - 32px));padding:10px 16px;border-radius:12px;"
+      + "max-width:min(360px,calc(100vw - 32px));padding:10px 16px;border-radius:var(--fd-r-md);"
       + "background:var(--fd-t1);color:var(--fd-card);font-size:var(--fd-fs-sub);box-shadow:var(--fd-sh2);";
     el.shadowRoot.appendChild(box);
   }
@@ -868,6 +892,7 @@ window._fd = {
   isIncomeCat,
   MEMBER_COLORS,
   SHARED_CSS,
+  SCALE_TOKENS,
   t,
   tSync,
   fill,

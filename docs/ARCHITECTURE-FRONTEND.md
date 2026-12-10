@@ -33,7 +33,10 @@ finance-dashboard-panel            shell: fd-home + subpage router + toast host
 
 Lovelace cards (`finance-dashboard-card`, `finance-status-chip`, `fd-budget-config`, `fd-categorize`)
 are separate and not part of the panel. None of them reads sensor attributes: `fd-budget-config`
-drives the split/remainder select entities and takes its option list from them.
+drives the split/remainder select entities and takes its option list from them. They sit on a dashboard next to
+other cards, so they keep Home Assistant's `<ha-card>` (the status chip is a bare pill) and never use the panel's
+`.card`. They have no SHARED_CSS: each puts `window._fd.SCALE_TOKENS` on its own element to get the type and
+radius scale.
 
 ## Start (`fd-home.js`)
 
@@ -171,7 +174,9 @@ the same `?v=<VERSION>` query for cache-busting.
 - Panel padding: 24 px desktop, 8 px below 520 px. Breakpoints come from the list in fd-shared-styles
   (520 / 640 / 760 / 900 container, 1024 viewport for desktop-only analysis), nothing in between.
 - One `.card` in SHARED_CSS, reading `--ha-card-background/-border-radius/-box-shadow/-border-width/-border-color`
-  when a theme sets them; components only override spacing. The legacy `--bg/--sf/--tx/--r/--sp-*/--fs-*` aliases
+  when a theme sets them. Every box on a panel page is a `.card`; a component rule on it sets only spacing and
+  at most one accent (a left border or a tint), `.card.dcard` is the dashed desktop-only one. Sheets, dialogs,
+  popovers and toasts are overlays, sunk tiles and notes are content: neither is a card. The legacy `--bg/--sf/--tx/--r/--sp-*/--fs-*` aliases
   are gone: use the `--fd-*` tokens.
 - `--fd-nav-h` (Start's bottom pill) drives the toast offset and Start's bottom padding; the panel sets it to 0 on
   subpages (`:host([sub])`).
@@ -183,13 +188,16 @@ the same `?v=<VERSION>` query for cache-busting.
 - Buttons: `.btn` (`.ghost`, `.text`, `.danger`, `.sm`) for actions and `.chip-btn` for choices (pick-one with
   `role="radio"`/`aria-checked`, pick-many with `aria-pressed` or a `<label>` around a checkbox). A chip is 44 px,
   keeps one font weight and shows its selection as a fill plus a check, never as a faint tint alone (#153).
-- Type scale (#181): `--fd-fs-cap` 12 / `-body` 13 / `-sub` 14 / `-title` 16 / `-hero` 30 px. A component that
-  includes SHARED_CSS uses the tokens for every text size below 20 px; larger display numbers, emoji and
-  illustrations may stay literal, and a text-sized glyph keeps its literal with `/* icon */` on the line.
-  `scripts/check_type_scale.py` (run by `tests/test_design_system.py`) enforces it. Captions use `--fd-t2`;
-  `--fd-t3` is for decoration (chevrons, empty dots), never for text. Caption contrast of `--fd-t2` on `--fd-card`,
-  computed from Home Assistant's default theme values: light `#727272` on `#ffffff` = 4.8:1, dark `#9b9b9b` on
-  `#1c1c1c` = 6.1:1 (the stand-alone fallback `#5b6470` on white = 6.0:1); all pass WCAG AA 4.5:1.
+- Type and radius scale (#181, #154): `SCALE_TOKENS` in fd-shared-styles is the only place a size is a number.
+  Text: `--fd-fs-cap` 12 / `-body` 13 / `-sub` 14 / `-title` 16 px; `-figure` 20 (amounts, icon glyphs), `-hero` 30
+  and `-display` 40 (the one big number of a page), `-glyph` 64 (emoji art). Radius: `--fd-r-xs` 3 (swatches, key
+  caps) / `-sm` 8 (rows) / `-md` 10 (fields, tiles) / `-lg` 14 (cards, notes) / `-xl` 18 (sheets) / `-pill` (chips,
+  switches, bars). `0` and `50%` stay. `scripts/check_type_scale.py` (run by `tests/test_design_system.py`) fails on
+  a literal font size or radius, on an undefined scale token and on a text size below 12 px.
+- Captions use `--fd-t2`: HA's `--secondary-text-color` mixed a quarter towards the text colour, because alone it is
+  4.3:1 on `--fd-sunk` / `--fd-a50` in the default light theme. It holds at least 4.5:1 on the card, the page and
+  every tint (`tests/test_contrast_tokens.py`). Captions are never dimmed with `opacity`. `--fd-t3` is for decoration
+  (chevrons, dots), never for text.
 - Motion (#152): durations and easing come from `--fd-dur-fast/--fd-dur/--fd-dur-slow` and `--fd-ease`; progress
   bars grow by `transform`, not `width`; the global `prefers-reduced-motion` rule in SHARED_CSS stops the rest.
 

@@ -53,15 +53,15 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .seg button[aria-checked="true"] { background: var(--fd-a50); color: var(--fd-a900); font-weight: 500; }
 .seg button:disabled { opacity: .5; cursor: default; background: transparent; }
 .strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.cell { min-width: 0; padding: 8px 10px; border-radius: 10px; background: var(--fd-sunk); }
-.cell .val { margin: 2px 0; font-size: clamp(13px, 4.7cqw, 24px); font-weight: 500; line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.cell .val.ok { color: var(--fd-ok); }
+.cell { min-width: 0; padding: 8px 10px; border-radius: var(--fd-r-md); background: var(--fd-sunk); }
+.cell .val { margin: 2px 0; font-size: clamp(var(--fd-fs-body), 4.7cqw, var(--fd-fs-figure)); font-weight: 500; line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.cell .val.ok { color: var(--fd-ok-tx); }
 .cell .dl { color: var(--fd-t2); font-size: var(--fd-fs-cap); line-height: 1.3; overflow-wrap: anywhere; }
 /* Strip layout (phones, under the Start hero): a list, not a second row of tiles. */
 :host([layout="strip"]) .strip { grid-template-columns: minmax(0, 1fr); gap: 0; }
 :host([layout="strip"]) .cell { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0 12px; padding: 8px 0; border-radius: 0; background: transparent; }
 :host([layout="strip"]) .cell + .cell { border-top: 1px solid var(--fd-line); }
-:host([layout="strip"]) .cell .lab { font-size: var(--fd-fs-body, 14px); color: var(--fd-t1); }
+:host([layout="strip"]) .cell .lab { font-size: var(--fd-fs-body); color: var(--fd-t1); }
 :host([layout="strip"]) .cell .val { grid-row: 1 / span 2; grid-column: 2; margin: 0; font-size: var(--fd-fs-title); text-align: right; }
 :host([layout="strip"]) .cell .dl { grid-column: 1; }
 .quiet { margin: 8px 0 0; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
@@ -71,9 +71,8 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .dsk { display: none; }
 @media (min-width: 1024px) { :host(:not([layout="strip"])) .dsk { display: block; } }
 :host([layout="full"]) .dsk { display: block; }
-.dsk .card { border: 1px dashed var(--fd-desktop); box-shadow: none; }
 .dsk h4 { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 0 0 8px; font-size: var(--fd-fs-sub); font-weight: 500; }
-.bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--fd-sunk); }
+.bar { display: flex; height: 12px; border-radius: var(--fd-r-pill); overflow: hidden; background: var(--fd-sunk); }
 .bar div { height: 100%; }
 .leg { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; }
 .leg span { display: inline-flex; align-items: center; gap: 6px; }
@@ -83,14 +82,14 @@ button:focus-visible { outline: 2px solid var(--fd-a500); outline-offset: 2px; }
 .own .nm { flex: 1 1 120px; min-width: 0; font-weight: 500; }
 .own .big { font-variant-numeric: tabular-nums; font-weight: 500; }
 .own .sm { flex: 1 1 100%; color: var(--fd-t2); font-size: var(--fd-fs-cap); display: flex; flex-wrap: wrap; gap: 2px 12px; }
-.act { display: flex; align-items: center; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; margin-top: 8px; padding: 6px 12px; border-radius: 10px; background: var(--fd-near-bg); }
+.act { display: flex; align-items: center; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; margin-top: 8px; padding: 6px 12px; border-radius: var(--fd-r-md); background: var(--fd-near-bg); }
 .cat { padding: 8px 0; }
 .cat + .cat { border-top: 1px solid var(--fd-line); }
 .cat .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .cat .top b { font-weight: 500; min-width: 0; }
 .cat .top span { flex: none; font-variant-numeric: tabular-nums; }
-.cmp { position: relative; height: 8px; margin-top: 6px; border-radius: 4px; background: var(--fd-sunk); }
-.cmp > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--c); }
+.cmp { position: relative; height: 8px; margin-top: 6px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); }
+.cmp > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: var(--fd-r-pill); background: var(--c); }
 .cmp > b { position: absolute; top: -3px; width: 2px; height: 14px; margin-left: -1px; background: var(--fd-t1); }
 .st-ok { --c: var(--fd-ok); --ct: var(--fd-ok-tx); }
 .st-near { --c: var(--fd-near); --ct: var(--fd-near-tx); }
@@ -267,7 +266,7 @@ ${empty ? `<p class="quiet">${e(tr("cd.empty"))} <button class="link" data-act="
     if (fixed != null && variable != null) {
       const tot = fixed + variable;
       const fp = tot > 0 ? (fixed / tot) * 100 : 0;
-      parts.push(`<section class="card"><h4><span>${e(tr("cd.fixvar"))}</span>${sav ? `<span class="sub">${e(tr("cd.savings"))} ${e(sav)}</span>` : ""}</h4>
+      parts.push(`<section class="card dcard"><h4><span>${e(tr("cd.fixvar"))}</span>${sav ? `<span class="sub">${e(tr("cd.savings"))} ${e(sav)}</span>` : ""}</h4>
   ${tot > 0 ? `<div class="bar" role="img" aria-label="${e(tr("cd.fixvar"))}"><div style="width:${fp}%;background:var(--fd-a700)"></div><div style="width:${100 - fp}%;background:var(--fd-a300)"></div></div>
   <div class="leg"><span><i style="background:var(--fd-a700)"></i>${e(tr("cd.fixed"))} <b>${e(eur(fixed))}</b></span><span><i style="background:var(--fd-a300)"></i>${e(tr("cd.variable"))} <b>${e(eur(variable))}</b></span></div>`
     : `<p class="quiet" style="margin:0">${e(tr("cd.fixvar.none"))}</p>`}</section>`);
@@ -290,7 +289,7 @@ ${empty ? `<p class="quiet">${e(tr("cd.empty"))} <button class="link" data-act="
       });
       const sum = (k) => owners.filter((o) => o.kind === k).reduce((a, o) => a + (o.expenses || 0), 0);
       const openExp = sum("open");
-      parts.push(`<section class="card"><h4><span>${e(tr("cd.owners"))}</span></h4>${rows.join("")}
+      parts.push(`<section class="card dcard"><h4><span>${e(tr("cd.owners"))}</span></h4>${rows.join("")}
   ${expenses > 0 ? `<p class="quiet">${e(tr("cd.owners.say", { shared: eur(sum("shared")), persons: eur(sum("person")) }))}</p>` : ""}
   ${openExp > 0 ? `<div class="act"><span>${e(tr("cd.open.say", { amount: eur(openExp) }))}</span><button class="link" data-act="assign">${e(tr("cd.open.action"))}</button></div>` : ""}
   ${restricted ? `<p class="quiet">${e(tr("cd.restricted"))}</p>` : ""}</section>`);
@@ -326,11 +325,11 @@ ${empty ? `<p class="quiet">${e(tr("cd.empty"))} <button class="link" data-act="
     const title = `<h4><span>${e(tr("cd.pva"))}</span><span class="sub">${e(month ? tr("cd.pva.sub", { month }) : "")}</span></h4>`;
     if (!pva) return "";
     if (pva.restricted) {
-      return `<section class="card">${title}<p class="quiet" style="margin:0">${e(tr("cd.pva.restricted"))}</p></section>`;
+      return `<section class="card dcard">${title}<p class="quiet" style="margin:0">${e(tr("cd.pva.restricted"))}</p></section>`;
     }
     const cats = (pva.categories || []).filter((x) => x.category !== "transfers" && !window._fd.isIncomeCat(x.category) && ((x.planned || 0) > 0 || (x.actual || 0) > 0));
     if (!cats.length || !pva.has_actuals) {
-      return `<section class="card">${title}<p class="quiet" style="margin:0">${e(tr("cd.pva.none"))}</p></section>`;
+      return `<section class="card dcard">${title}<p class="quiet" style="margin:0">${e(tr("cd.pva.none"))}</p></section>`;
     }
     cats.sort((a, b) => Math.max(b.planned || 0, b.actual || 0) - Math.max(a.planned || 0, a.actual || 0));
     const planTot = cats.reduce((a, x) => a + (x.planned || 0), 0);
@@ -350,7 +349,7 @@ ${empty ? `<p class="quiet">${e(tr("cd.empty"))} <button class="link" data-act="
   <span class="chip">${e(tr(`cd.pva.${st}`))}</span></div>`;
     };
     const un = pva.unmatched_positions || 0;
-    return `<section class="card">${title}
+    return `<section class="card dcard">${title}
   <p class="quiet" style="margin:0 0 4px">${e(tr(pva.period && pva.period.selected === "previous" ? "cd.pva.total_closed" : "cd.pva.total", { plan: eur(planTot), actual: eur(actTot) }))}</p>
   ${cats.map(row).join("")}
   ${un > 0 ? `<p class="quiet">${e(tr("cd.pva.unmatched", { n: un }))}</p>` : ""}</section>`;
