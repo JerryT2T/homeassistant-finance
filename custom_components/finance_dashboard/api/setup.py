@@ -8,7 +8,7 @@
 * ``GET/POST /api/finance_dashboard/setup/goals``              savings goals (list / add)
 * ``DELETE /api/finance_dashboard/setup/goals/{goal_id}``      remove a goal
 * ``GET/PUT /api/finance_dashboard/setup/points``              points hand-off helper
-* ``GET/PUT /api/finance_dashboard/setup/split``               per-category split override
+* ``GET/PUT /api/finance_dashboard/setup/split``               split shares: per category, custom model
 * ``GET/PUT /api/finance_dashboard/setup/ai``                  AI provider, key, budget, results
 * ``POST /api/finance_dashboard/setup/ai/test``                one test call (made-up merchant)
 """
@@ -27,16 +27,20 @@ from .. import setup_wizard as wiz
 from ..account_identity import account_key
 from ..const import (
     DEFAULT_CATEGORIES,
-    DEFAULT_SPLIT_MODEL,
     DOMAIN,
     OPT_BENCHMARK_POSTCODE,
     OPT_BENCHMARK_STATE,
     OPT_CATEGORY_OVERRIDES,
+    OPT_CUSTOM_RATIOS,
     SPLIT_MODEL_POOLED_EQUAL,
 )
 from ..contracts import async_get_store as async_get_contract_store
 from ..contracts import build_contracts, own_account_names
-from ..household import validate_category_overrides
+from ..household import (
+    configured_split_model,
+    validate_category_overrides,
+    validate_custom_ratios,
+)
 from ..household_summary import counted_transactions, owner_lookup, pending_debits
 from ..life_areas import LIFE_AREAS
 from ..merchants import POINT_EVERY
@@ -292,7 +296,7 @@ def _split_persons(manager) -> list[str]:
 
 def _split_payload(manager) -> dict:
     options = _options(manager)
-    model = options.get("split_model", DEFAULT_SPLIT_MODEL)
+    model = configured_split_model(options)
     return {
         "split_model": model,
         # pooled_equal pays shared costs from the pool: a per-category share has no effect
@@ -300,12 +304,16 @@ def _split_payload(manager) -> dict:
         "persons": _split_persons(manager),
         "categories": list(LIFE_AREAS),
         "category_overrides": options.get(OPT_CATEGORY_OVERRIDES) or {},
+        # the shares of the "custom" model, {person: pct}; empty = equal shares
+        "custom_ratios": options.get(OPT_CUSTOM_RATIOS) or {},
     }
 
 
 class FinanceDashboardSplitView(HomeAssistantView):
-    """Per-category split override ``{life_area: {person: pct}}`` (entry option).
+    """The household's own split shares (entry options).
 
+    ``category_overrides`` ``{life_area: {person: pct}}`` and ``custom_ratios``
+    ``{person: pct}`` of the "custom" split model.
     Config only: the split is recomputed from the cache on the next read.
     """
 
@@ -322,7 +330,8 @@ class FinanceDashboardSplitView(HomeAssistantView):
         return self.json(_split_payload(manager))
 
     async def put(self, request: web.Request) -> web.Response:
-        """Body ``{"category_overrides": {...}}``; replaces the whole mapping."""
+        """Body ``{"category_overrides"?, "custom_ratios"?}``; a key sent replaces its
+        whole mapping, a key left out stays as it is."""
         if (denied := admin_denied(self, request)) is not None:
             return denied
         hass = request.app["hass"]
@@ -330,19 +339,24 @@ class FinanceDashboardSplitView(HomeAssistantView):
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
         body = await _body(request)
-        if body is None or "category_overrides" not in body:
+        checks = {
+            OPT_CATEGORY_OVERRIDES: validate_category_overrides,
+            OPT_CUSTOM_RATIOS: validate_custom_ratios,
+        }
+        if not isinstance(body, dict) or not any(key in body for key in checks):
             return self.json({"error": "invalid_body"}, status_code=400)
-        try:
-            overrides = validate_category_overrides(
-                body["category_overrides"], _split_persons(manager)
-            )
-        except ValueError as err:
-            return self.json(
-                {"error": "invalid_category_overrides", "detail": str(err)}, status_code=400
-            )
+        persons = _split_persons(manager)
+        changed: dict = {}
+        for key, check in checks.items():
+            if key not in body:
+                continue
+            try:
+                changed[key] = check(body[key], persons)
+            except ValueError as err:
+                return self.json({"error": f"invalid_{key}", "detail": str(err)}, status_code=400)
         hass.config_entries.async_update_entry(
             manager._entry,  # noqa: SLF001
-            options={**manager._entry.options, OPT_CATEGORY_OVERRIDES: overrides},  # noqa: SLF001
+            options={**manager._entry.options, **changed},  # noqa: SLF001
         )
         return self.json(_split_payload(manager))
 

@@ -26,16 +26,18 @@ code:
 1. **Pass-through accounts net to zero.** A living-costs account only receives
    transfers in order to pay debits out; a non-zero balance means the plan does
    not add up, and the spreadsheet flagged that with conditional formatting.
-2. **Contributions are liquidity-aware.** Each person is asked for an equal
-   share of the shared costs, but a person whose net income cannot cover their
-   share contributes only what they have, and the remainder is carried by those
-   with a surplus. This is why, in the source spreadsheet, one person transfers
-   the entire shared-cost total while the other transfers nothing.
+2. **Contributions are liquidity-aware.** Each person is asked for their share
+   of the shared costs under the configured split model (an equal one in
+   ``pooled_equal`` and ``equal``), but a person whose net income cannot cover
+   their share contributes only what they have, and the remainder is carried by
+   those with a surplus. This is why, in the source spreadsheet, one person
+   transfers the entire shared-cost total while the other transfers nothing.
 
 Because of (2), the balance left on a person's account is NOT the same as the
-pocket money the split model entitles them to. The difference — how much one
-person is fronting for another — is reported as ``settlement_delta``, which the
-spreadsheet never made explicit.
+pocket money the split model entitles them to. The difference is reported as
+``settlement_delta``, which the spreadsheet never made explicit: positive, the
+person holds more than the split entitles them to and still owes that amount to
+the others; negative, they are still owed it.
 
 SECURITY: in-memory arithmetic only; nothing is persisted here.
 """
@@ -275,6 +277,25 @@ def _distribute_shortfall(
     }
 
 
+def _shared_targets(
+    shared_net: float, persons: list[str], split_results: list[Any] | None
+) -> dict[str, float]:
+    """What each person is asked to pay towards the shared costs.
+
+    Their share under the configured split model; without a split an equal one.
+    The split rounds to cents, so what that loses is spread back evenly and
+    the pass-through account still nets to zero.
+    """
+    if not split_results:
+        return {p: shared_net / len(persons) for p in persons}
+    shares = {r.person: r.shared_costs_share for r in split_results}
+    targets = {p: shares.get(p, 0.0) for p in persons}
+    missing = shared_net - sum(targets.values())
+    if targets and abs(missing) <= 0.01 * len(targets):
+        targets = {p: target + missing / len(targets) for p, target in targets.items()}
+    return targets
+
+
 def build_transfer_plan(
     plan: Any,
     raw_accounts: list[dict[str, Any]],
@@ -290,9 +311,10 @@ def build_transfer_plan(
         month: Calendar month (1-12).
         year: Calendar year.
         split_results: Optional :class:`~.household.SplitResult` list. When
-            given, each person's entitled pocket money is compared against the
-            balance actually left on their account, yielding the settlement
-            figures.
+            given, each person is asked for their share of the shared costs
+            from it (without it: an equal one), and their entitled pocket money
+            is compared against the balance actually left on their account,
+            yielding the settlement figures.
 
     Returns:
         A :class:`TransferPlan`. Never raises on an inconsistent plan — an
@@ -409,11 +431,10 @@ def build_transfer_plan(
 
     # -- 4. fund the shared costs, liquidity-aware -------------------------
     shared_net = plan.cost_shared(month, year)
-    n = len(persons) or 1
-    target_share = shared_net / n
+    targets = _shared_targets(shared_net, persons, split_results)
 
     available = {p: plan.income_net(p) for p in persons}
-    contributions = {p: min(target_share, max(available[p], 0.0)) for p in persons}
+    contributions = {p: min(targets[p], max(available[p], 0.0)) for p in persons}
     surplus = {p: max(available[p] - contributions[p], 0.0) for p in persons}
     shortfall = shared_net - sum(contributions.values())
     for person, extra in _distribute_shortfall(shortfall, surplus).items():
@@ -514,7 +535,7 @@ def build_transfer_plan(
                 month,
             )
 
-    # -- 8. who is fronting for whom --------------------------------------
+    # -- 8. who still owes whom -------------------------------------------
     settlements: dict[str, dict[str, float]] = {}
     if split_results:
         for result in split_results:
@@ -526,8 +547,9 @@ def build_transfer_plan(
             settlements[result.person] = {
                 "account_balance": actual,
                 "entitled_pocket_money": entitled,
-                # Positive: this person is holding more than the split entitles
-                # them to, because they fronted another person's share.
+                # Positive: this person holds more than the split entitles
+                # them to and still owes it to the others. Negative: they are
+                # still owed it.
                 "settlement_delta": round(actual - entitled, 2),
             }
 

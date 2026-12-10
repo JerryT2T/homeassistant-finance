@@ -14,7 +14,12 @@ Four modes for cost distribution:
   individual costs, and a person with negative net income is carried by the pool.
 - **Equal**: shared costs split evenly, each person keeps their own income.
 - **Proportional**: shared costs split by net income ratio.
-- **Custom**: user sets percentages per person.
+- **Custom**: user sets percentages per person (entry option `custom_ratios` `{person: pct}`, Settings →
+  "Aufteilung je Bereich", `PUT /setup/split`: every person, together 100 %). Without a share for every
+  person the split pays (none set, or a person renamed since) the model splits equally.
+
+The default and any unknown stored value read as `pooled_equal` (`household.configured_split_model`).
+The transfer plan asks each person for their share under the configured model, capped by what they have.
 
 `remainder_mode` is ignored in pooled mode: the remainder is already split equally there, and
 applying it again would flatten exactly the individual-cost differences the model preserves.

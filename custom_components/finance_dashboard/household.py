@@ -41,6 +41,7 @@ from .const import (
     SPLIT_MODEL_EQUAL,
     SPLIT_MODEL_POOLED_EQUAL,
     SPLIT_MODEL_PROPORTIONAL,
+    SPLIT_MODELS,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -288,12 +289,15 @@ class HouseholdModel:
             return {m.name: max(m.net_income, 0) / total_income for m in self.members}
 
         elif self.split_mode == SPLIT_MODEL_CUSTOM:
-            # Normalize custom ratios to sum to 1.0
-            total = sum(self.custom_ratios.values())
-            if total <= 0:
-                n = len(self.members)
-                return {m.name: 1.0 / n for m in self.members}
-            return {name: pct / total for name, pct in self.custom_ratios.items()}
+            # The shares of the current members, normalized to sum to 1.0. A
+            # member without one (a person renamed or added since) makes the
+            # whole set stale: equal shares, so no part of the cost goes to no one.
+            shares = {m.name: self.custom_ratios.get(m.name) for m in self.members}
+            values = [v for v in shares.values() if isinstance(v, int | float)]
+            total = sum(values)
+            if n and len(values) == n and min(values) >= 0 and total > 0:
+                return {name: pct / total for name, pct in shares.items()}
+            return {m.name: 1.0 / n for m in self.members} if n else {}
 
         # Fallback
         n = len(self.members)
@@ -385,6 +389,12 @@ class HouseholdModel:
                 for m in self.members
             ],
         }
+
+
+def configured_split_model(options: Any) -> str:
+    """The split model the entry options select (one rule: engine, select entity, cards)."""
+    model = (options or {}).get("split_model")
+    return model if model in SPLIT_MODELS else DEFAULT_SPLIT_MODEL
 
 
 def model_from_plan(
@@ -489,6 +499,36 @@ def shared_share(
 OVERRIDE_TOLERANCE = 0.01  # percentage points a category's shares may miss 100 by
 
 
+def _clean_shares(shares: dict[Any, Any], persons: list[str], label: str) -> dict[str, float]:
+    """``{person: pct}`` with known persons, values 0-100 and a total of 100 (±0.01)."""
+    clean: dict[str, float] = {}
+    for person, pct in shares.items():
+        if person not in persons:
+            raise ValueError(f"{label}: unknown person")
+        if isinstance(pct, bool) or not isinstance(pct, int | float) or not 0 <= pct <= 100:
+            raise ValueError(f"{label}: share must be 0-100")
+        clean[person] = round(float(pct), 2)
+    if abs(sum(clean.values()) - 100) > OVERRIDE_TOLERANCE:
+        raise ValueError(f"{label}: shares must add up to 100")
+    return clean
+
+
+def validate_custom_ratios(raw: Any, persons: list[str]) -> dict[str, float]:
+    """``{person: pct}`` of the ``custom`` split model as stored in the entry options.
+
+    Every person the split pays needs a share (0 is one); ``{}`` clears the
+    shares, so the model splits equally. Raises ``ValueError`` with a short reason.
+    """
+    if not isinstance(raw, dict):
+        raise ValueError("custom_ratios must be an object")
+    if not raw:
+        return {}
+    clean = _clean_shares(raw, persons, "custom_ratios")
+    if set(clean) != set(persons):
+        raise ValueError("custom_ratios: every person needs a share")
+    return clean
+
+
 def validate_category_overrides(raw: Any, persons: list[str]) -> dict[str, dict[str, float]]:
     """``{life_area: {person: pct}}`` as stored in the entry options.
 
@@ -500,7 +540,6 @@ def validate_category_overrides(raw: Any, persons: list[str]) -> dict[str, dict[
 
     if not isinstance(raw, dict):
         raise ValueError("category_overrides must be an object")
-    known = set(persons)
     out: dict[str, dict[str, float]] = {}
     for category, shares in raw.items():
         if category not in LIFE_AREAS:
@@ -509,16 +548,7 @@ def validate_category_overrides(raw: Any, persons: list[str]) -> dict[str, dict[
             raise ValueError(f"{category}: shares must be an object")
         if not shares:
             continue
-        clean: dict[str, float] = {}
-        for person, pct in shares.items():
-            if person not in known:
-                raise ValueError(f"{category}: unknown person")
-            if isinstance(pct, bool) or not isinstance(pct, int | float) or not 0 <= pct <= 100:
-                raise ValueError(f"{category}: share must be 0-100")
-            clean[person] = round(float(pct), 2)
-        if abs(sum(clean.values()) - 100) > OVERRIDE_TOLERANCE:
-            raise ValueError(f"{category}: shares must add up to 100")
-        out[category] = clean
+        out[category] = _clean_shares(shares, persons, category)
     return out
 
 

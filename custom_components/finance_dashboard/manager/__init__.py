@@ -44,13 +44,13 @@ from ..budget_plan import BudgetPlan, BudgetPlanStore
 from ..const import (
     BENCHMARK_METRIC_SOURCES,
     DEFAULT_CATEGORIES,
-    DEFAULT_SPLIT_MODEL,
     DEFAULT_WATER_BENCHMARK,
     DOMAIN,
     ENABLEBANKING_RATE_LIMIT_DAILY,
     OPT_BENCHMARK_POSTCODE,
     OPT_BENCHMARK_STATE,
     OPT_CATEGORY_OVERRIDES,
+    OPT_CUSTOM_RATIOS,
     OPT_WATER_RATIO,
     OWNER_SHARED,
     STORAGE_KEY_BUDGET_PLAN,
@@ -59,7 +59,13 @@ from ..const import (
 )
 from ..data_store import Ledger, StorageDecryptError
 from ..fetch_budget import FetchBudget
-from ..household import HouseholdMember, HouseholdModel, model_from_plan, override_fractions
+from ..household import (
+    HouseholdMember,
+    HouseholdModel,
+    configured_split_model,
+    model_from_plan,
+    override_fractions,
+)
 from ..pots import Pot, PotStore
 from ..counted import counted_transactions, is_income_line, movement_reasons, net_counted
 from ..iban_mask import iban_last4
@@ -1015,9 +1021,9 @@ class FinanceDashboardManager(
         (``{life_area: {person: 0.6}}``); the option stores percentages.
         """
         return (
-            self._entry.options.get("split_model", DEFAULT_SPLIT_MODEL),
+            configured_split_model(self._entry.options),
             self._entry.options.get("remainder_mode", "none"),
-            self._entry.options.get("custom_ratios", {}) or {},
+            self._entry.options.get(OPT_CUSTOM_RATIOS, {}) or {},
             override_fractions(self._entry.options.get(OPT_CATEGORY_OVERRIDES)),
         )
 
@@ -1557,6 +1563,7 @@ class FinanceDashboardManager(
                         "remainder_share": r.remainder_share,
                         "individual_costs": r.individual_costs,
                         "spielgeld": r.spielgeld,
+                "remainder_mode": remainder_mode,
                     }
                     for r in results
                 ],

@@ -20,7 +20,7 @@
  *                                              PUT {purpose, granted}; the setup shows only "categorize", Settings lists all
  *   GET/PUT finance_dashboard/setup/points     {entity_id}
  *   GET/POST finance_dashboard/setup/goals, DELETE setup/goals/{id}
- *   GET/PUT finance_dashboard/setup/split     {split_model, applies, persons, categories, category_overrides:{area:{person:pct}}}
+ *   GET/PUT finance_dashboard/setup/split     {split_model, applies, persons, categories, category_overrides:{area:{person:pct}}, custom_ratios:{person:pct}}
  *
  * Properties: hass (required), data (optional pre-loaded /assignments payload),
  *   demo (boolean, set by the shell: the current demo state shown under Erweitert).
@@ -33,6 +33,8 @@
  */
 
 const DOMAIN = "finance_dashboard";
+// Key of the "custom" split model's own shares among the per-area drafts (no life area has it).
+const SPLIT_ALL = "*";
 const ALL = ["persons", "accounts", "review", "payday", "region", "notifications", "ai", "history", "points", "goals", "split", "banks", "advanced"];
 const POINTS_EVENT = "finance_dashboard_points_awarded";
 const STATES = [
@@ -148,6 +150,8 @@ const FB = {
     "settings.sec.goals": "Sparziele",
     "settings.sec.split": "Aufteilung je Bereich",
     "settings.split.intro": "Gemeinsame Kosten werden nach dem Aufteilungsmodell verteilt. Für einzelne Lebensbereiche kannst du eine eigene Aufteilung festlegen, zum Beispiel Wohnen 60/40.",
+    "settings.split.custom": "Aufteilungsmodell „Benutzerdefiniert“",
+    "settings.split.custom_hint": "Wer trägt wie viel Prozent der gemeinsamen Kosten?",
     "settings.split.pooled": "Beim Modell „Gemeinsamer Topf“ zahlt der Topf alle gemeinsamen Kosten. Eine Aufteilung je Bereich wirkt dort nicht.",
     "settings.split.need_two": "Eine eigene Aufteilung braucht mindestens zwei Personen.",
     "settings.split.empty": "Noch keine eigene Aufteilung: alle Bereiche folgen dem Aufteilungsmodell.",
@@ -342,6 +346,8 @@ const FB = {
     "settings.sec.goals": "Savings goals",
     "settings.sec.split": "Split per area",
     "settings.split.intro": "Shared costs follow the split model. For single life areas you can set a split of their own, for example housing 60/40.",
+    "settings.split.custom": "Split model “Custom”",
+    "settings.split.custom_hint": "Who carries what percentage of the shared costs?",
     "settings.split.pooled": "With the “shared pool” model the pool pays every shared cost, so a split per area has no effect.",
     "settings.split.need_two": "A split of its own needs at least two people.",
     "settings.split.empty": "No split of its own yet: every area follows the split model.",
@@ -742,6 +748,12 @@ class FdSettings extends HTMLElement {
     } else if (key === "split") {
       this._dr.split = Object.fromEntries(Object.entries(v.category_overrides || {}).map(([cat, shares]) =>
         [cat, Object.fromEntries(Object.entries(shares || {}).map(([p, pct]) => [p, String(pct)]))]));
+      if (v.split_model === "custom" && (v.persons || []).length > 1) {
+        const stored = v.custom_ratios || {};
+        // without a share for everybody the model splits equally: show that
+        if (v.persons.every((p) => p in stored)) this._dr.split[SPLIT_ALL] = Object.fromEntries(v.persons.map((p) => [p, String(stored[p])]));
+        else this._splitAdd(SPLIT_ALL);
+      }
     }
     const actions = { setup: ["payday", "region", "notif"], ai: ["ai"], hhcat: ["hhcat"], points: ["points"], split: ["split"] }[key] || [];
     for (const a of actions) this._base[a] = this._snap(a);
@@ -1275,17 +1287,23 @@ class FdSettings extends HTMLElement {
     if (persons.length < 2) return `${intro}<p class="muted">${escHtml(tr("settings.split.need_two"))}</p>`;
     const dr = this._dr.split || (this._dr.split = {});
     const dn = (n) => { const p = this._personList().find((x) => x.name === n); return p ? this._dn(p) : n; };
-    const rows = Object.keys(dr).map((cat) => {
+    const row = (cat) => {
       const fields = persons.map((p) => `<div class="f"><label>${escHtml(dn(p))}
         <input type="number" min="0" max="100" step="any" inputmode="decimal" data-sp="${escHtml(cat)}|${escHtml(p)}" value="${escHtml(dr[cat][p] ?? "")}"></label></div>`).join("");
-      return `<div class="row"><div class="who"><b>${escHtml(catLabel(cat))}</b><span data-spsum="${escHtml(cat)}">${escHtml(this._splitSumText(cat))}</span></div>
+      return `<div class="row"><div class="who"><b>${escHtml(this._splitLabel(cat))}</b><span data-spsum="${escHtml(cat)}">${escHtml(this._splitSumText(cat))}</span></div>
         <div class="flds">${fields}</div>
-        <button type="button" class="btn ghost sm" data-sprm="${escHtml(cat)}" aria-label="${escHtml(tr("settings.split.remove") + ": " + catLabel(cat))}">${escHtml(tr("settings.split.remove"))}</button></div>`;
-    }).join("");
+        ${cat === SPLIT_ALL ? "" : `<button type="button" class="btn ghost sm" data-sprm="${escHtml(cat)}" aria-label="${escHtml(tr("settings.split.remove") + ": " + catLabel(cat))}">${escHtml(tr("settings.split.remove"))}</button>`}</div>`;
+    };
+    const rows = Object.keys(dr).filter((cat) => cat !== SPLIT_ALL).map(row).join("");
+    const custom = dr[SPLIT_ALL] ? `<p class="muted">${escHtml(tr("settings.split.custom_hint"))}</p>${row(SPLIT_ALL)}` : "";
     const free = (v.categories || []).filter((c) => !(c in dr));
     const add = free.length ? `<h4>${escHtml(tr("settings.split.add"))}</h4><div class="opts">${free.map((c) =>
       `<button type="button" class="chip-btn" data-spadd="${escHtml(c)}">+ ${escHtml(catLabel(c))}</button>`).join("")}</div>` : "";
-    return `${intro}${rows || `<p class="muted">${escHtml(tr("settings.split.empty"))}</p>`}${add}${this._bar("split")}`;
+    return `${custom}${intro}${rows || `<p class="muted">${escHtml(tr("settings.split.empty"))}</p>`}${add}${this._bar("split")}`;
+  }
+
+  _splitLabel(cat) {
+    return cat === SPLIT_ALL ? tr("settings.split.custom") : window._fd.catLabel(cat);
   }
 
   _splitShares(cat) {
@@ -1308,17 +1326,19 @@ class FdSettings extends HTMLElement {
   }
 
   async _saveSplit() {
-    const body = {};
+    const overrides = {};
+    const body = { category_overrides: overrides };
     for (const cat of Object.keys(this._dr.split || {})) {
       const shares = this._splitShares(cat);
       if (shares.some(([, x]) => !Number.isFinite(x) || x < 0 || x > 100)
         || Math.abs(shares.reduce((a, [, x]) => a + x, 0) - 100) > 0.01) {
-        return this._fail(tr("settings.split.sum_err", { category: window._fd.catLabel(cat) }), "split"), false;
+        return this._fail(tr("settings.split.sum_err", { category: this._splitLabel(cat) }), "split"), false;
       }
-      body[cat] = Object.fromEntries(shares);
+      if (cat === SPLIT_ALL) body.custom_ratios = Object.fromEntries(shares);
+      else overrides[cat] = Object.fromEntries(shares);
     }
     try {
-      this._d.split = await this._put("setup/split", { category_overrides: body });
+      this._d.split = await this._put("setup/split", body);
       this._initDraft("split");
       this._renderSec("split"); this._done("split", this._d.split);
       this._toast(tr("settings.recalculated"), "success");

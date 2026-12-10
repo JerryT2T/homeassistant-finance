@@ -575,10 +575,21 @@ ${this._renderTransfer(escHtml)}
     const split = plan.split || {};
     const members = split.members || [];
     if (!members.length) return "";
+    // The steps from income to pocket money, per split model. Pooled: the shared
+    // costs left the pool before the rest was shared out. Otherwise: own income
+    // minus the own part of them, then maybe an equal share of what remains.
+    const minus = (key, de, en, v) => `<br>− ${T(key, de, en)} ${eur(v)}`;
+    const steps = (mm) => {
+      const own = minus("hh.pocket.own", "eigene Fixkosten", "own fixed costs", mm.individual_costs);
+      if (split.model === "pooled_equal") return `${T("hh.pocket.share", "Anteil am Rest", "Share of remainder")} ${eur(mm.remainder_share)}${own}`;
+      const evened = mm.spielgeld - (mm.net_income - mm.shared_costs_share - mm.individual_costs);
+      return `${T("hh.pocket.net", "Nettoeinkommen", "Net income")} ${eur(mm.net_income)}${minus("hh.pocket.shared", "Anteil an gemeinsamen Kosten", "share of shared costs", mm.shared_costs_share)}${own}${split.remainder_mode === "equal_split" && Math.abs(evened) > 0.015
+        ? `<br>${evened < 0 ? "−" : "+"} ${T("hh.pocket.evened", "Ausgleich: Rest gleich verteilt", "evened out: remainder shared equally")} ${eur(Math.abs(evened))}` : ""}`;
+    };
     const cards = members.map((mm, i) => `
 <div class="pocket"><div class="who"><span class="dot" style="background:${PERSON_COLORS[i % PERSON_COLORS.length]}"></span>${escHtml(mm.person)}</div>
 <div class="amt">${eur(mm.spielgeld)}</div>
-<div class="brk">${T("hh.pocket.share", "Anteil am Rest", "Share of remainder")} ${eur(mm.remainder_share)}<br>− ${T("hh.pocket.own", "eigene Fixkosten", "own fixed costs")} ${eur(mm.individual_costs)}</div></div>`).join("");
+<div class="brk">${steps(mm)}</div></div>`).join("");
     return `<div class="card dcard"><div class="h"><span>${T("hh.pocket.title", "Taschengeld laut Plan", "Pocket money by plan")} <span class="dtag">${T("hh.desktop", "Nur am Desktop", "Desktop only")}</span></span>
 <span class="sub">${eur(split.spielgeld_total)} · ${T("hh.pocket.model", "Modell", "Model")} ${escHtml(split.model || "")}</span></div><div class="pockets">${cards}</div></div>`;
   }
@@ -996,9 +1007,16 @@ ${field("e-tax", "tax", T("hh.income.tax", "Steuerausgleich", "Tax adjustment"),
         const text = u.detail || u.reason;
         return escHtml(T(`hh.transfer.reason.${u.reason}`, text, text, { person: u.person || "", position: u.position || "" }));
       }).join("<br>")}</div>` : "";
-    const settle = Object.entries(tp.settlements || {})
+    // delta > 0: holds more than the split leaves them, so it goes on to the others.
+    // Only in a plan that adds up: otherwise the deltas carry the missing amounts.
+    const settle = Object.entries((tp.balanced && tp.settlements) || {})
       .filter(([, s]) => Math.abs(s.settlement_delta) > 0.5)
-      .map(([person, s]) => `${escHtml(person)}: ${s.settlement_delta > 0 ? T("hh.transfer.advance", "streckt vor", "advances") : T("hh.transfer.carried", "wird getragen", "is carried")} ${eur(Math.abs(s.settlement_delta))}`)
+      .map(([person, s]) => {
+        const amount = eur(Math.abs(s.settlement_delta));
+        return `${escHtml(person)}: ${s.settlement_delta > 0
+          ? T("hh.transfer.gives", "gibt noch $amount ab", "still passes on $amount", { amount })
+          : T("hh.transfer.gets", "bekommt noch $amount", "still receives $amount", { amount })}`;
+      })
       .join(" · ");
 
     return `<div class="card dcard"><div class="h"><span>${T("hh.transfer.title", "Monatliche Umbuchungen", "Monthly transfers")} <span class="dtag">${T("hh.desktop", "Nur am Desktop", "Desktop only")}</span></span>${badge}</div>

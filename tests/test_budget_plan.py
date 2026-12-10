@@ -24,8 +24,10 @@ from custom_components.finance_dashboard.budget_plan import (
 from custom_components.finance_dashboard.const import (
     OWNER_SHARED,
     POSITION_KIND_BUFFER,
+    SPLIT_MODEL_CUSTOM,
     SPLIT_MODEL_EQUAL,
     SPLIT_MODEL_POOLED_EQUAL,
+    SPLIT_MODEL_PROPORTIONAL,
 )
 from custom_components.finance_dashboard.household import model_from_plan
 from custom_components.finance_dashboard.spreadsheet_import import (
@@ -33,7 +35,7 @@ from custom_components.finance_dashboard.spreadsheet_import import (
     parse_validity,
 )
 from custom_components.finance_dashboard.transfer_plan import ROW_LABELS, build_transfer_plan
-from tests.test_frontend_robustness import _locale
+from tests.test_frontend_robustness import FRONTEND, _locale
 
 MONTH, YEAR = 6, 2026
 
@@ -302,11 +304,83 @@ class TestTransferPlan:
         assert transfer.amounts.get("b_main", 0.0) == 0.0
         assert transfer.amounts["a_main"] == pytest.approx(-4000.0, abs=0.01)
 
-    def test_settlement_exposes_who_fronts_for_whom(self):
+    def _split(self, incomes, amount=2000.0, mode=SPLIT_MODEL_EQUAL, **options):
+        """A plan of incomes and one shared rent, under that split model."""
+        plan = BudgetPlan()
+        for person, deposit in incomes.items():
+            plan.set_income(IncomeEntry(person=person, deposit=deposit))
+        plan.upsert_position(
+            CostPosition(id="rent", name="Rent", owner=OWNER_SHARED, amount=amount,
+                         category="housing_cold")
+        )
+        accounts = [
+            {"id": "joint", "name": "Joint", "person": "", "type": "shared"},
+            *({"id": p, "name": p, "person": p, "type": "personal"} for p in incomes),
+        ]
+        model, shared = model_from_plan(plan, MONTH, YEAR, split_mode=mode, **options)
+        return build_transfer_plan(
+            plan, accounts, MONTH, YEAR, split_results=model.calculate_split(shared)
+        )
+
+    @staticmethod
+    def _moves(tp):
+        return next(r for r in tp.rows if r.key == "move_shared").amounts
+
+    @staticmethod
+    def _deltas(tp):
+        return {p: s["settlement_delta"] for p, s in tp.settlements.items()}
+
+    def test_proportional_asks_each_person_for_their_share(self):
+        tp = self._split({"A": 3000.0, "B": 1000.0}, mode=SPLIT_MODEL_PROPORTIONAL)
+        assert self._moves(tp) == {"A": -1500.0, "B": -500.0, "joint": 2000.0}
+        assert tp.final_balances["A"] == 1500.0 and tp.final_balances["B"] == 500.0
+        assert self._deltas(tp) == {"A": 0.0, "B": 0.0}
+
+    def test_custom_and_category_shares_decide_the_transfer(self):
+        tp = self._split({"A": 3000.0, "B": 3000.0}, mode=SPLIT_MODEL_CUSTOM,
+                         custom_ratios={"A": 60.0, "B": 40.0})
+        assert self._moves(tp) == {"A": -1200.0, "B": -800.0, "joint": 2000.0}
+        tp = self._split({"A": 3000.0, "B": 3000.0},
+                         category_overrides={"housing_cold": {"A": 0.7, "B": 0.3}})
+        assert self._moves(tp)["A"] == pytest.approx(-1400.0)
+        assert self._deltas(tp) == {"A": 0.0, "B": 0.0}
+
+    def test_shares_rounded_to_cents_still_balance(self):
+        incomes = {"A": 1000.0, "B": 1000.0, "C": 1000.0, "D": 1000.0, "E": 1000.0, "F": 1000.0}
+        for mode in (SPLIT_MODEL_PROPORTIONAL, SPLIT_MODEL_POOLED_EQUAL):
+            tp = self._split(incomes, amount=1000.01, mode=mode)
+            assert tp.balanced, tp.imbalances
+            assert tp.final_balances["joint"] == 0.0
+
+    def test_a_share_beyond_the_income_is_capped_and_carried(self):
+        tp = self._split({"A": 3000.0, "B": 500.0}, mode=SPLIT_MODEL_CUSTOM,
+                         custom_ratios={"A": 50.0, "B": 50.0})
+        assert self._moves(tp) == {"A": -1500.0, "B": -500.0, "joint": 2000.0}
+        assert tp.balanced
+
+    def test_the_person_who_paid_beyond_their_share_is_owed(self):
+        # equal: 1000 each, but B only has 500, so A paid 500 of B's share
+        tp = self._split({"A": 3000.0, "B": 500.0})
+        assert self._deltas(tp) == {"A": -500.0, "B": 500.0}
+
+    def test_a_positive_delta_still_goes_to_the_others(self):
+        # pooled: both are left with 750, A still holds 1500
+        tp = self._split({"A": 3000.0, "B": 500.0}, mode=SPLIT_MODEL_POOLED_EQUAL)
+        assert self._deltas(tp) == {"A": 750.0, "B": -750.0}
+
+    def test_the_card_words_a_delta_the_right_way_round(self):
+        for lang in ("de", "en"):
+            texts = _locale(lang)
+            assert all("$amount" in texts[f"hh.transfer.{key}"] for key in ("gives", "gets"))
+        src = (FRONTEND / "fd-budget-plan.js").read_text(encoding="utf-8")
+        assert src.index("settlement_delta > 0") < src.index('"hh.transfer.gives"')
+        assert src.index('"hh.transfer.gives"') < src.index('"hh.transfer.gets"')
+
+    def test_settlement_exposes_who_still_owes_whom(self):
         tp = self._build()
         assert tp.settlements["A"]["settlement_delta"] > 0
         assert tp.settlements["B"]["settlement_delta"] < 0
-        # The two sides of the same fronting cancel out.
+        # The two sides of the same debt cancel out.
         total = sum(s["settlement_delta"] for s in tp.settlements.values())
         assert total == pytest.approx(0.0, abs=0.05)
 

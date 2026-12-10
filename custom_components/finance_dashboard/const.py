@@ -289,6 +289,8 @@ DEFAULT_SPLIT_MODEL = SPLIT_MODEL_POOLED_EQUAL
 # Entry option: {life_area: {person: pct}}, a per-category split for the ratio
 # models (equal / proportional / custom). pooled_equal ignores it.
 OPT_CATEGORY_OVERRIDES = "category_overrides"
+# Entry option: {person: pct}, the shares of the "custom" split model.
+OPT_CUSTOM_RATIOS = "custom_ratios"
 
 # Budget plan — the migrated spreadsheet model (cost positions + income plan).
 # Amounts live in HA .storage/ only; never in git.

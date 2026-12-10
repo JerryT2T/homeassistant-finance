@@ -13,15 +13,19 @@ import pytest
 from custom_components.finance_dashboard.budget_plan import BudgetPlan, CostPosition, IncomeEntry
 from custom_components.finance_dashboard.const import (
     OPT_CATEGORY_OVERRIDES,
+    OPT_CUSTOM_RATIOS,
     OWNER_SHARED,
+    SPLIT_MODEL_CUSTOM,
     SPLIT_MODEL_EQUAL,
     SPLIT_MODEL_POOLED_EQUAL,
     SPLIT_MODEL_PROPORTIONAL,
 )
 from custom_components.finance_dashboard.household import (
+    configured_split_model,
     model_from_plan,
     override_fractions,
     validate_category_overrides,
+    validate_custom_ratios,
 )
 
 MONTH, YEAR = 6, 2026
@@ -290,3 +294,101 @@ def test_stored_override_naming_a_non_member_does_not_drop_cost() -> None:
     shares = {r.person: r.shared_costs_share for r in model.calculate_split(shared)}
     assert shares == {"Alex": 500.0, "Partner": 500.0}
     assert sum(shares.values()) == pytest.approx(shared)
+
+
+# -- the custom model's shares and the effective model ---------------------------
+
+
+def _custom_shares(ratios: dict | None, *names: str) -> dict[str, float]:
+    model, shared = model_from_plan(
+        _plan_named(*names), MONTH, YEAR, split_mode=SPLIT_MODEL_CUSTOM, custom_ratios=ratios
+    )
+    return {r.person: r.shared_costs_share for r in model.calculate_split(shared)}
+
+
+def test_custom_ratios_split_the_shared_costs() -> None:
+    assert _custom_shares({"A": 60, "B": 40}, "A", "B") == {"A": 600.0, "B": 400.0}
+    assert _custom_shares({"A": 100, "B": 0}, "A", "B") == {"A": 1000.0, "B": 0.0}
+    # somebody who left the household: the rest keep their proportion
+    assert _custom_shares({"A": 30, "B": 30, "C": 40}, "A", "B") == {"A": 500.0, "B": 500.0}
+
+
+@pytest.mark.parametrize("ratios", [None, {}, {"A": 50, "Ben": 50}, {"A": 0, "B": 0}])
+def test_custom_without_a_share_for_everybody_is_equal(ratios) -> None:
+    assert _custom_shares(ratios, "A", "B") == {"A": 500.0, "B": 500.0}
+
+
+def test_custom_ratio_validation() -> None:
+    assert validate_custom_ratios({"A": 60, "B": 40}, ["A", "B"]) == {"A": 60.0, "B": 40.0}
+    assert validate_custom_ratios({}, ["A", "B"]) == {}
+    for bad in (
+        [], {"A": 100}, {"A": 60, "C": 40}, {"A": 60, "B": 30}, {"A": 120, "B": -20},
+        {"A": True, "B": 99}, {"A": float("nan"), "B": 40},
+    ):
+        with pytest.raises(ValueError):
+            validate_custom_ratios(bad, ["A", "B"])
+
+
+def test_one_default_for_the_engine_the_select_and_the_cards() -> None:
+    from custom_components.finance_dashboard.api.setup import _split_payload
+    from custom_components.finance_dashboard.manager import FinanceDashboardManager
+    from custom_components.finance_dashboard.select import SplitModelSelect
+
+    for options in ({}, {"split_model": "no_such_model"}):
+        entry = SimpleNamespace(data={}, options=options, entry_id="e")
+        mgr = FinanceDashboardManager.__new__(FinanceDashboardManager)
+        mgr._entry = entry
+        mgr._accounts = []
+        mgr._plan_store = SimpleNamespace(plan=_plan())
+        assert configured_split_model(options) == SPLIT_MODEL_POOLED_EQUAL
+        assert mgr._split_options()[0] == SPLIT_MODEL_POOLED_EQUAL
+        assert _split_payload(mgr)["split_model"] == SPLIT_MODEL_POOLED_EQUAL
+        assert SplitModelSelect(entry).current_option == SPLIT_MODEL_POOLED_EQUAL
+
+
+def _put_body(view, entry, body):
+    def _update(_entry, **kw):
+        entry.options = kw["options"]
+
+    req = _request(True, body=body)
+    req.app["hass"].config_entries = SimpleNamespace(async_update_entry=_update)
+    return view.put(req)
+
+
+async def test_split_endpoint_stores_the_custom_shares(monkeypatch) -> None:
+    entry = SimpleNamespace(data={}, options={
+        "split_model": SPLIT_MODEL_CUSTOM,
+        OPT_CATEGORY_OVERRIDES: {"media": {"A": 70.0, "B": 30.0}},
+    })
+    mgr = SimpleNamespace(persons=[], budget_plan=_plan(), _entry=entry)
+    view = _split_view(monkeypatch, mgr)
+
+    resp = await _put_body(view, entry, {"custom_ratios": {"A": 60, "B": 40}})
+    assert resp._status == 200 and resp._data["custom_ratios"] == {"A": 60.0, "B": 40.0}
+    assert entry.options[OPT_CATEGORY_OVERRIDES] == {"media": {"A": 70.0, "B": 30.0}}
+
+    resp = await _put_body(view, entry, {"category_overrides": {}})
+    assert entry.options[OPT_CATEGORY_OVERRIDES] == {}
+    assert entry.options[OPT_CUSTOM_RATIOS] == {"A": 60.0, "B": 40.0}
+
+    for bad in ({"A": 60}, {"A": 60, "C": 40}, {"A": 60, "B": 30}):
+        resp = await _put_body(view, entry, {"custom_ratios": bad, "category_overrides": {}})
+        assert resp._status == 400 and resp._data["error"] == "invalid_custom_ratios"
+    resp = await _put_body(view, entry, {"split": 1})
+    assert resp._status == 400 and resp._data["error"] == "invalid_body"
+    assert entry.options[OPT_CUSTOM_RATIOS] == {"A": 60.0, "B": 40.0}
+
+
+@pytest.mark.parametrize("mode", [SPLIT_MODEL_EQUAL, SPLIT_MODEL_PROPORTIONAL, SPLIT_MODEL_CUSTOM])
+def test_the_pocket_money_steps_add_up_in_the_plan_view(mode) -> None:
+    """What the card shows outside the pool: income, minus the own shares, is the result."""
+    from custom_components.finance_dashboard.manager import FinanceDashboardManager
+
+    mgr = FinanceDashboardManager.__new__(FinanceDashboardManager)
+    mgr._entry = SimpleNamespace(data={}, options={"split_model": mode})
+    mgr._plan_store = SimpleNamespace(plan=_plan())
+    split = mgr.get_budget_plan_view(MONTH, YEAR)["split"]
+    assert split["model"] == mode and split["remainder_mode"] == "none"
+    for m in split["members"]:
+        left = m["net_income"] - m["shared_costs_share"] - m["individual_costs"]
+        assert left == pytest.approx(m["spielgeld"], abs=0.01)
