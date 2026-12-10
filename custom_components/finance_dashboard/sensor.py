@@ -48,6 +48,7 @@ from .entity import (
     async_bank_layout,
     bank_device_info,
     home_currency,
+    register_bank_device,
 )
 from .freshness import public_refresh_stats
 from .iban_mask import mask_iban
@@ -88,11 +89,12 @@ async def async_setup_entry(
     manager = runtime.manager
     layout = await async_bank_layout(manager, entry)
 
-    # Bank entities first: account devices reference the bank device (via_device).
+    # Banks first: an account device links to its bank's device.
     known_available: set[str] = set()
-    pending_available: list[tuple[Any, dict[str, Any], str]] = []
+    pending_available: list[tuple[Any, dict[str, Any], str, str | None]] = []
 
     for bank in layout:
+        device_id = register_bank_device(hass, entry, bank)
         entities: list[SensorEntity] = [
             BankConsentValidUntilSensor(coordinator, bank.bank_id, bank.title),
             BankConsentStateSensor(coordinator, bank.bank_id, bank.title),
@@ -102,16 +104,24 @@ async def async_setup_entry(
         ]
         for account in bank.accounts:
             entities.append(
-                AccountBalanceSensor(coordinator, entry, account, bank.bank_id, bank.title)
+                AccountBalanceSensor(
+                    coordinator, entry, account, bank.bank_id, bank.title, device_id
+                )
             )
-            entities.append(AccountLastUpdateSensor(coordinator, account, bank.bank_id, bank.title))
+            entities.append(
+                AccountLastUpdateSensor(
+                    coordinator, account, bank.bank_id, bank.title, device_id
+                )
+            )
             if _provides_available(coordinator, account):
                 known_available.add(account_key(account))
                 entities.append(
-                    AccountAvailableBalanceSensor(coordinator, account, bank.bank_id, bank.title)
+                    AccountAvailableBalanceSensor(
+                        coordinator, account, bank.bank_id, bank.title, device_id
+                    )
                 )
             else:
-                pending_available.append((bank, account, bank.title))
+                pending_available.append((bank, account, bank.title, device_id))
         _add(async_add_entities, entities, bank.subentry_id)
 
     main: list[SensorEntity] = []
@@ -129,7 +139,7 @@ async def async_setup_entry(
         # A bank may only reveal an available balance on a later fetch.
         def _add_when_reported() -> None:
             for item in list(pending_available):
-                bank, account, title = item
+                bank, account, title, via_id = item
                 key = account_key(account)
                 if key in known_available or not _provides_available(coordinator, account):
                     continue
@@ -137,7 +147,11 @@ async def async_setup_entry(
                 pending_available.remove(item)
                 _add(
                     async_add_entities,
-                    [AccountAvailableBalanceSensor(coordinator, account, bank.bank_id, title)],
+                    [
+                        AccountAvailableBalanceSensor(
+                            coordinator, account, bank.bank_id, title, via_id
+                        )
+                    ],
                     bank.subentry_id,
                 )
 
@@ -194,12 +208,15 @@ class _AccountEntity(CoordinatorEntity[FinanceDashboardCoordinator], SensorEntit
         account: dict[str, Any],
         bank_id: str | None,
         bank_title: str,
+        bank_device_id: str | None = None,
     ) -> None:
         super().__init__(coordinator)
         self._account = account
         self._account_id = account["id"]
         self._key = account_key(account)
-        self._attr_device_info = account_device_info(account, bank_id, bank_title)
+        self._attr_device_info = account_device_info(
+            account, bank_id, bank_title, bank_device_id
+        )
         self._attr_unique_id = f"{DOMAIN}_{self._key}{self._suffix}"
         self._currency = account.get("currency", "EUR")
 
@@ -224,8 +241,9 @@ class AccountBalanceSensor(_AccountEntity):
         account: dict[str, Any],
         bank_id: str | None = None,
         bank_title: str = "",
+        bank_device_id: str | None = None,
     ) -> None:
-        super().__init__(coordinator, account, bank_id, bank_title)
+        super().__init__(coordinator, account, bank_id, bank_title, bank_device_id)
         self._entry = entry
         # Identity is the account, not the Enable Banking session uid — the
         # uid changes on every re-link and used to spawn duplicate entities.
@@ -282,8 +300,10 @@ class AccountAvailableBalanceSensor(_AccountEntity):
     _attr_suggested_display_precision = 2
     _suffix = AVAILABLE_BALANCE_UNIQUE_ID_SUFFIX
 
-    def __init__(self, coordinator, account, bank_id=None, bank_title="") -> None:
-        super().__init__(coordinator, account, bank_id, bank_title)
+    def __init__(
+        self, coordinator, account, bank_id=None, bank_title="", bank_device_id=None
+    ) -> None:
+        super().__init__(coordinator, account, bank_id, bank_title, bank_device_id)
         self._attr_native_unit_of_measurement = self._currency
 
     @property
