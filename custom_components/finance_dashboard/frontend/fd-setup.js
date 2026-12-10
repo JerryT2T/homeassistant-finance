@@ -247,7 +247,7 @@ class FdSetup extends HTMLElement {
   _paydayBody() {
     const { escHtml } = window._fd;
     const persons = this._st.persons || [];
-    if (this._paydaySug === null) return `${this._head("payday")}<p class="muted">…</p>`;
+    if (this._paydaySug === null) return `${this._head("payday")}${window._fd.skeleton(tr("home.loading"), "ss")}`;
     if (!persons.length) return `${this._head("payday")}<div class="note">${escHtml(tr("setup.payday.no_persons"))}</div>`;
     const rows = persons.map((p) => {
       const s = (this._paydaySug || []).find((x) => x.person === p.name);

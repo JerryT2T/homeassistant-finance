@@ -173,6 +173,7 @@ class FdOwnerChip extends HTMLElement {
     const b = this.shadowRoot.querySelector("button.chip");
     if (b) b.addEventListener("click", (ev) => { ev.stopPropagation(); this._toggle(); });
     if (this._open) this._wirePop();
+    this._popNew = false;
   }
 
   _optList() {
@@ -186,7 +187,8 @@ class FdOwnerChip extends HTMLElement {
     const e = window._fd.escHtml;
     const opts = this._optList().map((x, i) => `<button type="button" class="chip-btn" role="radio" aria-checked="${x.v !== null && x.v === this._o.owner}" data-v="${x.v === null ? "" : e(x.v)}" data-auto="${x.v === null ? 1 : 0}" style="--c:${x.c}" ${this._busy ? "disabled" : ""}><span class="dot" style="--c:${x.c}" aria-hidden="true"></span>${e(x.l)}${i < 9 ? `<kbd aria-hidden="true">${i + 1}</kbd>` : ""}</button>`).join("");
     const rem = this._o.merchant ? `<div class="rem"><button type="button" class="sw" role="switch" id="rem" aria-checked="${!!this._remember}" aria-labelledby="remt"></button><span id="remt">${e(tr("ownchip.remember", { merchant: this._o.merchant }))}</span></div>` : "";
-    return `<div class="scrim" id="scrim"></div><div class="pop" role="dialog" aria-label="${e(tr("ownchip.title"))}" id="pop">
+    const still = this._popNew ? "" : " still"; // a repaint of the open popover does not move it
+    return `<div class="scrim${still}" id="scrim"></div><div class="pop${still}" role="dialog" aria-label="${e(tr("ownchip.title"))}" id="pop">
 <button type="button" class="ib x" id="x" aria-label="${e(tr("ownchip.close"))}">×</button>
 <h5>${e(tr("ownchip.title"))}</h5><div class="opts" role="radiogroup" aria-label="${e(tr("ownchip.title"))}">${opts}</div>${rem}
 ${this._msg ? `<div class="msg" role="alert">${e(this._msg)}</div>` : ""}</div>`;
@@ -230,6 +232,7 @@ ${this._msg ? `<div class="msg" role="alert">${e(this._msg)}</div>` : ""}</div>`
   async _toggle() {
     if (this._open) return this._close(true);
     this._open = true; this._msg = "";
+    this._popNew = true;
     if (this._needsPersons()) await this._loadPersons();
     this._render();
     const cur = this.shadowRoot.querySelector('.opts button[aria-checked="true"]') || this.shadowRoot.querySelector(".opts button");
@@ -256,8 +259,15 @@ ${this._msg ? `<div class="msg" role="alert">${e(this._msg)}</div>` : ""}</div>`
   _close(refocus) {
     if (!this._open) return;
     this._open = false; this._msg = "";
-    this._render();
+    this._renderClosed();
     if (refocus) { const b = this.shadowRoot.querySelector("button.chip"); if (b) b.focus(); }
+  }
+
+  /** Render without the popover, which fades out behind it (#152). */
+  _renderClosed() {
+    const gone = [...this.shadowRoot.querySelectorAll(".scrim:not(.leaving), .pop:not(.leaving)")];
+    this._render();
+    for (const el of gone) window._fd.leaveLayer(el, this.shadowRoot);
   }
 
   async _pick(owner) {
@@ -268,7 +278,7 @@ ${this._msg ? `<div class="msg" role="alert">${e(this._msg)}</div>` : ""}</div>`
       const res = await this._hass.callApi("POST", `${DOMAIN}/ownership/correct`, { ledger_id: this._o.ledgerId, owner, reach });
       this._busy = false; this._open = false;
       this._o.owner = owner || ""; this._o.source = owner ? "correction" : ""; this._o.confidence = owner ? 100 : null;
-      this._render();
+      this._renderClosed();
       const detail = { ledgerId: this._o.ledgerId, owner, reach, merchant: (res && res.merchant) || this._o.merchant };
       this.dispatchEvent(new CustomEvent("fd-owner-changed", { bubbles: true, composed: true, detail }));
       window._fd.toast(this, tr("ownchip.saved"), "success");

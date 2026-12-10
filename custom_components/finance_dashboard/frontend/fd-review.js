@@ -71,7 +71,7 @@ h4 { margin: 12px 0 4px; font-size: var(--fd-fs-cap); font-weight: 500; letter-s
 .gh { all: unset; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; min-height: var(--fd-touch); justify-content: space-between; gap: 2px 10px; width: 100%; cursor: pointer; border-radius: var(--fd-r-sm); }
 .gh .nm { font-weight: 500; font-size: var(--fd-fs-sub); min-width: 0; }
 .gh .am { font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.gh .chev { color: var(--fd-t3); margin-left: 6px; display: inline-block; transition: transform .15s; }
+.gh .chev { color: var(--fd-t3); margin-left: 6px; display: inline-block; transition: transform var(--fd-dur-fast) var(--fd-ease); }
 .gh[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 4px; }
 .pill { display: inline-flex; align-items: center; gap: 5px; min-height: 22px; padding: 0 8px; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; background: var(--fd-sunk); color: var(--fd-t2); }
@@ -120,7 +120,6 @@ details.autos > summary { cursor: pointer; min-height: var(--fd-touch); display:
 .neg { color: var(--fd-ok-tx); }
 .done-card { border-left: 4px solid var(--fd-ok); }
 @container rv (min-width: 760px) { .stp .t { display: inline !important; } .grps { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; } }
-@media (prefers-reduced-motion: reduce) { .gh .chev { transition: none; } }
 `;
 
 class FdReview extends HTMLElement {
@@ -301,7 +300,7 @@ class FdReview extends HTMLElement {
   _paint() {
     const e = window._fd.escHtml;
     let body;
-    if (this._state === "loading") body = `<div class="msg" role="status">${e(tr("review.loading"))}</div>`;
+    if (this._state === "loading") body = window._fd.skeleton(tr("review.loading"), "smmm");
     else if (this._state === "denied") body = `<div class="msg">${e(tr("review.denied"))}</div>`;
     else if (this._state === "error") body = `<div class="msg">${e(tr("review.error"))}<br><br><button type="button" class="btn" id="retry">${e(tr("review.retry"))}</button></div>`;
     else body = this._body();
@@ -564,7 +563,7 @@ class FdReview extends HTMLElement {
     const rep = this._report;
     let report;
     if (this._done) report = "";
-    else if (!rep) report = `<div class="msg" role="status">${e(tr("review.loading"))}</div>`;
+    else if (!rep) report = window._fd.skeleton(tr("review.loading"), "m");
     else if (rep.error) report = `<div class="msg">${e(tr("review.error"))}</div>`;
     else report = this._reportCard(rep);
     const finish = this._done

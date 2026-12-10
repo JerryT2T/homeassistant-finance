@@ -102,6 +102,7 @@ class FdBudgetPlan extends HTMLElement {
     this._loaded = false;
     this._data = null;
     this._onActual = () => this._render();
+    this._fills = new Map(); // the bars as last painted, see playFills()
     this._edit = null; // open sheet: {type: "position"|"income", ...}
   }
 
@@ -321,7 +322,6 @@ class FdBudgetPlan extends HTMLElement {
 .big { font-size: var(--fd-fs-hero); font-weight: 500; line-height: 1.05; color: var(--cfg, var(--fd-t1)); }
 .cap { margin-top: 4px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .meter { position: relative; height: 12px; margin: 14px 0 4px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); }
-.meter > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: var(--fd-r-pill); background: var(--c); }
 .meter > b { position: absolute; top: -5px; width: 3px; height: 22px; margin-left: -1.5px; border-radius: var(--fd-r-pill); background: var(--fd-t1); box-shadow: 0 0 0 2px var(--fd-card); }
 .scale { display: flex; justify-content: space-between; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
@@ -343,7 +343,6 @@ class FdBudgetPlan extends HTMLElement {
 .cat .nums { white-space: nowrap; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .cat .nums strong { color: var(--cfg, var(--fd-t1)); font-weight: 500; }
 .cmp { position: relative; height: 8px; margin-top: 6px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); }
-.cmp > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: var(--fd-r-pill); background: var(--c, var(--fd-a500)); }
 .cmp > b { position: absolute; top: -3px; width: 2px; height: 14px; margin-left: -1px; background: var(--fd-t1); }
 .cat.extra { display: none; }
 .ins { display: grid; grid-template-columns: 8px 1fr auto; gap: 4px 10px; align-items: start; padding: 8px 0; }
@@ -397,7 +396,9 @@ tbody tr + tr td { border-top: 1px solid var(--fd-line); }
       if (!this.shadowRoot.getElementById("main")) {
         this.shadowRoot.innerHTML = `<style>${SHARED_CSS}${LOCAL_CSS}${EDIT_CSS}</style><div id="main"></div><div id="sheet"></div>`;
       }
-      this.shadowRoot.getElementById("main").innerHTML = `<div class="root">${head}${inner}</div>`;
+      const main = this.shadowRoot.getElementById("main");
+      main.innerHTML = `<div class="root">${head}${inner}</div>`;
+      window._fd.playFills(main, this._fills);
     };
 
     if (this._error) {
@@ -405,7 +406,7 @@ tbody tr + tr td { border-top: 1px solid var(--fd-line); }
       return;
     }
     if (!this._loaded) {
-      wrap(`<div class="card"><div class="empty">${tr("hh.plan.loading")}</div></div>`);
+      wrap(window._fd.skeleton(tr("hh.plan.loading"), "lml"));
       return;
     }
 
@@ -501,7 +502,7 @@ ${this._renderTransfer(escHtml)}
 <div class="hero"><div><div class="big">${eur(m.actTotal)}</div>
 <div class="cap">${tr("hh.verdict.of", { p: eur(m.planTotal) })} · ${escHtml(verdict)}</div></div>
 <span class="chip">${stLabel(st)}</span></div>
-<div class="meter" role="img" aria-label="${title}"><i style="width:${Math.min(100, m.actTotal / max * 100)}%"></i><b style="left:${m.planTotal / max * 100}%"></b></div>
+<div class="meter" role="img" aria-label="${title}">${window._fd.fillBar("total", m.actTotal / max, "var(--c)")}<b style="left:${m.planTotal / max * 100}%"></b></div>
 <div class="scale"><span>${tr("hh.actual.word")}</span><span>${tr("hh.plan.word")} ${eur(m.planTotal)}</span></div>
 <div class="tiles">${tile(tr("hh.fixed"), m.planFixed, m.actFixed)}${tile(tr("hh.variable"), m.planVar, m.actVar)}</div>
 </div>
@@ -539,7 +540,7 @@ ${this._renderTransfer(escHtml)}
         : `${eur(c.plan)}`;
       return `<div class="cat st-${s}${i >= 5 ? " extra" : ""}">
 <div class="top"><b>${escHtml(CAT_LABELS[c.key] || c.key)}${kind}</b><span class="nums">${nums}</span></div>
-<div class="cmp"><i style="width:${Math.min(100, (m.hasActual ? c.act : c.plan) / max * 100)}%"></i><b style="left:${c.plan / max * 100}%"></b></div></div>`;
+<div class="cmp">${window._fd.fillBar(`cat:${c.key}`, (m.hasActual ? c.act : c.plan) / max, "var(--c, var(--fd-a500))")}<b style="left:${c.plan / max * 100}%"></b></div></div>`;
     }).join("");
     return `<div class="card"><div class="h">${tr("hh.cats.title")}
 <span class="sub">${m.hasActual ? tr("hh.cats.sub") : tr("hh.plan.word")}</span></div>${items}</div>`;
@@ -716,7 +717,7 @@ ${this._renderTransfer(escHtml)}
     const back = this._edit && this._edit.back;
     this._edit = null;
     const host = this.shadowRoot.getElementById("sheet");
-    if (host) host.innerHTML = "";
+    if (host) window._fd.leaveLayer(host.firstElementChild, host);
     if (back) this._focusBack(back);
   }
 

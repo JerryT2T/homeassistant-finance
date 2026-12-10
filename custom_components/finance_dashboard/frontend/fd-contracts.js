@@ -166,9 +166,7 @@ h3 { margin: 0 0 4px; font-size: var(--fd-fs-sub); font-weight: 500; }
 .rw b { font-weight: 500; }
 .cov { padding: 10px 0; }
 .cov + .cov { border-top: 1px solid var(--fd-line); }
-.cov .bar { position: relative; height: 10px; margin: 8px 0 4px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); overflow: hidden; }
-.cov .bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: var(--fd-r-pill); background: var(--fd-ok); }
-.cov.short .bar i { background: var(--fd-attn); }
+.cov .bar { position: relative; height: 10px; margin: 8px 0 4px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); }
 .cov .l1 { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .rv { padding: 10px 0; }
 .rv + .rv { border-top: 1px solid var(--fd-line); }
@@ -200,16 +198,13 @@ h3 { margin: 0 0 4px; font-size: var(--fd-fs-sub); font-weight: 500; }
 .money input { padding-right: 28px !important; }
 .money span { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--fd-t2); pointer-events: none; }
 .aihint { margin: 0 0 6px; }
+.aihint.wait { visibility: hidden; }
 .aiinfo { justify-content: center; min-width: 32px; text-decoration: none; }
 .plist { margin: 4px 0 4px; padding-left: 18px; }
 .nrow2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .nrow2 input { box-sizing: border-box; width: 100%; min-height: var(--fd-touch); padding: 0 12px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); background: var(--fd-page); color: var(--fd-t1); font: inherit; }
 .tot > div.hl { outline: 2px solid var(--fd-a500); }
-.scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: var(--fd-scrim); animation: ct-fade .2s ease-out; }
-.scrim > .sheet { animation: ct-rise .2s ease-out; }
-@keyframes ct-fade { from { opacity: 0; } }
-@keyframes ct-rise { from { transform: translateY(16px); opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .scrim, .scrim > .sheet { animation: none; } }
+.scrim { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; background: var(--fd-scrim); }
 .sheet:focus { outline: none; }
 .sheet { width: min(480px, 100%); max-height: 90dvh; overflow: auto; padding: 16px; border-radius: var(--fd-r-xl) var(--fd-r-xl) 0 0; background: var(--fd-card); box-shadow: var(--fd-sh2); }
 .sheet label, .sheet .lbl { display: block; margin: 12px 0 4px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
@@ -238,6 +233,9 @@ h3 { margin: 0 0 4px; font-size: var(--fd-fs-sub); font-weight: 500; }
 }
 `;
 
+/** Which AI line stood under the search field last time ("", "offer", "privacy"); a UI hint only. */
+const AI_LINE_KEY = "fd_ct_ai_line";
+
 class FdContracts extends HTMLElement {
   constructor() {
     super();
@@ -258,6 +256,7 @@ class FdContracts extends HTMLElement {
     this._sheet = null;
     this._dismissed = [];
     this._dis = null; // the "Ausgeblendete" sheet (#158)
+    this._fills = new Map(); // the bars as last painted, see playFills()
     this._wired = false;
   }
 
@@ -347,6 +346,10 @@ class FdContracts extends HTMLElement {
     if (stale()) return;
     // The AI search is an add-on too: no status, no AI row.
     this._ai = ai.status === "fulfilled" ? ai.value : null;
+    this._aiKnown = true;
+    if (this._isAdmin && ai.status === "fulfilled") {
+      try { localStorage.setItem(AI_LINE_KEY, !this._aiOffered() ? "" : this._ai.consented ? "privacy" : "offer"); } catch (_) { /* no storage */ }
+    }
     // Reserves are an add-on: a failure there must not hide the contracts.
     const rv = res.status === "fulfilled" ? res.value : null;
     this._reserves = (rv && rv.reserves) || null;
@@ -453,7 +456,7 @@ class FdContracts extends HTMLElement {
     if (this._err || !this._items) {
       state.innerHTML = this._err
         ? `<div class="msg" role="alert">${e(tr("ct.error"))}<br><button class="btn" data-act="retry">${e(tr("ct.retry"))}</button></div>`
-        : `<div class="msg" role="status">${e(tr("ct.loading"))}</div>`;
+        : window._fd.skeleton(tr("ct.loading"), "lssssss");
       state.hidden = false;
       cols.hidden = true;
     } else {
@@ -671,9 +674,20 @@ class FdContracts extends HTMLElement {
     return `${tr("ct.ai.result")} ${joined}.`;
   }
 
+  /** The AI status arrives after the list: the line it showed last time keeps its place,
+   *  so the list under it does not move down. */
+  _aiPlaceholder() {
+    let last = "";
+    try { last = (this._isAdmin && localStorage.getItem(AI_LINE_KEY)) || ""; } catch (_) { /* no storage */ }
+    if (last !== "privacy" && last !== "offer") return "";
+    const text = last === "offer" ? tr("ct.ai.offer") : tr("ct.ai.privacy");
+    return `<p class="muted aihint wait" aria-hidden="true">${window._fd.escHtml(text)}${last === "privacy" ? ' <span class="lnk inline aiinfo">ⓘ</span>' : ""}</p>`;
+  }
+
   /** Under the search row: the answer card, an error, the empty-field hint and one short
    *  privacy line (#156). Revoking lives in Settings only. */
   _aiHtml() {
+    if (!this._aiKnown) return this._aiPlaceholder();
     if (!this._aiOffered()) return "";
     const e = window._fd.escHtml;
     const a = this._ai;
@@ -913,6 +927,7 @@ class FdContracts extends HTMLElement {
     this._put("s-add", this._isAdmin ? `<div class="acts" style="margin-top:8px"><button type="button" class="btn ghost" data-act="add">${e(tr("ct.add.open"))}</button></div>` : "");
     this._put("s-review", this._reviewHtml());
     this._put("s-side", this._reservesHtml());
+    window._fd.playFills(this.shadowRoot, this._fills);
   }
 
   // The totals of the filtered set (contract_filter.totals): fixed = contracts + subscriptions,
@@ -1194,7 +1209,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
     const cov = this._coverage;
     if (cov && (cov.accounts || []).length) {
       h += `<section class="card"><h3>${e(tr("rs.coverage"))}</h3>`;
-      h += cov.accounts.map((a) => {
+      h += cov.accounts.map((a, i) => {
         const short = a.status === "shortfall";
         const unknown = a.status === "unknown";
         const pct = unknown || !a.virtual_total ? 0 : Math.min(100, Math.max(0, (a.real_balance / a.virtual_total) * 100));
@@ -1202,7 +1217,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
           : short ? `<span class="badge attn">${e(tr("rs.shortfall", { amount: this._m(a.top_up, 2) }))}</span>`
             : `<span class="badge ok">${e(tr("rs.covered"))}</span>`;
         return `<div class="cov${short ? " short" : ""}"><div class="l1"><b>${e(a.name)}</b>${badge}</div>
-          <div class="bar" role="img" aria-label="${Math.round(pct)} %"><i style="width:${pct}%"></i></div>
+          <div class="bar" role="img" aria-label="${Math.round(pct)} %">${window._fd.fillBar(`cov:${i}`, pct / 100, short ? "var(--fd-attn)" : "var(--fd-ok)")}</div>
           <div class="muted">${e(tr("rs.virtual", { amount: this._m(a.virtual_total, 2) }))}${a.real_balance != null ? " · " + e(tr("rs.real", { amount: this._m(a.real_balance, 2) })) : ""}${short ? " · " + e(tr("rs.topup", { amount: this._m(a.top_up, 2) })) : ""}</div></div>`;
       }).join("");
       if (cov.unassigned_pots) h += `<p class="muted">${e(tr("rs.unassigned", { n: cov.unassigned_pots }))}</p>`;
@@ -1281,7 +1296,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
     if (hadDis) setTimeout(() => (this.shadowRoot.querySelector('[data-act="dis-open"]') || this.shadowRoot.getElementById("f-q"))?.focus(), 0);
     if (backView) setTimeout(() => [...this.shadowRoot.querySelectorAll("[data-view]")].find((b) => b.dataset.view === backView)?.focus(), 0);
     const el = this.shadowRoot.getElementById("sheet");
-    if (el) el.innerHTML = "";
+    if (el) window._fd.leaveLayer(el.firstElementChild, el);
   }
 
   /** Expense areas a contract can sit in (no income, no transfers), the current one always included. */
@@ -1678,10 +1693,10 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
 
   /** Repaint the sheet and put the focus (and caret) back where it was. */
   _paintKeep(sel) {
-    const sc = this.shadowRoot.querySelector(".sheet");
+    const sc = this.shadowRoot.querySelector("#sheet .sheet");
     const top = sc ? sc.scrollTop : 0;
     this._paintSheet();
-    const sc2 = this.shadowRoot.querySelector(".sheet");
+    const sc2 = this.shadowRoot.querySelector("#sheet .sheet");
     if (sc2) sc2.scrollTop = top;
     const el = sel && this.shadowRoot.querySelector(sel);
     if (el) {

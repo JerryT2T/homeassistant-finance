@@ -227,6 +227,29 @@ export const SCALE_TOKENS = `
   --fd-r-pill: 999px;
 `;
 
+/**
+ * Motion (#152): the only place a duration, a delay or an easing is a number. Like
+ * SCALE_TOKENS it travels with SHARED_CSS, and a Lovelace card that moves puts it on its
+ * own element. fast = feedback and leaving, dur = something arrives, slow = a bar fills;
+ * the rest has one job each. tests/test_design_system.py fails on a literal.
+ */
+export const MOTION_TOKENS = `
+  --fd-dur-fast: .12s;
+  --fd-dur: .2s;
+  --fd-dur-slow: .3s;
+  --fd-dur-spin: .8s;
+  --fd-dur-shimmer: 1.4s;
+  --fd-dur-pop: .5s;
+  --fd-dur-star: 1.1s;
+  --fd-dur-confetti: 2.2s;
+  --fd-delay-busy: .2s;
+  --fd-delay-hint: .4s;
+  --fd-delay-tip: .5s;
+  --fd-delay-info: 1.5s;
+  --fd-ease: cubic-bezier(.2, 0, 0, 1);
+  --fd-ease-pop: cubic-bezier(.2, 1.4, .4, 1);
+`;
+
 export const SHARED_CSS = `
 .lc { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 8px; border: 1px solid transparent; border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); font-weight: 500; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lc-own { background: var(--fd-a50); color: var(--fd-a900); }
@@ -368,12 +391,7 @@ export const SHARED_CSS = `
   --fd-on-person: #fff;
   /* Modal backdrop behind sheets and dialogs (#154). */
   --fd-scrim: rgba(0, 0, 0, .4);
-${SCALE_TOKENS}  /* Motion (#152): one set of durations and one easing. */
-  --fd-dur-fast: .12s;
-  --fd-dur: .2s;
-  --fd-dur-slow: .3s;
-  --fd-ease: cubic-bezier(.2, 0, 0, 1);
-  /* State of a control (#153): the tint on hover and while pressed, and how far a press dips.
+${SCALE_TOKENS}${MOTION_TOKENS}  /* State of a control (#153): the tint on hover and while pressed, and how far a press dips.
      currentColor resolves where the token is used, so the tint is the control's own text colour. */
   --fd-hover: color-mix(in srgb, currentColor 8%, transparent);
   --fd-press: color-mix(in srgb, currentColor 14%, transparent);
@@ -557,7 +575,37 @@ textarea:focus-visible,
   .seg > button:is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"]):not(:disabled):hover { background: var(--fd-a-fill-hi); }
 }
 /* A page that re-reads what it shows (see refreshing()): the content stays, dimmed when it takes a moment. */
-:host([aria-busy="true"]) .root { opacity: .6; transition: opacity var(--fd-dur-fast) var(--fd-ease) .2s; }
+:host([aria-busy="true"]) .root { opacity: .6; transition: opacity var(--fd-dur-fast) var(--fd-ease) var(--fd-delay-busy); }
+/* ---- Motion (#152) ----
+   Layers: a scrim fades in and the box on it rises, once per node - a component that repaints
+   an open layer keeps the node, or marks the new one .still. leaveLayer() takes a closed layer
+   out of the way (.leaving) and removes it when it has faded. */
+@keyframes fd-fade { from { opacity: 0; } }
+@keyframes fd-rise { from { opacity: 0; transform: translateY(16px); } }
+@keyframes fd-out { to { opacity: 0; } }
+@keyframes fd-sink { to { transform: translateY(16px); } }
+.scrim { animation: fd-fade var(--fd-dur) var(--fd-ease); }
+.scrim > :is(.sheet, .dlg), .pop { animation: fd-rise var(--fd-dur) var(--fd-ease); }
+.still, .still > * { animation: none !important; }
+.leaving { pointer-events: none; animation: fd-out var(--fd-dur-fast) var(--fd-ease) forwards; }
+.leaving > :is(.sheet, .dlg) { animation: fd-sink var(--fd-dur-fast) var(--fd-ease) forwards; }
+/* Bar fills (markup from fillBar(), grown by playFills()): the layer clips to the track's
+   rounded ends, so the bar inside scales without distorting them, and a marker on the track
+   may still overhang it. */
+.fill { position: absolute; inset: 0; overflow: hidden; border-radius: var(--fd-r-pill); }
+.fill > i { display: block; width: 100%; height: 100%; background: var(--fd-a500); transform: scaleX(var(--v, 0)); transform-origin: 0 50%; }
+/* Loading (markup from skeleton()): blocks of the size of what is coming, so the page does not
+   jump when it arrives. The text is for screen readers only. */
+.skels { display: grid; gap: 12px; }
+.skels > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skel {
+  display: block; height: 76px; border-radius: var(--fd-card-r);
+  background: linear-gradient(90deg, var(--fd-sunk) 30%, var(--fd-line) 50%, var(--fd-sunk) 70%) 100% 0 / 300% 100%;
+  animation: fd-shimmer var(--fd-dur-shimmer) linear infinite;
+}
+.skel.s { height: 44px; }
+.skel.l { height: 168px; }
+@keyframes fd-shimmer { to { background-position: 0 0; } }
 /* Suppress the legacy :focus ring when :focus-visible is supported to avoid
    a doubled outline on mouse clicks. */
 button:focus:not(:focus-visible),
@@ -585,17 +633,17 @@ a:focus:not(:focus-visible),
   background: var(--fd-card); color: var(--fd-t1);
   border: 1px solid var(--fd-line); border-left: 3px solid var(--fd-a500);
   box-shadow: var(--fd-sh2); opacity: 0; visibility: hidden;
-  transition: opacity .12s;
+  transition: opacity var(--fd-dur-fast) var(--fd-ease);
 }
 /* A hidden tooltip still counts as scrollable overflow: near a right edge it
    made the whole page scroll sideways on phones. Collapse it while hidden. */
 [data-tip]:not(:hover):not(:focus-visible)::after,
 [data-tip-info]:not(:hover):not(:focus-visible)::after { transform: scale(0); }
 @media (hover: hover) {
-  [data-tip]:hover::after { opacity: 1; visibility: visible; transition-delay: .5s; }
-  [data-tip-info]:hover::after { opacity: 1; visibility: visible; transition-delay: 1.5s; }
+  [data-tip]:hover::after { opacity: 1; visibility: visible; transition-delay: var(--fd-delay-tip); }
+  [data-tip-info]:hover::after { opacity: 1; visibility: visible; transition-delay: var(--fd-delay-info); }
   [data-tip]:focus-visible::after, [data-tip-info]:focus-visible::after {
-    opacity: 1; visibility: visible; transition-delay: .5s;
+    opacity: 1; visibility: visible; transition-delay: var(--fd-delay-tip);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -946,6 +994,75 @@ async function refreshing(el, load) {
   finally { if (!--el._refreshes) el.removeAttribute("aria-busy"); }
 }
 
+// ---- motion (#152) ----
+
+/** True when the user asked for less motion. */
+function calm() {
+  return !!window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/**
+ * Remove a layer that has just been closed. It stays for one short fade, but only as a
+ * picture: inert, hidden from assistive tech, no longer clickable and without the ids and
+ * data attributes a component looks its nodes up by. `slot` is the container the component
+ * refills: the picture moves behind it (into it, when it is a shadow root), so neither a
+ * repaint nor a layer opened meanwhile touches it.
+ */
+function leaveLayer(el, slot) {
+  if (!el || el.classList.contains("leaving")) return;
+  if (calm()) { el.remove(); return; }
+  const tops = [el, ...el.children].map((n) => [n, n.scrollTop]);
+  el.inert = true;
+  el.setAttribute("aria-hidden", "true");
+  el.classList.remove("still");
+  for (const n of [el, ...el.querySelectorAll("*")]) {
+    for (const a of [...n.attributes]) if (a.name === "id" || a.name.startsWith("data-")) n.removeAttribute(a.name);
+  }
+  el.classList.add("leaving");
+  if (slot) {
+    if (slot.host) slot.append(el); else slot.after(el);
+    for (const [n, y] of tops) if (y) n.scrollTop = y;
+  }
+  el.addEventListener("animationend", (ev) => { if (ev.target === el) el.remove(); });
+  setTimeout(() => el.remove(), 400); // a hidden tab never ends an animation
+}
+
+/**
+ * The fill of a bar whose track is positioned: `ratio` 0..1, `key` names the bar within its
+ * component, `color` any CSS colour. playFills() animates it after the paint.
+ */
+function fillBar(key, ratio, color) {
+  const v = Math.max(0, Math.min(1, Number(ratio) || 0));
+  return `<span class="fill" data-fill="${escHtml(key)}" style="--v:${v.toFixed(4)}"><i${color ? ` style="background:${color}"` : ""}></i></span>`;
+}
+
+/**
+ * Grow the bars under root to their new value: from the value they had before this paint, or
+ * from zero the first time. A bar whose value did not change does not move. `seen` is the
+ * component's own Map, kept across its repaints.
+ */
+function playFills(root, seen) {
+  const still = calm();
+  let css = null;
+  for (const el of root.querySelectorAll("[data-fill]")) {
+    const to = Number(el.style.getPropertyValue("--v")) || 0;
+    const from = seen.get(el.dataset.fill) || 0;
+    seen.set(el.dataset.fill, to);
+    if (still || from === to || !el.firstElementChild?.animate) continue;
+    css = css || getComputedStyle(el);
+    el.firstElementChild.animate([{ transform: `scaleX(${from})` }, { transform: `scaleX(${to})` }], {
+      duration: (parseFloat(css.getPropertyValue("--fd-dur-slow")) || 0) * 1000,
+      easing: css.getPropertyValue("--fd-ease").trim() || "ease",
+    });
+  }
+}
+
+/** Placeholder while a page loads: one block per letter of shape (s row, m card, l tall card). */
+function skeleton(text, shape) {
+  const blocks = [...shape].map((c) => `<i class="skel ${c}"></i>`).join("");
+  return `<div class="skels" role="status"><span>${escHtml(text)}</span>${blocks}</div>`;
+}
+
 /** Focus the control behind key again; a gone or disabled one falls back to fallbackSel. */
 function restoreFocus(root, key, fallbackSel) {
   if (!root || !key) return false;
@@ -977,6 +1094,7 @@ window._fd = {
   MEMBER_COLORS,
   SHARED_CSS,
   SCALE_TOKENS,
+  MOTION_TOKENS,
   t,
   tSync,
   fill,
@@ -997,6 +1115,11 @@ window._fd = {
   keyOf,
   restoreFocus,
   refreshing,
+  calm,
+  leaveLayer,
+  fillBar,
+  playFills,
+  skeleton,
   lang,
   displayName,
   errDetail,

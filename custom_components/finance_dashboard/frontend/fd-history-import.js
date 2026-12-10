@@ -191,7 +191,7 @@ class FdHistoryImport extends HTMLElement {
     let body;
     if (this._loadFailed) body = `<p class="err" role="alert">${escHtml(tr("hist.load_error"))}</p>
       <div class="acts"><button type="button" class="btn" data-retry>${escHtml(tr("hist.retry"))}</button></div>`;
-    else if (!this._info) body = `<p class="muted" role="status">${escHtml(tr("hist.busy"))}</p>`;
+    else if (!this._info) body = window._fd.skeleton(tr("hist.busy"), "ss");
     else body = this._body();
     const focus = this._focusKey();
     this._rendering = true;

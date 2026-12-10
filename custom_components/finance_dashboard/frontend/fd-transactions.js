@@ -145,7 +145,7 @@ class FdTransactions extends HTMLElement {
   async reload() {
     if (!this._hass) return;
     await window._fd.t("tx.title");
-    if (!this._built) { this._built = true; this._render(); }
+    if (!this._built) { this._built = true; this._status = "loading"; this._render(); }
     if (!this._isAdmin) { this._status = "admin"; this._render(); return; }
     try {
       const balances = await this._hass.callApi("GET", `${DOMAIN}/balances`);
@@ -317,7 +317,7 @@ class FdTransactions extends HTMLElement {
     const { escHtml: e, fmtDate } = window._fd;
     const t = this._tx;
     list.setAttribute("aria-busy", String(this._status === "loading")); // old rows stay, dimmed
-    if (this._status === "loading" && !t.items.length) { list.innerHTML = `<div class="empty">${e(tr("tx.loading"))}</div>`; return; }
+    if (this._status === "loading" && !t.items.length) { list.innerHTML = window._fd.skeleton(tr("tx.loading"), "ssssssss"); return; }
     if (this._status === "error") {
       list.innerHTML = `<div class="empty">${e(tr("tx.error"))}<br><button class="btn ghost" id="retry">${e(tr("tx.retry"))}</button></div>`;
       list.querySelector("#retry").addEventListener("click", () => this._load(t.offset));
@@ -477,7 +477,7 @@ class FdTransactions extends HTMLElement {
     const d = this._dlg;
     this._dlg = null;
     const host = this.shadowRoot.getElementById("dlg");
-    if (host) host.innerHTML = "";
+    if (host) window._fd.leaveLayer(host.firstElementChild, host);
     if (d && d.opener && d.opener.isConnected) d.opener.focus();
   }
 
@@ -513,8 +513,13 @@ class FdTransactions extends HTMLElement {
     }
     const inhSet = new Set(inh);
     const pickable = (this._labels || []).filter((l) => l.kind !== "auto" && !inhSet.has(l.id));
-    host.innerHTML = `<div class="scrim" data-act="scrim"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt">
-  <h3 id="dlgt">${e(tr("tx.booking"))}: ${e(party)}</h3>
+    // the scrim and the box stay across repaints, so only opening moves them
+    if (!host.firstElementChild) {
+      host.innerHTML = `<div class="scrim" data-act="scrim"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt"></div></div>`;
+    }
+    const box = host.firstElementChild.firstElementChild;
+    const top = box.scrollTop;
+    box.innerHTML = `<h3 id="dlgt">${e(tr("tx.booking"))}: ${e(party)}</h3>
   <div class="muted">${e(fmtDate(x.date))}${x.account_name ? " · " + e(x.account_name) : ""}</div>
   ${catLine ? `<div class="sec">${e(tr("tx.category"))}</div><div>${catLine}</div>` : ""}
   ${this._dlgContractHtml(d)}
@@ -528,8 +533,8 @@ class FdTransactions extends HTMLElement {
     <button type="button" class="btn ghost" data-act="add">${e(tr("lb.add"))}</button></div>
   <div class="err" role="alert">${e(d.error)}</div>
   <div class="acts"><button type="button" class="btn ghost" data-act="cancel">${e(tr("tx.cancel"))}</button>
-    <button type="button" class="btn" data-act="save" ${d.saving ? "disabled" : ""}>${e(tr(d.saving ? "tx.saving" : "tx.save"))}</button></div>
-</div></div>`;
+    <button type="button" class="btn" data-act="save" ${d.saving ? "disabled" : ""}>${e(tr(d.saving ? "tx.saving" : "tx.save"))}</button></div>`;
+    box.scrollTop = top;
   }
 
   // ---- "Vertrag zuordnen" (#117 F): self-contained, acts right away ---------

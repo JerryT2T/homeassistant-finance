@@ -163,7 +163,7 @@ class FdFreshness extends HTMLElement {
     if (!this._built) return;
     const { SHARED_CSS } = window._fd;
     let body;
-    if (this._state === "loading") body = `<div class="card"><div class="empty">${tr("fr.loading")}</div></div>`;
+    if (this._state === "loading") body = window._fd.skeleton(tr("fr.loading"), "lml");
     else if (this._state === "error") {
       body = `<div class="card"><div class="empty"><b>${tr("fr.error")}</b><button class="btn ghost" data-act="retry">${tr("fr.retry")}</button></div></div>`;
     } else body = this._body(this._d || {});

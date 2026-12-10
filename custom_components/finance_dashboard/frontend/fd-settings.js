@@ -61,6 +61,9 @@ const tr = (key, vars) => window._fd.tSync(key, vars);
 // Person colours come from the one list (#154/#180), so a person has the same colour on every page.
 const PERSON_COLORS = window._fd.MEMBER_COLORS;
 
+/** Placeholder blocks of a section that is still loading, see skeleton(). */
+const LOADING = { payday: "sss", region: "ll", notifications: "ssssss", ai: "llm", points: "ssss", goals: "ssss", split: "mmm" };
+
 const CSS = `
 :host { display: block; min-width: 0; }
 .root { color: var(--fd-t1); font-size: var(--fd-fs-body); line-height: 1.4; min-width: 0; container: settings / inline-size; }
@@ -235,6 +238,7 @@ class FdSettings extends HTMLElement {
   async load() {
     if (!this._hass || !this._isAdmin) return this._render();
     await window._fd.t("settings.title");
+    if (!this._draft) { this._loadFailed = false; this._render(); } // blocks while it loads
     try {
       this.data = await this._hass.callApi("GET", `${DOMAIN}/assignments`);
       this._loadFailed = false;
@@ -434,9 +438,9 @@ class FdSettings extends HTMLElement {
     const { escHtml } = window._fd;
     const head = `<style>${window._fd.SHARED_CSS}${CSS}</style>`;
     if (this._needsAssign && !this._draft) {
-      sh.innerHTML = `${head}<div class="root"><div class="card">
-        <h3>${escHtml(tr("settings.title"))}</h3>
-        ${this._loadFailed ? `<p class="muted">${escHtml(tr("settings.load_error"))}</p>` : ""}</div></div>`;
+      sh.innerHTML = this._loadFailed
+        ? `${head}<div class="root"><div class="card"><h3>${escHtml(tr("settings.title"))}</h3><p class="muted">${escHtml(tr("settings.load_error"))}</p></div></div>`
+        : `${head}<div class="root">${window._fd.skeleton(tr("home.loading"), this._isPage ? "slll" : "sss")}</div>`;
       return;
     }
     const secs = this._sections;
@@ -630,8 +634,8 @@ class FdSettings extends HTMLElement {
   }
 
   _loading(sec) {
-    const { escHtml } = window._fd;
-    return `<p class="muted">${escHtml(this._msg[sec] || "…")}</p>`;
+    const { escHtml, skeleton } = window._fd;
+    return this._msg[sec] ? `<p class="muted">${escHtml(this._msg[sec])}</p>` : skeleton(tr("home.loading"), LOADING[sec] || "ss");
   }
 
   _s_payday() {

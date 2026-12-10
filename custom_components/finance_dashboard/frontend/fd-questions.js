@@ -43,15 +43,15 @@ const tr = (key, vars) => window._fd.tSync(key, vars);
 
 const CSS = `
 :host { display: block; }
-.root { color: var(--fd-t1); font-size: var(--fd-fs-sub); line-height: 1.4; max-width: 560px; margin: 0 auto; padding: 8px 12px 24px; box-sizing: border-box; }
+.root { color: var(--fd-t1); font-size: var(--fd-fs-sub); line-height: 1.4; min-width: 0; }
+/* The page is as wide as the others (#183); one question at a time keeps a readable measure. */
+.col { max-width: 560px; margin: 0 auto; padding: 0 0 24px; }
 .bar { display: flex; align-items: center; gap: 8px; min-height: var(--fd-touch); }
 .bar h2 { flex: 1; margin: 0; font-size: var(--fd-fs-title); font-weight: 500; }
 .prog { margin: 4px 0 12px; padding: 10px 12px; }
 .prog .row { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .prog .row b { color: var(--fd-t1); font-weight: 500; white-space: nowrap; }
-.meter { height: 8px; margin-top: 8px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); overflow: hidden; }
-/* Progress grows by transform, not width: no layout work per frame (#152). */
-.meter > i { display: block; width: 100%; height: 100%; background: var(--fd-a500); transform-origin: left center; transition: transform var(--fd-dur-slow) var(--fd-ease); }
+.meter { position: relative; height: 8px; margin-top: 8px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); }
 .pips { display: flex; gap: 4px; margin-top: 6px; }
 .pips i { flex: 1; height: 4px; border-radius: var(--fd-r-pill); background: var(--fd-sunk); }
 .pips i.on { background: var(--fd-a500); }
@@ -78,7 +78,7 @@ const CSS = `
 .cat:disabled { opacity: .6; cursor: default; }
 .cat .ic { font-size: var(--fd-fs-figure); width: 28px; text-align: center; }
 .cat .dot { width: 8px; height: 28px; border-radius: var(--fd-r-pill); flex: none; }
-.cat kbd { margin-left: auto; display: none; min-width: 20px; padding: 1px 6px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-sm); background: var(--fd-card); color: var(--fd-t2); font-size: var(--fd-fs-cap); line-height: 16px; text-align: center; opacity: 0; transition: opacity .15s .4s; }
+.cat kbd { margin-left: auto; display: none; min-width: 20px; padding: 1px 6px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-sm); background: var(--fd-card); color: var(--fd-t2); font-size: var(--fd-fs-cap); line-height: 16px; text-align: center; opacity: 0; transition: opacity var(--fd-dur-fast) var(--fd-ease) var(--fd-delay-hint); }
 @media (hover: hover) { .cat kbd { display: inline-block; } .cat:hover kbd, .cat:focus-visible kbd { opacity: 1; } }
 .picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-top: 8px; }
 .picker .cat { min-height: 48px; font-size: var(--fd-fs-sub); padding: 0 12px; }
@@ -104,8 +104,8 @@ const CSS = `
 @media (hover: hover) and (min-width: 900px) { .desk { display: block; } }
 .celebrate { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; background: var(--fd-scrim); padding: 16px; overflow: hidden; }
 /* an overlay, not a card: a theme's ha-card-background may be see-through (#154) */
-.celebrate .center { position: relative; width: min(380px, 100%); box-sizing: border-box; border-radius: var(--fd-r-xl); background: var(--fd-card); box-shadow: var(--fd-sh2); animation: pop .5s cubic-bezier(.2,1.4,.4,1); }
-.star { display: inline-block; font-size: var(--fd-fs-glyph); line-height: 1; color: var(--fd-gold); animation: spin 1.1s ease-out; filter: drop-shadow(0 4px 10px color-mix(in srgb, var(--fd-gold) 50%, transparent)); }
+.celebrate .center { position: relative; width: min(380px, 100%); box-sizing: border-box; border-radius: var(--fd-r-xl); background: var(--fd-card); box-shadow: var(--fd-sh2); animation: pop var(--fd-dur-pop) var(--fd-ease-pop); }
+.star { display: inline-block; font-size: var(--fd-fs-glyph); line-height: 1; color: var(--fd-gold); animation: spin var(--fd-dur-star) var(--fd-ease); filter: drop-shadow(0 4px 10px color-mix(in srgb, var(--fd-gold) 50%, transparent)); }
 @keyframes pop { from { transform: scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes spin { from { transform: rotate(-200deg) scale(.2); } to { transform: none; } }
 .confetti { position: absolute; top: -16px; width: 9px; height: 14px; border-radius: var(--fd-r-xs); opacity: .9; animation: fall linear forwards; }
@@ -121,12 +121,9 @@ const CSS = `
 .hrow .src.ai { color: var(--fd-a-tx); border-color: var(--fd-a300); }
 .hsay { margin: 0 0 8px; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .hlist details summary { min-height: var(--fd-touch); display: flex; align-items: center; color: var(--fd-a-tx); font-weight: 500; cursor: pointer; }
-.load { padding: 40px; text-align: center; color: var(--fd-t2); }
-@media (prefers-reduced-motion: reduce) {
-  .stage > .card, .meter > i { transition: none; }
-  .card.enter, .celebrate .center, .star { animation: none; }
-  .confetti { display: none; }
-}
+.celebrate.still .star { animation: none; }
+/* SHARED_CSS stops the rest; without its fall the confetti has nothing to show */
+@media (prefers-reduced-motion: reduce) { .confetti { display: none; } }
 `;
 
 // What identifies a control across _keepRender (window._fd.focusKey).
@@ -154,6 +151,8 @@ class FdQuestions extends HTMLElement {
     this._persons = [];
     this._session = 0;
     this._celebrate = null; // null | "point" | "week"
+    this._celebrated = false; // it is on screen already
+    this._fills = new Map(); // bar values already shown (playFills)
     this._tab = "open"; // open | history
     this._hist = null;  // history payload, loaded on first open of the tab
     this._hfilter = "all";
@@ -351,7 +350,7 @@ class FdQuestions extends HTMLElement {
     const week = Math.min(m.week_answered, WEEK_CAP);
     return `<div class="card prog" aria-live="polite">
   <div class="row"><span>${left === 1 ? tr("questions.progress_point_one") : tr("questions.progress_point", { n: left })}</span><b>★ ${tr("questions.points", { n: m.points })}</b></div>
-  <div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="${every}" aria-valuenow="${into}"><i style="transform:scaleX(${Math.max(0, Math.min(1, into / every))})"></i></div>
+  <div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="${every}" aria-valuenow="${into}">${window._fd.fillBar("point", into / every)}</div>
   <div class="row" style="margin-top:8px"><span>${tr("questions.progress_week", { n: week, m: WEEK_CAP })}</span></div>
   <div class="pips" aria-hidden="true">${Array.from({ length: WEEK_CAP }, (_, k) => `<i class="${k < week ? "on" : ""}"></i>`).join("")}</div>
 </div>`;
@@ -453,9 +452,9 @@ class FdQuestions extends HTMLElement {
   _celebrateHtml() {
     const week = this._celebrate === "week";
     const pieces = Array.from({ length: 36 }, (_, k) =>
-      `<span class="confetti" style="left:${(k * 37) % 100}%;background:var(--fd-${CONFETTI[k % CONFETTI.length]});animation-duration:${2.2 + (k % 5) * 0.4}s;animation-delay:${(k % 7) * 0.12}s"></span>`).join("");
+      `<span class="confetti" style="left:${(k * 37) % 100}%;background:var(--fd-${CONFETTI[k % CONFETTI.length]});animation-duration:calc(var(--fd-dur-confetti) * ${(1 + (k % 5) * 0.18).toFixed(2)});animation-delay:calc(var(--fd-dur-fast) * ${k % 7})"></span>`).join("");
     const more = this._i < this._q.length && !week;
-    return `<div class="celebrate" role="dialog" aria-modal="true" aria-label="${tr(week ? "questions.done_week" : "questions.point_title")}">${pieces}
+    return `<div class="scrim celebrate${this._celebrated ? " still" : ""}" role="dialog" aria-modal="true" aria-label="${tr(week ? "questions.done_week" : "questions.point_title")}">${pieces}
 <div class="center"><span class="star" aria-hidden="true">${week ? "🎉" : "★"}</span>
 <h3>${tr(week ? "questions.done_week" : "questions.point_title")}</h3>
 <p>${week ? tr("questions.done_week_body", { n: this._session }) : tr("questions.point_body")}</p>
@@ -483,7 +482,7 @@ class FdQuestions extends HTMLElement {
   _historyHtml() {
     const { escHtml, CAT_LABELS } = window._fd;
     const h = this._hist;
-    if (!h) return `<div class="load">…</div>`;
+    if (!h) return window._fd.skeleton(tr("home.loading"), "sl");
     if (h.error) return `<div class="card center"><p>${tr("questions.load_error")}</p><button class="btn" data-act="history">${tr("questions.retry")}</button></div>`;
     if (!h.total && !h.bookings) return `<div class="card center"><p>${tr("questions.hist_empty")}</p></div>`;
     const f = this._hfilter;
@@ -501,7 +500,7 @@ class FdQuestions extends HTMLElement {
 
   _render() {
     let body;
-    if (this._state === "loading") body = `<div class="load">…</div>`;
+    if (this._state === "loading") body = window._fd.skeleton(tr("home.loading"), "sml");
     else if (this._state === "denied") body = `<div class="card center"><p>${tr("questions.denied")}</p><button class="btn" data-act="close">${tr("questions.back")}</button></div>`;
     else if (this._state === "error") body = `<div class="card center"><p>${tr("questions.load_error")}</p><button class="btn" data-act="retry">${tr("questions.retry")}</button></div>`;
     else if (this._tab === "history") body = this._historyHtml();
@@ -512,9 +511,11 @@ class FdQuestions extends HTMLElement {
     this.shadowRoot.innerHTML = `<style>${window._fd.SHARED_CSS}${CSS}</style>
 <div class="root">
   <fd-subpage-header title="${window._fd.escHtml(tr("questions.title"))}"></fd-subpage-header>
-  ${body}${desk}
+  <div class="col">${body}${desk}</div>
 </div>${this._celebrate ? this._celebrateHtml() : ""}`;
     this._wire();
+    window._fd.playFills(this.shadowRoot, this._fills);
+    this._celebrated = !!this._celebrate; // the party starts once, a repaint does not restart it
     if (this._celebrate) this.shadowRoot.getElementById("celebrateBtn")?.focus();
   }
 
@@ -558,7 +559,7 @@ class FdQuestions extends HTMLElement {
         case "retry": return this.load();
         case "history": return this._openHistory();
         case "all": return this.dispatchEvent(new CustomEvent("fd-questions-all", { bubbles: true, composed: true }));
-        case "continue": this._celebrate = null; return this._render();
+        case "continue": return this._endCelebration();
       }
     });
     this._wireCard();
@@ -605,7 +606,7 @@ class FdQuestions extends HTMLElement {
         e.preventDefault();
         e.stopPropagation();
         const btn = this.shadowRoot.getElementById("celebrateBtn");
-        if (btn && btn.dataset.act === "continue") { this._celebrate = null; this._render(); }
+        if (btn && btn.dataset.act === "continue") this._endCelebration();
         else this._close();
         return;
       }
@@ -619,6 +620,13 @@ class FdQuestions extends HTMLElement {
     if (c.kind === "refund" || c.kind === "transfer") return; // these answer by their own buttons
     const cats = c.type === "contract" || c.type === "price" ? this._contractOptions(c).map((o) => o[0]) : this._cats(c);
     if (n >= 1 && n <= cats.length) { e.preventDefault(); this._answer(cats[n - 1]); }
+  }
+
+  _endCelebration() {
+    const layer = this.shadowRoot.querySelector(".celebrate:not(.leaving)");
+    this._celebrate = null;
+    this._render();
+    window._fd.leaveLayer(layer, this.shadowRoot);
   }
 
   _close() {

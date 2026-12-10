@@ -185,7 +185,7 @@ class FinanceStatusChip extends HTMLElement {
 <style>
 :host {
   display: inline-flex;
-  ${window._fd.SCALE_TOKENS}  --chip-bg: var(--card-background-color, #12121a);
+  ${window._fd.SCALE_TOKENS}${window._fd.MOTION_TOKENS}  --chip-bg: var(--card-background-color, #12121a);
   --chip-bd: var(--divider-color, rgba(127,127,127,0.2));
   --chip-tx: var(--primary-text-color, #e0e0e0);
   --chip-tx2: var(--secondary-text-color, #9898a8);
@@ -213,7 +213,7 @@ class FinanceStatusChip extends HTMLElement {
   color: var(--chip-tx2);
   cursor: default;
   user-select: none;
-  transition: border-color 0.2s, background 0.2s;
+  transition: border-color var(--fd-dur) var(--fd-ease), background-color var(--fd-dur) var(--fd-ease);
   min-width: 120px;
   height: 32px;
   box-sizing: border-box;
@@ -296,11 +296,12 @@ class FinanceStatusChip extends HTMLElement {
   border: 2px solid color-mix(in srgb, var(--chip-ac) 20%, transparent);
   border-top-color: var(--chip-ac);
   border-radius: 50%;
-  animation: chip-spin 0.8s linear infinite;
+  animation: chip-spin var(--fd-dur-spin) linear infinite;
 }
 /* No endless spin for reduced motion (#152): a static dot says "busy" instead. */
 @media (prefers-reduced-motion: reduce) {
   .spinner { width: 6px; height: 6px; border: 0; background: var(--chip-ac); opacity: .7; animation: none; }
+  .chip { transition: none; }
 }
 
 /* Checkmark */

@@ -70,7 +70,7 @@ h3 { margin: 0 0 4px; font-size: var(--fd-fs-sub); font-weight: 500; }
 .scale .plan { position: absolute; top: 9px; width: 8px; height: 8px; margin-left: -4px; transform: rotate(45deg); border: 2px solid var(--fd-t2); background: var(--fd-card); box-sizing: border-box; }
 .vals { display: flex; flex-wrap: wrap; gap: 0 14px; font-size: var(--fd-fs-cap); color: var(--fd-t2); }
 .vals b { color: var(--fd-t1); font-weight: 500; }
-.chev { display: inline-block; margin-left: 6px; transition: transform .15s; color: var(--fd-t3); }
+.chev { display: inline-block; margin-left: 6px; transition: transform var(--fd-dur-fast) var(--fd-ease); color: var(--fd-t3); }
 .rowbtn[aria-expanded="true"] .chev { transform: rotate(90deg); }
 .det { padding: 2px 4px 12px; }
 .det[hidden] { display: none; }
@@ -98,7 +98,6 @@ details.more > summary { cursor: pointer; min-height: var(--fd-touch); display: 
   .rowbtn .scale { margin-top: 0; }
   .axis { margin-left: calc(25% + 12px); margin-right: calc(25% + 12px); }
 }
-@media (prefers-reduced-motion: reduce) { .chev { transition: none; } }
 `;
 
 class FdBenchmark extends HTMLElement {
@@ -181,7 +180,7 @@ class FdBenchmark extends HTMLElement {
   _render() {
     const e = window._fd.escHtml;
     let body;
-    if (this._state === "loading") body = `<div class="msg">${e(tr("bm.loading"))}</div>`;
+    if (this._state === "loading") body = window._fd.skeleton(tr("bm.loading"), "lssss");
     else if (this._state === "denied") body = `<div class="msg">${e(tr("bm.denied"))}</div>`;
     else if (this._state === "error") body = `<div class="msg">${e(tr("bm.error"))}<br><button class="btn" id="retry">${e(tr("bm.retry"))}</button></div>`;
     else body = this._body();

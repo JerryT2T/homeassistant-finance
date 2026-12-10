@@ -44,7 +44,7 @@ const CSS = `
 .fdc-txn .pick .fdc-btn { margin-top: 0; flex: none; }
 .fdc-btn:disabled { opacity: .5; cursor: default; }
 .fdc-txn select { flex: 1 1 auto; width: 100%; min-width: 0; min-height: 44px; padding: 0 8px; border: 1px solid var(--divider-color); border-radius: var(--fd-r-sm); background: var(--card-background-color); color: var(--primary-text-color); font: inherit; }
-.fdc-cat { padding: 10px 12px; border: 2px dashed var(--divider-color); border-radius: var(--fd-r-md); min-height: 44px; box-sizing: border-box; transition: border-color .2s, background .2s; }
+.fdc-cat { padding: 10px 12px; border: 2px dashed var(--divider-color); border-radius: var(--fd-r-md); min-height: 44px; box-sizing: border-box; transition: border-color var(--fd-dur) var(--fd-ease), background-color var(--fd-dur) var(--fd-ease); }
 .fdc-cat.over { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 8%, transparent); }
 .fdc-cat .cat-label { font-weight: 600; font-size: var(--fd-fs-cap); display: flex; align-items: center; gap: 6px; }
 .fdc-cat .cat-dot { width: 8px; height: 8px; border-radius: var(--fd-r-xs); flex: none; }
@@ -59,7 +59,7 @@ const CSS = `
 /* hover and pressed (#153), here because a Lovelace card has no SHARED_CSS */
 @media (hover: hover) { .fdc-btn:not(:disabled):hover { background: color-mix(in srgb, var(--primary-color) 53%, #000); } }
 .fdc-btn:not(:disabled):active { background: color-mix(in srgb, var(--primary-color) 45%, #000); scale: .98; }
-@media (prefers-reduced-motion: reduce) { .fdc-btn:not(:disabled):active { scale: none; } }
+@media (prefers-reduced-motion: reduce) { .fdc-cat { transition: none; } .fdc-btn:not(:disabled):active { scale: none; } }
 `;
 
 class FdCategorize extends HTMLElement {
@@ -81,7 +81,7 @@ class FdCategorize extends HTMLElement {
   _e(s) { return window._fd.escHtml(s == null ? "" : String(s)); }
 
   _render() {
-    this.innerHTML = `<ha-card header="${this._e(tr("cz.title"))}"><style>fd-categorize {${window._fd.SCALE_TOKENS}}${CSS}</style>
+    this.innerHTML = `<ha-card header="${this._e(tr("cz.title"))}"><style>fd-categorize {${window._fd.SCALE_TOKENS}${window._fd.MOTION_TOKENS}}${CSS}</style>
 <div class="fdc" id="fdc">
   <p class="fdc-info">${this._e(tr("cz.say"))}</p>
   <div id="body"><div class="fdc-none" role="status">${this._e(tr("cz.loading"))}</div></div>

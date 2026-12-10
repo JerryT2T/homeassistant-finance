@@ -274,7 +274,7 @@ class FdPlanWizard extends HTMLElement {
 
   _incomeBody() {
     const { escHtml } = window._fd;
-    if (this._income === null) return `${this._head("income")}<p class="muted">…</p>`;
+    if (this._income === null) return `${this._head("income")}${window._fd.skeleton(tr("home.loading"), "mm")}`;
     if (!this._income.length) return `${this._head("income")}<div class="note">${escHtml(tr("pw.income.no_persons"))}</div>`;
     const rows = this._income.map((r, i) => {
       const hint = r.sug ? tr("pw.income.hint", { source: r.sug.source, n: r.sug.samples }) : tr("pw.income.none");
@@ -292,7 +292,7 @@ class FdPlanWizard extends HTMLElement {
 
   _fixedBody() {
     const { escHtml } = window._fd;
-    if (this._fixed === null) return `${this._head("fixed")}<p class="muted">…</p>`;
+    if (this._fixed === null) return `${this._head("fixed")}${window._fd.skeleton(tr("home.loading"), "sssss")}`;
     if (!this._fixed.length) return `${this._head("fixed")}<div class="note">${escHtml(tr("pw.fixed.empty"))}</div>`;
     const cats = window._fd.CAT_LABELS || {};
     return `${this._head("fixed")}${this._fixed.map((p, i) => this._posRow("pf", i, p, cats, p.already_in_plan)).join("")}`;
@@ -350,7 +350,7 @@ class FdPlanWizard extends HTMLElement {
 
   _potsBody() {
     const { escHtml } = window._fd;
-    if (this._pots === null) return `${this._head("pots")}<p class="muted">…</p>`;
+    if (this._pots === null) return `${this._head("pots")}${window._fd.skeleton(tr("home.loading"), "mmm")}`;
     if (!this._pots.length) return `${this._head("pots")}<div class="note">${escHtml(tr("pw.pots.empty"))}</div>`;
     const cats = window._fd.CAT_LABELS || {};
     const rows = this._pots.map((s, i) => {
@@ -371,7 +371,7 @@ class FdPlanWizard extends HTMLElement {
   _resultBody() {
     const { escHtml } = window._fd;
     const r = this._result;
-    if (r === null) return `${this._head("result")}<p class="muted">…</p>`;
+    if (r === null) return `${this._head("result")}${window._fd.skeleton(tr("home.loading"), "l")}`;
     if (r === false) return `${this._head("result")}<div class="note" role="alert">${escHtml(tr("pw.result.load_error"))}</div>
       <div class="acts"><button type="button" class="btn" data-a="reload_result">${escHtml(tr("pw.retry"))}</button></div>`;
     const neg = Number(r.left_over) < 0;
