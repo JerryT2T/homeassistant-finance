@@ -10,6 +10,7 @@ import pytest
 
 from custom_components.finance_dashboard.api import contracts as contracts_api
 from custom_components.finance_dashboard.api import data as data_api
+from custom_components.finance_dashboard.api import labels as labels_api
 from custom_components.finance_dashboard.api import refunds as refunds_api
 from custom_components.finance_dashboard.const import DOMAIN
 from custom_components.finance_dashboard.contracts import build_contracts
@@ -123,6 +124,21 @@ async def test_refund_writes_push_and_reads_do_not() -> None:
     assert push.await_count == 2
     assert (await env.one("put", env.refund, {"expenses": ["nope"]})).status == 400
     assert push.await_count == 2  # a refused write changes nothing
+
+
+@pytest.mark.asyncio
+async def test_a_booking_label_pushes_unless_refused() -> None:
+    env = _Env()
+    env.manager._request_push = push = AsyncMock()
+    view = labels_api.FinanceDashboardBookingLabelsView()
+    view.json = lambda data, status_code=200: SimpleNamespace(data=data, status=status_code)
+    with patch.object(labels_api, "_get_manager", return_value=env.manager):
+        res = await view.put(env.request({"labels": ["no such label"]}), env.key(env.other))
+        assert res.status in (400, 404)
+        push.assert_not_awaited()
+        res = await view.put(env.request({"labels": ["refundable"]}), env.key(env.other))
+    assert res.status == 200 and res.data["labels"] == ["refundable"]
+    push.assert_awaited_once()
 
 
 @pytest.mark.asyncio

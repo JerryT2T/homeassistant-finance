@@ -9,7 +9,7 @@ from ..const import DOMAIN
 from ..contracts import async_get_store
 from ..labels import LabelError, async_get_label_store, booking_key
 from ..storage_guard import StorageReadOnlyError, check_writable
-from ._helpers import _get_manager, admin_denied, read_only_response
+from ._helpers import _get_manager, admin_denied, push_sensors, read_only_response
 
 
 async def _json_body(request: web.Request) -> dict | None:
@@ -127,6 +127,7 @@ class FinanceDashboardBookingLabelsView(HomeAssistantView):
         except LabelError as err:
             return _error(self, err)
         await store.async_save()
+        await push_sensors(manager)  # "refundable" moves a booking in or out of the figures
         return self.json({"ledger_id": ledger_id, "labels_own": labels})
 
 
