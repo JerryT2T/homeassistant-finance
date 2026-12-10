@@ -2,6 +2,30 @@
 
 All notable changes to the Finance will be documented in this file.
 
+## [0.48.0] — 2026-12-10
+
+### Added
+- PayPal: the link between a PayPal line and its bank debit can be undone in the review
+- A page change in the transaction list starts at the top of the new page
+
+### Changed
+- "Neu importieren" runs in the background and the panel follows it; data a flaky bank did deliver is kept, and the status says what is missing
+- A wrong system clock is named as the cause of a rejected bank login instead of blaming the consent; repair texts name a step that works
+- Notifications use Home Assistant's language; currency and numbers follow the language of the interface
+- Faster start page, contracts and questions on long histories
+- The question card shows the owner already saved for a merchant
+
+### Fixed
+- Home, year view and review count the same bookings, and a contract shows one yearly cost everywhere
+- PayPal mirror lines are paired correctly; a pending PayPal debit is not counted as an upcoming cost
+- Labels, refunds, owner corrections and one-off answers stay on their booking when a rebuild gives it a new id
+- Live balance entities are no longer deleted, and devices that no longer exist are removed
+- Settings drafts are not dropped without asking, search fields keep the cursor, and a reload keeps the figures on screen
+- An unreadable contract file is kept instead of being overwritten
+- Diagnostics never contain person names, and demo mode does not save labels or refunds
+- The "storage corrupt" repair disappears once the data loads again
+- An expired consent is reported once
+
 ## [0.47.0] — 2026-12-09
 
 ### Added
