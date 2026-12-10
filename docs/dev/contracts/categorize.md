@@ -8,7 +8,8 @@ ids, counters; never amounts, IBANs or dates).
 
 1. one-off booking answer (`reach: "booking"`) ->
 2. learned merchant (`reach: "merchant"`); a learned *expense* category steps back for a
-   credit whose own words are income ("Gehalt", "Krankengeld"), any other credit nets in it ->
+   credit whose own words are income ("Gehalt", "Krankengeld"; its text, not the payee's
+   name), any other credit, a refund above all, nets in it ->
 3. own account (`own_accounts`) -> `transfers` ->
 4. for a credit: income words, then a refund (`income_refund`) ->
 5. keyword rules (`const.CATEGORIZATION_RULES` + `categorizer.EXTRA_RULES`) ->

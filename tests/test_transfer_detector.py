@@ -400,7 +400,18 @@ class TestRefundDetection:
         assert len(refunds) == 0
 
     def test_returned_direct_debit_is_paired_a_bank_posting_type_is_not(self):
-        for text, pairs in (("Rücklastschrift", 1), ("Überweisungsgutschrift", 0)):
+        for text, pairs in (
+            ("Rücklastschrift", 1),
+            ("Warengutschrift 123", 1),
+            ("Retourgutschrift", 1),
+            ("Rechnungsgutschrift", 1),
+            ("Teilstorno", 1),
+            ("Warenretoure", 1),
+            ("Überweisungsgutschrift", 0),
+            ("UEBERWEISUNGSGUTSCHRIFT", 0),
+            ("Echtzeitüberweisungsgutschrift", 0),
+            ("Gehaltsgutschrift", 0),
+        ):
             txns = [
                 _txn("orig-1", "acc-a", -49.99, date="2025-01-10", creditor="online versand"),
                 _txn("in-1", "acc-a", 49.99, date="2025-01-12", creditor="online versand",

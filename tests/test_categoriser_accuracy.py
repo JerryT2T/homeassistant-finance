@@ -121,6 +121,8 @@ def _category(name, text, amount):
         ("Acme", "Kautionsrückzahlung", 120, "income_refund"),
         ("Acme", "Rückbuchung", 120, "income_refund"),
         ("Max", "Überweisungsgutschrift", 120, "income_private"),
+        ("Max", "Warengutschrift 123", 120, "income_refund"),
+        ("Max", "Teilstorno 123", 120, "income_refund"),
         ("Landeskasse", "Einkommensteuererstattung 2025", 120, "income_state"),
         # a payment processor's own name
         ("Klarna Bank AB (publ)", "Bestellung Zalando 4711", -10, "other"),
@@ -176,6 +178,27 @@ def _learned(category="health", owner="Anna"):
 def test_a_learned_expense_is_no_salary(text, amount, expected):
     _memory, cat = _learned()
     assert cat.resolve(_tx("Stadt Koblenz", text, amount)) == (expected, "Anna")
+
+
+@pytest.mark.parametrize(
+    ("payee", "text", "expected"),
+    [
+        # an income word in the learned payee's own name
+        ("Lohnsteuerhilfeverein Muster e.V.", "Erstattung Mitgliedsbeitrag", "finance"),
+        ("Lohnsteuerhilfeverein Muster e.V.", "Guthaben", "finance"),
+        ("Stadt Lohne", "Erstattung Kita", "finance"),
+        ("Stadt Lohne", "Gehalt 11/2026", "income_work"),
+        # an income word in the text of a refund
+        ("Sparkasse", "Erstattung Darlehenszinsen", "finance"),
+        ("Allianz Lebensversicherung", "Beitragserstattung Rentenversicherung", "finance"),
+        ("Sparkasse", "Habenzinsen", "income_capital"),
+    ],
+)
+def test_a_refund_nets_in_the_learned_expense(payee, text, expected):
+    memory = MerchantMemory(store=FakeStore())
+    memory.learn_merchant(merchant_key(_tx(payee)), "finance")
+    cat = TransactionCategorizer(memory=memory)
+    assert cat.categorize(_tx(payee, text, 80)) == expected
 
 
 def test_a_one_off_answer_still_decides_a_salary():
@@ -265,6 +288,32 @@ async def test_a_rule_learned_for_a_processor_keeps_reaching_its_bookings():
     again = MerchantMemory(store=store)
     await again.async_load()
     assert again.processors_split
+
+
+@pytest.mark.asyncio
+async def test_a_processor_rule_does_not_reach_what_was_paid_directly():
+    klarna = "Klarna Bank AB (publ)"
+    via, direct = _tx(klarna, "IKEA 123"), _tx("IKEA", CARD)
+    sumup = _tx("SumUp Payments Limited", "Kiosk Nord")
+    other = _tx(klarna, "Kiosk Nord")
+    store = FakeStore()
+    store._data = {
+        "merchants": {former_merchant_key(via): {"category": "finance", "owner": "Anna"}},
+        "bookings": {"k|1": {"category": None, "owner": "Ben"}},
+        "bookings_scoped": True,
+    }
+    memory = MerchantMemory(store=store)
+    await memory.async_load()
+    rows = [("k|1", via), ("k|2", direct), ("k|3", sumup), ("k|4", other)]
+    assert memory.split_processor_rules(iter(rows))
+    assert memory.known_merchants() == {}
+    assert memory._data["bookings"] == {
+        "k|1": {"category": "finance", "owner": "Ben"},  # the booking's own owner stays
+        "k|4": {"category": "finance", "owner": "Anna"},  # SumUp sells "Kiosk Nord" too
+    }
+    cat = TransactionCategorizer(memory=memory)
+    assert cat.resolve({**direct, "_account_key": "k", "_ledger_id": "2"}) == ("groceries", None)
+    assert cat.resolve({**via, "_account_key": "k", "_ledger_id": "1"}) == ("finance", "Ben")
 
 
 def test_a_fresh_memory_has_nothing_to_split():

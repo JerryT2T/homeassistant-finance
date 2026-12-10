@@ -120,11 +120,16 @@ _STATE = _words(
 _CAPITAL = _words(
     r"zins\w*", r"dividende\w*", r"aussch(?:ü|ue)ttung\w*", r"ertrag\w*", r"kupon"
 )
-# Only Erstattung and Rückzahlung carry a prefix ("Reisekostenerstattung"): a
-# "Überweisungsgutschrift" is the bank's name for any credit, not a refund.
+# A "Warengutschrift" is a refund, an "Überweisungsgutschrift" only the bank's name
+# for any credit, and a "Gehaltsgutschrift" says what came in.
+_NO_REFUND_CREDIT = (
+    r"(?!\w*(?:(?:ü|ue)berweisungs?|dauerauftrags?|echtzeit|sepa|bank|konto|scheck"
+    r"|gehalts?|lohn|renten?|pensions?|bez(?:ü|ue)ge|zins(?:en)?|dividenden?|ertrags?)gutschrift)"
+)
 _REFUND = _words(
-    r"\w*erstattung\w*", r"\w*r(?:ü|ue)ckzahlung\w*", r"gutschrift\w*", r"storno\w*",
-    r"retoure\w*", r"refund\w*", r"r(?:ü|ue)cklastschrift\w*",
+    r"\w*erstattung\w*", r"\w*r(?:ü|ue)ckzahlung\w*",
+    _NO_REFUND_CREDIT + r"\w*gutschrift\w*", r"\w*storno\w*",
+    r"\w*retoure\w*", r"refund\w*", r"r(?:ü|ue)cklastschrift\w*",
     r"lastschriftr(?:ü|ue)ckgabe\w*", r"r(?:ü|ue)ckbuchung\w*",
     r"r(?:ü|ue)ck(?:ü|ue)berweisung\w*", r"reversal", r"chargeback",
 )

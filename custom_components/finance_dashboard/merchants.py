@@ -300,8 +300,10 @@ class MerchantMemory:
         ``rows``: ``(booking ref, booking)`` of the whole ledger. What the user
         answered keeps applying to every booking it reached: under the
         booking's merchant now, or as a one-off answer where the line names
-        none. A category the AI gave is not handed down: it was asked about one
-        of the merchants only, so the others are asked about on their own.
+        none or where that merchant also has bookings the rule never reached (a
+        card payment made there directly). A category the AI gave is not handed
+        down: it was asked about one of the merchants only, so the others are
+        asked about on their own.
         Nothing a merchant or a booking already has is replaced.
         """
         if self.processors_split:
@@ -309,8 +311,11 @@ class MerchantMemory:
         merchants, bookings = self._data["merchants"], self._data["bookings"]
         before, current = dict(merchants), set()
         replaced: set[str] = set()
-        for ref, tx in rows:
-            new, old = merchant_key(tx), former_merchant_key(tx)
+        keyed = [(ref, merchant_key(tx), former_merchant_key(tx)) for ref, tx in rows]
+        formers: dict[str, set[str]] = {}
+        for _ref, new, old in keyed:
+            formers.setdefault(new, set()).add(old)
+        for ref, new, old in keyed:
             current.add(new)
             rule = before.get(old) if old != new else None
             if not rule:
@@ -321,8 +326,10 @@ class MerchantMemory:
             if not category and not owner:
                 continue
             handed = {"category": category, **({"owner": owner} if owner else {})}
-            if new:
-                merchants.setdefault(new, handed)
+            if new in before:
+                continue
+            if new and formers[new] == {old}:
+                merchants[new] = handed
             else:
                 own = {k: v for k, v in (bookings.get(ref) or {}).items() if v}
                 self._store_booking(ref, {**handed, **own})

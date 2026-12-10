@@ -341,13 +341,20 @@ class TransactionCategorizer:
             return False
         if (self._memory.booking_rule(transaction) or {}).get("category"):
             return False  # answered for this very booking
-        text = self._search_text(transaction)
+        # Not the payee's own name: it is what was learned ("Lohnsteuerhilfeverein").
+        text = self._search_text(transaction, with_name=False)
+        if is_refund(text):
+            return False
         return self._income_by_words(text, fold(text), transaction) is not None
 
     def _income_by_words(
         self, text: str, folded: str, transaction: dict[str, Any]
     ) -> str | None:
-        """The income area a credit's words name; None for a refund and any other credit."""
+        """The income area a credit's words name, else None.
+
+        An income rule's keyword beats a refund word in the same text; the state
+        and wage words do not.
+        """
         for category, matcher in self._income_rules:
             if matcher.hits(folded):
                 return category
@@ -369,11 +376,14 @@ class TransactionCategorizer:
         name = " ".join(_counterparty(transaction).lower().split())
         return not name or is_own_name(name, self._household)
 
-    def _search_text(self, transaction: dict[str, Any]) -> str:
-        """The text the rules read, in lower case ("" when there is none)."""
+    def _search_text(self, transaction: dict[str, Any], *, with_name: bool = True) -> str:
+        """The text the rules read, in lower case ("" when there is none).
+
+        ``with_name=False`` leaves the counterparty's name out.
+        """
         text = self._processor_text(transaction)
         if text is None:
-            text = self._extract_searchable_text(transaction)
+            text = self._extract_searchable_text(transaction, with_name=with_name)
         return unicodedata.normalize("NFC", text).lower()
 
     def _by_keywords(self, transaction: dict[str, Any]) -> str:
@@ -442,6 +452,8 @@ class TransactionCategorizer:
     @staticmethod
     def _extract_searchable_text(
         transaction: dict[str, Any],
+        *,
+        with_name: bool = True,
     ) -> str:
         """Extract all searchable text fields from a transaction, one per line.
 
@@ -461,7 +473,7 @@ class TransactionCategorizer:
         if remittance_array:
             parts.append(" ".join(str(line) for line in remittance_array))
 
-        name = _counterparty(transaction)
+        name = _counterparty(transaction) if with_name else ""
         if name:
             if _amount(transaction) < 0 and is_card_payment(remittance_text(transaction)):
                 name = without_city(name)
