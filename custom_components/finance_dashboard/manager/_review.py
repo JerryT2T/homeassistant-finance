@@ -29,7 +29,7 @@ from ..household_summary import counted_transactions as _ct  # noqa: F401  (rule
 from ..labels import booking_key
 from ..merchants import merchant_key
 from ..ownership import account_kind, apply_owner_set
-from ._questions import QuestionError, require_writable
+from ._questions import QuestionError, async_answer_contract_owner, require_writable
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -242,9 +242,13 @@ class ReviewMixin:
                 full = next((s for s in series_list if str(s["id"]) == key), None)
                 refs = list((full or {}).get("ledger_ids") or group["ledger_refs"])
                 if owner:
+                    await async_answer_contract_owner(
+                        self, owner, series_id=key, ledger_ids=refs
+                    )
                     mem.learn_series_owner(key, owner, refs)
             elif kind == rv.KIND_MERCHANT:
                 if owner:
+                    await async_answer_contract_owner(self, owner, merchant=key)
                     mem.set_merchant_owner(key, owner)
             elif owner:
                 for ref in group["ledger_refs"]:  # "<account_key>|<ledger_id>"

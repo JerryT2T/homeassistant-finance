@@ -70,7 +70,10 @@ booking (`_account_household_use`, `_owner_override` + `_owner_scope` booking|me
 
 A contract's owner is the one set in its sheet, else the chain's owner of its newest payment
 (`contracts._owner_of`). The sheet's owner goes back to every booking of the contract
-(`labels.contract_owners`, applied like the contract's category). A contract on a `{P,H}` account that
+(`labels.contract_owners`, applied like the contract's category). The later explicit answer wins: a
+merchant rule or series decision saved afterwards (owner chip, questions, review) also sets, or with
+"Automatisch" clears, the owner of the contracts it reaches (`contracts.answer_contract_owner`); a
+contract without an owner of its own stays automatic. A contract on a `{P,H}` account that
 only the AI calls shared shows as shared to that person and admins (`owner_private`, `contracts.visible_to`).
 
 Settlement (`household_settle.settlement_balances`): from the counted, netted bookings, personal spend

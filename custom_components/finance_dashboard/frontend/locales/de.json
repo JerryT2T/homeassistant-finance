@@ -530,6 +530,7 @@
   "ct.ref.end_of_term": "Laufzeitende",
   "ct.ref.end_of_month": "Monatsende",
   "ct.owner.shared": "Haushalt",
+  "ct.owner.auto": "Automatisch",
   "ct.defaults": "Üblich für $cat: $term Monate Laufzeit, Verlängerung um $renewal Monate, Kündigungsfrist $notice $unit.",
   "ct.reset": "Auf Standard zurücksetzen",
   "ct.save": "Speichern",

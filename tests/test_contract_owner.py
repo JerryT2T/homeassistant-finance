@@ -7,6 +7,7 @@ card must not name different owners for the same money. Invented figures only.
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -17,6 +18,7 @@ from custom_components.finance_dashboard.const import OWNER_SHARED
 from custom_components.finance_dashboard.contracts import (
     Contract,
     aggregate_view,
+    answer_contract_owner,
     build_contracts,
     visible_to,
 )
@@ -28,11 +30,15 @@ from custom_components.finance_dashboard.household_summary import (
     owner_lookup,
 )
 from custom_components.finance_dashboard.labels import apply_contract_owners, contract_owners
+from custom_components.finance_dashboard.manager import _review
+from custom_components.finance_dashboard.merchants import MerchantMemory
+from tests.fakes import FakeStore
 from tests.test_contracts import _loans, blank_store, monthly
 from tests.test_home_insight import _contract
 from tests.test_numbers_overhaul import _ledger_manager, _manager, tx
 
 TODAY = date(2026, 4, 20)
+FRONTEND = Path(contracts_mod.__file__).parent / "frontend"
 LAST_CYCLE = (date(2026, 4, 1), date(2026, 4, 30))
 
 ANNA = {"_account_type": "personal", "_account_person": "Anna"}
@@ -247,3 +253,145 @@ async def test_a_plan_edit_changes_the_cached_owner() -> None:
         )
         (after,) = await mgr.async_contracts()
     assert (before["owner"], after["owner"]) == ("shared", "Anna")
+
+
+# --- a later answer beats the owner set in the sheet -----------------------------
+
+
+def test_a_later_answer_replaces_the_sheets_owner_only_where_it_reaches() -> None:
+    rows = [
+        {**row, **HOUSEHOLD, "_ledger_id": f"l{i}", "_account_key": "acc0"}
+        for i, row in enumerate(_loans())
+    ]
+    store = blank_store()
+    contracts = _build(rows, store)
+    big, small = contracts
+    store.contracts[small["id"]] = Contract(small["id"], owner="Max")
+    assert not answer_contract_owner(store, contracts, set(big["ledger_ids"]), "Anna")
+    assert not answer_contract_owner(store, contracts, set(), None, series_id=big["id"])
+    assert store.contracts[small["id"]].owner == "Max"
+
+    assert answer_contract_owner(store, contracts, {small["ledger_ids"][0]}, "Anna")
+    assert store.contracts[small["id"]].owner == "Anna"
+    assert not answer_contract_owner(store, contracts, {small["ledger_ids"][0]}, "Anna")
+    assert big["id"] not in store.contracts  # one nobody decided stays automatic
+
+    assert answer_contract_owner(store, contracts, set(), None, series_id=small["id"])
+    assert small["id"] not in store.contracts
+    store.contracts[small["id"]] = Contract(small["id"], owner="Max", kind="contract")
+    assert answer_contract_owner(store, contracts, set(), None, series_id=small["id"])
+    assert store.contracts[small["id"]].to_dict()["kind"] == "contract"
+
+
+def test_a_later_answer_leaves_manual_contracts_and_moved_bookings_alone() -> None:
+    store = blank_store()
+    store.contracts = {"m": Contract("m", owner="shared"), "c": Contract("c", owner="Max")}
+    contracts = [
+        {"id": "m", "source": "manual", "ledger_ids": ["k"]},
+        {"id": "c", "source": "detected", "ledger_ids": ["k"]},
+    ]
+    store.structure = type("S", (), {"assignments": {"k": "c"}})()
+    assert not answer_contract_owner(store, contracts, {"k"}, "Anna")
+    store.structure.assignments = {}
+    assert answer_contract_owner(store, contracts, {"k"}, "Anna")
+    assert {sid: c.owner for sid, c in store.contracts.items()} == {"m": "shared", "c": "Anna"}
+
+
+@pytest.fixture
+async def sheet(monkeypatch):
+    """A manager over Anna's contract, whose sheet says Max: ``(manager, store, contract id)``."""
+    import custom_components.finance_dashboard.account_identity as identity
+
+    monkeypatch.setattr(identity, "account_key", lambda a: f"key-{a.get('id')}")
+    days = [date.today() - timedelta(days=30 * n) for n in (4, 3, 2, 1)]
+    mgr = _ledger_manager(
+        {"a1": [tx("a1", -12.99, 1, "Streamly", bookingDate=d.isoformat()) for d in days]}
+    )
+    mgr._memory = MerchantMemory(store=FakeStore())
+    mgr._push_coordinator = AsyncMock()
+    store = blank_store()
+    store.structure = None
+    store.async_save = AsyncMock()
+    store.async_save_if_changed = AsyncMock()
+    monkeypatch.setattr(contracts_mod, "async_get_store", AsyncMock(return_value=store))
+    mgr._derive_from_ledger({})
+    (item,) = await mgr.async_contracts()
+    store.contracts[item["id"]] = Contract(item["id"], owner="Max")
+    await mgr.async_apply_owner_change()
+    assert await _owners_everywhere(mgr) == {"Max"}
+    return mgr, store, item["id"]
+
+
+async def _owners_everywhere(mgr) -> set[str]:
+    """The owner of every booking and of the contract they make up."""
+    clf = Classifier(None, None)
+    (item,) = await mgr.async_contracts()
+    return {owner_fields(clf, row)["owner"] for row in mgr._transactions} | {item["owner"]}
+
+
+async def test_the_owner_chip_beats_the_sheets_owner(sheet) -> None:
+    mgr, store, _sid = sheet
+    booking = mgr._transactions[0]["_ledger_id"]
+    await mgr.async_correct_owner(ledger_id=booking, owner="shared", reach="merchant")
+    assert await _owners_everywhere(mgr) == {"shared"}
+    store.async_save.assert_awaited_once()
+
+    # the sheet again, later: now it is the sheet that wins
+    store.contracts[_sid] = Contract(_sid, owner="Max")
+    await mgr.async_apply_owner_change()
+    assert await _owners_everywhere(mgr) == {"Max"}
+
+    # "Automatisch" for the whole merchant: the account decides again
+    await mgr.async_correct_owner(ledger_id=booking, owner=None, reach="merchant")
+    assert await _owners_everywhere(mgr) == {"Anna"}
+
+
+async def test_one_corrected_booking_leaves_the_contract_alone(sheet) -> None:
+    mgr, store, sid = sheet
+    await mgr.async_correct_owner(
+        ledger_id=mgr._transactions[-1]["_ledger_id"], owner="shared", reach="booking"
+    )
+    assert store.contracts[sid].owner == "Max"
+    store.async_save.assert_not_awaited()
+
+
+async def test_a_series_decision_beats_the_sheets_owner(sheet) -> None:
+    mgr, _store, sid = sheet
+    await mgr.async_set_series_owner(series_id=sid, owner="shared")
+    assert await _owners_everywhere(mgr) == {"shared"}
+    await mgr.async_set_series_owner(series_id=sid, owner=None)
+    assert await _owners_everywhere(mgr) == {"Anna"}
+
+
+async def test_the_review_beats_the_sheets_owner(sheet, monkeypatch) -> None:
+    mgr, _store, sid = sheet
+    monkeypatch.setattr(_review, "_refund_allocations_of", lambda _m: {})
+    monkeypatch.setattr(mgr, "_classifier", lambda: None)
+    monkeypatch.setattr(mgr, "_review_window", lambda *_a: None)
+    for kind, key, owner in (("series", sid, "shared"), ("merchant", "streamly", "Anna")):
+        group = {"group_id": f"{kind}:{key}", "ledger_refs": []}
+        monkeypatch.setattr(_review.rv, "expense_groups", lambda *_a, g=group: [g])
+        await mgr.async_review_confirm(group_id=group["group_id"], kind=kind, owner=owner)
+        assert await _owners_everywhere(mgr) == {owner}
+
+
+async def test_only_an_owner_the_question_answers_beats_the_sheets_owner(sheet) -> None:
+    mgr, _store, _sid = sheet
+
+    async def answer(**owner):
+        await mgr.async_answer_question(
+            question_id="streamly", category="media", reach="merchant", **owner
+        )
+        return await _owners_everywhere(mgr)
+
+    assert await answer() == {"Max"}  # a category, no word about the owner
+    assert await answer(owner="shared") == {"shared"}
+    assert await answer(owner="") == {"Anna"}  # "Wie das Konto"
+
+
+def test_the_sheet_can_hand_the_owner_back_to_automatic() -> None:
+    src = (FRONTEND / "fd-contracts.js").read_text(encoding="utf-8")
+    # what is compared and sent is the stored choice, never the owner the payments gave
+    assert "owner: this._setOwner(c)," in src
+    assert "if (d.owner !== this._setOwner(s.c)) body.owner = d.owner || null;" in src
+    assert 'manual ? "" : opt("owner", "", this._autoOwnerLabel(s.c), d.owner)' in src

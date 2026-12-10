@@ -16,6 +16,7 @@ from typing import Any
 from homeassistant.util import dt as dt_util
 
 from ..const import CATEGORY_OTHER, DEFAULT_CATEGORIES, DOMAIN
+from ..labels import booking_key
 from ..merchants import POINT_EVERY, _counterparty, merchant_key
 from ..points_target import async_award, person_of_user
 from ..questions import MAX_CONTRACT_QUESTIONS, WEEKLY_QUESTIONS, contract_questions
@@ -85,6 +86,38 @@ def require_writable(store: Any) -> None:
         check_writable(store)
     except StorageReadOnlyError as err:
         raise QuestionError("storage_read_only", err.api_detail()) from err
+
+
+async def async_answer_contract_owner(
+    manager: Any,
+    owner: str | None,
+    *,
+    merchant: str = "",
+    series_id: str = "",
+    ledger_ids: list[str] | None = None,
+) -> None:
+    """The owner set in a contract's sheet follows a later merchant or series answer.
+
+    Saved here, ahead of the answer itself; the caller re-derives the bookings.
+    """
+    from ..contracts import answer_contract_owner, async_get_store
+
+    contracts_of = getattr(manager, "async_contracts", None)  # a slim host has no contracts
+    if contracts_of is None:
+        return
+    store = await async_get_store(manager._hass)
+    if not any(c.owner for c in store.contracts.values()):
+        return
+    keys = set(ledger_ids or ())
+    if merchant:
+        keys |= {
+            key
+            for tx in manager._transactions
+            if (key := booking_key(tx)) and merchant_key(tx) == merchant
+        }
+    contracts = await contracts_of(persist=False)
+    if answer_contract_owner(store, contracts, keys, owner, series_id=series_id):
+        await store.async_save()
 
 
 class QuestionsMixin:
@@ -329,7 +362,9 @@ class QuestionsMixin:
         if reach == REACH_MERCHANT:
             # Like a one-off answer: an owner the card did not send keeps an
             # earlier owner correction ("für alle von X merken"); "" clears it.
-            if owner is None:
+            if owner is not None:
+                await async_answer_contract_owner(self, owner or None, merchant=question_id)
+            else:
                 owner = (mem.known_merchants().get(question_id) or {}).get("owner")
             mem.learn_merchant(question_id, category, owner or None)
         else:

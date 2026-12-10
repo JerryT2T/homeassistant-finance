@@ -839,6 +839,40 @@ def _owner_of(
     return str(found["owner"]), ""
 
 
+def answer_contract_owner(
+    store: ContractStore,
+    contracts: list[dict[str, Any]],
+    keys: set[str],
+    owner: str | None,
+    *,
+    series_id: str = "",
+) -> bool:
+    """Carry a later owner answer over to the contracts it speaks about.
+
+    A contract's own owner outranks a merchant rule and a series decision, so
+    without this an answer given after it would be stored and change nothing.
+    Reaches the contract ``series_id`` and every contract with a booking in
+    ``keys`` (a booking moved there by hand does not count); only a contract
+    that has an owner set changes. ``owner=None`` sets it back to automatic.
+    Returns whether anything changed; the caller saves.
+    """
+    moved = getattr(getattr(store, "structure", None), "assignments", None) or {}
+    changed = False
+    for item in contracts:
+        sid = str(item.get("id") or "")
+        contract = store.contracts.get(sid)
+        if contract is None or not contract.owner or item.get("source") == SOURCE_MANUAL:
+            continue
+        own = {k for k in item.get("ledger_ids") or () if k not in moved}
+        if contract.owner == owner or (sid != series_id and not own & keys):
+            continue
+        contract.apply({"owner": owner})
+        if contract.is_empty():  # as in the sheet: nothing left of the user's answers
+            store.contracts.pop(sid)
+        changed = True
+    return changed
+
+
 def _amount_of(txn: dict[str, Any]) -> float:
     try:
         return float((txn.get("transactionAmount") or {}).get("amount") or 0)

@@ -157,6 +157,7 @@ const FB = {
     "ct.ref.end_of_term": "Laufzeitende",
     "ct.ref.end_of_month": "Monatsende",
     "ct.owner.shared": "Haushalt",
+    "ct.owner.auto": "Automatisch",
     "ct.defaults": "Üblich für $cat: $term Monate Laufzeit, Verlängerung um $renewal Monate, Kündigungsfrist $notice $unit.",
     "ct.reset": "Auf Standard zurücksetzen",
     "ct.save": "Speichern",
@@ -330,6 +331,7 @@ const FB = {
     "ct.ref.end_of_term": "End of term",
     "ct.ref.end_of_month": "End of month",
     "ct.owner.shared": "Household",
+    "ct.owner.auto": "Automatic",
     "ct.defaults": "Usual for $cat: $term months term, renewal by $renewal months, notice period $notice $unit.",
     "ct.reset": "Reset to defaults",
     "ct.save": "Save",
@@ -1615,7 +1617,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
         start: k.start || c.first_seen || "",
         min_term_months: k.min_term_months, renewal_months: k.renewal_months,
         notice_value: k.notice_value, notice_unit: k.notice_unit, notice_reference: k.notice_reference,
-        owner: c.owner || "shared", special_termination: !!k.special_termination,
+        owner: this._setOwner(c), special_termination: !!k.special_termination,
         kind: this._kindOf(c),
         plan_mode: c.plan_mode || "auto",
         plan_fixed_amount: c.plan_fixed_amount ?? "",
@@ -1662,6 +1664,17 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
     const keys = Object.keys(window._fd.CAT_LABELS || {}).filter((k) => !k.startsWith("income") && k !== "transfers");
     if (cur && !keys.includes(cur)) keys.push(cur);
     return keys;
+  }
+
+  /** The owner set on the contract; "" = automatic (its payments decide). A manual one always has an owner. */
+  _setOwner(c) {
+    return c.source === "manual" ? c.owner || "shared" : ((c.contract && c.contract.stored) || {}).owner || "";
+  }
+
+  /** The "automatic" choice of the sheet; names the owner it stands for while it is the stored one. */
+  _autoOwnerLabel(c) {
+    const now = this._setOwner(c) ? "" : this._ownerLabel(c.owner);
+    return now ? `${tr("ct.owner.auto")} (${now})` : tr("ct.owner.auto");
   }
 
   _owners(s) {
@@ -1861,7 +1874,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
   ${notice ? `<label for="f-cxl">${e(tr("ct.f.cancelled"))}</label><input id="f-cxl" type="date" data-f="cancelled_to" min="2000-01-01" value="${e(d.cancelled_to)}" aria-describedby="f-cxl-h">
   <div class="hint" id="f-cxl-h">${e(tr("ct.f.cancelled_hint"))}</div>` : ""}
   <div class="lbl">${e(tr("ct.f.owner"))}</div>
-  <div class="opts" role="radiogroup">${this._owners(s).map((o) => opt("owner", o, this._ownerLabel(o), d.owner)).join("")}</div>
+  <div class="opts" role="radiogroup" aria-label="${e(tr("ct.f.owner"))}">${manual ? "" : opt("owner", "", this._autoOwnerLabel(s.c), d.owner)}${this._owners(s).map((o) => opt("owner", o, this._ownerLabel(o), d.owner)).join("")}</div>
   ${notice ? `<div class="rw" style="margin-top:8px"><span><b>${e(tr("ct.f.special"))}</b>${s.c.contract.special_termination_prefilled ? `<span class="muted">${e(tr("ct.special_prefilled"))}</span>` : ""}</span>
     <span class="hit"><button type="button" class="sw" role="switch" aria-checked="${d.special_termination}" data-grp="special" aria-label="${e(tr("ct.f.special"))}"></button></span></div>
   <div class="hint">${e(tr("ct.defaults", { cat: d.kind === "contract" ? this._catLabel(s.c.category) : tr(`ct.kind.${d.kind}`), term: def.min_term_months, renewal: def.renewal_months, notice: def.notice_value, unit: tr("ct.unit." + def.notice_unit) }))}</div>` : ""}
@@ -2125,7 +2138,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
     if (d.interval !== s.c.interval) body.interval = d.interval === s.c.interval_detected ? null : d.interval;
     const prevLabels = s.c.labels || [];
     if (d.labels.length !== prevLabels.length || d.labels.some((id) => !prevLabels.includes(id))) body.labels = d.labels.length ? d.labels : null;
-    if (d.owner !== (s.c.owner || "shared")) body.owner = d.owner;
+    if (d.owner !== this._setOwner(s.c)) body.owner = d.owner || null; // null = back to automatic
     const st = s.c.settlement;
     if (st) {
       if (d.usage_based !== st.usage_based) body.usage_based = d.usage_based === st.usage_based_detected ? null : d.usage_based;

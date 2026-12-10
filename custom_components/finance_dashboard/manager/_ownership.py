@@ -15,7 +15,13 @@ from homeassistant.util import dt as dt_util
 
 from ..const import CATEGORY_OTHER, DEFAULT_CATEGORIES, OWNER_SHARED
 from ..merchants import merchant_key
-from ._questions import REACH_BOOKING, REACH_MERCHANT, QuestionError, require_writable
+from ._questions import (
+    REACH_BOOKING,
+    REACH_MERCHANT,
+    QuestionError,
+    async_answer_contract_owner,
+    require_writable,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -79,6 +85,7 @@ class OwnershipMixin:
         if reach == REACH_MERCHANT:
             if not key:
                 raise QuestionError("no_merchant")
+            await async_answer_contract_owner(self, owner, merchant=key)
             mem.set_merchant_owner(key, owner)
         else:
             mem.set_booking_owner(mem.booking_ref(tx), owner)
@@ -103,6 +110,10 @@ class OwnershipMixin:
         ):
             raise QuestionError("invalid_ledger_ids")
         owner = self._check_owner(owner)
+        decided = (mem.series_decisions().get(series_id) or {}).get("ledger_ids")
+        await async_answer_contract_owner(
+            self, owner, series_id=series_id, ledger_ids=ledger_ids or decided
+        )
         if owner:
             mem.learn_series_owner(series_id, owner, ledger_ids)
         else:

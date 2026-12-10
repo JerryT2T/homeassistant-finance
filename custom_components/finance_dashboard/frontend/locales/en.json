@@ -530,6 +530,7 @@
   "ct.ref.end_of_term": "End of term",
   "ct.ref.end_of_month": "End of month",
   "ct.owner.shared": "Household",
+  "ct.owner.auto": "Automatic",
   "ct.defaults": "Usual for $cat: $term months term, renewal by $renewal months, notice period $notice $unit.",
   "ct.reset": "Reset to defaults",
   "ct.save": "Save",
