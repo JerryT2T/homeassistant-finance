@@ -9,9 +9,10 @@ Matching: a contract the user linked to a position takes its bookings there
 (``_plan_position_id``, stamped by the manager). Otherwise the distinctive words
 (4+ letters) of a position name against the booking's text. A booking matches at
 most one position, the most specific one: more of the name's words found, then
-the longer words. A person's name or a generic word in the position name is no
-evidence, so "Handy Anna" does not claim every debit Anna is named on. Pure
-functions; no I/O.
+the longer words. Equally specific ones ("Google One" of Anna and of the household)
+are told apart by the owner the booking has without the plan. A person's name or a
+generic word in the position name is no evidence, so "Handy Anna" does not claim
+every debit Anna is named on. Pure functions; no I/O.
 """
 
 from __future__ import annotations
@@ -59,8 +60,9 @@ def _tokens(name: str, people: tuple[str, ...]) -> tuple[str, ...]:
 def best_position(
     tx: dict[str, Any], positions: list[Any], persons: list[str] | None = None
 ) -> Any | None:
-    """The single position ``tx`` belongs to, or None. Ties go to the first.
+    """The single position ``tx`` belongs to, or None.
 
+    A tie goes to the position of the booking's own owner, else to the first.
     The position its contract is linked to comes first; a link to a position
     that is gone or not active leaves the words of the name to decide.
     """
@@ -71,13 +73,19 @@ def best_position(
                 return pos
     hay = _haystack(tx)
     people = _people(persons)
-    best, best_score = None, (0, 0)
+    best: list[Any] = []
+    best_score = (0, 0)
     for pos in positions:
         hits = [t for t in _tokens(pos.name, people) if t in hay]
         score = (len(hits), sum(len(t) for t in hits))
         if score > best_score:
-            best, best_score = pos, score
-    return best
+            best, best_score = [pos], score
+        elif best and score == best_score:
+            best.append(pos)
+    if len(best) > 1:
+        own = resolve_owner(tx, None)
+        return next((p for p in best if resolve_owner({}, p) == own), best[0])
+    return best[0] if best else None
 
 
 class ActivePositions:

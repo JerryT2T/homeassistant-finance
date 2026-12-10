@@ -274,16 +274,20 @@ def position_tokens(name, persons=None):
 
 
 def best_position(tx, positions, persons=None):
+    from custom_components.finance_dashboard.ownership import resolve_owner_detail
     from custom_components.finance_dashboard.plan_match import _haystack
 
     hay = _haystack(tx)
-    best, best_score = None, (0, 0)
+    scored = []
     for pos in positions:
         hits = [t for t in position_tokens(pos.name, persons) if t in hay]
-        score = (len(hits), sum(len(t) for t in hits))
-        if score > best_score:
-            best, best_score = pos, score
-    return best
+        scored.append(((len(hits), sum(len(t) for t in hits)), pos))
+    top = max((score for score, _pos in scored), default=(0, 0))
+    ties = [pos for score, pos in scored if score == top > (0, 0)]
+    # A tie goes to the owner the booking has without the plan, else to the first.
+    own = resolve_owner_detail(tx)[0]
+    same = [p for p in ties if resolve_owner_detail({}, p)[0] == own]
+    return next(iter(same or ties), None)
 
 
 # ---------------------------------------------------------------------------

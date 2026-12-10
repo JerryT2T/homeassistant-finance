@@ -160,6 +160,30 @@ def test_a_booking_linked_elsewhere_does_not_hide_an_unbooked_position() -> None
     assert [g["id"] for g in plan_gaps(plan, rows, [APRIL], ["Anna"])] == ["plan:club"]
 
 
+@pytest.mark.parametrize("shared_first", [True, False])
+@pytest.mark.parametrize("names", [("Google One", "Google One"), ("Handy", "Handy Anna")])
+def test_the_same_position_of_two_owners_goes_by_the_booking_owner(names, shared_first) -> None:
+    positions = [
+        CostPosition(id="joint", name=names[0], owner=OWNER_SHARED, amount=10.0),
+        CostPosition(id="anna", name=names[1], owner="Anna", amount=20.0),
+    ]
+    plan = BudgetPlan(
+        persons=["Anna"], positions=positions if shared_first else positions[::-1]
+    )
+    rows = [tx("a1", -20, 3, names[0]), tx("s1", -10, 4, names[0])]
+    assert [best_position(r, plan.positions, ["Anna"]).id for r in rows] == ["anna", "joint"]
+    # neither view reports the other owner's position as unbooked
+    assert plan_gaps(plan, rows, [APRIL], ["Anna"]) == []
+    today = date(2026, 4, 20)
+    (row,) = rv._plan_vs_actual(plan, rows, APRIL, ["Anna"], "Anna", today=today)
+    assert row["actual"] == 20.0
+    # an answer of the user outranks the account; an open account leaves the first
+    rows[0]["_owner_override"] = "shared"
+    assert best_position(rows[0], plan.positions, ["Anna"]).id == "joint"
+    unknown = tx("a1", -10, 5, names[0], _account_person="")
+    assert best_position(unknown, plan.positions, ["Anna"]) is plan.positions[0]
+
+
 # -- the endpoints -------------------------------------------------------------
 
 
