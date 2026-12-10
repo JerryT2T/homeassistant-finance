@@ -27,26 +27,7 @@
  * Touch: the popover is a bottom sheet below 520 px (the shared phone breakpoint).
  */
 const DOMAIN = "finance_dashboard";
-const KEY = {
-  "ownchip.shared": ["Haushalt", "Household"], "ownchip.open": ["Zuordnen", "Assign"],
-  "ownchip.auto": ["Automatisch", "Automatic"], "ownchip.title": ["Wem gehört die Buchung?", "Whose booking is this?"],
-  "ownchip.remember": ["Für alle von $merchant merken", "Remember for all of $merchant"],
-  "ownchip.saved": ["Zuordnung gespeichert", "Owner saved"], "ownchip.error": ["Zuordnung fehlgeschlagen", "Could not save the owner"],
-  "ownchip.close": ["Schließen", "Close"], "ownchip.guess": ["Vermutung", "Guess"],
-  "ownchip.src.correction": ["Korrektur", "Correction"], "ownchip.src.merchant_rule": ["Regel", "Rule"],
-  "ownchip.src.plan": ["Plan", "Plan"], "ownchip.src.series": ["Serie", "Series"],
-  "ownchip.src.category": ["Kategorie", "Category"], "ownchip.src.ai": ["KI-Vorschlag", "AI suggestion"],
-  "ownchip.src.account": ["Konto", "Account"],
-};
-function tr(key, vars = {}) {
-  let s = window._fd.tSync(key, vars);
-  if (s === key) {
-    const l = ((window._fd._hass && window._fd._hass.language) || navigator.language || "en").toLowerCase().startsWith("de") ? 0 : 1;
-    s = (KEY[key] || [key, key])[l];
-    for (const [k, v] of Object.entries(vars)) s = s.replace(new RegExp(`\\$${k}`, "g"), String(v));
-  }
-  return s;
-}
+const tr = (key, vars) => window._fd.tSync(key, vars);
 
 const CSS = `
 :host { display: inline-block; max-width: 100%; vertical-align: middle; }

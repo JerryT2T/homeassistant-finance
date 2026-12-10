@@ -569,13 +569,12 @@ async function t(key, vars = {}) {
 }
 
 /**
- * Synchronous translation — returns cached value or key as fallback.
+ * Synchronous translation — the cached value, else the English one, else the key.
  * Pre-warm the cache by calling t() once during component init.
  */
 function tSync(key, vars = {}) {
-  const lang = _resolveLang();
-  const strings = _i18nCache[lang] || _i18nCache["en"] || {};
-  return fill(strings[key] || key, vars);
+  const own = _i18nCache[_resolveLang()] || {};
+  return fill(own[key] || (_i18nCache.en || {})[key] || key, vars);
 }
 
 /**

@@ -23,68 +23,7 @@
 const DOMAIN = "finance_dashboard";
 const LIMIT = 500; // the API's page maximum
 
-// Fallback texts until locales/*.json carry the cz.* keys.
-const FB = {
-  de: {
-    "cz.title": "Buchungen kategorisieren",
-    "cz.say": "Ziehe einen Händler auf eine Kategorie oder wähle sie aus der Liste. Das gilt als Regel für alle Buchungen dieses Händlers, auch künftige.",
-    "cz.loading": "Lade Buchungen…",
-    "cz.error": "Buchungen konnten nicht geladen werden.",
-    "cz.retry": "Erneut versuchen",
-    "cz.reload": "Neu laden",
-    "cz.admin": "Nur Administratoren können Buchungen kategorisieren.",
-    "cz.none": "Alle Buchungen sind kategorisiert.",
-    "cz.more": "Es gibt noch $n weitere Buchungen in „Sonstiges“. Lade neu, wenn du diese zugeordnet hast.",
-    "cz.bookings": "$n Buchungen",
-    "cz.booking_one": "1 Buchung",
-    "cz.unknown": "Unbekannt",
-    "cz.pick": "Kategorie wählen",
-    "cz.pick_for": "Kategorie für $merchant",
-    "cz.assign": "Zuordnen",
-    "cz.assign_for": "$merchant zuordnen",
-    "cz.drop": "Hierher ziehen",
-    "cz.no_key": "Für diese Buchung lässt sich keine Händlerregel anlegen. Ordne sie unter „Fragen“ zu.",
-    "cz.saving": "Speichere $merchant…",
-    "cz.saved": "$merchant → $category gespeichert",
-    "cz.failed": "$merchant konnte nicht gespeichert werden: $reason",
-    "cz.rules": "In dieser Sitzung gespeicherte Regeln",
-    "cz.rules_none": "Noch keine.",
-  },
-  en: {
-    "cz.title": "Categorise bookings",
-    "cz.say": "Drag a merchant onto a category or pick one from the list. It is saved as a rule for every booking of this merchant, future ones included.",
-    "cz.loading": "Loading bookings…",
-    "cz.error": "Bookings could not be loaded.",
-    "cz.retry": "Try again",
-    "cz.reload": "Reload",
-    "cz.admin": "Only administrators can categorise bookings.",
-    "cz.none": "Every booking is categorised.",
-    "cz.more": "$n more bookings are in “Other”. Reload once you have sorted these.",
-    "cz.bookings": "$n bookings",
-    "cz.booking_one": "1 booking",
-    "cz.unknown": "Unknown",
-    "cz.pick": "Choose category",
-    "cz.pick_for": "Category for $merchant",
-    "cz.assign": "Assign",
-    "cz.assign_for": "Assign $merchant",
-    "cz.drop": "Drop here",
-    "cz.no_key": "No merchant rule can be made for this booking. Sort it under “Questions”.",
-    "cz.saving": "Saving $merchant…",
-    "cz.saved": "$merchant → $category saved",
-    "cz.failed": "$merchant could not be saved: $reason",
-    "cz.rules": "Rules saved in this session",
-    "cz.rules_none": "None yet.",
-  },
-};
-
-function tr(key, vars = {}) {
-  let s = window._fd.tSync(key, vars);
-  if (s !== key) return s;
-  const raw = ((window._fd._hass && window._fd._hass.language) || navigator.language || "en").toLowerCase();
-  s = FB[raw.startsWith("de") ? "de" : "en"][key] || key;
-  for (const [k, v] of Object.entries(vars)) s = s.replace(new RegExp(`\\$${k}`, "g"), String(v));
-  return s;
-}
+const tr = (key, vars) => window._fd.tSync(key, vars);
 
 const CSS = `
 .fdc { padding: 16px; font-size: 13px; color: var(--primary-text-color); }
@@ -123,7 +62,14 @@ class FdCategorize extends HTMLElement {
   set hass(hass) {
     const first = !this._hass;
     this._hass = hass;
-    if (first) { this._render(); this._load(); }
+    if (first) this._start();
+  }
+
+  /** The card can be first on a page: no key must show while its locale loads. */
+  async _start() {
+    await window._fd.t("cz.title");
+    this._render();
+    this._load();
   }
 
   setConfig(config) { this._config = config || {}; }
@@ -147,7 +93,6 @@ class FdCategorize extends HTMLElement {
     if (!this._hass) return;
     const body = this.querySelector("#body");
     try {
-      await window._fd.t("cz.title");
       // One request: the server filters to bookings this card can sort (no chain legs,
       // no uncounted movements), so the first page is never empty while some are left.
       const data = await this._hass.callApi("GET", `${DOMAIN}/transactions?category=other&sortable=1&limit=${LIMIT}`);

@@ -74,6 +74,25 @@ def test_every_locale_key_is_used() -> None:
     assert dead == []
 
 
+def test_every_text_comes_from_the_locales() -> None:
+    """No fallback copy in a component, and every key handed to a text function exists."""
+    de = _locale("de")
+    key = r'"([a-z]\w*(?:\.\w+)+)"'
+    missing = []
+    for path in sorted(FRONTEND.glob("*.js")):
+        src = path.read_text(encoding="utf-8")
+        if path.name == "finance-status-chip.js":  # may render before the kit is ready
+            src = re.sub(r"^const FB = \{.*?^\};$", "", src, flags=re.S | re.M)
+        assert not re.search(r"^const (?:FB|KEY) = \{", src, re.M), path.name
+        call = r"\b(?:tr|t|tSync|_t)\("
+        used = set(re.findall(rf"{call}\s*{key}(?!\s*\+)", src))
+        used |= {k for pair in re.findall(rf'{call}[^"`]*\? {key} : {key}', src) for k in pair}
+        plural = re.findall(rf"\b_plural\(\s*{key}", src)
+        used |= {*plural, *(f"{k}_one" for k in plural)}
+        missing += [f"{path.name}: {k}" for k in sorted(used) if k not in de]
+    assert missing == []
+
+
 ERROR_CODES = {
     "no_credentials": (),
     "app_key_rejected": (),

@@ -47,15 +47,12 @@ function planGate(hass) {
   return fd._planGate.p;
 }
 
-/** New texts: locale key if present, else inline de/en default (never a raw key). */
-function T(key, de, en, vars = {}) {
-  const f = window._fd;
-  const s = f.tSync(key, vars);
-  if (s !== key) return s;
-  const raw = ((f._hass && f._hass.language) || navigator.language || "en").toLowerCase();
-  let text = raw.startsWith("de") ? de : en;
-  for (const [k, v] of Object.entries(vars)) text = text.replace(new RegExp(`\\$${k}`, "g"), String(v));
-  return text;
+const tr = (key, vars) => window._fd.tSync(key, vars);
+
+/** Text of a key built from a server code; a code without a key shows the server's own text. */
+function trOr(key, text, vars) {
+  const s = tr(key, vars);
+  return s === key ? text : s;
 }
 
 /** Bank sign (expense negative) -> plan sign (expense positive). */
@@ -174,9 +171,9 @@ class FdBudgetPlan extends HTMLElement {
     const g = this._gate;
     if (g && !g.ready) {
       const when = g.ready_from ? window._fd.fmtDate(g.ready_from) : "";
-      return `<span class="muted" role="status">${when ? T("home.plan.gate", "Haushaltsplan ab ca. $date möglich", "Household plan possible from about $date", { date: when }) : T("home.plan.gate_nodata", "Haushaltsplan möglich, sobald $required volle Monate Buchungen da sind", "Household plan possible once $required full months of bookings are in", { required: g.required || 3 })}</span>`;
+      return `<span class="muted" role="status">${when ? tr("home.plan.gate", { date: when }) : tr("home.plan.gate_nodata", { required: g.required || 3 })}</span>`;
     }
-    return `<button type="button" data-act="planwizard" style="min-height:var(--fd-touch);padding:0 16px;border:0;border-radius:var(--fd-r-pill);background:var(--fd-a-fill);color:var(--fd-on-accent);font:inherit;font-weight:500;cursor:pointer">${T("hh.plan.cta", "Haushaltsplan erstellen", "Create household plan")}</button>`;
+    return `<button type="button" data-act="planwizard" style="min-height:var(--fd-touch);padding:0 16px;border:0;border-radius:var(--fd-r-pill);background:var(--fd-a-fill);color:var(--fd-on-accent);font:inherit;font-weight:500;cursor:pointer">${tr("hh.plan.cta")}</button>`;
   }
 
   /**
@@ -214,7 +211,7 @@ class FdBudgetPlan extends HTMLElement {
       this._transfer = transfer;
       this._loaded = true;
     } catch (err) {
-      this._error = (err && err.message) || T("hh.plan.load_error", "Haushaltsplan konnte nicht geladen werden", "Could not load the household plan");
+      this._error = (err && err.message) || tr("hh.plan.load_error");
     } finally {
       this._loading = false;
       this._render();
@@ -404,7 +401,7 @@ tbody tr + tr td { border-top: 1px solid var(--fd-line); }
 }
 `;
 
-    const title = T("hh.plan.title", "Haushaltsplan", "Household plan");
+    const title = tr("hh.plan.title");
     const head = this.hasAttribute("embedded") ? "" : `<fd-subpage-header title="${escHtml(title)}"></fd-subpage-header>`;
     // The edit sheet lives beside the page, so a repaint of the page (new actuals,
     // a reload after saving) never throws away what is being typed.
@@ -420,7 +417,7 @@ tbody tr + tr td { border-top: 1px solid var(--fd-line); }
       return;
     }
     if (!this._loaded) {
-      wrap(`<div class="card"><div class="empty">${T("hh.plan.loading", "Wird geladen …", "Loading …")}</div></div>`);
+      wrap(`<div class="card"><div class="empty">${tr("hh.plan.loading")}</div></div>`);
       return;
     }
 
@@ -428,7 +425,7 @@ tbody tr + tr td { border-top: 1px solid var(--fd-line); }
     if (plan.is_empty) {
       wrap(`<div class="card">
   <div class="empty">
-    ${T("hh.plan.empty", "Noch kein Haushaltsplan vorhanden. Er entsteht aus deinen Buchungen: Einkommen, Fixkosten, Töpfe und Sparziele.", "No household plan yet. It is built from your bookings: income, fixed costs, pots and savings goals.")}
+    ${tr("hh.plan.empty")}
     <div style="margin-top:12px">${this._planCta()}</div>
   </div></div>`);
       return;
@@ -440,8 +437,8 @@ tbody tr + tr td { border-top: 1px solid var(--fd-line); }
 <div class="cols">${this._renderOwners(m, escHtml)}
 ${this._renderCategories(m, escHtml)}</div>
 ${this._renderSharedList(plan, escHtml)}
-<div class="mob dnote"><span class="dtag">${T("hh.desktop", "Nur am Desktop", "Desktop only")}</span>
-  ${T("hh.mobile_note", "Einkommen, Positionen je Person und Umbuchungen findest du am Desktop.", "Income, positions per person and transfers are on desktop.")}</div>
+<div class="mob dnote"><span class="dtag">${tr("hh.desktop")}</span>
+  ${tr("hh.mobile_note")}</div>
 <div class="dsk">
 ${this._renderPockets(plan, escHtml)}
 ${this._renderIncome(plan, escHtml)}
@@ -453,18 +450,18 @@ ${this._renderTransfer(escHtml)}
   /** Hero: plan vs actual overall, fixed/variable, and what it means. */
   _renderVerdict(m, escHtml) {
     const { eur, CAT_LABELS } = window._fd;
-    const ownerName = (o) => (o.key === OWNER_SHARED ? T("hh.ours.title", "Gemeinsam", "Ours") : o.key);
-    const title = T("hh.verdict.title", "Plan gegen Ist", "Plan vs actual");
-    const stLabel = (s) => (s === "ok" ? T("hh.status.ok", "passt", "fine")
-      : s === "near" ? T("hh.status.near", "knapp", "tight") : T("hh.status.over", "drüber", "over"));
+    const ownerName = (o) => (o.key === OWNER_SHARED ? tr("hh.ours.title") : o.key);
+    const title = tr("hh.verdict.title");
+    const stLabel = (s) => (s === "ok" ? tr("hh.status.ok")
+      : s === "near" ? tr("hh.status.near") : tr("hh.status.over"));
 
     if (!m.hasActual) {
-      return `<div class="card"><div class="h">${title}<span class="sub">${T("hh.plan.month", "Haushaltsplan", "Household plan")}</span></div>
+      return `<div class="card"><div class="h">${title}<span class="sub">${tr("hh.plan.month")}</span></div>
 <div class="hero"><div><div class="big">${eur(m.planTotal)}</div>
-<div class="cap">${T("hh.verdict.plan_only", "geplante Ausgaben im Monat – Ist-Daten folgen mit dem Bankabruf.", "planned spending per month – actuals follow with the bank fetch.")}</div></div></div>
+<div class="cap">${tr("hh.verdict.plan_only")}</div></div></div>
 <div class="tiles">
- <div class="tile"><span class="l">${T("hh.fixed", "Fix", "Fixed")}</span><b>${eur(m.planFixed)}</b></div>
- <div class="tile"><span class="l">${T("hh.variable", "Variabel", "Variable")}</span><b>${eur(m.planVar)}</b></div>
+ <div class="tile"><span class="l">${tr("hh.fixed")}</span><b>${eur(m.planFixed)}</b></div>
+ <div class="tile"><span class="l">${tr("hh.variable")}</span><b>${eur(m.planVar)}</b></div>
 </div></div>`;
     }
 
@@ -472,55 +469,55 @@ ${this._renderTransfer(escHtml)}
     const diff = m.actTotal - m.planTotal;
     const max = Math.max(m.planTotal, m.actTotal, 1) * 1.08;
     const verdict = diff > 0.5
-      ? T("hh.verdict.over", "$d mehr als geplant", "$d more than planned", { d: eur(diff) })
-      : T("hh.verdict.under", "$d unter Plan", "$d under plan", { d: eur(-diff) });
+      ? tr("hh.verdict.over", { d: eur(diff) })
+      : tr("hh.verdict.under", { d: eur(-diff) });
 
     const tile = (label, plan, act) => {
       const s = status(plan, act);
       return `<div class="tile st-${s}"><span class="l">${label}<span class="chip">${stLabel(s)}</span></span>
-<b>${eur(act)}</b><small>${T("hh.plan.word", "Plan", "Plan")} ${eur(plan)}</small></div>`;
+<b>${eur(act)}</b><small>${tr("hh.plan.word")} ${eur(plan)}</small></div>`;
     };
 
     // Rule-based reading: what it means and where to act.
     const ins = [];
     ins.push(st === "ok"
-      ? { s: "ok", t: T("hh.ins.total_ok", "Insgesamt im Plan.", "Overall on plan."), act: false }
-      : { s: st, t: T("hh.ins.total_over", "Insgesamt $d über dem Plan – die Quelle steht unten.", "Overall $d over plan – the source is below.", { d: eur(Math.max(diff, 0)) }), act: true });
+      ? { s: "ok", t: tr("hh.ins.total_ok"), act: false }
+      : { s: st, t: tr("hh.ins.total_over", { d: eur(Math.max(diff, 0)) }), act: true });
     const fixDiff = m.actFixed - m.planFixed;
     if (m.planFixed > 0 && Math.abs(fixDiff) / m.planFixed > 0.05) {
       ins.push({ s: fixDiff > 0 ? "over" : "near", act: true,
-        t: T("hh.ins.fixed_off", "Fixkosten weichen um $d vom Plan ab – Plan oder Vertrag prüfen.", "Fixed costs differ from plan by $d – check the plan or the contract.", { d: eur(Math.abs(fixDiff)) }) });
+        t: tr("hh.ins.fixed_off", { d: eur(Math.abs(fixDiff)) }) });
     } else {
-      ins.push({ s: "ok", act: false, t: T("hh.ins.fixed_ok", "Fixkosten laufen wie geplant.", "Fixed costs run as planned.") });
+      ins.push({ s: "ok", act: false, t: tr("hh.ins.fixed_ok") });
     }
     const varDiff = m.actVar - m.planVar;
     const worst = m.cats.filter((c) => c.act > c.plan && c.planFix === 0).sort((a, b) => (b.act - b.plan) - (a.act - a.plan))[0];
     if (varDiff > 0.5 && status(m.planVar, m.actVar) !== "ok") {
       ins.push({ s: status(m.planVar, m.actVar), act: true,
         t: worst
-          ? T("hh.ins.var_over_cat", "Variable Kosten $d über Plan, am meisten bei $c.", "Variable costs $d over plan, most in $c.", { d: eur(varDiff), c: CAT_LABELS[worst.key] || worst.key })
-          : T("hh.ins.var_over", "Variable Kosten liegen $d über Plan.", "Variable costs are $d over plan.", { d: eur(varDiff) }) });
+          ? tr("hh.ins.var_over_cat", { d: eur(varDiff), c: CAT_LABELS[worst.key] || worst.key })
+          : tr("hh.ins.var_over", { d: eur(varDiff) }) });
     } else {
-      ins.push({ s: "ok", act: false, t: T("hh.ins.var_ok", "Variable Kosten im Rahmen.", "Variable costs within range.") });
+      ins.push({ s: "ok", act: false, t: tr("hh.ins.var_ok") });
     }
     const wo = m.owners.filter((o) => o.act != null).map((o) => ({ o, d: o.act - o.plan }))
       .filter((x) => status(x.o.plan, x.o.act) === "over").sort((a, b) => b.d - a.d)[0];
     if (wo) {
-      ins.push({ s: "over", act: true, t: T("hh.ins.owner_over", "$n liegt $d über dem eigenen Plan.", "$n is $d over their own plan.", { n: ownerName(wo.o), d: eur(wo.d) }) });
+      ins.push({ s: "over", act: true, t: tr("hh.ins.owner_over", { n: ownerName(wo.o), d: eur(wo.d) }) });
     }
     const insHtml = ins.map((i) => `<div class="ins st-${i.s}"><i></i><span>${escHtml(i.t)}</span>
-<span class="need">${i.act ? T("hh.ins.act", "hier ansehen", "take a look") : T("hh.ins.none", "kein Handlungsbedarf", "no action needed")}</span></div>`).join("");
+<span class="need">${i.act ? tr("hh.ins.act") : tr("hh.ins.none")}</span></div>`).join("");
 
     return `<div class="card st-${st}">
-<div class="h">${title}<span class="sub">${T("hh.plan.month", "Haushaltsplan", "Household plan")}</span></div>
+<div class="h">${title}<span class="sub">${tr("hh.plan.month")}</span></div>
 <div class="hero"><div><div class="big">${eur(m.actTotal)}</div>
-<div class="cap">${T("hh.verdict.of", "ausgegeben, geplant $p", "spent, planned $p", { p: eur(m.planTotal) })} · ${escHtml(verdict)}</div></div>
+<div class="cap">${tr("hh.verdict.of", { p: eur(m.planTotal) })} · ${escHtml(verdict)}</div></div>
 <span class="chip">${stLabel(st)}</span></div>
 <div class="meter" role="img" aria-label="${title}"><i style="width:${Math.min(100, m.actTotal / max * 100)}%"></i><b style="left:${m.planTotal / max * 100}%"></b></div>
-<div class="scale"><span>${T("hh.actual.word", "Ist", "Actual")}</span><span>${T("hh.plan.word", "Plan", "Plan")} ${eur(m.planTotal)}</span></div>
-<div class="tiles">${tile(T("hh.fixed", "Fix", "Fixed"), m.planFixed, m.actFixed)}${tile(T("hh.variable", "Variabel", "Variable"), m.planVar, m.actVar)}</div>
+<div class="scale"><span>${tr("hh.actual.word")}</span><span>${tr("hh.plan.word")} ${eur(m.planTotal)}</span></div>
+<div class="tiles">${tile(tr("hh.fixed"), m.planFixed, m.actFixed)}${tile(tr("hh.variable"), m.planVar, m.actVar)}</div>
 </div>
-<div class="card"><div class="h">${T("hh.means", "Was das heißt", "What it means")}</div>${insHtml}</div>`;
+<div class="card"><div class="h">${tr("hh.means")}</div>${insHtml}</div>`;
   }
 
   /** Ours / each person: plan against actual. */
@@ -529,14 +526,14 @@ ${this._renderTransfer(escHtml)}
     const rows = m.owners.map((o) => {
       const has = o.act != null && m.hasActual;
       const s = has ? status(o.plan, o.act) : "ok";
-      const name = o.key === OWNER_SHARED ? T("hh.ours.title", "Gemeinsam", "Ours") : o.key;
-      const lab = s === "ok" ? T("hh.status.ok", "passt", "fine") : s === "near" ? T("hh.status.near", "knapp", "tight") : T("hh.status.over", "drüber", "over");
+      const name = o.key === OWNER_SHARED ? tr("hh.ours.title") : o.key;
+      const lab = s === "ok" ? tr("hh.status.ok") : s === "near" ? tr("hh.status.near") : tr("hh.status.over");
       return `<div class="orow st-${s}" style="--oc:${o.color}"><i></i>
-<span><b>${escHtml(name)}</b><small class="muted">${T("hh.plan.word", "Plan", "Plan")} ${eur(o.plan)}${has ? "" : ""}</small></span>
+<span><b>${escHtml(name)}</b><small class="muted">${tr("hh.plan.word")} ${eur(o.plan)}${has ? "" : ""}</small></span>
 <div>${has ? `<em>${eur(o.act)}</em><span class="chip">${lab}</span>` : `<em>${eur(o.plan)}</em>`}</div></div>`;
     }).join("");
-    return `<div class="card"><div class="h">${T("hh.owners.title", "Wer trägt was", "Who carries what")}
-<span class="sub">${T("hh.owners.sub", "Fixkosten gemeinsam, eigene je Person", "Shared fixed costs, own costs per person")}</span></div>${rows}</div>`;
+    return `<div class="card"><div class="h">${tr("hh.owners.title")}
+<span class="sub">${tr("hh.owners.sub")}</span></div>${rows}</div>`;
   }
 
   /** Categories: plan marker against the actual bar; fixed/variable tag. */
@@ -546,8 +543,8 @@ ${this._renderTransfer(escHtml)}
     const items = m.cats.map((c, i) => {
       const s = m.hasActual ? status(c.plan, c.act) : "ok";
       const kind = c.planFix > 0 && c.planVar > 0 ? "" : c.planVar > 0
-        ? `<span class="tag">${T("hh.variable", "Variabel", "Variable")}</span>`
-        : `<span class="tag fix">${T("hh.fixed", "Fix", "Fixed")}</span>`;
+        ? `<span class="tag">${tr("hh.variable")}</span>`
+        : `<span class="tag fix">${tr("hh.fixed")}</span>`;
       const max = Math.max(c.plan, c.act, 1) * 1.08;
       const nums = m.hasActual
         ? `<strong>${eur(c.act)}</strong> / ${eur(c.plan)}`
@@ -556,8 +553,8 @@ ${this._renderTransfer(escHtml)}
 <div class="top"><b>${escHtml(CAT_LABELS[c.key] || c.key)}${kind}</b><span class="nums">${nums}</span></div>
 <div class="cmp"><i style="width:${Math.min(100, (m.hasActual ? c.act : c.plan) / max * 100)}%"></i><b style="left:${c.plan / max * 100}%"></b></div></div>`;
     }).join("");
-    return `<div class="card"><div class="h">${T("hh.cats.title", "Nach Kategorie", "By category")}
-<span class="sub">${m.hasActual ? T("hh.cats.sub", "Ist / Plan, Strich = Plan", "Actual / plan, line = plan") : T("hh.plan.word", "Plan", "Plan")}</span></div>${items}</div>`;
+    return `<div class="card"><div class="h">${tr("hh.cats.title")}
+<span class="sub">${m.hasActual ? tr("hh.cats.sub") : tr("hh.plan.word")}</span></div>${items}</div>`;
   }
 
   /** Shared fixed costs: visible to everybody, also on the phone. */
@@ -565,8 +562,8 @@ ${this._renderTransfer(escHtml)}
     const { eur } = window._fd;
     const items = (plan.positions || []).filter((p) => p.owner === OWNER_SHARED && p.is_active);
     if (!items.length) return "";
-    const rows = items.map((p) => `<div class="prow"><span>${escHtml(p.name)}<span class="tag${p.kind === "buffer" ? "" : " fix"}">${p.kind === "buffer" ? T("hh.variable", "Variabel", "Variable") : T("hh.fixed", "Fix", "Fixed")}</span></span><span>${eur(p.effective_amount)}</span></div>`).join("");
-    return `<div class="card mob"><div class="h">${T("hh.shared.title", "Gemeinsame Fixkosten", "Shared fixed costs")}
+    const rows = items.map((p) => `<div class="prow"><span>${escHtml(p.name)}<span class="tag${p.kind === "buffer" ? "" : " fix"}">${p.kind === "buffer" ? tr("hh.variable") : tr("hh.fixed")}</span></span><span>${eur(p.effective_amount)}</span></div>`).join("");
+    return `<div class="card mob"><div class="h">${tr("hh.shared.title")}
 <span class="sub">${eur(plan.costs ? plan.costs.shared : 0)}</span></div>${rows}</div>`;
   }
 
@@ -578,20 +575,20 @@ ${this._renderTransfer(escHtml)}
     // The steps from income to pocket money, per split model. Pooled: the shared
     // costs left the pool before the rest was shared out. Otherwise: own income
     // minus the own part of them, then maybe an equal share of what remains.
-    const minus = (key, de, en, v) => `<br>− ${T(key, de, en)} ${eur(v)}`;
+    const minus = (key, v) => `<br>− ${tr(key)} ${eur(v)}`;
     const steps = (mm) => {
-      const own = minus("hh.pocket.own", "eigene Fixkosten", "own fixed costs", mm.individual_costs);
-      if (split.model === "pooled_equal") return `${T("hh.pocket.share", "Anteil am Rest", "Share of remainder")} ${eur(mm.remainder_share)}${own}`;
+      const own = minus("hh.pocket.own", mm.individual_costs);
+      if (split.model === "pooled_equal") return `${tr("hh.pocket.share")} ${eur(mm.remainder_share)}${own}`;
       const evened = mm.spielgeld - (mm.net_income - mm.shared_costs_share - mm.individual_costs);
-      return `${T("hh.pocket.net", "Nettoeinkommen", "Net income")} ${eur(mm.net_income)}${minus("hh.pocket.shared", "Anteil an gemeinsamen Kosten", "share of shared costs", mm.shared_costs_share)}${own}${split.remainder_mode === "equal_split" && Math.abs(evened) > 0.015
-        ? `<br>${evened < 0 ? "−" : "+"} ${T("hh.pocket.evened", "Ausgleich: Rest gleich verteilt", "evened out: remainder shared equally")} ${eur(Math.abs(evened))}` : ""}`;
+      return `${tr("hh.pocket.net")} ${eur(mm.net_income)}${minus("hh.pocket.shared", mm.shared_costs_share)}${own}${split.remainder_mode === "equal_split" && Math.abs(evened) > 0.015
+        ? `<br>${evened < 0 ? "−" : "+"} ${tr("hh.pocket.evened")} ${eur(Math.abs(evened))}` : ""}`;
     };
     const cards = members.map((mm, i) => `
 <div class="pocket"><div class="who"><span class="dot" style="background:${PERSON_COLORS[i % PERSON_COLORS.length]}"></span>${escHtml(mm.person)}</div>
 <div class="amt">${eur(mm.spielgeld)}</div>
 <div class="brk">${steps(mm)}</div></div>`).join("");
-    return `<div class="card dcard"><div class="h"><span>${T("hh.pocket.title", "Taschengeld laut Plan", "Pocket money by plan")} <span class="dtag">${T("hh.desktop", "Nur am Desktop", "Desktop only")}</span></span>
-<span class="sub">${eur(split.spielgeld_total)} · ${T("hh.pocket.model", "Modell", "Model")} ${escHtml(split.model || "")}</span></div><div class="pockets">${cards}</div></div>`;
+    return `<div class="card dcard"><div class="h"><span>${tr("hh.pocket.title")} <span class="dtag">${tr("hh.desktop")}</span></span>
+<span class="sub">${eur(split.spielgeld_total)} · ${tr("hh.pocket.model")} ${escHtml(split.model || "")}</span></div><div class="pockets">${cards}</div></div>`;
   }
 
   _renderIncome(plan, escHtml) {
@@ -599,10 +596,10 @@ ${this._renderTransfer(escHtml)}
     const pct = (v) => `${(v || 0).toFixed(1)} %`;
     const admin = this._isAdmin;
     const rows = (plan.income || []).map((e) => `
-<tr${admin ? ` class="ed" data-inc="${escHtml(e.person)}"` : ""}><td>${admin ? `<button type="button" class="rowbtn" data-inc="${escHtml(e.person)}" aria-label="${escHtml(T("hh.income.edit", "Einkommen von $n bearbeiten", "Edit income of $n", { n: e.person }))}">${escHtml(e.person)}</button>` : escHtml(e.person)}</td><td>${eur(e.deposit)}</td><td>${eur(e.insurance_mandatory)}</td><td>${eur(e.tax_adjustment)}</td><td><strong>${eur(e.net)}</strong></td><td class="muted">${pct(e.share)}</td></tr>`).join("");
-    return `<div class="card dcard"><div class="h"><span>${T("hh.income.title", "Einkommen", "Income")} <span class="dtag">${T("hh.desktop", "Nur am Desktop", "Desktop only")}</span></span>
-<span class="sub">${eur(plan.income_net_total)} ${T("hh.income.net_total", "netto gesamt", "net in total")}</span></div>
-<div class="scroll"><table><thead><tr><th>${T("hh.income.person", "Person", "Person")}</th><th>${T("hh.income.deposit", "Eingang", "Deposit")}</th><th>${T("hh.income.insurance", "Privat-KV", "Private insurance")}</th><th>${T("hh.income.tax", "Steuerausgleich", "Tax adjustment")}</th><th>${T("hh.income.net", "Netto", "Net")}</th><th>${T("hh.income.share", "Anteil", "Share")}</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+<tr${admin ? ` class="ed" data-inc="${escHtml(e.person)}"` : ""}><td>${admin ? `<button type="button" class="rowbtn" data-inc="${escHtml(e.person)}" aria-label="${escHtml(tr("hh.income.edit", { n: e.person }))}">${escHtml(e.person)}</button>` : escHtml(e.person)}</td><td>${eur(e.deposit)}</td><td>${eur(e.insurance_mandatory)}</td><td>${eur(e.tax_adjustment)}</td><td><strong>${eur(e.net)}</strong></td><td class="muted">${pct(e.share)}</td></tr>`).join("");
+    return `<div class="card dcard"><div class="h"><span>${tr("hh.income.title")} <span class="dtag">${tr("hh.desktop")}</span></span>
+<span class="sub">${eur(plan.income_net_total)} ${tr("hh.income.net_total")}</span></div>
+<div class="scroll"><table><thead><tr><th>${tr("hh.income.person")}</th><th>${tr("hh.income.deposit")}</th><th>${tr("hh.income.insurance")}</th><th>${tr("hh.income.tax")}</th><th>${tr("hh.income.net")}</th><th>${tr("hh.income.share")}</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
   }
 
   _renderLedger(plan, escHtml) {
@@ -622,7 +619,7 @@ ${this._renderTransfer(escHtml)}
       groups.get(p.owner).push(p);
     }
     const personIdx = (o) => (plan.persons || []).indexOf(o);
-    const label = (o) => (o === OWNER_SHARED ? T("hh.ours.title", "Gemeinsam", "Ours") : o);
+    const label = (o) => (o === OWNER_SHARED ? tr("hh.ours.title") : o);
     const total = (o) => (o === OWNER_SHARED ? costs.shared : (costs.individual || {})[o]);
     const colorOf = (o) => (o === OWNER_SHARED ? "var(--fd-household)" : PERSON_COLORS[Math.max(0, personIdx(o)) % PERSON_COLORS.length]);
 
@@ -630,25 +627,25 @@ ${this._renderTransfer(escHtml)}
       .sort((a, b) => (a[0] === OWNER_SHARED ? -1 : b[0] === OWNER_SHARED ? 1 : 0))
       .map(([owner, items]) => {
         const rows = items.map((p) => {
-          const tags = [`<span class="tag${p.kind === "buffer" ? "" : " fix"}">${p.kind === "buffer" ? T("hh.variable", "Variabel", "Variable") : T("hh.fixed", "Fix", "Fixed")}</span>`];
+          const tags = [`<span class="tag${p.kind === "buffer" ? "" : " fix"}">${p.kind === "buffer" ? tr("hh.variable") : tr("hh.fixed")}</span>`];
           if (p.kind === "buffer") {
-            tags.push(`<span class="tag">${T("hh.buffer", "Puffer", "Buffer")} ${p.buffer_units || "?"} × ${eur(p.buffer_unit_price)}</span>`);
+            tags.push(`<span class="tag">${tr("hh.buffer")} ${p.buffer_units || "?"} × ${eur(p.buffer_unit_price)}</span>`);
           }
-          if (p.valid_until) tags.push(`<span class="tag">${T("hh.until", "bis", "until")} ${escHtml(p.valid_until)}</span>`);
-          if (!p.is_active) tags.push(`<span class="tag">${T("hh.inactive", "inaktiv", "inactive")}</span>`);
-          if (p.suspended) tags.push(`<span class="tag">${T("hh.suspended", "pausiert", "paused")}</span>`);
+          if (p.valid_until) tags.push(`<span class="tag">${tr("hh.until")} ${escHtml(p.valid_until)}</span>`);
+          if (!p.is_active) tags.push(`<span class="tag">${tr("hh.inactive")}</span>`);
+          if (p.suspended) tags.push(`<span class="tag">${tr("hh.suspended")}</span>`);
           const name = admin
-            ? `<button type="button" class="rowbtn" data-pos="${escHtml(p.id)}" aria-label="${escHtml(T("hh.edit.open", "$n bearbeiten", "Edit $n", { n: p.name }))}">${escHtml(p.name)}</button>`
+            ? `<button type="button" class="rowbtn" data-pos="${escHtml(p.id)}" aria-label="${escHtml(tr("hh.edit.open", { n: p.name }))}">${escHtml(p.name)}</button>`
             : escHtml(p.name);
           const cat = this._catKey(p.category);
           return `<tr${admin ? ` class="ed" data-pos="${escHtml(p.id)}"` : ""}><td>${name}${tags.join("")}</td><td class="muted">${escHtml(window._fd.CAT_LABELS[cat] || p.category || "")}</td><td>${eur(p.effective_amount)}</td></tr>`;
-        }).join("") || `<tr><td class="muted" colspan="3">${T("hh.edit.empty_owner", "Noch keine Positionen.", "No positions yet.")}</td></tr>`;
+        }).join("") || `<tr><td class="muted" colspan="3">${tr("hh.edit.empty_owner")}</td></tr>`;
         const add = admin
-          ? `<button type="button" class="btn ghost sm" data-add="${escHtml(owner)}">${T("hh.edit.add", "+ Position", "+ Position")}</button>`
+          ? `<button type="button" class="btn ghost sm" data-add="${escHtml(owner)}">${tr("hh.edit.add")}</button>`
           : "";
-        return `<div class="card dcard"><div class="h"><span><span class="dot" style="display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:${colorOf(owner)}"></span>${T("hh.ledger.title", "Kosten", "Costs")} — ${escHtml(label(owner))} <span class="dtag">${T("hh.desktop", "Nur am Desktop", "Desktop only")}</span></span>
+        return `<div class="card dcard"><div class="h"><span><span class="dot" style="display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:${colorOf(owner)}"></span>${tr("hh.ledger.title")} — ${escHtml(label(owner))} <span class="dtag">${tr("hh.desktop")}</span></span>
 <span class="sub">${eur(total(owner) || 0)}${add}</span></div>
-<div class="scroll"><table><thead><tr><th>${T("hh.ledger.position", "Position", "Position")}</th><th>${T("hh.ledger.category", "Kategorie", "Category")}</th><th>${T("hh.ledger.amount", "Betrag", "Amount")}</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+<div class="scroll"><table><thead><tr><th>${tr("hh.ledger.position")}</th><th>${tr("hh.ledger.category")}</th><th>${tr("hh.ledger.amount")}</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
       }).join("");
   }
 
@@ -663,7 +660,7 @@ ${this._renderTransfer(escHtml)}
   }
 
   _ownerLabel(o) {
-    return o === OWNER_SHARED ? T("hh.ours.title", "Gemeinsam", "Ours") : o;
+    return o === OWNER_SHARED ? tr("hh.ours.title") : o;
   }
 
   _onEditClick(ev) {
@@ -785,7 +782,7 @@ ${this._renderTransfer(escHtml)}
     if (!el) return;
     const u = num(this.shadowRoot.getElementById("e-units")?.value) || 0;
     const pr = num(this.shadowRoot.getElementById("e-price")?.value) || 0;
-    el.textContent = T("hh.edit.buffer_total", "ergibt $v im Monat", "makes $v per month", { v: window._fd.eur(Math.round(u * pr * 100) / 100) });
+    el.textContent = tr("hh.edit.buffer_total", { v: window._fd.eur(Math.round(u * pr * 100) / 100) });
   }
 
   _paintEdit() {
@@ -816,33 +813,33 @@ ${this._renderTransfer(escHtml)}
     const val = (v) => e(v === null || v === undefined ? "" : String(v));
     const kindBtn = (k, label) => `<button type="button" class="chip-btn" data-act="kind" data-kind="${k}" aria-pressed="${d.kind === k}">${e(label)}</button>`;
     const amount = d.kind === "buffer"
-      ? `<div class="two"><div><label for="e-units">${T("hh.edit.units", "Menge", "Units")}</label><input id="e-units" type="number" step="0.01" inputmode="decimal" data-f="buffer_units" data-buf value="${val(d.buffer_units)}"${this._inv(s, "buffer_units")}></div>
-<div><label for="e-price">${T("hh.edit.unit_price", "Preis pro Einheit", "Price per unit")}</label><input id="e-price" type="number" step="0.01" inputmode="decimal" data-f="buffer_unit_price" data-buf value="${val(d.buffer_unit_price)}"${this._inv(s, "buffer_unit_price")}></div></div>
+      ? `<div class="two"><div><label for="e-units">${tr("hh.edit.units")}</label><input id="e-units" type="number" step="0.01" inputmode="decimal" data-f="buffer_units" data-buf value="${val(d.buffer_units)}"${this._inv(s, "buffer_units")}></div>
+<div><label for="e-price">${tr("hh.edit.unit_price")}</label><input id="e-price" type="number" step="0.01" inputmode="decimal" data-f="buffer_unit_price" data-buf value="${val(d.buffer_unit_price)}"${this._inv(s, "buffer_unit_price")}></div></div>
 <div class="hint" id="e-buftotal" aria-live="polite"></div>`
-      : `<label for="e-amount">${T("hh.edit.amount", "Betrag pro Monat", "Amount per month")}</label><input id="e-amount" type="number" step="0.01" inputmode="decimal" data-f="amount" value="${val(d.amount)}" aria-describedby="e-amount-hint"${this._inv(s, "amount")}>
-<div class="hint" id="e-amount-hint">${T("hh.edit.amount_hint", "Ausgabe positiv, Erstattung oder Gutschrift negativ.", "Expense positive, refund or credit negative.")}</div>`;
-    const title = s.id ? T("hh.edit.title", "Position bearbeiten", "Edit position") : T("hh.edit.add_title", "Neue Position", "New position");
+      : `<label for="e-amount">${tr("hh.edit.amount")}</label><input id="e-amount" type="number" step="0.01" inputmode="decimal" data-f="amount" value="${val(d.amount)}" aria-describedby="e-amount-hint"${this._inv(s, "amount")}>
+<div class="hint" id="e-amount-hint">${tr("hh.edit.amount_hint")}</div>`;
+    const title = s.id ? tr("hh.edit.title") : tr("hh.edit.add_title");
     const confirm = s.confirm
-      ? `<div class="cfm" role="alertdialog" aria-labelledby="cfm-h" aria-describedby="cfm-d"><b id="cfm-h">${e(T("hh.edit.delete_confirm", "„$n“ aus dem Plan löschen?", "Delete “$n” from the plan?", { n: d.name }))}</b>
-<span class="muted" id="cfm-d">${T("hh.edit.delete_hint", "Die Position verschwindet aus Plan und Vergleich. Buchungen bleiben unberührt.", "The position leaves the plan and the comparison. Bookings stay untouched.")}</span>
-<div class="acts"><button type="button" class="btn ghost" data-act="delete-no">${T("hh.edit.cancel", "Abbrechen", "Cancel")}</button><button type="button" class="btn danger" data-act="delete-yes"${s.saving ? " disabled" : ""}>${T("hh.edit.delete_yes", "Endgültig löschen", "Delete for good")}</button></div></div>`
+      ? `<div class="cfm" role="alertdialog" aria-labelledby="cfm-h" aria-describedby="cfm-d"><b id="cfm-h">${e(tr("hh.edit.delete_confirm", { n: d.name }))}</b>
+<span class="muted" id="cfm-d">${tr("hh.edit.delete_hint")}</span>
+<div class="acts"><button type="button" class="btn ghost" data-act="delete-no">${tr("hh.edit.cancel")}</button><button type="button" class="btn danger" data-act="delete-yes"${s.saving ? " disabled" : ""}>${tr("hh.edit.delete_yes")}</button></div></div>`
       : "";
     return `<h3 id="e-h">${title}</h3>
-<label for="e-name">${T("hh.edit.name", "Name", "Name")}</label><input id="e-name" type="text" maxlength="80" data-f="name" value="${val(d.name)}" required>
-<label for="e-owner">${T("hh.edit.owner", "Wer trägt sie", "Who carries it")}</label><select id="e-owner" data-f="owner">${owners.map((o) => opt(o, this._ownerLabel(o), d.owner)).join("")}</select>
-<div class="lbl" id="e-kind">${T("hh.edit.kind", "Art", "Type")}</div>
-<div class="opts" role="group" aria-labelledby="e-kind">${kindBtn("fixed", T("hh.fixed", "Fix", "Fixed"))}${kindBtn("buffer", T("hh.edit.kind_buffer", "Puffer (Menge × Preis)", "Buffer (units × price)"))}</div>
+<label for="e-name">${tr("hh.edit.name")}</label><input id="e-name" type="text" maxlength="80" data-f="name" value="${val(d.name)}" required>
+<label for="e-owner">${tr("hh.edit.owner")}</label><select id="e-owner" data-f="owner">${owners.map((o) => opt(o, this._ownerLabel(o), d.owner)).join("")}</select>
+<div class="lbl" id="e-kind">${tr("hh.edit.kind")}</div>
+<div class="opts" role="group" aria-labelledby="e-kind">${kindBtn("fixed", tr("hh.fixed"))}${kindBtn("buffer", tr("hh.edit.kind_buffer"))}</div>
 ${amount}
-<label for="e-cat">${T("hh.edit.category", "Lebensbereich", "Life area")}</label><select id="e-cat" data-f="category">${this._catChoices(d.category).map((k) => opt(k, window._fd.CAT_LABELS[k] || k, d.category)).join("")}</select>
-<div class="two"><div><label for="e-from">${T("hh.edit.valid_from", "Gültig ab", "Valid from")}</label><input id="e-from" type="month" data-f="valid_from" value="${val(d.valid_from)}"></div>
-<div><label for="e-until">${T("hh.edit.valid_until", "Gültig bis", "Valid until")}</label><input id="e-until" type="month" data-f="valid_until" value="${val(d.valid_until)}"></div></div>
-<label class="chk"><input type="checkbox" data-f="suspended"${d.suspended ? " checked" : ""}>${T("hh.edit.suspended", "Pausiert: im Rückblick wird keine Buchung erwartet", "Paused: the review expects no booking")}</label>
-<label for="e-note">${T("hh.edit.note", "Notiz", "Note")}</label><input id="e-note" type="text" maxlength="200" data-f="note" value="${val(d.note)}">
+<label for="e-cat">${tr("hh.edit.category")}</label><select id="e-cat" data-f="category">${this._catChoices(d.category).map((k) => opt(k, window._fd.CAT_LABELS[k] || k, d.category)).join("")}</select>
+<div class="two"><div><label for="e-from">${tr("hh.edit.valid_from")}</label><input id="e-from" type="month" data-f="valid_from" value="${val(d.valid_from)}"></div>
+<div><label for="e-until">${tr("hh.edit.valid_until")}</label><input id="e-until" type="month" data-f="valid_until" value="${val(d.valid_until)}"></div></div>
+<label class="chk"><input type="checkbox" data-f="suspended"${d.suspended ? " checked" : ""}>${tr("hh.edit.suspended")}</label>
+<label for="e-note">${tr("hh.edit.note")}</label><input id="e-note" type="text" maxlength="200" data-f="note" value="${val(d.note)}">
 <div class="err" role="alert">${e(s.error)}</div>
 ${confirm}
-<div class="acts">${s.id && !s.confirm ? `<button type="button" class="btn danger grow" data-act="delete"${s.saving ? " disabled" : ""}>${T("hh.edit.delete", "Löschen", "Delete")}</button>` : ""}
-<button type="button" class="btn ghost" data-act="cancel">${T("hh.edit.cancel", "Abbrechen", "Cancel")}</button>
-<button type="button" class="btn" data-act="save"${s.saving ? " disabled" : ""}>${s.saving ? T("hh.edit.saving", "Speichert …", "Saving …") : T("hh.edit.save", "Speichern", "Save")}</button></div>`;
+<div class="acts">${s.id && !s.confirm ? `<button type="button" class="btn danger grow" data-act="delete"${s.saving ? " disabled" : ""}>${tr("hh.edit.delete")}</button>` : ""}
+<button type="button" class="btn ghost" data-act="cancel">${tr("hh.edit.cancel")}</button>
+<button type="button" class="btn" data-act="save"${s.saving ? " disabled" : ""}>${s.saving ? tr("hh.edit.saving") : tr("hh.edit.save")}</button></div>`;
   }
 
   _incomeForm(s, e) {
@@ -850,22 +847,22 @@ ${confirm}
     const val = (v) => e(v === null || v === undefined ? "" : String(v));
     const field = (id, f, label, hint, v) => `<label for="${id}">${label}</label><input id="${id}" type="number" step="0.01" inputmode="decimal" data-f="${f}" value="${val(v)}" aria-describedby="${id}-hint"${this._inv(s, f)}>
 <div class="hint" id="${id}-hint">${hint}</div>`;
-    return `<h3 id="e-h">${e(T("hh.income.edit_title", "Einkommen von $n", "Income of $n", { n: s.person }))}</h3>
-${field("e-deposit", "deposit", T("hh.income.deposit", "Eingang", "Deposit"), T("hh.income.deposit_hint", "Was monatlich netto aufs Konto kommt.", "What lands on the account each month, net."), d.deposit)}
-${field("e-ins", "insurance", T("hh.income.insurance", "Privat-KV", "Private insurance"), T("hh.income.insurance_hint", "Pflichtbeitrag zur privaten Krankenversicherung, wird abgezogen.", "Mandatory private health insurance, deducted."), d.insurance)}
-${field("e-tax", "tax", T("hh.income.tax", "Steuerausgleich", "Tax adjustment"), T("hh.income.tax_hint", "Ausgleich der Steuerklassen, plus oder minus.", "Tax-class settlement, plus or minus."), d.tax)}
+    return `<h3 id="e-h">${e(tr("hh.income.edit_title", { n: s.person }))}</h3>
+${field("e-deposit", "deposit", tr("hh.income.deposit"), tr("hh.income.deposit_hint"), d.deposit)}
+${field("e-ins", "insurance", tr("hh.income.insurance"), tr("hh.income.insurance_hint"), d.insurance)}
+${field("e-tax", "tax", tr("hh.income.tax"), tr("hh.income.tax_hint"), d.tax)}
 <div class="err" role="alert">${e(s.error)}</div>
-<div class="acts"><button type="button" class="btn ghost" data-act="cancel">${T("hh.edit.cancel", "Abbrechen", "Cancel")}</button>
-<button type="button" class="btn" data-act="save"${s.saving ? " disabled" : ""}>${s.saving ? T("hh.edit.saving", "Speichert …", "Saving …") : T("hh.edit.save", "Speichern", "Save")}</button></div>`;
+<div class="acts"><button type="button" class="btn ghost" data-act="cancel">${tr("hh.edit.cancel")}</button>
+<button type="button" class="btn" data-act="save"${s.saving ? " disabled" : ""}>${s.saving ? tr("hh.edit.saving") : tr("hh.edit.save")}</button></div>`;
   }
 
   /** Body for POST budget_plan/position, or an error text. Plan sign: expense positive. */
   _positionBody(s) {
     const d = s.d;
     const name = String(d.name || "").trim();
-    if (!name) return { error: T("hh.edit.need_name", "Bitte einen Namen eingeben.", "Please enter a name.") };
+    if (!name) return { error: tr("hh.edit.need_name") };
     if (d.valid_from && d.valid_until && d.valid_from > d.valid_until) {
-      return { error: T("hh.edit.bad_range", "„Gültig ab“ liegt nach „Gültig bis“.", "“Valid from” lies after “valid until”.") };
+      return { error: tr("hh.edit.bad_range") };
     }
     const body = {
       name, owner: d.owner, kind: d.kind, category: d.category,
@@ -877,12 +874,12 @@ ${field("e-tax", "tax", T("hh.income.tax", "Steuerausgleich", "Tax adjustment"),
       body.buffer_units = num(d.buffer_units);
       body.buffer_unit_price = num(d.buffer_unit_price);
       if (body.buffer_units === null || body.buffer_unit_price === null) {
-        return { error: T("hh.edit.need_buffer", "Bitte Menge und Preis pro Einheit angeben.", "Please enter units and the price per unit.") };
+        return { error: tr("hh.edit.need_buffer") };
       }
     } else {
       body.amount = num(d.amount);
       if (body.amount === null) {
-        return { error: T("hh.edit.need_amount", "Bitte einen Betrag eingeben.", "Please enter an amount.") };
+        return { error: tr("hh.edit.need_amount") };
       }
     }
     return { body };
@@ -896,7 +893,7 @@ ${field("e-tax", "tax", T("hh.income.tax", "Steuerausgleich", "Tax adjustment"),
     const shown = s.type === "income" ? ["deposit", "insurance", "tax"]
       : s.d.kind === "buffer" ? ["buffer_units", "buffer_unit_price"] : ["amount"];
     if (shown.some((f) => s.bad.has(f))) {
-      s.error = T("hh.edit.bad_number", "Bitte eine gültige Zahl eingeben.", "Please enter a valid number.");
+      s.error = tr("hh.edit.bad_number");
       this._paintEdit();
       return;
     }
@@ -927,8 +924,8 @@ ${field("e-tax", "tax", T("hh.income.tax", "Steuerausgleich", "Tax adjustment"),
       const res = await this._hass.callApi("POST", `finance_dashboard/${path}`, body);
       const id = res && res.position ? res.position.id : null;
       await this._afterWrite(s.type === "income"
-        ? T("hh.income.saved", "Einkommen gespeichert", "Income saved")
-        : T("hh.edit.saved", "Position gespeichert", "Position saved"),
+        ? tr("hh.income.saved")
+        : tr("hh.edit.saved"),
       s.type === "income" ? { k: "inc", v: s.person } : id ? { k: "pos", v: id } : s.back);
     } catch (err) {
       if (this._edit !== s) return;
@@ -946,7 +943,7 @@ ${field("e-tax", "tax", T("hh.income.tax", "Steuerausgleich", "Tax adjustment"),
     this._paintEdit();
     try {
       await this._hass.callApi("DELETE", `finance_dashboard/budget_plan/position?id=${encodeURIComponent(s.id)}`);
-      await this._afterWrite(T("hh.edit.deleted", "Position gelöscht", "Position deleted"), { k: "add", v: s.d.owner });
+      await this._afterWrite(tr("hh.edit.deleted"), { k: "add", v: s.d.owner });
     } catch (err) {
       if (this._edit !== s) return;
       s.saving = false;
@@ -957,10 +954,10 @@ ${field("e-tax", "tax", T("hh.income.tax", "Steuerausgleich", "Tax adjustment"),
 
   _errText(err) {
     const code = err && err.body && err.body.error;
-    if (code === "position_exists") return T("hh.edit.exists", "Für diese Person gibt es schon eine Position mit diesem Namen.", "This owner already has a position with that name.");
-    if (code === "storage_read_only") return T("hh.edit.read_only", "Nicht gespeichert: Der gespeicherte Haushaltsplan konnte nicht gelesen werden und ist vor dem Überschreiben geschützt.", "Not saved: the stored budget plan could not be read and is protected from being overwritten.");
+    if (code === "position_exists") return tr("hh.edit.exists");
+    if (code === "storage_read_only") return tr("hh.edit.read_only");
     const detail = code || (err && err.message) || "";
-    const base = T("hh.edit.error", "Speichern fehlgeschlagen", "Saving failed");
+    const base = tr("hh.edit.error");
     return detail ? `${base}: ${detail}` : base;
   }
 
@@ -981,7 +978,7 @@ ${field("e-tax", "tax", T("hh.income.tax", "Steuerausgleich", "Tax adjustment"),
     if (!tp || !tp.accounts || !tp.accounts.length) return "";
     const accounts = tp.accounts;
     const head = accounts
-      .map((a) => `<th>${escHtml(a.label)}${a.role === "pass_through" ? `<span class="tag">${T("hh.transfer.pass", "Durchlauf", "Pass-through")}</span>` : ""}</th>`)
+      .map((a) => `<th>${escHtml(a.label)}${a.role === "pass_through" ? `<span class="tag">${tr("hh.transfer.pass")}</span>` : ""}</th>`)
       .join("");
     const rows = (tp.rows || []).map((r) => {
       const cells = accounts.map((a) => {
@@ -989,23 +986,23 @@ ${field("e-tax", "tax", T("hh.income.tax", "Steuerausgleich", "Tax adjustment"),
         if (v === undefined) return `<td class="muted">–</td>`;
         return `<td${v === 0 ? ' class="muted"' : ""}>${eur(v)}</td>`;
       }).join("");
-      return `<tr class="${r.kind === "subtotal" ? "sub" : ""}"><td>${escHtml(T(`hh.transfer.row.${r.key}`, r.label, r.label))}</td>${cells}</tr>`;
+      return `<tr class="${r.kind === "subtotal" ? "sub" : ""}"><td>${escHtml(trOr(`hh.transfer.row.${r.key}`, r.label))}</td>${cells}</tr>`;
     }).join("");
 
     const unplaced = tp.unplaced || [];
     const imbalances = Object.values(tp.imbalances || {});
     let badge;
     if (tp.balanced) {
-      badge = `<span class="badge ok">${T("hh.transfer.balanced", "Durchlaufkonto geht auf 0 auf", "Pass-through account nets to 0")}</span>`;
+      badge = `<span class="badge ok">${tr("hh.transfer.balanced")}</span>`;
     } else if (unplaced.length) {
-      badge = `<span class="badge warn">${T("hh.transfer.unplaced", "Nicht zuordenbar", "Cannot be placed")}: ${unplaced.map((u) => eur(u.amount)).join(", ")}</span>`;
+      badge = `<span class="badge warn">${tr("hh.transfer.unplaced")}: ${unplaced.map((u) => eur(u.amount)).join(", ")}</span>`;
     } else {
-      badge = `<span class="badge warn">${T("hh.transfer.off", "Plan geht nicht auf", "Plan does not balance")}: ${imbalances.map((v) => eur(v)).join(", ")}</span>`;
+      badge = `<span class="badge warn">${tr("hh.transfer.off")}: ${imbalances.map((v) => eur(v)).join(", ")}</span>`;
     }
     const unplacedNote = unplaced.length
       ? `<div class="empty">${unplaced.map((u) => {
         const text = u.detail || u.reason;
-        return escHtml(T(`hh.transfer.reason.${u.reason}`, text, text, { person: u.person || "", position: u.position || "" }));
+        return escHtml(trOr(`hh.transfer.reason.${u.reason}`, text, { person: u.person || "", position: u.position || "" }));
       }).join("<br>")}</div>` : "";
     // delta > 0: holds more than the split leaves them, so it goes on to the others.
     // Only in a plan that adds up: otherwise the deltas carry the missing amounts.
@@ -1014,13 +1011,13 @@ ${field("e-tax", "tax", T("hh.income.tax", "Steuerausgleich", "Tax adjustment"),
       .map(([person, s]) => {
         const amount = eur(Math.abs(s.settlement_delta));
         return `${escHtml(person)}: ${s.settlement_delta > 0
-          ? T("hh.transfer.gives", "gibt noch $amount ab", "still passes on $amount", { amount })
-          : T("hh.transfer.gets", "bekommt noch $amount", "still receives $amount", { amount })}`;
+          ? tr("hh.transfer.gives", { amount })
+          : tr("hh.transfer.gets", { amount })}`;
       })
       .join(" · ");
 
-    return `<div class="card dcard"><div class="h"><span>${T("hh.transfer.title", "Monatliche Umbuchungen", "Monthly transfers")} <span class="dtag">${T("hh.desktop", "Nur am Desktop", "Desktop only")}</span></span>${badge}</div>
-<div class="scroll"><table><thead><tr><th>${T("hh.transfer.step", "Schritt", "Step")}</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>
+    return `<div class="card dcard"><div class="h"><span>${tr("hh.transfer.title")} <span class="dtag">${tr("hh.desktop")}</span></span>${badge}</div>
+<div class="scroll"><table><thead><tr><th>${tr("hh.transfer.step")}</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>
 ${unplacedNote}${settle ? `<div class="empty">${settle}</div>` : ""}</div>`;
   }
 }

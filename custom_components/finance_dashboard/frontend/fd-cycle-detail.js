@@ -38,131 +38,6 @@ const SKIP_CATS = { has: (k) => k === "transfers" || String(k).startsWith("incom
 // Person colours come from the shared palette (identity only, #180): no status orange, no desktop purple.
 const PERSON_COLORS = (window._fd && window._fd.MEMBER_COLORS) || ["var(--fd-person-a)", "var(--fd-person-b)"];
 
-/*FB-START*/
-const FB = {
-  de: {
-    "cd.income": "Einnahmen",
-    "cd.expenses": "Ausgaben",
-    "cd.surplus": "Überschuss",
-    "cd.cycle": "Zyklus",
-    "cd.day": "Tag $current von $total",
-    "cd.cycle.current": "Dieser Zyklus",
-    "cd.cycle.previous": "Letzter Zyklus",
-    "cd.title.household": "Haushalt",
-    "cd.title.person": "Deine Zahlen",
-    "cd.scope.person": "Alle deine Konten",
-    "cd.scope.household": "Alle Konten des Haushalts",
-    "cd.vs_prev": "$delta zum Vorzyklus",
-    "cd.no_prev": "kein Vergleichszyklus",
-    "cd.no_prev_cycle": "Noch kein Vorzyklus bekannt",
-    "cd.same": "wie im Vorzyklus",
-    "cd.pending": "Gehalt erwartet am $date",
-    "cd.pending_nodate": "Gehalt noch erwartet",
-    "cd.empty": "In diesem Zyklus sind noch keine Buchungen.",
-    "cd.empty.action": "Zum Datenstand",
-    "cd.nc": "Der Haushalt ist noch nicht eingerichtet.",
-    "cd.nc.action": "Einrichtung starten",
-    "cd.error": "Die Zyklusübersicht konnte nicht geladen werden.",
-    "cd.retry": "Erneut versuchen",
-    "cd.loading": "Wird geladen …",
-    "cd.desktop": "Nur am Desktop",
-    "cd.analysis": "Analyse",
-    "cd.savings": "Sparquote",
-    "cd.savings.none": "noch kein Einkommen im Zyklus",
-    "cd.fixvar": "Fix und variabel",
-    "cd.fixed": "Fix",
-    "cd.variable": "Variabel",
-    "cd.fixvar.none": "Noch keine Ausgaben in diesem Zyklus.",
-    "cd.owners": "Wer trägt was",
-    "cd.owner.shared": "Haushalt",
-    "cd.owner.open": "Nicht zugeordnet",
-    "cd.owner.restricted": "nur Summe sichtbar",
-    "cd.owner.spent": "Ausgaben $amount",
-    "cd.owner.fix": "fix $amount",
-    "cd.owner.var": "variabel $amount",
-    "cd.owner.surplus": "Überschuss $amount",
-    "cd.owners.say": "Der Haushalt trägt $shared der Ausgaben, auf Personen entfallen $persons.",
-    "cd.open.say": "$amount Ausgaben gehören noch keinem Konto-Besitzer.",
-    "cd.open.action": "Konten zuordnen",
-    "cd.pva": "Haushaltsplan gegen Ist",
-    "cd.pva.sub": "Zyklus $month",
-    "cd.pva.total": "Geplant $plan · bisher $actual",
-    "cd.pva.total_closed": "Geplant $plan · Ist $actual",
-    "cd.pva.ok": "passt",
-    "cd.pva.near": "knapp",
-    "cd.pva.over": "drüber",
-    "cd.pva.unmatched": "$n Planpositionen ohne passende Buchung",
-    "cd.pva.restricted": "Die Aufschlüsselung nach Kategorie sehen nur Administratoren.",
-    "cd.pva.none": "Noch keine Buchungen, die sich mit dem Plan vergleichen lassen.",
-    "cd.plan.empty": "Noch kein Haushaltsplan.",
-    "cd.plan.action": "Haushaltsplan erstellen",
-    "cd.plan.gate": "Haushaltsplan ab ca. $date möglich.",
-    "cd.plan.gate_nodata": "Haushaltsplan möglich, sobald 3 volle Monate Buchungen da sind.",
-    "cd.restricted": "Details zu einzelnen Konten sind nur für Administratoren sichtbar.",
-  },
-  en: {
-    "cd.income": "Income",
-    "cd.expenses": "Expenses",
-    "cd.surplus": "Surplus",
-    "cd.cycle": "Cycle",
-    "cd.day": "Day $current of $total",
-    "cd.cycle.current": "This cycle",
-    "cd.cycle.previous": "Last cycle",
-    "cd.title.household": "Household",
-    "cd.title.person": "Your figures",
-    "cd.scope.person": "All your accounts",
-    "cd.scope.household": "All household accounts",
-    "cd.vs_prev": "$delta vs. previous cycle",
-    "cd.no_prev": "no comparison cycle",
-    "cd.no_prev_cycle": "No previous cycle known yet",
-    "cd.same": "same as previous cycle",
-    "cd.pending": "Salary expected on $date",
-    "cd.pending_nodate": "Salary still expected",
-    "cd.empty": "There are no bookings in this cycle yet.",
-    "cd.empty.action": "Go to data status",
-    "cd.nc": "The household is not set up yet.",
-    "cd.nc.action": "Start setup",
-    "cd.error": "The cycle overview could not be loaded.",
-    "cd.retry": "Try again",
-    "cd.loading": "Loading …",
-    "cd.desktop": "Desktop only",
-    "cd.analysis": "Analysis",
-    "cd.savings": "Savings rate",
-    "cd.savings.none": "no income in this cycle yet",
-    "cd.fixvar": "Fixed and variable",
-    "cd.fixed": "Fixed",
-    "cd.variable": "Variable",
-    "cd.fixvar.none": "No expenses in this cycle yet.",
-    "cd.owners": "Who carries what",
-    "cd.owner.shared": "Household",
-    "cd.owner.open": "Not assigned",
-    "cd.owner.restricted": "totals only",
-    "cd.owner.spent": "Expenses $amount",
-    "cd.owner.fix": "fixed $amount",
-    "cd.owner.var": "variable $amount",
-    "cd.owner.surplus": "Surplus $amount",
-    "cd.owners.say": "The household carries $shared of the expenses, persons account for $persons.",
-    "cd.open.say": "$amount of expenses do not belong to an account owner yet.",
-    "cd.open.action": "Assign accounts",
-    "cd.pva": "Household plan vs. actual",
-    "cd.pva.sub": "Cycle $month",
-    "cd.pva.total": "Planned $plan · so far $actual",
-    "cd.pva.total_closed": "Planned $plan · actual $actual",
-    "cd.pva.ok": "on track",
-    "cd.pva.near": "close",
-    "cd.pva.over": "over",
-    "cd.pva.unmatched": "$n plan positions without a matching booking",
-    "cd.pva.restricted": "Only administrators see the breakdown by category.",
-    "cd.pva.none": "No bookings yet that can be compared with the plan.",
-    "cd.plan.empty": "No household plan yet.",
-    "cd.plan.action": "Create household plan",
-    "cd.plan.gate": "Household plan possible from about $date.",
-    "cd.plan.gate_nodata": "Household plan possible once 3 full months of bookings are in.",
-    "cd.restricted": "Details of individual accounts are visible to administrators only.",
-  },
-};
-/*FB-END*/
-
 /** Plan gate (GET plan_wizard/gate), shared and cached for 60 s; null when unknown or not allowed. */
 function planGate(hass) {
   const fd = window._fd;
@@ -172,14 +47,7 @@ function planGate(hass) {
   return fd._planGate.p;
 }
 
-function tr(key, vars = {}) {
-  let s = window._fd.tSync(key, vars);
-  if (s !== key) return s;
-  const raw = ((window._fd._hass && window._fd._hass.language) || navigator.language || "en").toLowerCase();
-  s = (FB[raw.startsWith("de") ? "de" : "en"][key]) || key;
-  for (const [k, v] of Object.entries(vars)) s = s.replace(new RegExp(`\\$${k}`, "g"), String(v));
-  return s;
-}
+const tr = (key, vars) => window._fd.tSync(key, vars);
 
 const CSS = `
 :host { display: block; min-width: 0; }

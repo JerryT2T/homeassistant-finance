@@ -147,10 +147,11 @@ Settings -> Konten (`fd-settings.js`) offers per account one person OR Haushalt 
 
 ## Localisation
 
-`frontend/locales/de.json` and `en.json` hold the shell, Start and Datenstand strings (`sub.*`, `shell.*`,
-`home.*`, `fr.*`, …). Components built in parallel (fd-cycle-detail, fd-transactions, fd-subpage-header,
-fd-setup, fd-settings, fd-questions, fd-contracts, fd-benchmark, fd-review) carry fallback dictionaries in their own file.
-Placeholders use `$name`; plurals use a `_one` sibling key.
+`frontend/locales/de.json` and `en.json` hold every text. `window._fd.t()` loads the locale and is awaited
+before the first render; `tSync()` reads it from then on and falls back per key to English, then to the key.
+Only `finance-status-chip` carries its own fallback dictionary: it can render before the kit is ready. A test
+keeps the two files in parity, every key in use and every literal key defined.
+Placeholders use `$name` (filled in one pass by `window._fd.fill`); plurals use a `_one` sibling key.
 
 ## Kit loading
 
