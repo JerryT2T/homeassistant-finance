@@ -239,6 +239,9 @@ class PersistenceMixin:
         stats["renamed"] = sum(len(ids) for ids in renames.values())
 
         self._ledger.data["accounts"] = accounts
+        rename_covers = getattr(self._ledger, "rename_covers", None)
+        if rename_covers is not None:
+            rename_covers(renames)
         # imported history the rebuilt bank rows now cover: the bank wins (#121)
         reconcile = getattr(self._ledger, "reconcile_imports", None)
         if reconcile is not None:

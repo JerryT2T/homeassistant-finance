@@ -608,11 +608,19 @@ class Ledger:
                 taken.add(new)
                 renames.setdefault(key, {})[lid] = new
                 tx["_ledger_id"] = new
+        self.rename_covers(renames)
+        return renames
+
+    def rename_covers(self, renames: dict[str, dict[str, str]]) -> None:
+        """The bank rows a batch's duplicates use up follow their new ledger ids.
+
+        ``{account key: {old id: new id}}``; before :meth:`reconcile_imports`,
+        or a re-identified bank row would cover an imported row it must not.
+        """
         for b in self.meta.get("import_batches") or []:
             moved = renames.get(str(b.get("account_key") or ""))
             if moved and b.get("covers"):
                 b["covers"] = [moved.get(lid, lid) for lid in b["covers"]]
-        return renames
 
     def first_booked_date(self, key: str) -> str | None:
         """Earliest booked date the bank delivered (imported history does not count)."""

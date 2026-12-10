@@ -269,3 +269,42 @@ async def test_a_chain_answer_is_derived_at_once(confirmed):
         "async_categorize_transactions",  # re-derives and refreshes the contract categories
     ]
     manager.async_confirm_transfer_chain.assert_awaited_once_with("chain:x", confirmed)
+
+
+# ---------------------------------------------------------------------------
+# A rebuild: an import batch's ``covers`` follow before imports are reconciled
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_keeps_the_imported_row_its_covered_bank_row_must_not_take(
+    stores, monkeypatch
+):
+    from custom_components.finance_dashboard import reprocess
+    from custom_components.finance_dashboard.data_store import RawArchive
+
+    mgr = _two_account_manager()
+
+    def kiosk(lid, day, **extra):
+        return {**_row(lid, -4.5, day, **extra), "creditorName": "Kiosk"}
+
+    imported = kiosk("imp:1", "2026-03-01", _source="import:k1")
+    batch = {"id": "k1", "account_key": A, "count": 1, "covers": ["id:old"]}
+    mgr._ledger.meta["import_batches"] = [batch]
+    mgr._ledger.data["accounts"] = {
+        A: {"transactions": [kiosk("id:old", "2026-03-03"), imported], "balances": []}
+    }
+    rebuilt = {A: {"transactions": [kiosk("id:new", "2026-03-03")], "balances": []}}
+    span = {A: [{"from": "2026-01-01", "to": "2026-03-31", "truncated": False}]}
+    stats = {"snapshots": 1, "windows": 1, "balances": 0, "skipped": 0}
+    monkeypatch.setattr(reprocess, "replay", lambda *_a: (rebuilt, span, stats))
+    snapshot = RawArchive.make_snapshot(
+        bank="b", account="u1", kind="balances", attended=True, http_status=200, response={}
+    )
+    mgr._raw = SimpleNamespace(async_read_all=AsyncMock(return_value=([snapshot], [], [])))
+
+    out = await mgr.async_reprocess(force=True)
+    assert out["outcome"] == "rebuilt" and out["imports_covered"] == 0
+    ids = {t["_ledger_id"] for t in mgr._ledger.transactions(A)}
+    assert ids == {"id:new", "imp:1"}
+    assert batch["covers"] == ["id:new"] and batch["count"] == 1
