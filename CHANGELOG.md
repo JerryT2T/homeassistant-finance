@@ -2,6 +2,33 @@
 
 All notable changes to the Finance will be documented in this file.
 
+## [0.49.0] — 2026-12-10
+
+### Added
+- Device triggers for the Finance events, with an optional category or kind
+- A contract can be linked to the plan position its bookings count for
+- Parallel contracts with one merchant are listed separately
+
+### Changed
+- **Breaking:** the `get_balance` service returns its rows under a stable account key, with `balance` and `currency`
+- **Breaking:** the monthly summary sensor no longer has the attributes `is_refreshing`, `cache_age_seconds` and `cache_is_stale`
+- Owner decisions saved in the review now outrank the plan and the account, so a few figures may move after the update
+- The Finance figures are re-read shortly after midnight, without a bank call
+- AI consent fails closed, and conversation agents that can control Home Assistant are refused
+- Balance statistics carry mean, minimum and maximum; the existing history is sent once more
+
+### Fixed
+- A confirmed contract stays listed after a late or unusual payment
+- Notice deadlines, yearly reserves, price notices and upcoming payments of contracts
+- Pots, savings goals and the settlement figure on the start page
+- Transfers, pocket money and custom shares follow the split model in use
+- Review and question answers are saved exactly as given
+- Merchant texts are read as whole words, and refunds stay out of income
+- Transfer decisions, settlements and imported rows stay with their booking when a rebuild gives it a new id
+- An import interrupted by a reload keeps what it fetched, and its new bookings are announced by the next import
+- Demo figures and demo accounts never reach the sensors
+- A person's name in a text is no longer cut short
+
 ## [0.48.0] — 2026-12-10
 
 ### Added
