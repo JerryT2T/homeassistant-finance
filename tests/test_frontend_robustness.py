@@ -940,3 +940,20 @@ console.log(JSON.stringify({
         "point": "1.234,50 €", "none": "€1234.50", "dec": "1.235 €", "usd": "$2.00",
         "empty": "€0.00",
     }
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
+def test_placeholders_are_filled_in_one_pass() -> None:
+    """`$n` must not eat the start of `$name`, and a value is never read as a pattern."""
+    shared = _src("fd-shared-styles.js")
+    harness = """
+console.log(JSON.stringify([
+  fill("$n x $name", { n: 1, name: "Eva" }), fill("[$m]", { m: "A$&B" }),
+  fill("$a", { a: "$name", name: "x" }), fill("a $ b", {}), fill("$x", { y: 1 }),
+]));
+"""
+    assert _run_node(_block(shared, r"^function fill\(.*?^\}$"), harness) == [
+        "1 x Eva", "[A$&B]", "$name", "a $ b", "$x",
+    ]
+    assert shared.count("return fill(") == 2  # t() and tSync()
+    assert "  fill,\n" in shared

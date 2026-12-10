@@ -552,6 +552,16 @@ function _resolveLang() {
 }
 
 /**
+ * Replace the $name placeholders of text in one pass: longest name first, so $n never
+ * eats the start of $name, and a value is inserted literally (no $&, no second pass).
+ */
+function fill(text, vars) {
+  const names = Object.keys(vars || {}).sort((a, b) => b.length - a.length);
+  if (!names.length) return text;
+  return text.replace(new RegExp(`\\$(${names.join("|")})`, "g"), (_, k) => String(vars[k]));
+}
+
+/**
  * Translate a key with optional variable substitution.
  * Variables replace $key occurrences in the string.
  * Synchronously returns the key as fallback if locale is not yet loaded.
@@ -562,11 +572,7 @@ async function t(key, vars = {}) {
   if (!strings || !strings[key]) {
     if (lang !== "en") strings = await _loadLocale("en");
   }
-  let text = (strings && strings[key]) ? strings[key] : key;
-  for (const [k, v] of Object.entries(vars)) {
-    text = text.replace(new RegExp(`\\$${k}`, "g"), String(v));
-  }
-  return text;
+  return fill((strings && strings[key]) || key, vars);
 }
 
 /**
@@ -576,11 +582,7 @@ async function t(key, vars = {}) {
 function tSync(key, vars = {}) {
   const lang = _resolveLang();
   const strings = _i18nCache[lang] || _i18nCache["en"] || {};
-  let text = strings[key] || key;
-  for (const [k, v] of Object.entries(vars)) {
-    text = text.replace(new RegExp(`\\$${k}`, "g"), String(v));
-  }
-  return text;
+  return fill(strings[key] || key, vars);
 }
 
 /**
@@ -831,6 +833,7 @@ window._fd = {
   SHARED_CSS,
   t,
   tSync,
+  fill,
   defineOnce,
   registerCard,
   navigate,
