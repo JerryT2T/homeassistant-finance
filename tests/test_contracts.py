@@ -142,16 +142,16 @@ def test_category_defaults():
 
 
 def test_notice_deadline_end_of_term_and_rollover():
-    # 1y term from 2026-01-01, 3 months notice -> term end 2027-01-01, deadline 2026-10-01
+    # 1y term from 2026-01-01: last day 2026-12-31, 3 months notice by 2026-09-30
     d, eff = next_notice_deadline(
         date(2026, 1, 1), 12, 12, 3, "months", "end_of_term", date(2026, 6, 15)
     )
-    assert (d, eff) == (date(2026, 10, 1), date(2027, 1, 1))
+    assert (d, eff) == (date(2026, 9, 30), date(2026, 12, 31))
     # deadline passed -> next renewal period
     d, _ = next_notice_deadline(
         date(2026, 1, 1), 12, 12, 3, "months", "end_of_term", date(2026, 11, 1)
     )
-    assert d == date(2027, 10, 1)
+    assert d == date(2027, 9, 30)
 
 
 def test_notice_deadline_end_of_month_reference():
@@ -159,16 +159,42 @@ def test_notice_deadline_end_of_month_reference():
         date(2026, 1, 10), 24, 12, 1, "months", "end_of_month", date(2026, 6, 1)
     )
     assert eff == date(2028, 1, 31) and d == date(2027, 12, 31)
+    # a start on the 1st ends with the month before, never a month later
+    assert next_notice_deadline(
+        date(2025, 1, 1), 24, 12, 3, "months", "end_of_month", date(2026, 6, 1)
+    ) == (date(2026, 9, 30), date(2026, 12, 31))
+
+
+@pytest.mark.parametrize(
+    ("start", "terms", "today", "deadline", "end"),
+    [
+        # the last day of a short month
+        ("2025-03-01", (12, 12, 3, "months"), "2025-06-01", "2025-11-30", "2026-02-28"),
+        ("2023-03-01", (12, 12, 1, "months"), "2023-06-01", "2024-01-31", "2024-02-29"),
+        # a start on the 31st: never later than the whole notice period allows
+        ("2025-01-31", (12, 12, 3, "months"), "2025-02-01", "2025-10-30", "2026-01-30"),
+        ("2025-08-31", (6, 6, 1, "months"), "2025-09-01", "2026-01-31", "2026-02-28"),
+        # mid-month, weeks and days
+        ("2026-01-10", (12, 12, 2, "weeks"), "2026-06-01", "2026-12-26", "2027-01-09"),
+        ("2026-01-10", (12, 12, 30, "days"), "2026-06-01", "2026-12-10", "2027-01-09"),
+    ],
+)
+def test_notice_deadline_leaves_the_whole_period(start, terms, today, deadline, end):
+    term, renewal, value, unit = terms
+    assert next_notice_deadline(
+        date.fromisoformat(start), term, renewal, value, unit, "end_of_term",
+        date.fromisoformat(today),
+    ) == (date.fromisoformat(deadline), date.fromisoformat(end))
 
 
 def test_notice_deadline_keeps_the_start_day_after_a_short_month():
     """Each term end counts from the start: Feb 28 must not pin later ends to the 28th."""
     monthly = (date(2025, 1, 31), 0, 1, 0, "days", "end_of_term")
-    assert next_notice_deadline(*monthly, date(2025, 3, 15))[1] == date(2025, 3, 31)
+    assert next_notice_deadline(*monthly, date(2025, 3, 15))[1] == date(2025, 3, 30)
     assert next_notice_deadline(*monthly, date(2025, 4, 1))[1] == date(2025, 4, 30)
     assert next_notice_deadline(*monthly, date(2025, 2, 10))[1] == date(2025, 2, 28)
     leap = (date(2024, 2, 29), 12, 12, 0, "days", "end_of_term")
-    assert next_notice_deadline(*leap, date(2027, 6, 1))[1] == date(2028, 2, 29)
+    assert next_notice_deadline(*leap, date(2027, 6, 1))[1] == date(2028, 2, 28)
     assert next_notice_deadline(*leap, date(2024, 6, 1))[1] == date(2025, 2, 28)
 
 

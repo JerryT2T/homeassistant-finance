@@ -8,12 +8,14 @@ right, monthly reserve) is derived on every read.
 
 Notice deadline model
 ---------------------
-``term_end`` = ``start`` + ``min_term_months``, rolled forward by
-``renewal_months`` until it lies ahead. With reference ``end_of_month`` the
-contract can only end at the last day of the month containing ``term_end``.
-``deadline`` = effective end - notice period. If that deadline has passed, the
-next renewal period is taken, so the result is always the next *actionable*
-deadline.
+``term_end`` = the last day of the term: the day before ``start`` +
+``min_term_months`` (a term from 1 January 2025 over 24 months ends on
+31 December 2026), rolled forward by ``renewal_months`` until it lies ahead.
+With reference ``end_of_month`` the contract can only end at the last day of
+the month containing ``term_end``. ``deadline`` = the last day on which the
+notice still leaves the whole notice period before the effective end. If that
+deadline has passed, the next renewal period is taken, so the result is always
+the next *actionable* deadline.
 
 SECURITY: contracts hold payee names and amounts. They live only in HA's
 ``.storage/`` and must never be committed. The notice event carries no amount.
@@ -719,17 +721,37 @@ def next_notice_deadline(
     start: date, term_months: int, renewal_months: int, notice_value: int, notice_unit: str,
     reference: str, today: date,
 ) -> tuple[date, date]:
-    """Return ``(deadline, effective_end)`` of the next actionable notice."""
+    """Return ``(deadline, effective_end)`` of the next actionable notice.
+
+    ``effective_end`` is the contract's last day, ``deadline`` the last day a
+    notice still counts.
+    """
     renewal = max(1, renewal_months)
     first = max(term_months, 0) if term_months else renewal
     for k in range(1200):
         # Every term end counts from the start, never from the previous end:
         # a clamped Feb 28 must not pull a contract from the 31st onto the 28th.
-        end = add_months(start, first + k * renewal)
-        effective = _end_of_month(end) if reference == REF_END_OF_MONTH else end
-        deadline = _notice_delta_apply(effective, notice_value, notice_unit)
+        deadline, effective = _notice_for_term(
+            start, first + k * renewal, notice_value, notice_unit, reference
+        )
         if deadline >= today:
             return deadline, effective
+    return deadline, effective
+
+
+def _notice_for_term(
+    start: date, months: int, notice_value: int, notice_unit: str, reference: str
+) -> tuple[date, date]:
+    """``(deadline, last day)`` of a contract that ends ``months`` after ``start``."""
+    after = add_months(start, months)
+    # The term ends the day before (BGB 188 II). In a month too short for the
+    # start's day it ends on that month's last day, which is ``after`` (188 III).
+    end = after - timedelta(days=1) if after.day == start.day else after
+    effective = _end_of_month(end) if reference == REF_END_OF_MONTH else end
+    # The period counts back from the first day without the contract: three
+    # months before 1 January is 1 October, so the notice is due 30 September.
+    day_after = effective + timedelta(days=1)
+    deadline = _notice_delta_apply(day_after, notice_value, notice_unit) - timedelta(days=1)
     return deadline, effective
 
 

@@ -120,7 +120,8 @@ Defaults by kind: subscription 1/1 + 0 days; contract by life area (health 12/12
 `next_deadline`, `effective_end`, `days_until_deadline` are `null`, `notice_due_soon` false, no notice event. The
 payload carries `kind`, `kind_suggested`, `kind_trait` and `contract.defaults` / `contract.has_notice`.
 `contracts.category_defaults` is kept for old callers.
-Start falls back to the first seen payment. Deadline = (term end, or month end of it) - notice; rolls to the next renewal if passed.
+Start falls back to the first seen payment. The term end is the contract's last day, the day before start + term. Deadline = the last day
+that leaves the whole notice period before it (or before the end of its month); rolls to the next renewal if passed.
 Special termination prefill: last 3 payments, traits amount / booking day / gap; >=2 traits differing -> unchecked, else checked.
 `special_termination_available` = latest price change is an increase and the (stored or prefilled) flag is checked and the contract is not cancelled.
 Cancelled (#157): the view carries `cancelled = {end, paid_after}` (also in the member view). No deadline, no notice
