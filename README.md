@@ -116,20 +116,26 @@ fetches. To fetch by hand, use "Neu importieren" in the panel instead.
 The built-in daily refresh already fetches once a day; do not add a second
 scheduled `refresh_transactions` call, it would spend another of the bank's
 four background fetches. Its time is fixed at 06:30 and cannot be changed from
-the UI yet. Build your automations on the events the integration fires instead:
+the UI yet. Build your automations on what the integration reports instead: in the automation
+editor add a device trigger and pick the device **Finance Dashboard** (for example "Category over its
+budget", optionally for one category). In YAML:
 
 ```yaml
 # Notify when a category exceeds its budget in the current income cycle
 automation:
   - alias: "Finance budget exceeded"
     trigger:
-      - platform: event
-        event_type: finance_dashboard_budget_exceeded
+      - platform: device
+        domain: finance_dashboard
+        device_id: 0123456789abcdef0123456789abcdef # the editor fills this in
+        type: budget_exceeded
     action:
       - service: notify.notify
         data:
           message: "Budget exceeded: {{ trigger.event.data.category }}"
 ```
+
+Every trigger is also a plain event for `platform: event` triggers:
 
 | Event type | Fires when | Key fields |
 |---|---|---|

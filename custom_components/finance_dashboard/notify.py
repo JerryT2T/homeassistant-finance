@@ -542,6 +542,7 @@ _KIND = {
         "projected_shortfall": "the budget will probably not last until the end of the cycle",
     },
 }
+EXCEPTION_KINDS = tuple(_KIND["en"])
 
 
 def _lang(hass: HomeAssistant) -> str:
