@@ -1332,6 +1332,7 @@ class FinanceDashboardManager(
         year_inputs: dict[str, Any] | None = None,
         goals: list[dict[str, Any]] | None = None,
         insight_inputs: dict[str, Any] | None = None,
+        contracts: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Home-screen payload from cached data. Never contacts a bank.
 
@@ -1340,6 +1341,7 @@ class FinanceDashboardManager(
         ``goals`` (horizon cycle): the stored savings goals, for their progress.
         ``insight_inputs`` (household cycle, from ``async_home_insight_inputs``):
         contracts and benchmark rows for the "Wusstest du schon?" hint.
+        ``contracts`` (from ``async_contracts``): the costs still to come.
         """
         from ..home import build_home, daily_refresh_schedule
 
@@ -1373,6 +1375,7 @@ class FinanceDashboardManager(
             horizon=horizon,
             goals=goals,
             insight_inputs=insight_inputs,
+            contracts=contracts,
             split_options=self._split_options(),
             year_inputs=(
                 {

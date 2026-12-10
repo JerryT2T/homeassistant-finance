@@ -28,6 +28,7 @@ Sign convention: plan sign (expense positive) throughout, converted with
 from __future__ import annotations
 
 import logging
+from calendar import monthrange
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -44,6 +45,7 @@ from .const import (
     OWNER_SHARED,
     POSITION_KIND_FIXED,
 )
+from .contract_kind import NO_NOTICE_KINDS
 from .contracts import is_own_name, own_account_names, visible_to
 from .counted import (
     counted_transactions,
@@ -90,6 +92,14 @@ from .pots import (
     week_status,
 )
 from .questions import merchant_history, select_questions  # noqa: E402
+from .recurring import (
+    SERIES_DATE_TOLERANCE_DAYS,
+    STATUS_ENDED,
+    STATUS_MISSING,
+    add_months,
+    add_period,
+    pattern_alive,
+)
 from .text_norm import remittance_text
 from .tx_dates import effective_day
 
@@ -315,13 +325,62 @@ def _expense(b: dict[str, Any]) -> bool:
 _PENDING_TWIN_DAYS = 5
 
 
+def _upcoming_contracts(
+    contracts: list[dict[str, Any]], today: date, end: date, viewer: str | None
+) -> list[dict[str, Any]]:
+    """Contract payments expected between ``today`` and ``end`` (the cached contract view).
+
+    Only what is still running: a candidate, an ended or missing series and a
+    contract past its cancellation never come up. A payment due a few days ago
+    and not booked yet (weekend) still comes, so it counts as due today. A
+    weekly habit (groceries) is in the pots' daily spending already. ``hidden``
+    rows count in the sums, but the ``viewer`` may not see them named.
+    """
+    out: list[dict[str, Any]] = []
+    for c in contracts:
+        amount = round(abs(float(c.get("plan_amount") or 0)), 2)
+        due = _to_date(c.get("next_expected"))
+        if c.get("candidate") or c.get("status") in (STATUS_ENDED, STATUS_MISSING):
+            continue
+        if not amount or due is None or (today - due).days > SERIES_DATE_TOLERANCE_DAYS:
+            continue
+        interval = str(c.get("interval") or "monthly")
+        if interval == "weekly" and c.get("kind") in NO_NOTICE_KINDS:
+            continue
+        last = _to_date((c.get("cancelled") or {}).get("end")) or end
+        # payments assigned to a contract added by hand: its due day never moves
+        paid = [d for e in c.get("assigned") or () if (d := _to_date(e.get("date")))]
+        creditor = str(c.get("creditor") or "")
+        private = c.get("owner_private")
+        while due <= min(end, last):
+            if not any(abs((due - d).days) <= SERIES_DATE_TOLERANCE_DAYS for d in paid):
+                out.append(
+                    {
+                        "date": max(due, today),
+                        "amount": amount,
+                        "category": str(c.get("category") or "other"),
+                        "pending": False,
+                        "upcoming": True,
+                        "label": str(c.get("display_name") or creditor),
+                        "creditor": creditor,
+                        "owner": str(c.get("owner") or OWNER_OPEN),
+                        "hidden": bool(private) and private != viewer,
+                    }
+                )
+            due = add_period(due, interval)
+    return out
+
+
 def _upcoming_recurring(
     patterns: list[dict[str, Any]],
     owner_by_creditor: dict[str, str],
     today: date,
     end: date,
 ) -> list[dict[str, Any]]:
-    """Monthly recurring costs expected between ``today`` and ``end`` and not seen yet."""
+    """Monthly recurring costs expected between ``today`` and ``end`` and not seen yet.
+
+    Only for a caller without the contract view (:func:`_upcoming_contracts`).
+    """
     out: list[dict[str, Any]] = []
     for p in patterns or []:
         try:
@@ -330,17 +389,19 @@ def _upcoming_recurring(
         except (TypeError, ValueError):
             continue
         creditor = str(p.get("creditor") or "")
-        if amount <= 0 or not 1 <= day <= 28:
+        if amount <= 0 or not 1 <= day <= 31 or not pattern_alive(p, today):
             continue
         last_seen = _to_date(p.get("last_seen"))
-        for offset in (0, 1):
-            month = today.month + offset
-            year = today.year + (month - 1) // 12
-            due = date(year, (month - 1) % 12 + 1, day)
-            if today <= due <= end and (last_seen is None or last_seen < due - timedelta(days=15)):
+        for offset in (-1, 0, 1):
+            first = add_months(today.replace(day=1), offset)
+            due = first.replace(day=min(day, monthrange(first.year, first.month)[1]))
+            late = (today - due).days  # not booked yet, e.g. over a weekend
+            if late > (SERIES_DATE_TOLERANCE_DAYS if last_seen else 0) or due > end:
+                continue
+            if last_seen is None or last_seen < due - timedelta(days=15):
                 out.append(
                     {
-                        "date": due,
+                        "date": max(due, today),
                         "amount": amount,
                         "category": str(p.get("category") or "other"),
                         "pending": False,
@@ -355,7 +416,7 @@ def _upcoming_recurring(
 def _without_pending_twin(
     expected: list[dict[str, Any]], pending: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Drop an expected recurring cost its pending booking already stands for.
+    """Drop an expected cost its pending booking already stands for.
 
     Same creditor, a close amount and a pending date within
     :data:`_PENDING_TWIN_DAYS` of the due day: one payment, counted once.
@@ -365,10 +426,10 @@ def _without_pending_twin(
 
 def _is_twin(expected: dict[str, Any], pending: dict[str, Any]) -> bool:
     """Whether the ``pending`` booking is the ``expected`` recurring cost."""
-    name = str(expected.get("label") or "").strip().lower()
+    # a contract the user renamed is still booked under the payee's name
+    names = {str(expected.get(k) or "").strip().lower() for k in ("label", "creditor")} - {""}
     return (
-        bool(name)
-        and str(pending.get("label") or "").strip().lower() == name
+        str(pending.get("label") or "").strip().lower() in names
         and abs(pending["date"] - expected["date"]).days <= _PENDING_TWIN_DAYS
         and abs(pending["amount"] - expected["amount"]) <= max(1.0, 0.1 * abs(expected["amount"]))
     )
@@ -942,6 +1003,7 @@ def build_home(  # noqa: PLR0912, PLR0915
     year_inputs: dict[str, Any] | None = None,
     goals: list[dict[str, Any]] | None = None,
     insight_inputs: dict[str, Any] | None = None,
+    contracts: list[dict[str, Any]] | None = None,
     split_options: tuple | None = None,
     refresh_schedule: tuple[int, int] | None = (
         DEFAULT_DAILY_REFRESH_HOUR,
@@ -951,7 +1013,9 @@ def build_home(  # noqa: PLR0912, PLR0915
     """Assemble the home contract. ``view`` degrades to household without a person.
 
     ``include_recent`` says the caller is an HA admin: only then does any row
-    list name individual bank bookings (booked or pending).
+    list name individual bank bookings (booked or pending). ``contracts``:
+    the contract view (``async_contracts``), where the costs still to come are
+    read from; without it the monthly ``recurring`` patterns stand in.
     """
     today = now.date()
     # Refunds are netted over the booked lines alone, as the summary and the
@@ -963,7 +1027,7 @@ def build_home(  # noqa: PLR0912, PLR0915
     plan_people = plan_persons(plan, accounts)
     user_mapped = bool(person)
 
-    def seen(rows: Any) -> list[dict[str, Any]]:
+    def seen_contracts(rows: Any) -> list[dict[str, Any]]:
         # an admin sees every contract, a member the ones of the contracts tab
         return [c for c in rows or [] if include_recent or visible_to(c, viewer_person)]
 
@@ -1206,9 +1270,19 @@ def build_home(  # noqa: PLR0912, PLR0915
         for b in all_bookings
         if b["pending"] and _expense(b) and b["bank_amount"] < 0 and (scope_owner is None or b["owner"] == scope_owner)
     ]
+    due_rows = (
+        _upcoming_recurring(recurring or [], owner_by_creditor, today, end)
+        if contracts is None
+        else _upcoming_contracts(contracts, today, end, viewer_person)
+    )
     expected = [
-        {**r, "position_owner": position_by_creditor.get(r["label"].strip().lower(), "")}
-        for r in _upcoming_recurring(recurring or [], owner_by_creditor, today, end)
+        {
+            **r,
+            "position_owner": position_by_creditor.get(
+                str(r.get("creditor") or r["label"]).strip().lower(), ""
+            ),
+        }
+        for r in due_rows
         if scope_owner is None or r["owner"] == scope_owner
     ]
     mark_remainder(expected, pots, active)
@@ -1223,7 +1297,9 @@ def build_home(  # noqa: PLR0912, PLR0915
     # ``future`` is what the sums read; ``listed`` what the caller's rows may
     # name: an individual bank booking is for admins only.
     future = _own_by_day([*to_come, *_without_pending_twin(expected, to_come)])
-    listed = future if include_recent else _own_by_day(_member_future(to_come, expected))
+    listed = future if include_recent else _own_by_day(
+        _member_future(to_come, [e for e in expected if not e.get("hidden")])
+    )
 
     def _item(b: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -1303,7 +1379,7 @@ def build_home(  # noqa: PLR0912, PLR0915
 
     if view == "household" and horizon == "cycle" and insight_inputs is not None:
         out["insight"] = _insight(
-            {**insight_inputs, "contracts": seen(insight_inputs.get("contracts"))}, transactions,
+            {**insight_inputs, "contracts": seen_contracts(insight_inputs.get("contracts"))}, transactions,
             plan=plan, plan_people=plan_people, persons=persons_cfg, today=today,
         )
 
@@ -1338,7 +1414,7 @@ def build_home(  # noqa: PLR0912, PLR0915
             today=today,
             view=view,
             person=person,
-            contracts=seen(extra.get("contracts")),
+            contracts=seen_contracts(extra.get("contracts")),
             is_admin=include_recent,
             ledger_earliest=extra.get("ledger_earliest"),
             split_options=extra.get("split_options") or split_options,

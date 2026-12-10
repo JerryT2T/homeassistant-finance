@@ -211,6 +211,8 @@ PLAN_MODES = (
     PLAN_MODE_FIXED,
 )
 
+PATTERN_ALIVE_DAYS = 45  # see pattern_alive
+
 STATUS_ACTIVE = "active"
 STATUS_MISSING = "missing"  # overdue by more than the date tolerance
 STATUS_ENDED = "ended"  # overdue by more than two periods
@@ -1649,6 +1651,19 @@ def add_months(day: date, months: int) -> date:
     month = month0 + 1
     first_next = date(year + (month == 12), month % 12 + 1, 1)
     return date(year, month, min(day.day, (first_next - timedelta(days=1)).day))
+
+
+def pattern_alive(pattern: dict[str, Any], today: date) -> bool:
+    """Whether a monthly pattern of :func:`detect_recurring` still runs.
+
+    It keeps every payee that ever came monthly; one not seen for a month and
+    a half has stopped. A pattern without a date counts as running.
+    """
+    try:
+        last = date.fromisoformat(str(pattern.get("last_seen") or "")[:10])
+    except ValueError:
+        return True
+    return (today - last).days <= PATTERN_ALIVE_DAYS
 
 
 def add_period(start: date, interval: str) -> date:

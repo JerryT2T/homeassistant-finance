@@ -661,15 +661,33 @@ def _pot_shortfalls(
     return detect_pot_shortfall(coverage, accounts, window[0] if window else today, today)
 
 
-def _projected_shortfalls(manager: Any, today: date) -> list[dict[str, Any]]:
+async def _home_contracts(manager: Any) -> list[dict[str, Any]] | None:
+    """The contracts the home payload reads its coming costs from (cache only)."""
+    build = getattr(manager, "async_contracts", None)
+    if build is None:
+        return None
+    try:
+        return await build(persist=False)
+    except Exception:  # noqa: BLE001 - the home falls back to the monthly patterns
+        _LOGGER.exception("Contracts for the home figures failed")
+        return None
+
+
+def _projected_shortfalls(
+    manager: Any, today: date, contracts: list[dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
     """Household (shared pots) and every person, from cached cycle home payloads."""
-    home = manager.get_home(person=None, view="household", horizon="cycle")
+    home = manager.get_home(
+        person=None, view="household", horizon="cycle", contracts=contracts
+    )
     out = detect_projected_shortfall(home, today, "shared", "household")
     for p in manager.persons or []:
         name = str(p.get("name") or "")
         if not name:
             continue
-        home = manager.get_home(person=name, view="person", horizon="cycle")
+        home = manager.get_home(
+            person=name, view="person", horizon="cycle", contracts=contracts
+        )
         if home.get("view") == "person":
             out += detect_projected_shortfall(home, today, name, f"person:{name}")
     return out
@@ -715,6 +733,7 @@ def _exceptions(
     contracts: list[dict[str, Any]],
     today: date,
     settings: dict[str, Any],
+    home_contracts: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Every enabled exception kind; one failing check does not stop the others."""
     found = detect_all(transactions, manager.persons, today, settings, _owner_resolver(manager))
@@ -729,7 +748,7 @@ def _exceptions(
         found += detect_price_increases(contracts, today)
     if settings.get("projected_shortfall"):
         try:
-            found += _projected_shortfalls(manager, today)
+            found += _projected_shortfalls(manager, today, home_contracts)
         except Exception:  # noqa: BLE001 - a projection gap must not stop the other checks
             _LOGGER.exception("Projected shortfall check failed")
     return found
@@ -793,7 +812,10 @@ async def _run(hass: HomeAssistant, manager: Any, now: datetime | None) -> None:
         getattr(manager, "_accounts", None) or [],
         include_pending=True,
     )
-    found = _exceptions(manager, transactions, contracts, today, settings)
+    home_contracts = (
+        await _home_contracts(manager) if settings.get("projected_shortfall") else None
+    )
+    found = _exceptions(manager, transactions, contracts, today, settings, home_contracts)
     for exc in found:
         if exc["id"] in notified:
             continue

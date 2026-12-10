@@ -57,7 +57,9 @@ restores. `GET /contracts?include=dismissed` (admin) adds `dismissed`: those ser
 own account holder's name is dropped as a transfer, unless its text carries a contract word or number and the amount is
 stable (`series_confidence.own_name_contract`) - then it is a candidate with the first reason `own_name`. Candidates are left out of reserves, plan prefill, notice
 events and the contracts page list/totals; non-admin views carry `candidate` too.
-`detect_recurring` (monthly, home screen) is unchanged. `recurring.add_months` is a public helper.
+Start's costs still to come are read from this view (`home._upcoming_contracts`): running contracts of every interval,
+due up to 5 days ago counts as due today, nothing after a cancellation's end, no weekly habit. `detect_recurring` (monthly
+patterns) only stands in when the view fails, without patterns not seen for 45 days (`recurring.pattern_alive`). `recurring.add_months` is a public helper.
 
 ## Contract model (`contracts.Contract`, stored in `.storage/finance_dashboard_contracts`)
 Fields (all optional, `null` = prefilled default): `start`, `min_term_months`, `renewal_months`, `notice_value`,
