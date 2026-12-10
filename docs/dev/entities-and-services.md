@@ -377,7 +377,7 @@ bank call; errors are 400 `{error, detail}`):
 - `POST /ownership/ai-review` `{merchants: [merchant keys]}` - category + shared/personal tendency for
   those merchants in the monthly AI budget and only with the categorisation consent; answers
   `{asked, categorized, tendencies, skipped_budget, reason}` (`reason` `no_consent` |
-  `provider_unusable` | `provider_rejected` | `unavailable` | null; a pass that stops half way keeps the
+  `provider_unusable` | `provider_rejected` (two merchants refused in a row, or the last one) | `unavailable` | null; a pass that stops half way keeps the
   answers it already has). An AI category never replaces a user rule.
 
 Year view and benchmark (cache only, `year_view.py`, `benchmark.py`):

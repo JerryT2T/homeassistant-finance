@@ -268,6 +268,7 @@ class QuestionsMixin:
         ):
             return 0
         tried: set[str] = self.__dict__.setdefault("_ai_tried", set())
+        refused: set[str] = self.__dict__.setdefault("_ai_refused", set())
         candidates = ai.select_candidates(
             # What does not count (a PayPal debit, a transfer) is worth no AI call.
             counted_transactions(self._transactions, getattr(self, "_accounts", None) or []),
@@ -288,7 +289,7 @@ class QuestionsMixin:
         categories = list(dict.fromkeys(c for c in known if c and c not in ai.NEVER_AI))
         # Never a person's name in the payload (security rule 6).
         names = household_name_tokens(getattr(self, "persons", None), self._accounts)
-        learned = 0
+        learned = refusals = 0
         for cand in candidates:
             # Read again for every merchant: a pass runs for minutes and a
             # revoked consent must stop it. `break` keeps what was learned.
@@ -311,10 +312,15 @@ class QuestionsMixin:
                     names=names,
                 )
             except ai.AiError:
-                # The provider refuses the request itself: the next one would
-                # fail too. Asked again once the model or key is fixed.
-                tried.discard(cand["id"])
-                break
+                # It stays tried, or one text the provider's filter refuses
+                # would head every pass and keep the rest from being asked.
+                refused.add(cand["id"])
+                refusals += 1
+                if refusals >= ai.MAX_REFUSALS:
+                    break
+                continue
+            if cand["id"] not in current["cache"]:  # a cached answer proves nothing
+                refusals = 0
             if (
                 category
                 and category not in ai.NEVER_AI
@@ -331,6 +337,12 @@ class QuestionsMixin:
                 await refresh()
             await self._push_coordinator()
         return learned
+
+    def forget_ai_refusals(self) -> None:
+        """Ask the merchants the provider refused again (its model, key or agent changed)."""
+        refused: set[str] = self.__dict__.get("_ai_refused") or set()
+        self.__dict__.setdefault("_ai_tried", set()).difference_update(refused)
+        refused.clear()
 
     def _coordinator(self) -> Any:
         data = self._hass.data.get(DOMAIN, {})

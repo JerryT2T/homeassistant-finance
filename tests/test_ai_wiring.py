@@ -67,7 +67,7 @@ class _Env:
         self.answer = answer
         self.prompts: list[str] = []
         self.revoke_at = 0  # 1-based prompt number
-        self.reject_at = 0
+        self.reject_at: set[int] = set()
 
     async def load_cfg(self, _hass):
         return ai.merge_config(self.cfg)
@@ -83,7 +83,7 @@ class _Env:
         self.prompts.append(prompt)
         if len(self.prompts) == self.revoke_at:
             self.opt_in = False  # the user revokes while this answer is on its way
-        if len(self.prompts) == self.reject_at:
+        if len(self.prompts) in self.reject_at:
             raise ai.AiError(ai.ERR_REJECTED)  # what _call_http raises on a 4xx
         return self.answer
 
@@ -217,32 +217,55 @@ def test_revoking_the_consent_stops_a_running_review_pass() -> None:
 # --- a request the provider rejects (HTTP 4xx) --------------------------------
 
 
-def test_rejected_request_ends_the_pass_and_costs_no_budget() -> None:
+def test_two_rejected_requests_end_the_pass_and_cost_no_budget() -> None:
     mgr = _Mgr(_three())
     env = _Env()
-    env.reject_at = 2
-    assert _run(mgr, env) == 1  # the first merchant is learned and saved
-    assert "zorblax alpha" in str(mgr._memory._store._data)
+    env.reject_at = {1, 2}
+    assert _run(mgr, env) == 0
     assert len(env.prompts) == 2  # the third merchant is not sent out at all
-    assert env.cfg["usage"]["calls"] == 1  # the rejected call is given back
+    assert env.cfg["usage"]["calls"] == 0  # a rejected call is given back
     assert env.cfg["last_run"]["error"] == "rejected"
-    # fixed model or key: the rejected merchant is asked again
-    env.reject_at = 0
+    # the next pass does not start with the same two again
+    env.reject_at = set()
+    assert _run(mgr, env) == 1 and "Zorblax Gamma" in env.prompts[2]
+    # fixed model or key: the rejected merchants are asked again
+    mgr.forget_ai_refusals()
     assert _run(mgr, env) == 2
     assert env.cfg["usage"]["calls"] == 3
 
 
-def test_rejected_request_ends_the_review_pass() -> None:
+def test_one_refused_text_does_not_hold_up_the_other_merchants() -> None:
+    """A content filter refuses one booking's text; that merchant heads the list."""
+    mgr = _Mgr(_three())
+    env = _Env()
+    env.reject_at = {1}
+    assert _run(mgr, env) == 2
+    assert len(env.prompts) == 3 and env.cfg["usage"]["calls"] == 2
+    assert _run(mgr, env) == 0 and len(env.prompts) == 3  # nor is it sent out again
+
+
+def test_two_rejected_requests_end_the_review_pass() -> None:
+    txs = [_tx("Zorblax Delta", -40), *_three()]
+    for t in txs:
+        t["category"] = "other"
+    mgr = _ReviewMgr(txs, [])
+    env = _Env(answer="groceries shared")
+    env.reject_at = {2, 3}
+    out = _review(mgr, env, txs)
+    assert out["reason"] == "provider_rejected"
+    assert out["categorized"] == 1 and mgr.applied == 1
+    assert len(env.prompts) == 3 and env.cfg["usage"]["calls"] == 1
+
+
+def test_one_refused_text_does_not_end_the_review_pass() -> None:
     txs = _three()
     for t in txs:
         t["category"] = "other"
     mgr = _ReviewMgr(txs, [])
     env = _Env(answer="groceries shared")
-    env.reject_at = 2
+    env.reject_at = {2}
     out = _review(mgr, env, txs)
-    assert out["reason"] == "provider_rejected"
-    assert out["categorized"] == 1 and mgr.applied == 1
-    assert len(env.prompts) == 2 and env.cfg["usage"]["calls"] == 1
+    assert out["reason"] is None and out["categorized"] == 2
 
 
 def test_refund_only_touches_the_month_of_the_call() -> None:

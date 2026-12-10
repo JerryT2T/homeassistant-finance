@@ -213,6 +213,7 @@ class OwnershipMixin:
             *(r.get("category") for r in mem.known_merchants().values()),
         ]
         categories = list(dict.fromkeys(c for c in known if c and c not in ai.NEVER_AI))
+        refusals = 0
         for key in wanted:
             group = groups.get(key)
             if group is None:
@@ -241,8 +242,13 @@ class OwnershipMixin:
                     names=names,
                 )
             except ai.AiError:
-                out["reason"] = REASON_REJECTED  # the next merchant would fail too
-                break
+                out["reason"] = REASON_REJECTED
+                refusals += 1
+                if refusals >= ai.MAX_REFUSALS:
+                    break
+                continue
+            if not cached:  # the provider answers: only that one text was refused
+                refusals, out["reason"] = 0, None
             if (
                 group["undecided"]
                 and category

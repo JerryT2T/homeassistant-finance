@@ -121,6 +121,13 @@ def test_every_import_error_has_a_text() -> None:
             assert set(re.findall(r"\$(\w+)", texts[f"shell.err.{code}"])) == set(params), code
 
 
+def test_every_ai_dialog_names_a_refused_request() -> None:
+    for lang in ("de", "en"):
+        texts = _locale(lang)
+        for prefix in ("ai.err.", "hist.err.", "ct.ai.err."):
+            assert texts[f"{prefix}rejected"]
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
 def test_internal_error_codes_never_reach_the_user() -> None:
     shown = ("fr.bank.err.", "shell.err.")

@@ -171,14 +171,16 @@ class FinanceDashboardSetupView(HomeAssistantView):
         region = _region(body["region"]) if "region" in body else None
         if "region" in body and region is None:
             return self.json({"error": "invalid_region"}, status_code=400)
-        if "ai_opt_in" in body:  # first: a refused consent must leave nothing half-saved
+        if (paydays or nicknames) and getattr(manager, "demo_mode", False):
+            return self.json({"error": "demo_mode"}, status_code=400)
+        # After the last check, before every other write: a refused request grants
+        # no consent, and a refused consent leaves nothing half-saved.
+        if "ai_opt_in" in body:
             try:
                 await _set_ai_opt_in(hass, state, state["ai_opt_in"])
             except StorageReadOnlyError as err:
                 return read_only_response(self, err)
         if paydays:
-            if getattr(manager, "demo_mode", False):
-                return self.json({"error": "demo_mode"}, status_code=400)
             hass.config_entries.async_update_entry(
                 manager._entry,  # noqa: SLF001
                 data={
@@ -187,8 +189,6 @@ class FinanceDashboardSetupView(HomeAssistantView):
                 },
             )
         if nicknames:
-            if getattr(manager, "demo_mode", False):
-                return self.json({"error": "demo_mode"}, status_code=400)
             hass.config_entries.async_update_entry(
                 manager._entry,  # noqa: SLF001
                 data={
@@ -545,6 +545,13 @@ class FinanceDashboardPointsView(HomeAssistantView):
         return self.json(await self._view(hass, manager, request["hass_user"].id))
 
 
+def _forget_ai_refusals(manager) -> None:
+    """The provider may accept now what it refused: those merchants are asked again."""
+    forget = getattr(manager, "forget_ai_refusals", None)
+    if forget is not None:
+        forget()
+
+
 def _ai_usable(hass, cfg: dict, manager) -> bool:
     creds = getattr(manager, "_credential_manager", None)
     return ai.provider_usable(
@@ -579,6 +586,8 @@ class FinanceDashboardAiTestView(HomeAssistantView):
             today=dt_util.now().date(),
             usable=_ai_usable(hass, cfg, manager),
         )
+        if result.get("ok"):
+            _forget_ai_refusals(manager)
         return self.json({"test": result, "ai": await FinanceDashboardAiView._view(hass)})
 
 
@@ -623,11 +632,14 @@ class FinanceDashboardAiView(HomeAssistantView):
             changes = ai.validate_update(body)
             if "ai_opt_in" in body and not isinstance(body["ai_opt_in"], bool):
                 raise ai.AiError("invalid_ai_opt_in", "ai_opt_in must be a boolean")
-            if "ai_opt_in" in body:  # first: a refused consent leaves nothing half-saved
+            creds = getattr(manager, "_credential_manager", None)
+            if changes.get("api_key") and creds is None:
+                raise ai.AiError("unavailable", "Credential store not ready")
+            # After the last check, before every other write (see PUT /setup).
+            if "ai_opt_in" in body:
                 state = await wiz.async_load_state(hass)
                 await _set_ai_opt_in(hass, state, body["ai_opt_in"])
                 await wiz.async_save_state(hass, state)
-            creds = getattr(manager, "_credential_manager", None)
             # under the AI config lock: a call that finishes meanwhile must
             # not write the old key or cap back over this change
             await ai.async_update_config(hass, lambda cfg: ai.apply_update(cfg, changes, creds))
@@ -635,4 +647,6 @@ class FinanceDashboardAiView(HomeAssistantView):
             return self.json({"error": err.code, "detail": err.detail}, status_code=400)
         except StorageReadOnlyError as err:
             return read_only_response(self, err)
+        if changes.keys() & {"provider", "model", "ha_agent", "api_key"}:
+            _forget_ai_refusals(manager)
         return self.json(await self._view(hass))

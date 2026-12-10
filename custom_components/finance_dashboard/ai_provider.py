@@ -92,6 +92,11 @@ NAME_PLACEHOLDER = "[NAME]"
 ERR_REJECTED = "rejected"  # the provider refused the request itself (model, key, parameters)
 
 
+# Merchants refused one after the other before a pass takes the provider, not the
+# text of one booking, for the reason and stops.
+MAX_REFUSALS = 2
+
+
 class AiError(ValueError):
     def __init__(self, code: str, detail: str = "") -> None:
         super().__init__(detail or code)
@@ -734,8 +739,9 @@ async def async_categorize_full(  # noqa: PLR0913 - keyword-only call context
 
     The ``categorize`` consent is read right before the call: revoking it stops
     a running pass, while answers already cached stay free. Raises
-    :class:`AiError` ``rejected`` when the provider refuses the request itself
-    (wrong model, key or parameters): no other merchant would fare better.
+    :class:`AiError` ``rejected`` when the provider refuses the request: a wrong
+    model or key, or this one text (a content filter). A pass tells them apart
+    by the next merchant (``MAX_REFUSALS``).
     """
     from . import ai_consent
 

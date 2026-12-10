@@ -696,3 +696,63 @@ async def test_invalid_region_rejects_before_any_write(monkeypatch) -> None:
     resp = await view.put(req)
     assert resp._status == 400 and resp._data["error"] == "invalid_region"
     assert updates == [] and saved == []
+
+
+# --- a refused request grants no AI consent ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"paydays": [{"person": "Anna", "day": 25}]},
+        {"nicknames": [{"person": "Anna", "display_name": "Anni"}]},
+    ],
+)
+async def test_a_setup_refused_in_demo_mode_grants_no_consent(monkeypatch, body) -> None:
+    from custom_components.finance_dashboard import ai_consent
+    from custom_components.finance_dashboard.api import setup
+
+    entry = SimpleNamespace(data={"persons": [{"name": "Anna"}]}, options={})
+    mgr = SimpleNamespace(persons=[{"name": "Anna"}], demo_mode=True, _entry=entry)
+    grant = AsyncMock()
+    monkeypatch.setattr(setup, "_get_manager", lambda hass: mgr)
+    monkeypatch.setattr(ai_consent, "async_set", grant)
+    monkeypatch.setattr(
+        setup.wiz, "async_load_state", AsyncMock(return_value=wiz._merge_state(None))
+    )
+    view = setup.FinanceDashboardSetupView()
+    view.json = _Json().json
+    resp = await view.put(_request(True, body={"ai_opt_in": True, **body}))
+    assert resp._status == 400 and resp._data["error"] == "demo_mode"
+    grant.assert_not_awaited()
+
+
+async def test_an_ai_key_that_cannot_be_stored_grants_no_consent(monkeypatch) -> None:
+    from custom_components.finance_dashboard import ai_consent
+    from custom_components.finance_dashboard.api import setup
+
+    grant = AsyncMock()
+    monkeypatch.setattr(setup, "_get_manager", lambda hass: SimpleNamespace())
+    monkeypatch.setattr(ai_consent, "async_set", grant)
+    view = setup.FinanceDashboardAiView()
+    view.json = _Json().json
+    resp = await view.put(_request(True, body={"ai_opt_in": True, "api_key": "k-test"}))
+    assert resp._status == 400 and resp._data["error"] == "unavailable"
+    grant.assert_not_awaited()
+
+
+async def test_new_ai_settings_let_refused_merchants_be_asked_again(monkeypatch) -> None:
+    from custom_components.finance_dashboard.api import setup
+
+    forget = MagicMock()
+    monkeypatch.setattr(
+        setup, "_get_manager", lambda hass: SimpleNamespace(forget_ai_refusals=forget)
+    )
+    monkeypatch.setattr(setup.ai, "async_update_config", AsyncMock())
+    monkeypatch.setattr(setup.FinanceDashboardAiView, "_view", AsyncMock(return_value={}))
+    view = setup.FinanceDashboardAiView()
+    view.json = _Json().json
+    await view.put(_request(True, body={"budget_cap": 50}))
+    forget.assert_not_called()
+    await view.put(_request(True, body={"model": "m"}))
+    forget.assert_called_once_with()
