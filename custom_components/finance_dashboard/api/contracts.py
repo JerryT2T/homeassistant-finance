@@ -340,6 +340,11 @@ class FinanceDashboardContractView(HomeAssistantView):
             return self.json({"error": "not_manual"}, status_code=404)
         await store.async_save()
         await store.structure.async_save()  # its booking assignments were dropped
+        # no contract list is built here: its bookings count under their own category again
+        manager = _get_manager(request.app["hass"])
+        refresh = getattr(manager, "_async_refresh_contract_categories", None)
+        if refresh is not None:
+            await refresh()
         return self.json({"id": series_id, "deleted": True})
 
 

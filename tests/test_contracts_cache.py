@@ -341,5 +341,35 @@ async def test_a_contract_answer_moves_its_bookings_without_a_contracts_read() -
     assert {t["category"] for t in mgr._counted_view()} == {"leisure"}
 
 
+async def test_deleting_a_manual_contract_gives_its_bookings_back_at_once() -> None:
+    """No contracts read follows the delete, and the totals must not wait for one."""
+    from custom_components.finance_dashboard.api import contracts as api
+
+    mgr, _labels, _refunds = _manager()
+    with patch.object(contracts_mod, "Store", FakeStore):
+        store = contracts_mod.ContractStore(MagicMock())
+    mgr._hass.data[DOMAIN]["_contract_store"] = store
+    row = mgr._transactions[0]
+    mid = store.add_manual(
+        {"name": "Sportverein", "amount": 40, "interval": "monthly", "category": "leisure"},
+        date(2026, 4, 1),
+    )
+    store.structure.assignments["k|E"] = mid
+    await mgr._async_refresh_contract_categories()
+    assert (row["category"], row["_own_category"]) == ("leisure", "shopping")
+    rev = mgr._contract_cat_rev
+
+    request = MagicMock()
+    request.app = {"hass": mgr._hass}
+    request.get = lambda _key, _default=None: SimpleNamespace(id="u1", is_admin=True)
+    view = api.FinanceDashboardContractView()
+    view.json = lambda data, status_code=200: SimpleNamespace(data=data, status=status_code)
+    with patch.object(api, "_get_manager", return_value=mgr):
+        out = await view.delete(request, mid)
+    assert out.status == 200 and out.data["deleted"] is True
+    assert row["category"] == "shopping" and "_own_category" not in row
+    assert mgr._contract_cat_rev == rev + 1
+
+
 def test_the_manager_carries_the_cache() -> None:
     assert issubclass(FinanceDashboardManager, DerivedMixin)
