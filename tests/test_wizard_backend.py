@@ -223,8 +223,17 @@ def test_parse_category_matches_whole_slug() -> None:
 
 
 @pytest.mark.asyncio
-async def test_categorize_requires_opt_in_caches_and_counts(monkeypatch) -> None:
+async def test_categorize_requires_consent_caches_and_counts(monkeypatch) -> None:
+    from custom_components.finance_dashboard import ai_consent
+
     saved = {}
+    consent = {"granted": False}
+
+    async def granted(_h, purpose):
+        assert purpose == "categorize"
+        return consent["granted"]
+
+    monkeypatch.setattr(ai_consent, "async_granted", granted)
     store = MagicMock()
     store.async_load = AsyncMock(side_effect=lambda: saved.get("d"))
     store.async_save = AsyncMock(side_effect=lambda d: saved.__setitem__("d", d))
@@ -242,10 +251,11 @@ async def test_categorize_requires_opt_in_caches_and_counts(monkeypatch) -> None
     saved["d"] = cfg
     kw = dict(credentials=creds, merchant_id="shop a", merchant="Shop A",
               remittance="Order 1", categories=["food", "shopping"], today=TODAY)
-    assert await ai.async_categorize(hass, opt_in=False, **kw) is None
+    assert await ai.async_categorize(hass, **kw) is None
     assert calls == []
-    assert await ai.async_categorize(hass, opt_in=True, **kw) == "shopping"
-    assert await ai.async_categorize(hass, opt_in=True, **kw) == "shopping"  # cache hit
+    consent["granted"] = True
+    assert await ai.async_categorize(hass, **kw) == "shopping"
+    assert await ai.async_categorize(hass, **kw) == "shopping"  # cache hit
     assert len(calls) == 1
     assert ai.usage_view(saved["d"], TODAY)["calls"] == 1
     assert calls[0][2] == "k-1"

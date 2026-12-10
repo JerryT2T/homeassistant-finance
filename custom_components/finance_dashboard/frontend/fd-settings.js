@@ -183,7 +183,7 @@ const FB = {
     "settings.ai.privacy": "Gesendet werden nur Händlername und Verwendungszweck, nie Betrag, IBAN oder Datum. Ohne Zustimmung bleibt alles lokal.",
     "settings.ai.provider": "Anbieter",
     "settings.ai.ha": "Home Assistant (zuerst)",
-    "settings.ai.ha_hint": "Zuerst wird die KI deiner Home-Assistant-Installation genutzt. Es verlässt nichts dein System außer dem, was dein HA-Agent selbst sendet.",
+    "settings.ai.ha_hint": "Zuerst wird die KI deiner Home-Assistant-Installation genutzt. Es verlässt nichts dein System außer dem, was dein HA-Agent selbst sendet. Ein Agent, der Geräte steuern darf, wird nicht genutzt: Die Banktexte stammen von Dritten.",
     "settings.ai.ha_agent": "Agent (optional)",
     "settings.ai.model": "Modell",
     "settings.ai.key": "API-Schlüssel",
@@ -209,6 +209,7 @@ const FB = {
     "ai.err.budget_exhausted": "Monatsbudget aufgebraucht",
     "ai.err.timeout": "keine Antwort in 20 s",
     "ai.err.request_failed": "Anfrage fehlgeschlagen",
+    "ai.err.rejected": "der Anbieter lehnt die Anfrage ab: Modell und API-Schlüssel prüfen",
     "ai.err.no_answer": "leere Antwort oder Fehler beim Anbieter",
     "ai.err.unparsable": "Antwort war keine bekannte Kategorie",
     "settings.points.intro": "Immer wenn eine Person weitere $every Fragen selbst beantwortet hat, löst Finance das Home-Assistant-Ereignis $event aus (mit dieser Person). Eure Automatisierung vergibt damit die Punkte im eigenen System.",
@@ -376,7 +377,7 @@ const FB = {
     "settings.ai.privacy": "Only merchant name and remittance text are sent, never amount, IBAN or date. Without consent everything stays local.",
     "settings.ai.provider": "Provider",
     "settings.ai.ha": "Home Assistant (first)",
-    "settings.ai.ha_hint": "Your Home Assistant's own AI is used first. Nothing leaves your system except what your HA agent itself sends.",
+    "settings.ai.ha_hint": "Your Home Assistant's own AI is used first. Nothing leaves your system except what your HA agent itself sends. An agent that may control devices is not used: the bank texts come from third parties.",
     "settings.ai.ha_agent": "Agent (optional)",
     "settings.ai.model": "Model",
     "settings.ai.key": "API key",
@@ -402,6 +403,7 @@ const FB = {
     "ai.err.budget_exhausted": "monthly budget used up",
     "ai.err.timeout": "no answer within 20 s",
     "ai.err.request_failed": "request failed",
+    "ai.err.rejected": "the provider rejected the request: check the model and the API key",
     "ai.err.no_answer": "empty answer or provider error",
     "ai.err.unparsable": "answer was not a known category",
     "settings.points.intro": "Each time one person has answered another $every questions themselves, Finance fires the Home Assistant event $event (with that person). Your own automation turns it into points in your household's system.",
@@ -1089,7 +1091,7 @@ class FdSettings extends HTMLElement {
     if (a.provider === "ha") {
       prov = `<p class="muted">${escHtml(tr("settings.ai.ha_hint"))}</p>
         <div class="f"><label for="ai-agent">${escHtml(tr("settings.ai.ha_agent"))}</label>
-        <input type="text" id="ai-agent" data-b="ai.ha_agent" value="${escHtml(a.ha_agent)}" placeholder="conversation.home_assistant" autocomplete="off" autocapitalize="off" spellcheck="false"></div>`;
+        <input type="text" id="ai-agent" data-b="ai.ha_agent" value="${escHtml(a.ha_agent)}" placeholder="ai_task.…" autocomplete="off" autocapitalize="off" spellcheck="false"></div>`;
     } else {
       prov = `<div class="f"><label for="ai-model">${escHtml(tr("settings.ai.model"))}</label>
         <input type="text" id="ai-model" data-b="ai.model" value="${escHtml(a.model)}" placeholder="${escHtml(cur.default_model || v.effective_model || "")}" autocomplete="off" autocapitalize="off" spellcheck="false"></div>

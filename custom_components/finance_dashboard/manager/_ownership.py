@@ -25,6 +25,7 @@ _MAX_SERIES_LEDGER_IDS = 2000
 REASON_NO_CONSENT = "no_consent"
 REASON_UNUSABLE = "provider_unusable"
 REASON_UNAVAILABLE = "unavailable"
+REASON_REJECTED = "provider_rejected"
 
 
 class OwnershipMixin:
@@ -166,7 +167,7 @@ class OwnershipMixin:
             cfg,
             has_key=bool(ai.read_key(cfg, creds)),
             has_ai_task=services.has_service("ai_task", "generate_data"),
-            has_conversation=services.has_service("conversation", "process"),
+            has_conversation=ai.conversation_agent_safe(self._hass, cfg["ha_agent"]),
         ):
             return {**out, "reason": REASON_UNUSABLE}
         wanted = [m for m in dict.fromkeys(merchants or []) if isinstance(m, str) and m]
@@ -202,6 +203,10 @@ class OwnershipMixin:
             group = groups.get(key)
             if group is None:
                 continue
+            # A revoke during the pass stops it; answers already here are saved.
+            if not await async_granted(self._hass, "categorize"):
+                out["reason"] = REASON_NO_CONSENT
+                break
             today = dt_util.now().date()
             current = await ai.async_load_config(self._hass)
             cached = key in current["cache"] and key in current["tendency"]
@@ -209,18 +214,21 @@ class OwnershipMixin:
                 out["skipped_budget"] += 1
                 continue
             out["asked"] += 0 if cached else 1
-            category, tendency = await ai.async_categorize_full(
-                self._hass,
-                credentials=creds,
-                opt_in=True,
-                merchant_id=key,
-                merchant=group["merchant"],
-                remittance=group["remittance"],
-                categories=categories,
-                today=today,
-                ask_missing_tendency=True,
-                names=names,
-            )
+            try:
+                category, tendency = await ai.async_categorize_full(
+                    self._hass,
+                    credentials=creds,
+                    merchant_id=key,
+                    merchant=group["merchant"],
+                    remittance=group["remittance"],
+                    categories=categories,
+                    today=today,
+                    ask_missing_tendency=True,
+                    names=names,
+                )
+            except ai.AiError:
+                out["reason"] = REASON_REJECTED  # the next merchant would fail too
+                break
             if (
                 group["undecided"]
                 and category

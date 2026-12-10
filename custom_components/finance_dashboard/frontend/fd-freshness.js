@@ -95,6 +95,7 @@ const FB = {
     "fr.ai.last_test": "Letzter Test",
     "fr.ai.ok_cat": "$cat",
     "fr.ai.failed": "fehlgeschlagen",
+    "ai.err.rejected": "der Anbieter lehnt die Anfrage ab: Modell und API-Schlüssel prüfen",
     "fr.ai.by_cat": "Zugeordnet nach Kategorie",
     "fr.ai.recent": "Zuletzt gelernt",
     "fr.ai.none": "Noch nichts gelernt. Neue Händler ohne Regel werden beim nächsten „Aktualisieren“ zugeordnet.",
@@ -170,6 +171,7 @@ const FB = {
     "fr.ai.last_test": "Last test",
     "fr.ai.ok_cat": "$cat",
     "fr.ai.failed": "failed",
+    "ai.err.rejected": "the provider rejected the request: check the model and the API key",
     "fr.ai.by_cat": "Assigned by category",
     "fr.ai.recent": "Recently learned",
     "fr.ai.none": "Nothing learned yet. New merchants without a rule are assigned on the next \"Refresh\".",
@@ -353,7 +355,7 @@ class FdFreshness extends HTMLElement {
     const cls = state === "on" ? "ok" : state === "unusable" ? "near" : "unk";
     const cat = (c) => CAT_LABELS[c] || c;
     const outcome = (o) => (!o ? tr("fr.never")
-      : `${fmtDate(o.at, true)} · ${o.ok ? cat(o.category) : tr("fr.ai.failed")}`);
+      : `${fmtDate(o.at, true)} · ${o.ok ? cat(o.category) : o.error === "rejected" ? tr("ai.err.rejected") : tr("fr.ai.failed")}`);
     const b = v.budget || {};
     const facts = [
       [tr("fr.ai.calls"), tr("fr.ai.calls_v", { calls: b.calls ?? 0, cap: b.cap ?? 0 })],

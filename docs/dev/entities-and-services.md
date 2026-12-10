@@ -97,7 +97,7 @@ split, refresh errors as a count; `categories` and `last_refresh_stats` are not 
 | `finance_dashboard_budget_exceeded` | a category's spending in the current income cycle passes its limit; once per category and cycle | `category`, `limit`, `actual`, `overshoot`, `overshoot_pct` |
 | `finance_dashboard_recurring_detected` | a newly confirmed detected series; once per series | `creditor` (display name), `amount` (plan or last amount, positive), `frequency` |
 | `finance_dashboard_notice_due` | a contract's notice deadline is within 30 days; once per deadline | `series_id`, `creditor`, `display_name`, `deadline`, `effective_end`, `days_left`, `owner` |
-| `finance_dashboard_exception` | an exception of an enabled kind (below); once per exception | `kind`, `person` (owner or `shared`), `merchant`, `amount` (left out for consent kinds), `date`; `price_increase` adds `previous`, `change_pct`, `special_termination` |
+| `finance_dashboard_exception` | an exception of an enabled kind (below); once per exception | `kind`, `person` (the booking's owner, `shared`, or `""` while nobody is assigned), `merchant`, `amount` (left out for consent kinds), `date`; `price_increase` adds `previous`, `change_pct`, `special_termination` |
 | `finance_dashboard_weekly_digest` | once per ISO week when the digest is on | `week`, `status`, `top_changes` (`category`, `delta`), `questions_open`, `text` (summary in the HA language, de/en, with the cycle's free amount) |
 | `finance_dashboard_points_awarded` | every seventh answered question (`merchants.POINT_EVERY`) | `user_id`, `person`, `points`, `answered_total` |
 
@@ -341,7 +341,8 @@ bank call; errors are 400 `{error, detail}`):
 - `POST /ownership/ai-review` `{merchants: [merchant keys]}` - category + shared/personal tendency for
   those merchants in the monthly AI budget and only with the categorisation consent; answers
   `{asked, categorized, tendencies, skipped_budget, reason}` (`reason` `no_consent` |
-  `provider_unusable` | `unavailable` | null). An AI category never replaces a user rule.
+  `provider_unusable` | `provider_rejected` | `unavailable` | null; a pass that stops half way keeps the
+  answers it already has). An AI category never replaces a user rule.
 
 Year view and benchmark (cache only, `year_view.py`, `benchmark.py`):
 - `GET /home?horizon=year` (both views) -> `year`: `cycles[12]` `{month, year, start, end, current, future,
@@ -391,16 +392,19 @@ household and stores nothing):
 
 ## AI consent and spreadsheet ideas
 
-AI consent is per purpose (`ai_consent.py`, own store `finance_dashboard.ai_consent`; first load
-migrates the legacy wizard flag `ai_opt_in` into `categorize`). Purposes: `categorize`
+AI consent is per purpose (`ai_consent.py`, own store `finance_dashboard.ai_consent`). It fails closed:
+a missing or unreadable file means no consent, and a change to an unreadable one is refused (409
+`storage_read_only`). The legacy wizard flag `ai_opt_in` never grants anything; on a first load
+without a store it only makes `categorize` read `reconsent: true`, so the settings ask. Purposes: `categorize`
 (`recurring`: merchant + remittance text of unclassified transactions, stays granted; the answer is the
 category plus a shared/personal tendency per merchant, same call; the purpose has `version: 2`, so an
 older grant reads `granted: false, reconsent: true` until the user grants it again) and
 `history_import` (`once`: see below), `contract_query` (`recurring`: the contracts-search question plus names of
 categories, labels and persons, never amounts, IBANs, dates or bookings) and
-`sheet_analysis` (`once`: names of budget-sheet positions local matching could not place; consumed
-by the first analysis that gets a real AI answer). `manager/_questions.py` gates the categorisation
-pass on `async_granted(hass, "categorize")`.
+`sheet_analysis` (`once`: names of budget-sheet positions local matching could not place, household
+names masked; consumed by the first analysis that gets a real AI answer). `manager/_questions.py` gates the categorisation
+pass on `async_granted(hass, "categorize")`, read again before every single call: a revoke stops a
+running pass.
 
 - `GET /setup/ai/consents` (admin) -> `{consents: {purpose: {granted, reconsent, version, mode,
   granted_at, used_at}},

@@ -208,7 +208,7 @@ class QuestionsMixin:
             cfg,
             has_key=bool(ai.read_key(cfg, creds)),
             has_ai_task=services.has_service("ai_task", "generate_data"),
-            has_conversation=services.has_service("conversation", "process"),
+            has_conversation=ai.conversation_agent_safe(self._hass, cfg["ha_agent"]),
         ):
             return 0
         tried: set[str] = self.__dict__.setdefault("_ai_tried", set())
@@ -234,22 +234,31 @@ class QuestionsMixin:
         names = household_name_tokens(getattr(self, "persons", None), self._accounts)
         learned = 0
         for cand in candidates:
+            # Read again for every merchant: a pass runs for minutes and a
+            # revoked consent must stop it. `break` keeps what was learned.
+            if not await async_granted(self._hass, "categorize"):
+                break
             today = dt_util.now().date()
             current = await ai.async_load_config(self._hass)
             if cand["id"] not in current["cache"] and ai.usage_view(current, today)["remaining"] <= 0:
                 continue  # monthly cap reached - only cached answers are still free
             tried.add(cand["id"])
-            category, tendency = await ai.async_categorize_full(
-                self._hass,
-                credentials=creds,
-                opt_in=True,
-                merchant_id=cand["id"],
-                merchant=cand["merchant"],
-                remittance=cand["remittance"],
-                categories=categories,
-                today=today,
-                names=names,
-            )
+            try:
+                category, tendency = await ai.async_categorize_full(
+                    self._hass,
+                    credentials=creds,
+                    merchant_id=cand["id"],
+                    merchant=cand["merchant"],
+                    remittance=cand["remittance"],
+                    categories=categories,
+                    today=today,
+                    names=names,
+                )
+            except ai.AiError:
+                # The provider refuses the request itself: the next one would
+                # fail too. Asked again once the model or key is fixed.
+                tried.discard(cand["id"])
+                break
             if (
                 category
                 and category not in ai.NEVER_AI

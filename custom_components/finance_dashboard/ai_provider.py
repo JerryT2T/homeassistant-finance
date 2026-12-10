@@ -2,7 +2,8 @@
 
 Rules (CLAUDE.md security rule 6, product-concept § AI categorisation):
 
-* opt-in only (``setup_wizard`` state ``ai_opt_in``); nothing is sent otherwise
+* per purpose consent only (``ai_consent.py``); nothing is sent otherwise, and the
+  unattended categorisation reads it again right before every single call
 * provider: Home Assistant's own AI first (``ha``), or an own API key for xAI
   (Grok), Anthropic (Claude) or OpenAI (ChatGPT)
 * payload is ONLY merchant + remittance text - never amount, IBAN, date or a
@@ -10,7 +11,10 @@ Rules (CLAUDE.md security rule 6, product-concept § AI categorisation):
   looking text, and the household's own names become ``[NAME]``, first
 * a user-set budget (default ``DEFAULT_CAP``, at most ``HARD_CAP``) of calls per
   calendar month (persisted, resets monthly);
-  an attempt counts, a failed call is not retried
+  an attempt counts, a failed call is not retried; a request the provider
+  rejects as invalid (HTTP 4xx) is given back
+* a Home Assistant conversation agent that can control devices is never used:
+  bank texts come from third parties (:func:`conversation_agent_safe`)
 * results are cached per merchant permanently
 * the API key is Fernet-encrypted (credential manager) in its own Store and is
   never logged or returned by any endpoint
@@ -83,6 +87,9 @@ _NAME_STOPWORDS = frozenset(
     {"von", "van", "der", "den", "del", "dos", "und", "vom", "zur", "ten", "ter"}
 )
 NAME_PLACEHOLDER = "[NAME]"
+
+
+ERR_REJECTED = "rejected"  # the provider refused the request itself (model, key, parameters)
 
 
 class AiError(ValueError):
@@ -325,6 +332,15 @@ def spend_call(cfg: dict[str, Any], today: date) -> bool:
     return True
 
 
+def refund_call(cfg: dict[str, Any], month: str) -> bool:
+    """Give back one call spent in ``month``; False when there is none to give back."""
+    usage = cfg["usage"]
+    if usage["month"] != month or usage["calls"] <= 0:
+        return False
+    usage["calls"] -= 1
+    return True
+
+
 def validate_update(body: dict[str, Any]) -> dict[str, Any]:
     """Validate the PUT body; returns only the keys to change. Raises :class:`AiError`."""
     out: dict[str, Any] = {}
@@ -506,10 +522,38 @@ NEVER_AI = (
 )
 
 
+# homeassistant.components.conversation.ConversationEntityFeature.CONTROL
+_AGENT_CAN_CONTROL = 1
+
+
+def conversation_agent_safe(hass: HomeAssistant, agent: str) -> bool:
+    """Whether ``agent`` may get bank text: an existing conversation entity without device control.
+
+    Merchant and remittance text are written by whoever pays or is paid, so an
+    agent with tools could be told to act on the home. Anything that cannot be
+    checked (no agent chosen, no state, an old entry id) counts as unsafe.
+    """
+    if not isinstance(agent, str) or not agent.startswith("conversation."):
+        return False
+    if not hass.services.has_service("conversation", "process"):
+        return False
+    state = hass.states.get(agent)
+    if state is None:
+        return False
+    try:
+        features = int(state.attributes.get("supported_features") or 0)
+    except (TypeError, ValueError):
+        return False
+    return not features & _AGENT_CAN_CONTROL
+
+
 def provider_usable(
     cfg: dict[str, Any], *, has_key: bool, has_ai_task: bool, has_conversation: bool
 ) -> bool:
-    """A provider is usable when HA has a configured agent, or an own key is stored."""
+    """A provider is usable when HA has a configured agent, or an own key is stored.
+
+    ``has_conversation`` is :func:`conversation_agent_safe` of the configured agent.
+    """
     if cfg["provider"] in KEYED:
         return has_key
     if has_ai_task:  # AI Task falls back to the agent chosen in HA's AI settings
@@ -564,6 +608,33 @@ def select_candidates(
 # ---------------------------------------------------------------------------
 
 
+# HTTP 4xx that says nothing about the request itself: worth another try later.
+_TRANSIENT_4XX = (408, 429)
+# OpenAI models that think before they answer, inside the same token limit.
+_REASONING_MODEL = re.compile(r"^(?:gpt-5|o\d)")
+_REASONING_TOKENS = 1000
+
+
+def request_body(provider: str, model: str, prompt: str, max_tokens: int) -> dict[str, Any]:
+    """The JSON body of one call; only what the provider's API accepts."""
+    body: dict[str, Any] = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+    }
+    if provider == "openai":
+        # GPT-5 and the o-series reject max_tokens and any temperature but their own.
+        body["max_completion_tokens"] = max_tokens
+        if _REASONING_MODEL.match(model) and "-chat" not in model:
+            body["max_completion_tokens"] = max(max_tokens + _REASONING_TOKENS, 1024)
+            if "-pro" not in model:  # the pro models only think hard
+                body["reasoning_effort"] = "low"
+        return body
+    body["max_tokens"] = max_tokens
+    if provider != "anthropic":
+        body["temperature"] = 0
+    return body
+
+
 async def _call_http(
     hass: HomeAssistant,
     provider: str,
@@ -572,26 +643,20 @@ async def _call_http(
     prompt: str,
     max_tokens: int = DEFAULT_MAX_TOKENS,
 ) -> str | None:
+    """The answer text; None on a provider error. Raises :class:`AiError` ``rejected``."""
     endpoint = PROVIDERS[provider][0]
     session = async_get_clientsession(hass)
     if provider == "anthropic":
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
-        body = {
-            "model": model,
-            "max_tokens": max_tokens,
-            "messages": [{"role": "user", "content": prompt}],
-        }
     else:  # OpenAI-compatible (xAI, OpenAI)
         headers = {"Authorization": f"Bearer {key}"}
-        body = {
-            "model": model,
-            "max_tokens": max_tokens,
-            "temperature": 0,
-            "messages": [{"role": "user", "content": prompt}],
-        }
+    body = request_body(provider, model, prompt, max_tokens)
     async with session.post(endpoint, json=body, headers=headers, timeout=REQUEST_TIMEOUT) as resp:
-        if resp.status != 200:  # noqa: PLR2004
+        if resp.status != 200:
+            # the status only, never the provider's text
             _LOGGER.warning("AI provider %s answered HTTP %s", provider, resp.status)
+            if 400 <= resp.status < 500 and resp.status not in _TRANSIENT_4XX:
+                raise AiError(ERR_REJECTED)
             return None
         data = await resp.json()
     if provider == "anthropic":
@@ -600,7 +665,7 @@ async def _call_http(
 
 
 async def _call_ha(hass: HomeAssistant, agent: str, prompt: str) -> str | None:
-    """HA's own AI: AI Task when available, else a conversation agent."""
+    """HA's own AI: AI Task when available, else a conversation agent without device control."""
     if hass.services.has_service("ai_task", "generate_data"):
         data: dict[str, Any] = {"task_name": "finance_categorize", "instructions": prompt}
         if agent:
@@ -609,10 +674,8 @@ async def _call_ha(hass: HomeAssistant, agent: str, prompt: str) -> str | None:
             "ai_task", "generate_data", data, blocking=True, return_response=True
         )
         return str((res or {}).get("data") or "") or None
-    if hass.services.has_service("conversation", "process"):
-        data = {"text": prompt}
-        if agent:
-            data["agent_id"] = agent
+    if conversation_agent_safe(hass, agent):
+        data = {"text": prompt, "agent_id": agent}
         res = await hass.services.async_call(
             "conversation", "process", data, blocking=True, return_response=True
         )
@@ -625,7 +688,6 @@ async def async_categorize(
     hass: HomeAssistant,
     *,
     credentials: Any,
-    opt_in: bool,
     merchant_id: str,
     merchant: str,
     remittance: str,
@@ -633,18 +695,20 @@ async def async_categorize(
     today: date,
     names: Any = (),
 ) -> str | None:
-    """Category for a merchant, or None (no opt-in, cap reached, error, no match)."""
-    category, _tendency = await async_categorize_full(
-        hass,
-        credentials=credentials,
-        opt_in=opt_in,
-        merchant_id=merchant_id,
-        merchant=merchant,
-        remittance=remittance,
-        categories=categories,
-        today=today,
-        names=names,
-    )
+    """Category for a merchant, or None (no consent, cap reached, error, no match)."""
+    try:
+        category, _tendency = await async_categorize_full(
+            hass,
+            credentials=credentials,
+            merchant_id=merchant_id,
+            merchant=merchant,
+            remittance=remittance,
+            categories=categories,
+            today=today,
+            names=names,
+        )
+    except AiError:
+        return None
     return category
 
 
@@ -652,7 +716,6 @@ async def async_categorize_full(  # noqa: PLR0913 - keyword-only call context
     hass: HomeAssistant,
     *,
     credentials: Any,
-    opt_in: bool,
     merchant_id: str,
     merchant: str,
     remittance: str,
@@ -668,18 +731,27 @@ async def async_categorize_full(  # noqa: PLR0913 - keyword-only call context
     merchant. ``ask_missing_tendency`` re-asks a merchant cached before the
     tendency existed (spends one call); otherwise a cached category is free.
     ``names`` are masked out of the payload (see :func:`build_payload`).
+
+    The ``categorize`` consent is read right before the call: revoking it stops
+    a running pass, while answers already cached stay free. Raises
+    :class:`AiError` ``rejected`` when the provider refuses the request itself
+    (wrong model, key or parameters): no other merchant would fare better.
     """
-    if not opt_in or not categories:
+    from . import ai_consent
+
+    if not categories:
         return None, None
     cfg = await async_load_config(hass)
     cached = cfg["cache"].get(merchant_id)
     cached_tendency = cfg["tendency"].get(merchant_id)
     if cached and (cached_tendency or not ask_missing_tendency):
         return cached, cached_tendency
+    if not await ai_consent.async_granted(hass, "categorize"):
+        return cached, None
     # persist the spend before the call, on the current config
     spent, key, _error = await _async_reserve_call(hass, credentials, today)
     if spent is None:
-        return (cached, None) if cached else (None, None)
+        return cached, None
     prompt = build_prompt(build_payload(merchant, remittance, names=names), categories)
     answer, error = await _ask_raw(hass, spent, key, prompt)
     category = None if error else parse_category(answer or "", categories)
@@ -697,6 +769,8 @@ async def async_categorize_full(  # noqa: PLR0913 - keyword-only call context
                 fresh["tendency"][merchant_id] = tendency
 
     await async_update_config(hass, _record)
+    if error == ERR_REJECTED:
+        raise AiError(ERR_REJECTED)
     return category, tendency
 
 
@@ -718,7 +792,11 @@ async def _ask_raw(
     prompt: str,
     max_tokens: int = DEFAULT_MAX_TOKENS,
 ) -> tuple[str | None, str | None]:
-    """One provider call: (answer text, None) or (None, error code). Never raises."""
+    """One provider call: (answer text, None) or (None, error code). Never raises.
+
+    ``cfg`` is the config the call was spent in; a rejected request is given
+    back to that month's budget.
+    """
     provider = cfg["provider"]
     try:
         if provider == PROVIDER_HA:
@@ -727,6 +805,10 @@ async def _ask_raw(
             model = cfg["model"] or PROVIDERS[provider][1]
             extra = (max_tokens,) if max_tokens != DEFAULT_MAX_TOKENS else ()
             answer = await _call_http(hass, provider, model, key or "", prompt, *extra)
+    except AiError as err:
+        month = cfg["usage"]["month"]
+        await async_update_config(hass, lambda fresh: refund_call(fresh, month))
+        return None, err.code
     except TimeoutError:
         return None, "timeout"
     except Exception as err:  # noqa: BLE001 - never leak provider text or the key
@@ -803,13 +885,20 @@ def parse_kinds(text: str, count: int) -> dict[int, str]:
 
 
 async def async_classify_names(
-    hass: HomeAssistant, *, credentials: Any, names: list[str], today: date, usable: bool
+    hass: HomeAssistant,
+    *,
+    credentials: Any,
+    names: list[str],
+    today: date,
+    usable: bool,
+    household: Any = (),
 ) -> dict[str, str] | None:
     """Kind per position name via the configured provider, or None (not usable,
     no key, budget exhausted, error). One call for the whole batch; the payload is
-    the (sanitised) names only. Counts as one call against the monthly budget."""
+    the (sanitised) names only, the household's own names (``household``) masked
+    before anything is cut. Counts as one call against the monthly budget."""
     names = names[:MAX_NAMES]
-    clean = [sanitize(n, MAX_NAME) for n in names]
+    clean = [sanitize(mask_names(n, household), MAX_NAME) for n in names]
     if not clean or not usable:
         return None
     spent, key, _error = await _async_reserve_call(hass, credentials, today)

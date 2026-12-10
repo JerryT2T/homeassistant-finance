@@ -12,7 +12,8 @@ from homeassistant.components.http import HomeAssistantView
 
 from .. import ai_consent as consent
 from ..const import DOMAIN
-from ._helpers import admin_denied
+from ..storage_guard import StorageReadOnlyError
+from ._helpers import admin_denied, read_only_response
 
 # Shown next to each consent switch: at most 3 pros and 3 risks, i18n keys.
 PURPOSE_TEXTS: dict[str, dict[str, list[str]]] = {
@@ -72,7 +73,10 @@ class FinanceDashboardAiConsentsView(HomeAssistantView):
                 status_code=400,
             )
         hass = request.app["hass"]
-        await consent.async_set(hass, body["purpose"], body["granted"])
+        try:
+            await consent.async_set(hass, body["purpose"], body["granted"])
+        except StorageReadOnlyError as err:
+            return read_only_response(self, err)
         return self.json(await self._payload(hass))
 
 

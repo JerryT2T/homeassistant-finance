@@ -18,12 +18,18 @@ provider is granted on its own, and says what it sends (see the endpoint
                      the names of categories, labels and persons (never amounts,
                      IBANs, dates or bookings). Stays granted until revoked.
 
-Stored in its own HA store. First load without a store migrates the legacy
-setup-wizard flag ``ai_opt_in`` into ``categorize``. Nothing here makes a call.
+Stored in its own HA store, and it fails closed: a missing or unreadable file
+means no consent. The legacy setup-wizard flag ``ai_opt_in`` never grants
+anything; on a first load without a store it only makes the settings ask again
+(it was given for the narrower version-1 purpose). An unreadable file is never
+overwritten: a change is refused with ``StorageReadOnlyError``. Nothing here
+makes a call.
 """
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -31,6 +37,9 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
+from .storage_guard import StorageReadOnlyError
+
+_LOGGER = logging.getLogger(__name__)
 
 STORAGE_KEY = f"{DOMAIN}.ai_consent"
 STORAGE_VERSION = 1
@@ -91,21 +100,50 @@ async def _save(hass: HomeAssistant, state: dict[str, dict[str, Any]]) -> None:
     await _store(hass).async_save(state)
 
 
-async def async_load(hass: HomeAssistant) -> dict[str, dict[str, Any]]:
-    """Every purpose with its state; migrates the legacy opt-in on first use."""
+def _lock(hass: HomeAssistant) -> asyncio.Lock:
+    """One lock per HA instance around every read-modify-write of the consents."""
+    data = hass.data.setdefault(DOMAIN, {})
+    lock = data.get("_ai_consent_lock")
+    if lock is None:
+        lock = data["_ai_consent_lock"] = asyncio.Lock()
+    return lock
+
+
+async def _read(hass: HomeAssistant) -> tuple[dict[str, dict[str, Any]], bool]:
+    """``(every purpose, readable)``; the caller holds :func:`_lock`.
+
+    Unreadable means all denied and nothing saved. A missing store is written
+    once: HA moves a corrupt file aside and then reports "missing", so this
+    case must not grant anything either - the legacy opt-in only becomes a
+    version-1 grant, which is void until the user is asked again.
+    """
     try:
         raw = await _store(hass).async_load()
-    except Exception:  # noqa: BLE001
-        raw = None
-    if not isinstance(raw, dict):
-        out = {p: _entry(None, p) for p in PURPOSES}
-        if await _legacy_opt_in(hass):
-            out["categorize"]["granted"] = True
-            out["categorize"]["granted_at"] = dt_util.utcnow().isoformat()
-            out["categorize"]["version"] = _version("categorize")
-        await _save(hass, out)
-        return out
-    return {p: _entry(raw.get(p), p) for p in PURPOSES}
+    except Exception as err:  # unreadable = no consent
+        _LOGGER.warning("AI consents could not be read (%s): treated as denied", type(err).__name__)
+        return {p: _entry(None, p) for p in PURPOSES}, False
+    if isinstance(raw, dict):
+        return {p: _entry(raw.get(p), p) for p in PURPOSES}, True
+    out = {p: _entry(None, p) for p in PURPOSES}
+    if await _legacy_opt_in(hass):
+        out["categorize"] = _entry({"granted": True, "version": 1}, "categorize")
+    await _save(hass, out)
+    return out, True
+
+
+async def _read_for_change(hass: HomeAssistant) -> dict[str, dict[str, Any]]:
+    """State to edit and save; refuses an unreadable file instead of replacing it."""
+    state, readable = await _read(hass)
+    if not readable:
+        raise StorageReadOnlyError(STORAGE_KEY)
+    return state
+
+
+async def async_load(hass: HomeAssistant) -> dict[str, dict[str, Any]]:
+    """Every purpose with its state; all denied when the file cannot be read."""
+    async with _lock(hass):
+        state, _readable = await _read(hass)
+    return state
 
 
 async def async_granted(hass: HomeAssistant, purpose: str) -> bool:
@@ -114,26 +152,29 @@ async def async_granted(hass: HomeAssistant, purpose: str) -> bool:
 
 
 async def async_set(hass: HomeAssistant, purpose: str, granted: bool) -> dict[str, dict[str, Any]]:
+    """Grant or revoke; raises ``StorageReadOnlyError`` when the file is unreadable."""
     _check(purpose)
-    state = await async_load(hass)
-    entry = state[purpose]
-    if bool(granted) != entry["granted"] or entry.get("reconsent"):
-        entry["granted"] = bool(granted)
-        entry["reconsent"] = False
-        entry["version"] = _version(purpose)
-        entry["granted_at"] = dt_util.utcnow().isoformat() if granted else None
-        if granted:
-            entry["used_at"] = None
-        await _save(hass, state)
+    async with _lock(hass):
+        state = await _read_for_change(hass)
+        entry = state[purpose]
+        if bool(granted) != entry["granted"] or entry.get("reconsent"):
+            entry["granted"] = bool(granted)
+            entry["reconsent"] = False
+            entry["version"] = _version(purpose)
+            entry["granted_at"] = dt_util.utcnow().isoformat() if granted else None
+            if granted:
+                entry["used_at"] = None
+            await _save(hass, state)
     return state
 
 
 async def async_mark_used(hass: HomeAssistant, purpose: str) -> None:
     """Record a use; a ``once`` purpose is consumed (granted -> False)."""
     _check(purpose)
-    state = await async_load(hass)
-    entry = state[purpose]
-    entry["used_at"] = dt_util.utcnow().isoformat()
-    if entry["mode"] == "once":
-        entry["granted"] = False
-    await _save(hass, state)
+    async with _lock(hass):
+        state = await _read_for_change(hass)
+        entry = state[purpose]
+        entry["used_at"] = dt_util.utcnow().isoformat()
+        if entry["mode"] == "once":
+            entry["granted"] = False
+        await _save(hass, state)

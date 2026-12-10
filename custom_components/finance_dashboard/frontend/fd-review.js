@@ -111,6 +111,7 @@ const FB = {
     "review.ai_none_open": "Keine unklaren Gruppen für die KI.",
     "review.ai_no_consent": "Die KI darf noch nicht fragen: Für Kategorien fehlt deine Zustimmung.",
     "review.ai_provider_unusable": "Der KI-Anbieter ist nicht nutzbar (Schlüssel oder Verbindung prüfen).",
+    "review.ai_provider_rejected": "Der KI-Anbieter lehnt die Anfrage ab. Prüfe Modell und API-Schlüssel in den Einstellungen.",
     "review.ai_unavailable": "Die KI ist gerade nicht erreichbar.",
     "review.ai_settings": "KI-Einstellungen öffnen",
     "review.check_title": "Stimmt alles zusammen?",
@@ -254,6 +255,7 @@ const FB = {
     "review.ai_none_open": "No unclear groups for the AI.",
     "review.ai_no_consent": "The AI may not ask yet: your consent for categories is missing.",
     "review.ai_provider_unusable": "The AI provider is not usable (check key or connection).",
+    "review.ai_provider_rejected": "The AI provider rejected the request. Check the model and the API key in the settings.",
     "review.ai_unavailable": "The AI is not reachable right now.",
     "review.ai_settings": "Open AI settings",
     "review.check_title": "Does everything add up?",
@@ -1121,6 +1123,8 @@ class FdReview extends HTMLElement {
     try {
       const res = await this._hass.callApi("POST", this._q("review/ai"), { group_ids: ids });
       if (res.reason) {
+        // A pass that stopped half way (consent revoked, provider refused) keeps its first answers.
+        if (res.categorized || res.tendencies) await this._refresh();
         const k = `review.ai_${res.reason}`;
         const t = tr(k);
         this._ai = { step: stepId, warn: true, text: t === k ? tr("review.ai_unavailable") : t, consent: res.reason === "no_consent" };

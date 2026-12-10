@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from custom_components.finance_dashboard import ai_consent
 from custom_components.finance_dashboard import ai_provider as ai
 
 TODAY = date(2026, 10, 15)
@@ -59,10 +60,14 @@ async def test_key_removed_during_a_call_stays_removed_and_all_calls_count(monke
         await release.wait()
         return "shopping shared"
 
+    async def granted(_hass, purpose):
+        return purpose == "categorize"
+
     monkeypatch.setattr(ai, "_call_http", fake_http)
+    monkeypatch.setattr(ai_consent, "async_granted", granted)
     task = asyncio.create_task(
         ai.async_categorize_full(
-            hass, credentials=creds, opt_in=True, merchant_id="shop a", merchant="Shop A",
+            hass, credentials=creds, merchant_id="shop a", merchant="Shop A",
             remittance="Order 1", categories=["food", "shopping"], today=TODAY,
         )
     )

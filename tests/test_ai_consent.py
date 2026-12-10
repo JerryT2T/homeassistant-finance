@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 from datetime import date
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -12,6 +13,7 @@ import pytest
 from custom_components.finance_dashboard import ai_consent as consent
 from custom_components.finance_dashboard import ai_provider as ai
 from custom_components.finance_dashboard import plan_ideas
+from custom_components.finance_dashboard.storage_guard import StorageReadOnlyError
 
 
 class _FakeStore:
@@ -76,12 +78,101 @@ def test_default_is_denied_and_shape() -> None:
     assert state["sheet_analysis"]["mode"] == "once"
 
 
-def test_migrates_legacy_wizard_opt_in_into_categorize_only() -> None:
+def test_legacy_wizard_opt_in_only_asks_again() -> None:
+    """The old switch covered the narrower version-1 purpose: it grants nothing."""
     store = _FakeStore()
     state = _run(consent.async_load(_hass()), *_with_store(store, legacy=True))
-    assert state["categorize"]["granted"] is True and state["categorize"]["granted_at"]
-    assert state["sheet_analysis"]["granted"] is False
-    assert store.data["categorize"]["granted"] is True  # persisted: migration runs once
+    assert state["categorize"]["granted"] is False
+    assert state["categorize"]["reconsent"] is True  # the settings ask again
+    assert state["sheet_analysis"]["reconsent"] is False
+    assert store.data["categorize"]["granted"] is False  # persisted: migration runs once
+    assert store.data["categorize"]["reconsent"] is True
+
+
+def test_lost_consent_file_never_brings_a_revoked_grant_back() -> None:
+    """HA moves a corrupt file aside and then reports no data; the legacy flag stays set."""
+    store = _FakeStore()
+    hass = _hass()
+
+    async def go():
+        await consent.async_set(hass, "categorize", True)
+        await consent.async_set(hass, "categorize", False)
+        store.data = None
+        return await consent.async_granted(hass, "categorize")
+
+    assert _run(go(), *_with_store(store, legacy=True)) is False
+
+
+class _BrokenStore(_FakeStore):
+    async def async_load(self):
+        raise OSError("unreadable")
+
+
+def test_unreadable_consent_file_means_denied_and_is_never_overwritten() -> None:
+    store = _BrokenStore()
+    hass = _hass()
+
+    async def go():
+        state = await consent.async_load(hass)
+        for call in (
+            lambda: consent.async_set(hass, "categorize", False),
+            lambda: consent.async_set(hass, "categorize", True),
+            lambda: consent.async_mark_used(hass, "history_import"),
+        ):
+            with pytest.raises(StorageReadOnlyError):
+                await call()
+        return state
+
+    state = _run(go(), *_with_store(store, legacy=True))
+    assert not any(e["granted"] or e["reconsent"] for e in state.values())
+    assert store.saves == 0
+
+
+class _SlowStore(_FakeStore):
+    """Yields on every access, so unlocked read-modify-writes would interleave."""
+
+    async def async_load(self):
+        data = copy.deepcopy(self.data)
+        await asyncio.sleep(0)
+        return data
+
+    async def async_save(self, data):
+        await asyncio.sleep(0)
+        await super().async_save(copy.deepcopy(data))
+
+
+def test_a_use_recorded_during_a_revoke_keeps_the_revoke() -> None:
+    store = _SlowStore()
+    hass = _hass()
+
+    async def go():
+        await consent.async_set(hass, "categorize", True)
+        await asyncio.gather(
+            consent.async_set(hass, "categorize", False),
+            consent.async_mark_used(hass, "categorize"),
+        )
+        return await consent.async_load(hass)
+
+    state = _run(go(), *_with_store(store))
+    assert state["categorize"]["granted"] is False and state["categorize"]["used_at"]
+
+
+def test_consent_put_answers_409_for_an_unreadable_file() -> None:
+    from custom_components.finance_dashboard.api.ai_consent import FinanceDashboardAiConsentsView
+
+    view = FinanceDashboardAiConsentsView()
+    view.json = lambda data, status_code=200: (status_code, data)
+    user = SimpleNamespace(id="u1", is_admin=True)
+    request = MagicMock()
+    request.get.side_effect = lambda k, d=None: user if k == "hass_user" else d
+    request.app = {"hass": _hass()}
+
+    async def body():
+        return {"purpose": "categorize", "granted": False}
+
+    request.json = body
+    status, data = _run(view.put(request), *_with_store(_BrokenStore()))
+    assert status == 409 and data["error"] == "storage_read_only"
 
 
 def test_existing_store_wins_over_legacy_flag() -> None:
@@ -241,6 +332,59 @@ def test_sheet_ideas_failed_ai_call_keeps_consent() -> None:
     assert result["ai_used"] is False
     assert all(i["matched"] is None for i in result["ideas"] if i["name"].startswith(("Z", "Q")))
     assert store.data["sheet_analysis"]["granted"] is True
+
+
+def test_sheet_ideas_mask_household_names() -> None:
+    env = _AiEnv(answer="1: fixed")
+    hass = _hass()
+    manager = _manager()
+    manager.persons = [{"name": "Lisa Muster", "display_name": "Lisa"}]
+
+    async def go():
+        await consent.async_set(hass, "sheet_analysis", True)
+        return await plan_ideas.async_sheet_ideas(hass, manager, b"xlsx", date(2026, 10, 20))
+
+    result = _run(
+        go(),
+        *_with_store(_FakeStore()),
+        patch.object(plan_ideas, "sheet_position_names", lambda _wb: ["Zorblax Lisa"]),
+        patch.object(ai, "async_load_config", env.load),
+        patch.object(ai, "async_save_config", env.save),
+        patch.object(ai, "_call_ha", env.call_ha),
+    )
+    assert "Lisa" not in env.prompts[0] and "Zorblax [NAME]" in env.prompts[0]
+    (idea,) = result["ideas"]
+    assert idea["name"] == "Zorblax Lisa" and idea["kind"] == "fixed"
+
+
+def test_two_uploads_share_no_one_time_consent() -> None:
+    env = _AiEnv()
+    hass = _hass()
+
+    async def slow(_h, _agent, prompt):
+        env.prompts.append(prompt)
+        await asyncio.sleep(0)
+        return env.answer
+
+    async def go():
+        await consent.async_set(hass, "sheet_analysis", True)
+        return await asyncio.gather(*(
+            plan_ideas.async_sheet_ideas(hass, _manager(), b"xlsx", date(2026, 10, 20))
+            for _ in range(2)
+        ))
+
+    results = _run(
+        go(),
+        *_with_store(_FakeStore()),
+        patch.object(plan_ideas, "sheet_position_names", lambda _wb: list(NAMES)),
+        patch.object(ai, "async_load_config", env.load),
+        patch.object(ai, "async_save_config", env.save),
+        patch.object(ai, "_call_ha", slow),
+    )
+    assert len(env.prompts) == 1
+    assert sorted((r["ai_used"], r["needs_consent"]) for r in results) == [
+        (False, True), (True, False),
+    ]
 
 
 def test_name_prompt_strips_numbers() -> None:

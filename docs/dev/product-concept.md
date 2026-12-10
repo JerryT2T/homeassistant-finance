@@ -70,7 +70,8 @@ remittance text, never amount, IBAN, date or a person's name (the household's ow
 holder names become `[NAME]`). Results cached per merchant permanently. Hard cap
 a monthly budget of calls the user sets (default 100, at most 1000). Provider: Home Assistant's own AI functions first (AI Task / conversation
 agents the user already configured); otherwise an own API key for a fixed set (Grok, Claude,
-ChatGPT).
+ChatGPT). A conversation agent that can control devices is refused: bank texts are written by third
+parties and must not reach an agent with tools.
 
 The answer is the category plus a shared/personal tendency for that merchant, from the same call
 and cached with the category. Because that widened the purpose, a consent given before is asked

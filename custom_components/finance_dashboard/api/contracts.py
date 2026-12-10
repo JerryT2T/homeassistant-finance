@@ -176,7 +176,7 @@ async def _query_ai_status(hass, manager) -> dict:
         cfg,
         has_key=bool(ai_provider.read_key(cfg, creds)),
         has_ai_task=svc.has_service("ai_task", "generate_data"),
-        has_conversation=svc.has_service("conversation", "process"),
+        has_conversation=ai_provider.conversation_agent_safe(hass, cfg["ha_agent"]),
     )
     usage = ai_provider.usage_view(cfg, dt_util.now().date())
     return {

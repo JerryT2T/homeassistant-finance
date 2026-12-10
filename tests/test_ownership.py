@@ -224,20 +224,27 @@ def _run_categorize(answer, **kw):
     async def ask_raw(*_a, **_k):
         return answer, None
 
+    async def granted(_hass, purpose):
+        return purpose == "categorize"
+
+    import custom_components.finance_dashboard.ai_consent as consent_mod
     import custom_components.finance_dashboard.ai_provider as mod
 
     orig = (mod.async_load_config, mod.async_save_config, mod._ask_raw)
+    orig_granted = consent_mod.async_granted
     mod.async_load_config, mod.async_save_config, mod._ask_raw = load, save, ask_raw
+    consent_mod.async_granted = granted
     try:
         out = asyncio.run(
             mod.async_categorize_full(
-                MagicMock(), credentials=None, opt_in=True, merchant_id="rewe",
+                MagicMock(), credentials=None, merchant_id="rewe",
                 merchant="REWE", remittance="Einkauf", categories=["groceries", "leisure"],
                 today=date(2026, 5, 1), **kw,
             )
         )
     finally:
         mod.async_load_config, mod.async_save_config, mod._ask_raw = orig
+        consent_mod.async_granted = orig_granted
     return out, saved["cfg"]
 
 

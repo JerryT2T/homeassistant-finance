@@ -77,21 +77,18 @@ def _region(raw) -> dict | None:
 
 
 async def _ai_opt_in(hass, state: dict) -> bool:
-    """Categorisation consent: the per-purpose store when present, else the legacy flag."""
-    try:
-        from .. import ai_consent
-    except ImportError:  # parallel module not merged yet
-        return bool(state.get("ai_opt_in"))
+    """Categorisation consent: the per-purpose store only, never the legacy flag."""
+    from .. import ai_consent
+
     return bool(await ai_consent.async_granted(hass, "categorize"))
 
 
 async def _set_ai_opt_in(hass, state: dict, value: bool) -> None:
-    state["ai_opt_in"] = value  # legacy mirror
-    try:
-        from .. import ai_consent
-    except ImportError:
-        return
+    """Raises ``StorageReadOnlyError`` when the consent file cannot be read."""
+    from .. import ai_consent
+
     await ai_consent.async_set(hass, "categorize", value)
+    state["ai_opt_in"] = value  # legacy mirror, grants nothing
 
 
 async def _payload(hass, manager) -> dict:
@@ -170,6 +167,11 @@ class FinanceDashboardSetupView(HomeAssistantView):
         region = _region(body["region"]) if "region" in body else None
         if "region" in body and region is None:
             return self.json({"error": "invalid_region"}, status_code=400)
+        if "ai_opt_in" in body:  # first: a refused consent must leave nothing half-saved
+            try:
+                await _set_ai_opt_in(hass, state, state["ai_opt_in"])
+            except StorageReadOnlyError as err:
+                return read_only_response(self, err)
         if paydays:
             if getattr(manager, "demo_mode", False):
                 return self.json({"error": "demo_mode"}, status_code=400)
@@ -195,8 +197,6 @@ class FinanceDashboardSetupView(HomeAssistantView):
                 manager._entry,  # noqa: SLF001
                 options={**manager._entry.options, **region},  # noqa: SLF001
             )
-        if "ai_opt_in" in body:
-            await _set_ai_opt_in(hass, state, state["ai_opt_in"])
         await wiz.async_save_state(hass, state)
         return self.json(await _payload(hass, manager))
 
@@ -508,7 +508,7 @@ def _ai_usable(hass, cfg: dict, manager) -> bool:
         cfg,
         has_key=bool(ai.read_key(cfg, creds)),
         has_ai_task=hass.services.has_service("ai_task", "generate_data"),
-        has_conversation=hass.services.has_service("conversation", "process"),
+        has_conversation=ai.conversation_agent_safe(hass, cfg["ha_agent"]),
     )
 
 
@@ -580,14 +580,16 @@ class FinanceDashboardAiView(HomeAssistantView):
             changes = ai.validate_update(body)
             if "ai_opt_in" in body and not isinstance(body["ai_opt_in"], bool):
                 raise ai.AiError("invalid_ai_opt_in", "ai_opt_in must be a boolean")
+            if "ai_opt_in" in body:  # first: a refused consent leaves nothing half-saved
+                state = await wiz.async_load_state(hass)
+                await _set_ai_opt_in(hass, state, body["ai_opt_in"])
+                await wiz.async_save_state(hass, state)
             creds = getattr(manager, "_credential_manager", None)
             # under the AI config lock: a call that finishes meanwhile must
             # not write the old key or cap back over this change
             await ai.async_update_config(hass, lambda cfg: ai.apply_update(cfg, changes, creds))
         except ai.AiError as err:
             return self.json({"error": err.code, "detail": err.detail}, status_code=400)
-        if "ai_opt_in" in body:
-            state = await wiz.async_load_state(hass)
-            await _set_ai_opt_in(hass, state, body["ai_opt_in"])
-            await wiz.async_save_state(hass, state)
+        except StorageReadOnlyError as err:
+            return read_only_response(self, err)
         return self.json(await self._view(hass))
