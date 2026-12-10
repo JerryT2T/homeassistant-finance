@@ -40,7 +40,7 @@ most 14 days old, on the expected next date (+- a quarter period, at least the d
 of the plan counts as the next payment; with several series per payee it goes to the one with its contract reference, else
 the closest amount (a tie proves nothing) -
 it moves `last_seen`, `next_expected` and the status, never the amounts; callers add `household_summary.pending_debits`
-to the counted transactions), `status` (`active` / `missing` > date tolerance overdue / `ended` > 2 periods overdue),
+to the counted transactions), `status` (`active` / `missing` > date tolerance overdue / `ended` > 2 periods overdue, at most half a year: `recurring.ended_after_days`),
 `price_change {previous,last,change_pct,increase,date}` (a single payment >= 1.8x the steady price, `is_catch_up`, raises no
 price notice and no Start hint until it is paid twice (`questions.price_rise_open`), and no special termination until it is
 paid twice or answered "neuer Preis"), `streams`, `category`, `account_key`, `account_type`, `account_person`.
@@ -224,7 +224,7 @@ Where netting applies: the household summary, the plan wizard's history averages
 - `PUT /api/finance_dashboard/accounts/{key}/savings` `{savings: bool}` (admin) - sets `savings` on the account record via `async_set_accounts`; kept across `async_refresh_accounts`.
 
 ## Reserves and coverage
-Reserve = every quarterly/half-yearly/yearly expense series (not `ended`, no candidate): `annual_cost / 12`, grouped by owner,
+Reserve = every quarterly/half-yearly/yearly expense series (not `ended`, no candidate, not cancelled with its last payment behind it): `annual_cost / 12`, grouped by owner,
 plus one `type: "settlement"` item per usage-based contract with an expected back-payment (`monthly_reserve`, `next_due`).
 Coverage: `Pot.account_key` (new optional field) names the account a `reserve`-kind pot sits on; per account
 virtual total (pot `cycle_budget`) vs real balance (`pick_balance`) -> `covered` / `shortfall` (+`top_up`) / `unknown` (no cached balance).

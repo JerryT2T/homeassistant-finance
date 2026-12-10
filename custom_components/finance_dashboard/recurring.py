@@ -215,7 +215,21 @@ PATTERN_ALIVE_DAYS = 45  # see pattern_alive
 
 STATUS_ACTIVE = "active"
 STATUS_MISSING = "missing"  # overdue by more than the date tolerance
-STATUS_ENDED = "ended"  # overdue by more than two periods
+STATUS_ENDED = "ended"  # overdue for longer than ended_after_days
+
+
+def ended_after_days(nominal: int) -> int:
+    """Days overdue after which a rhythm of ``nominal`` days has ended: two
+    missed periods, but never more than half a year (a yearly contract that
+    nobody charged since is over, not two years late)."""
+    return min(2 * nominal, 182)
+
+
+def overdue_status(overdue: int, nominal: int, tolerance: int) -> str:
+    """Status of a series whose next payment is ``overdue`` days late."""
+    if overdue > ended_after_days(nominal):
+        return STATUS_ENDED
+    return STATUS_MISSING if overdue > tolerance else STATUS_ACTIVE
 
 
 def series_id(creditor: str, negative: bool) -> str:
@@ -1431,7 +1445,7 @@ def _build_series(
             run
             for run in runs
             if _overdue_days(run[0][-1], _pauses(run[0], interval, date_tol), interval, today)
-            <= 2 * nominal
+            <= ended_after_days(nominal)
         ] or runs
     else:
         runs = live = [(dates, amounts)]
@@ -1466,12 +1480,7 @@ def _build_series(
     pauses_recent = max(p[1] for p in by_run)
     longest = max(p[2] for p in by_run)
     overdue = _overdue_days(last_day, (pauses, pauses_recent, longest), interval, today)
-    if overdue > 2 * nominal:
-        status = STATUS_ENDED
-    elif overdue > date_tol:
-        status = STATUS_MISSING
-    else:
-        status = STATUS_ACTIVE
+    status = overdue_status(overdue, nominal, date_tol)
 
     sign = -1.0 if negative else 1.0
     price_change = None

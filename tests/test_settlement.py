@@ -84,6 +84,13 @@ def test_a_refund_lowers_the_yearly_cost_and_needs_no_reserve():
     assert build_reserves([c])["items"] == []
 
 
+def test_a_cancelled_contract_still_saves_for_its_final_bill():
+    (c,) = build_contracts(_energy(), blank_store(), today=TODAY)
+    cancelled = {"end": "2026-12-31", "paid_after": False}
+    c = {**c, "interval": "quarterly", "cancelled": cancelled, "next_expected": None}
+    assert [i["type"] for i in build_reserves([c])["items"]] == ["settlement"]
+
+
 def test_settlement_without_keyword_can_be_assigned_by_hand_and_removed():
     rows = _energy(text="Rechnung 2025")
     store = blank_store()

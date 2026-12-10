@@ -64,11 +64,11 @@ from .recurring import (
     SPLIT_MODES,
     STATUS_ACTIVE,
     STATUS_ENDED,
-    STATUS_MISSING,
     add_months,
     add_period,
     detect_series,
     is_catch_up,
+    overdue_status,
 )
 from .series_confidence import REASON_OWN_NAME, own_name_contract
 from .settlement import MAX_MANUAL as MAX_MANUAL_SETTLEMENTS
@@ -1045,19 +1045,12 @@ def _with_interval(s: dict[str, Any], interval: str | None, today: date) -> dict
     nominal, per_year, _ = INTERVALS[interval]
     plan = abs(s["plan_amount"])
     nxt = add_period(date.fromisoformat(s["last_seen"]), interval)
-    overdue = (today - nxt).days
-    if overdue > 2 * nominal:
-        status = STATUS_ENDED
-    elif overdue > SERIES_DATE_TOLERANCE_DAYS:
-        status = STATUS_MISSING
-    else:
-        status = STATUS_ACTIVE
     out.update(
         interval=interval,
         period_days=nominal,
         next_expected=nxt.isoformat(),
         annual_cost=round(plan * per_year, 2),
-        status=status,
+        status=overdue_status((today - nxt).days, nominal, SERIES_DATE_TOLERANCE_DAYS),
     )
     return out
 
@@ -1288,6 +1281,14 @@ def build_reserves(contracts: list[dict[str, Any]]) -> dict[str, Any]:
             by_owner[c["owner"]] = round(by_owner.get(c["owner"], 0.0) + exp["monthly_reserve"], 2)
         if c["interval"] not in IRREGULAR_INTERVALS:
             continue
+        cancelled = c.get("cancelled")
+        if (
+            cancelled
+            and not cancelled["paid_after"]
+            and c["next_expected"] is None
+            and c.get("last_seen")  # else only its start date is missing
+        ):
+            continue  # its last payment is behind it: nothing left to save for
         monthly = round(c["annual_cost"] / 12, 2)
         items.append(
             {

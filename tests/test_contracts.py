@@ -262,6 +262,47 @@ def test_reserves_from_irregular_series():
     assert res["total_monthly"] == 10.0
 
 
+def _yearly(*days):
+    return [txn(d, -120, "Haftpflicht", "insurance") for d in days]
+
+
+def _reserve_of(store, rows, **contract):
+    (c,) = build_contracts(rows, store, today=TODAY)
+    store.contracts[c["id"]] = Contract(c["id"], **contract)
+    return build_reserves(build_contracts(rows, store, today=TODAY))
+
+
+def test_no_reserve_for_a_payment_that_never_comes():
+    rows = _yearly("2025-01-01", "2026-01-01")
+    res = _reserve_of(blank_store(), rows, cancelled_to="2026-12-31")
+    assert res["items"] == [] and res["total_monthly"] == 0 and res["by_owner"] == {}
+    # one more payment before the last day is still saved for
+    res = _reserve_of(blank_store(), rows, cancelled_to="2027-01-01")
+    assert [i["next_due"] for i in res["items"]] == ["2027-01-01"]
+    # money still went out after the end: worth a look, not over
+    res = _reserve_of(blank_store(), rows, cancelled_to="2025-12-31")
+    assert res["total_monthly"] == 10.0
+
+
+@pytest.mark.parametrize(
+    ("paid", "status"),
+    [("2025-03-06", "missing"), ("2024-11-25", "ended")],  # 100 and 200 days overdue
+)
+def test_a_yearly_contract_ends_half_a_year_after_the_missed_payment(paid, status):
+    first = add_months(date.fromisoformat(paid), -12).isoformat()
+    (c,) = build_contracts(_yearly(first, paid), blank_store(), today=TODAY)
+    assert c["interval"] == "yearly" and c["status"] == status
+    assert bool(build_reserves([c])["items"]) is (status == "missing")
+
+    # the same with the rhythm set by the user
+    rows = monthly([-10] * 4, start=add_months(date.fromisoformat(paid), -3))
+    store = blank_store()
+    (c,) = build_contracts(rows, store, today=TODAY)
+    store.contracts[c["id"]] = Contract(c["id"], interval="yearly")
+    (c,) = build_contracts(rows, store, today=TODAY)
+    assert c["interval"] == "yearly" and c["status"] == status
+
+
 def test_pot_coverage():
     acc = {"id": "u1", "iban": "DE89370400440532013000", "name": "Spar", "savings": True}
     key = account_key(acc)
