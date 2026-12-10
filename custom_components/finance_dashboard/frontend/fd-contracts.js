@@ -192,7 +192,6 @@ h3 { margin: 0 0 4px; font-size: var(--fd-fs-sub); font-weight: 500; }
 .fb select { flex: 0 1 auto; min-width: 0; max-width: 100%; min-height: var(--fd-touch); padding: 0 8px; border: 1px solid var(--fd-line); border-radius: var(--fd-r-md); background: var(--fd-page); color: var(--fd-t1); font: inherit; }
 .cnt { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: var(--fd-r-pill); background: var(--fd-a-fill); color: var(--fd-on-accent); font-size: var(--fd-fs-cap); }
 .fcount { margin: 4px 0 6px; }
-[hidden] { display: none !important; }
 .afl { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px; }
 .afc { padding: 0 8px 0 14px; border-color: var(--fd-a500); background: var(--fd-a50); color: var(--fd-a900); }
 .afc span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -147,7 +147,6 @@ input[type=range] { width: 100%; min-height: var(--fd-touch); accent-color: var(
   .nav .chip-btn { justify-content: flex-start; width: 100%; border-radius: var(--fd-r-md); }
   .nav .chip-btn:not([aria-current="true"]) { border-color: transparent; }
 }
-[hidden] { display: none !important; }
 .flds { flex: 1 1 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 10px; min-width: 0; }
 .f > label { display: flex; flex-direction: column; gap: 4px; }
 .f input[type=text], .f input[type=password], .f input[type=number], .flds input { flex: none; }

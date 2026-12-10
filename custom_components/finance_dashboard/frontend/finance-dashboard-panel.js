@@ -180,7 +180,6 @@ ${SHARED_CSS}
 @media (max-width: 519px) { .fd { padding: 4px 8px 16px; } }
 /* Subpages have no bottom pill: the toast sits at the bottom edge there (#154). */
 :host([sub]) { --fd-nav-h: 0px; }
-[hidden] { display: none !important; }
 #menu { display: block; color: var(--fd-t1); }
 #viewSub { min-width: 0; }
 /* A subpage fades up on a user's open (#152) instead of a hard cut. */

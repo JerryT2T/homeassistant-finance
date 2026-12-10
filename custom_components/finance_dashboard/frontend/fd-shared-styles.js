@@ -393,6 +393,8 @@ ${SCALE_TOKENS}  /* Motion (#152): one set of durations and one easing. */
 .neu { color: var(--fd-t2); }
 /* The browser shrinks <small> below the caption floor (#181). */
 small { font-size: var(--fd-fs-cap); }
+/* The hidden attribute wins over every class that sets a display (.btn, .ib, .chip-btn, ...). */
+[hidden] { display: none !important; }
 /* The one card (#154). A component only overrides spacing and may add one accent (a left
    border or a tint); border, radius, background and shadow come from here. */
 .card {

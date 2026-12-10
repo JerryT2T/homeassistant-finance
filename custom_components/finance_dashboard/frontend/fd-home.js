@@ -106,7 +106,7 @@ const CSS = `
 .pot > span { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .pot > span b { font-weight: 500; overflow-wrap: anywhere; }
 .pot > em { font-style: normal; font-size: var(--fd-fs-title); font-weight: 500; color: var(--cfg); white-space: nowrap; }
-.add { margin: -10px -10px -10px 0; color: var(--fd-t2); font-size: var(--fd-fs-figure); }
+.h > .add { margin: -10px -10px -10px 0; color: var(--fd-t2); font-size: var(--fd-fs-figure); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .band { margin: -12px -14px 12px; padding: 14px; border-radius: var(--fd-card-r) var(--fd-card-r) 0 0; background: var(--cbg); }
 .band .big { font-size: var(--fd-fs-hero); }

@@ -249,6 +249,31 @@ def test_control_look_alikes_stay_gone() -> None:
     assert 'class="btn" data-act="planwizard"' in _src("fd-budget-plan.js")
 
 
+def test_hidden_attribute_hides_every_control() -> None:
+    """#153: .btn and friends set a display, which beats the browser's own [hidden] rule.
+
+    Without the shared rule "Skip" showed on the last open question.
+    """
+    rules = _flat_rules(_src("fd-shared-styles.js"))
+    assert ("[hidden]", "display: none !important;") in [(s, b.strip()) for s, b in rules]
+    assert "${window._fd.SHARED_CSS}" in _src("fd-questions.js")
+
+
+def test_local_rules_do_not_restyle_control_modifiers() -> None:
+    """#153: a bare `.add { … }` in a component also hits every shared `.chip-btn.add`."""
+    shared = _src("fd-shared-styles.js")
+    modifiers = {
+        m for sel, _ in _flat_rules(shared) for m in re.findall(rf"{CONTROLS}\.([\w-]+)", sel)
+    }
+    assert {"add", "ghost", "text", "danger", "sm", "inline"} <= modifiers
+    for path in sorted(FRONTEND.glob("*.js")):
+        if path.name == "fd-shared-styles.js" or "SHARED_CSS" not in path.read_text("utf-8"):
+            continue
+        for sel, _ in _flat_rules(path.read_text(encoding="utf-8")):
+            own = re.fullmatch(r"\.([\w-]+)(?:[:\[].*)?", sel)
+            assert not own or own.group(1) not in modifiers, f"{path.name}: scope {sel}"
+
+
 def test_every_control_is_a_44px_target() -> None:
     """#153: no control shrinks its target, whatever its look."""
     shared = _src("fd-shared-styles.js")
