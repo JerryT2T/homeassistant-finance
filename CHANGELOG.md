@@ -2,6 +2,16 @@
 
 All notable changes to the Finance will be documented in this file.
 
+## [0.50.1] — 2026-12-10
+
+### Fixed
+- The leeway no longer treats the whole income as free while the household plan has no costs: your known contracts count as fixed costs, and the start page asks you to add costs to the plan
+- "Fixed costs covered" compares your income with your contracts while the plan has no costs, and stays silent when nothing is known
+- Fixed costs no longer read 0 after a Home Assistant restart
+- Refund questions no longer pair unrelated bookings such as insurance premiums or drugstore purchases, and never ask about the same bill twice
+- The year view shows no monthly budget while the plan has no costs
+- No more deprecation warning about `via_device` in the Home Assistant log
+
 ## [0.50.0] — 2026-12-10
 
 ### Added

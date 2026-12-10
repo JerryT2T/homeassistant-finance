@@ -143,7 +143,7 @@ def _month_budget(
     person: str | None,
     split_options: tuple | None = None,
 ) -> float | None:
-    """That month's planned spending of the scope; ``None`` without a plan (A4).
+    """That month's planned spending of the scope; ``None`` without planned costs (A4).
 
     The bar it is compared with counts every expense of the scope, pocket money
     included, so the budget must too: a person's own costs plus the free money
@@ -152,8 +152,8 @@ def _month_budget(
     person's minus is paid from the other's plus. Comparing against planned
     costs alone made every month "over".
     """
-    if plan is None or plan.is_empty():
-        return None
+    if plan is None or not any(p.effective_amount(month, year) for p in plan.positions):
+        return None  # an income alone plans no spending: the whole salary is no budget
     try:
         results = plan_split(plan, month, year, split_options)
     except Exception:  # noqa: BLE001 - a broken split must not break the year view

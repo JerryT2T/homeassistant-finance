@@ -935,6 +935,30 @@ async def test_plaintext_cache_migrates_into_ledger_and_is_deleted():
     assert str(mgr._last_refresh).startswith("2026-03-01")
 
 
+@pytest.mark.asyncio
+async def test_recurring_costs_are_known_right_after_a_restart():
+    """The patterns are not stored: without a detection at startup every fixed
+    cost read 0 from a restart until the next bank refresh."""
+    mgr = _manager([], [_account("u1", "DE111")], FakeClient())
+    mgr._credential_manager.async_initialize = AsyncMock()
+    rows = [
+        {
+            "transactionId": f"rent{m}", "bookingDate": f"2026-{m:02d}-01",
+            "valueDate": f"2026-{m:02d}-01", "creditorName": "Vermieter GmbH",
+            "transactionAmount": {"amount": "-800.00", "currency": "EUR"}, "_status": "booked",
+        }
+        for m in (1, 2, 3)
+    ]
+    mgr._transaction_store = FakeStore()
+    mgr._transaction_store._data = {"tx_by_account": {"u1": rows}, "balances": {}}
+    with patch("custom_components.finance_dashboard.credential_manager.CredentialManager",
+               return_value=mgr._credential_manager), patch(
+        "custom_components.finance_dashboard.categorizer.TransactionCategorizer",
+        return_value=mgr._categorizer):
+        await mgr.async_initialize()
+    assert [p["creditor"] for p in mgr._recurring_patterns] == ["vermieter gmbh"]
+
+
 # ---------------------------------------------------------------------------
 # Identity for IBAN-less accounts
 # ---------------------------------------------------------------------------

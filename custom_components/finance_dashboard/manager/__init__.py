@@ -425,8 +425,11 @@ class FinanceDashboardManager(
             overrides = await self._async_load_transfer_overrides()
         except Exception:
             _LOGGER.debug("Transfer overrides unavailable at startup", exc_info=True)
-        self._derive_from_ledger(overrides)
+        derived = self._derive_from_ledger(overrides)
         await self._async_refresh_contract_categories()
+        # Never stored: without this, every fixed cost read 0 from a restart
+        # until the next bank refresh.
+        self._detect_recurring(derived)
         _LOGGER.info(
             "Loaded %d ledger transactions (last refresh: %s, balances: %d)",
             len(self._transactions),

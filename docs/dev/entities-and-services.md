@@ -284,11 +284,17 @@ Home screen (`api/home.py`, `home.py`, `pots.py`, `cycle.py`):
   and has income: `budget` = the pocket money the configured split leaves the person
   (`household.plan_split`, so after their part of the shared costs and their own ones) + their own
   buffers, never below 0; `spent` = own booked
-  expenses in the cycle except categories an own fixed position already covers. `source: "history"`
+  expenses in the cycle except categories an own fixed position already covers. `source: "contracts"`
+  when that plan has an income but no costs: `budget` = the same income less the monthly cost of the
+  person's contracts and their part of the shared ones (also sent as `income` and `fixed`), `spent` =
+  everything else of their own plus their part of the other shared spending. `source: "history"`
   otherwise: `budget` = own income booked in the cycle (previous cycle if none yet; `income_window`
   `current` | `previous` says which), `spent` = all own booked expenses. `remaining = budget - spent`; transfers, chain bookings and pending items
   are excluded. The key is absent in the household view. (Demo payloads do not carry the new
   fields yet.)
+  Horizons `cycle` / `year`: `fixed_costs_covered` (bool, `null` = unknown) compares the cycle's income
+  with the plan's fixed costs, or with the known contracts while the plan names no costs;
+  `plan_costs: false` says that it names none (absent without a plan).
   `cycle` also carries `household_start` / `household_end`, the household's cycle that
   `/household_summary` counts (in the person view `start` / `end` are the person's own cycle).
   Household view only: `unassigned {income, expenses}` = the cycle's booked money on accounts

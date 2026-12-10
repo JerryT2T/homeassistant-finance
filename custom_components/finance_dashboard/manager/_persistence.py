@@ -334,18 +334,22 @@ class PersistenceMixin:
             overrides = await self._async_load_transfer_overrides()
             derived = self._derive_from_ledger(overrides)
             await self._async_refresh_contract_categories()
-            try:
-                from ..counted import counted_transactions
-                from ..recurring import detect_recurring
-
-                self._recurring_patterns = detect_recurring(
-                    counted_transactions(derived, self._accounts)
-                )
-            except Exception:
-                _LOGGER.exception("Recurring detection failed — skipping")
+            self._detect_recurring(derived)
             await self._persist_transactions()  # also saves the log entry
         self.schedule_ai_categorization()
         return {**result, "transaction_count": len(derived)}
+
+    def _detect_recurring(self, transactions: list[dict[str, Any]]) -> None:
+        """Monthly payments of the counted bookings; a failure keeps the last known ones."""
+        try:
+            from ..counted import counted_transactions
+            from ..recurring import detect_recurring
+
+            self._recurring_patterns = detect_recurring(
+                counted_transactions(transactions, self._accounts)
+            )
+        except Exception:
+            _LOGGER.exception("Recurring detection failed — skipping")
 
     # -- imported booking history (#121) ----------------------------------
 
@@ -375,15 +379,7 @@ class PersistenceMixin:
         overrides = await self._async_load_transfer_overrides()
         derived = self._derive_from_ledger(overrides)
         await self._async_refresh_contract_categories()
-        try:
-            from ..counted import counted_transactions
-            from ..recurring import detect_recurring
-
-            self._recurring_patterns = detect_recurring(
-                counted_transactions(derived, self._accounts)
-            )
-        except Exception:
-            _LOGGER.exception("Recurring detection failed - skipping")
+        self._detect_recurring(derived)
         await self._persist_transactions()
 
     async def async_commit_history_import(

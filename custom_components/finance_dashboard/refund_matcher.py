@@ -8,7 +8,8 @@ expense(s): pure functions over the booking list, no I/O, no clock, no AI.
 Signals, strongest first:
 
 - **Service dates in the remittance** ("KV-LSTG. 12.08.2026"): every cited
-  date points at an expense of that day.
+  date points at an expense of that day. Some insurers write the day of their
+  own settlement there, so a date only counts when the amounts fit too.
 - **Amount**: the refund equals one open expense (full) or the sum of a few
   (subset sum); a refund below an expense refunds it in part.
 - **Payee**: the refund comes from an insurer / health fund; the expense goes
@@ -42,6 +43,8 @@ WINDOW_DAYS = 56  # up to 8 weeks between the bill and the refund
 CONFIDENT = 0.7  # at or above: applied without asking
 NAME_ONLY_CAP = 0.6  # payer looks like an insurer but the text does not say "bills"
 PROPOSAL_MIN = 0.35  # below: not even worth a question
+COVER_MIN = 0.8  # a cited bill explains a refund only if it accounts for this much of it
+SHARE_MIN = 0.2  # with Beihilfe a tariff pays 20 %; a smaller part of a bill is no match
 MAX_POOL = 12  # subset-sum search is bounded: C(12, k) stays small
 MAX_SUBSET = 4
 MAX_OTHERS = 200  # pick list of a refund card: searchable client-side, bounded payload
@@ -63,10 +66,16 @@ _NOT_A_REFUND = re.compile(
 _EVIDENCE = re.compile(r"leistung|erstattung|kostenerstattung|abrechnung", re.IGNORECASE)
 _INSURER_NAME = re.compile(r"kranken|versicher|assekuranz|beihilfe", re.IGNORECASE)
 _MEDICAL = re.compile(
-    r"(?<![a-zäöüß])(dr\.?|prof\.?|arzt|ärzt\w*|praxis|apotheke|klinik\w*|krankenhaus|physio\w*"
+    r"(?<![a-zäöüß])((?:dr|prof)(?![a-zäöüß])|professor|arzt|ärzt\w*|praxis|apotheke|klinik\w*|krankenhaus|physio\w*"
     r"|zahn\w*|therap\w*|labor|augen\w*|optik\w*|ortho\w*|radiolog\w*|hausarzt|facharzt"
     r"|sanitätshaus|hörakustik\w*|med\.|mvz|heilprakt\w*|psycho\w*)",
     re.IGNORECASE,
+)
+# An expense to an insurer is a premium; bank names get cut ("Techniker Krankenkas").
+_PREMIUM = re.compile(r"krankenkas|krankenvers|techniker\s+kr|assekuranz", re.IGNORECASE)
+# Drugstores count as health spending, but no insurer pays them back.
+_DRUGSTORE = re.compile(
+    r"(?<![a-zäöüß0-9])(dm|rossmann|budni\w*|drogerie\w*)(?![a-zäöüß0-9])", re.IGNORECASE
 )
 
 
@@ -163,12 +172,23 @@ def is_refund_source(txn: dict[str, Any]) -> bool:
 
 
 def is_medical_expense(txn: dict[str, Any], labels: dict[str, list[str]] | None = None) -> bool:
-    """An outgoing booking that insurance may pay back."""
+    """An outgoing booking that insurance may pay back.
+
+    The label ``refundable`` always decides. Without it a premium to an
+    insurer and a drugstore purchase are no bills, whatever their category.
+    """
     if amount_of(txn) >= 0:
         return False
     if LABEL_REFUNDABLE in ((labels or {}).get(ref_id(txn)) or ()):
         return True
-    return txn.get("category") == "health" or bool(_MEDICAL.search(_payee(txn)))
+    name = _payee(txn)
+    if INSURER.search(name) or _PREMIUM.search(name):
+        return False  # also "Zahnzusatzversicherung"
+    if _MEDICAL.search(name):
+        return True
+    if _DRUGSTORE.search(name):
+        return False
+    return txn.get("category") == "health"
 
 
 def cited_dates(text: str, around: date) -> list[date]:
@@ -228,8 +248,12 @@ def _match_one(
     refund: dict[str, Any],
     pool: list[dict[str, Any]],
     open_c: dict[str, int],
+    twins: int = 1,
 ) -> tuple[dict[str, int], float, str]:
-    """Best allocation of one refund over ``pool``: ``(cents per expense, confidence, why)``."""
+    """Best allocation of one refund over ``pool``: ``(cents per expense, confidence, why)``.
+
+    ``twins``: how many refunds of this very amount are still to be matched.
+    """
     amount_c = _cents(amount_of(refund))
     rday = effective_day(refund)
     if rday is None:
@@ -257,15 +281,27 @@ def _match_one(
                 picked.append(hits[0])
         if picked:
             alloc = _fill(amount_c, [(ref_id(t), open_c[ref_id(t)]) for t in picked])
-            score = _score_cited(sum(alloc.values()), amount_c, len(wanted), len(picked))
-            return alloc, score, "service_date"
+            covered, bills = sum(alloc.values()), sum(open_c[ref_id(t)] for t in picked)
+            # 240 EUR are no refund of the 8 EUR spent on the cited day: then
+            # the date says nothing. A very small part of a bill (a deductible,
+            # or pure chance) is only asked about.
+            if covered >= COVER_MIN * amount_c:
+                score = _score_cited(covered, amount_c, len(wanted), len(picked))
+                if amount_c < SHARE_MIN * bills:
+                    score = min(score, 0.45)
+                return alloc, score, "service_date"
 
     # 2. amount: one expense in full, else a small subset adding up exactly
     by_age = sorted(near, key=lambda t: effective_day(t) or date.min, reverse=True)
     single = [t for t in by_age if open_c[ref_id(t)] == amount_c]
     if single:
-        # the same amount twice (two identical bills) cannot be told apart
-        return {ref_id(single[0]): amount_c}, 0.85 if len(single) == 1 else 0.5, "amount"
+        if len(single) == 1:
+            return {ref_id(single[0]): amount_c}, 0.85, "amount"
+        if twins >= len(single) and len({_payee(t).casefold() for t in single}) == 1:
+            # the same bill again and again, and as many refunds: each has its own
+            return {ref_id(single[-1]): amount_c}, 0.75, "amount"
+        # two bills of the same amount cannot be told apart
+        return {ref_id(single[0]): amount_c}, 0.5, "amount"
     pool_small = by_age[:MAX_POOL]
     found: list[tuple[str, ...]] = []
     for size in range(2, MAX_SUBSET + 1):
@@ -278,9 +314,13 @@ def _match_one(
         return {k: open_c[k] for k in found[0]}, 0.75 if len(found) == 1 else 0.5, "subset"
 
     # 3. partial: a smaller refund against the one open bigger bill
-    bigger = [t for t in by_age if open_c[ref_id(t)] > amount_c]
-    if bigger:
-        return {ref_id(bigger[0]): amount_c}, 0.55 if len(bigger) == 1 else 0.4, "partial"
+    # (several could all be meant: picking one would be a guess, so nothing is asked)
+    bigger = [
+        t for t in by_age
+        if open_c[ref_id(t)] > amount_c and amount_c >= SHARE_MIN * open_c[ref_id(t)]
+    ]
+    if len(bigger) == 1:
+        return {ref_id(bigger[0]): amount_c}, 0.55, "partial"
     return {}, 0.0, ""
 
 
@@ -326,25 +366,37 @@ def analyse(
         key=lambda t: (effective_day(t), ref_id(t)),
     )
     proposals: list[dict[str, Any]] = []
-    for refund in refunds:
-        rid = ref_id(refund)
-        alloc_c, score, why = _match_one(refund, pool, open_c)
-        if not alloc_c or score < PROPOSAL_MIN:
-            continue
-        alloc = {k: v / 100 for k, v in alloc_c.items()}
+
+    def _twins(refund: dict[str, Any]) -> int:
+        return sum(
+            1 for r in refunds
+            if _cents(amount_of(r)) == _cents(amount_of(refund)) and ref_id(r) not in allocations
+        )
+
+    def apply(refund: dict[str, Any], *, propose: bool) -> bool:
+        """Match one refund; whether it is settled (an unsure one only with ``propose``)."""
+        alloc_c, score, why = _match_one(refund, pool, open_c, _twins(refund))
         if not has_evidence(refund):
             score = min(score, NAME_ONLY_CAP)  # an insurer's name alone only proposes
-        if score < PROPOSAL_MIN:
-            continue
+        if not alloc_c or score < PROPOSAL_MIN or (score < CONFIDENT and not propose):
+            return False
+        rid, alloc = ref_id(refund), {k: v / 100 for k, v in alloc_c.items()}
         if score >= CONFIDENT:
             allocations[rid] = alloc
             confidence[rid] = score
-            for eid, cents in alloc_c.items():
-                open_c[eid] -= cents
         else:
             proposals.append(
                 {"refund": rid, "allocation": alloc, "confidence": score, "reason": why}
             )
+        for eid, cents in alloc_c.items():
+            open_c[eid] -= cents
+        return True
+
+    # The certain ones first; a proposal then reserves its bill too, so two
+    # questions never ask about the same money.
+    unsure = [r for r in refunds if not apply(r, propose=False)]
+    for refund in unsure:
+        apply(refund, propose=True)
     return {"allocations": allocations, "proposals": proposals, "confidence": confidence}
 
 

@@ -116,6 +116,12 @@ def test_household_year_budget_pays_one_persons_minus_from_the_others_plus():
     plan.upsert_position(CostPosition(id="debt", name="debt", owner=OWNER_SHARED, amount=5000.0))
     assert _month_budget(plan, 11, 2026, "household", None) == plan.cost_grand_total(11, 2026)
 
+    # A plan that holds the incomes only plans no spending.
+    for pid in ("rent", "car", "phone", "debt"):
+        plan.remove_position(pid)
+    assert _month_budget(plan, 11, 2026, "household", None) is None
+    assert _month_budget(plan, 11, 2026, "person", "Anna") is None
+
 
 def test_outliers_admin_only_with_owner_fields(world):
     admin = _year(world)["outliers"]
