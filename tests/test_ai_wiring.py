@@ -307,12 +307,15 @@ def _agent_hass(features, *, ai_task=False):
     """Only ``conversation.process`` is registered (plus AI Task on request)."""
     hass = MagicMock()
     hass.data = {}
-    services = {("conversation", "process")} | ({("ai_task", "generate_data")} if ai_task else set())
+    services = {("conversation", "process")}
+    if ai_task:
+        services.add(("ai_task", "generate_data"))
     hass.services.has_service.side_effect = lambda d, s: (d, s) in services
     hass.services.async_call = AsyncMock(
         return_value={"response": {"speech": {"plain": {"speech": "spoken"}}}, "data": "task"}
     )
-    state = None if features is None else SimpleNamespace(attributes={"supported_features": features})
+    state = SimpleNamespace(attributes={"supported_features": features})
+    state = None if features is None else state
     hass.states.get.side_effect = lambda entity: state if entity == AGENT else None
     return hass
 

@@ -280,7 +280,10 @@ async def test_new_bank_full_flow(flow_cls, cred):
             SimpleNamespace(remote="192.0.2.10", headers={"User-Agent": "Mozilla/5.0 (Test)"}),
             {"psu_ip": "192.0.2.10", "psu_ua": "Mozilla/5.0 (Test)"},
         ),
-        (SimpleNamespace(remote="192.0.2.10", headers={}), {"psu_ip": "192.0.2.10", "psu_ua": None}),
+        (
+            SimpleNamespace(remote="192.0.2.10", headers={}),
+            {"psu_ip": "192.0.2.10", "psu_ua": None},
+        ),
         (
             SimpleNamespace(remote=None, headers={"User-Agent": "x"}),
             {"psu_ip": None, "psu_ua": None},

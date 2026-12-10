@@ -38,8 +38,8 @@ notifications off, and the contract store keeps their markers.
 Delivery
 --------
 * HA event ``finance_dashboard_exception``. Payload: ``kind``, ``person``
-  (owner, ``"shared"`` or ``""`` while nobody is assigned), ``merchant`` (display name), ``amount`` (rounded,
-  allowed because ``events.py`` events carry amounts too), ``date``. Never an
+  (owner, ``"shared"`` or ``""`` while nobody is assigned), ``merchant``
+  (display name), ``amount`` (rounded, allowed because ``events.py`` events carry amounts too), ``date``. Never an
   IBAN or account number.
 * ``persistent_notification`` is visible to every HA user, so it is generic:
   kind + person, and the merchant only for shared items - by the booking's own

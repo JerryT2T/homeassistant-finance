@@ -413,8 +413,11 @@ def test_list_date_of_a_paypal_row():
     assert effective_date_str(pp_line(-5, 7, "Shop")) == "2026-04-07"
 
 
-def test_no_direct_booking_date_read_outside_tx_dates():
-    """AST lint: ``x.get("bookingDate")`` / ``x["bookingDate"]`` only in ``tx_dates.py``."""
+RAW_DATES = {"bookingDate", "bookingDateTime", "valueDate", "valueDateTime", "transactionDate"}
+
+
+def test_no_direct_bank_date_read_outside_tx_dates():
+    """AST lint: ``x.get("bookingDate")`` / ``x["valueDate"]`` ... only in ``tx_dates.py``."""
     root = Path(__file__).parent.parent / "custom_components" / "finance_dashboard"
     offenders = []
     for path in root.rglob("*.py"):
@@ -427,12 +430,12 @@ def test_no_direct_booking_date_read_outside_tx_dates():
                 and node.func.attr == "get"
                 and node.args
                 and isinstance(node.args[0], ast.Constant)
-                and node.args[0].value == "bookingDate"
+                and node.args[0].value in RAW_DATES
             )
             is_item = (
                 isinstance(node, ast.Subscript)
                 and isinstance(node.slice, ast.Constant)
-                and node.slice.value == "bookingDate"
+                and node.slice.value in RAW_DATES
                 and isinstance(node.ctx, ast.Load)
             )
             if is_get or is_item:
