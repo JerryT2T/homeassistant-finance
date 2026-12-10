@@ -385,10 +385,12 @@ def detect_price_increases(
     counts only when the contracts page would ask about it too
     (``questions._price_open``: the last payment differs after a steady price,
     nobody answered it yet, the amount is not fixed by the user), so amounts
-    that always vary never raise it. The id holds the series and the new
-    price: a second increase is news again.
+    that always vary never raise it; nor does one doubled or catch-up
+    instalment (``recurring.is_catch_up``). The id holds the series and the
+    new price: a second increase is news again.
     """
     from .questions import _price_open
+    from .recurring import is_catch_up
 
     out = []
     for c in contracts:
@@ -399,6 +401,7 @@ def detect_price_increases(
             or c.get("direction", "out") != "out"
             or not pc.get("increase")
             or not pc.get("date")
+            or is_catch_up(c.get("amounts") or [])
         ):
             continue
         try:

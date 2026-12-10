@@ -16,6 +16,8 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+from .recurring import ANSWER_NEW_PRICE, ANSWER_ONE_OFF, price_level
+
 WEEKLY_QUESTIONS = 10
 SAMPLE_DATES = 3
 MAX_BOOKINGS = 8
@@ -107,7 +109,29 @@ QUESTION_CONTRACT = "contract"
 QUESTION_PRICE = "price"
 MAX_CONTRACT_QUESTIONS = 5  # per week, before the merchant questions
 PRICE_QUESTION_DAYS = 60  # a price jump older than this is no longer news
-STEADY_PRICE_SPREAD = 1.01  # as recurring.STEADY_PRICE_SPREAD
+STEADY_PAYMENTS = 3  # a price among others needs this many payments to be one
+
+
+def _steady_price(
+    dates: list[str], amounts: list[float], stored: dict[str, Any]
+) -> float | None:
+    """The price the payments before the last one kept, else None: amounts
+    that always vary have no "price". Only the latest price level counts, so
+    a second step is asked about too. A price the user confirmed is one from
+    its first payment on; a payment he called one-off is left out."""
+    paid = list(zip(dates, amounts, strict=False))[:-1]
+    day, answer = stored.get("price_reviewed"), stored.get("price_answer")
+    if day and answer == ANSWER_ONE_OFF:
+        paid = [(d, a) for d, a in paid if d != day]
+    before = [a for _d, a in paid]
+    level = price_level(before)
+    if day and answer == ANSWER_NEW_PRICE:
+        since = [a for d, a in paid if d >= day]
+        if since and len(level) >= len(since):
+            return level[-1]
+    if len(level) < (2 if len(level) == len(before) else STEADY_PAYMENTS):
+        return None
+    return level[-1]
 
 
 def _price_open(c: dict[str, Any], today: date) -> bool:
@@ -119,9 +143,9 @@ def _price_open(c: dict[str, Any], today: date) -> bool:
     stored = (c.get("contract") or {}).get("stored") or {}
     if stored.get("price_reviewed") == pc["date"] or stored.get("plan_mode") == "fixed":
         return False  # answered, or the user fixed the amount himself
-    # only a jump after a steady price: amounts that always vary have no "price"
-    before = [abs(a) for a in (c.get("amounts") or [])[:-1]]
-    if len(before) < 2 or max(before) > min(before) * STEADY_PRICE_SPREAD:
+    amounts = [abs(a) for a in c.get("amounts") or []]
+    steady = _steady_price(dates, amounts, stored)
+    if steady is None or round(steady, 2) == round(amounts[-1], 2):
         return False
     return (today - date.fromisoformat(pc["date"])).days <= PRICE_QUESTION_DAYS
 

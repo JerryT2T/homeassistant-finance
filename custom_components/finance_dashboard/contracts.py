@@ -48,9 +48,13 @@ from .contract_kind import (
     kind_defaults,
 )
 from .recurring import (
+    ANSWER_NEW_PRICE,
+    ANSWER_ONE_OFF,
     INTERVALS,
     IRREGULAR_INTERVALS,
     PLAN_MODE_FIXED,
+    PLAN_MODE_LAST,
+    PLAN_MODE_MEDIAN,
     PLAN_MODES,
     SERIES_DATE_TOLERANCE_DAYS,
     SPLIT_MODES,
@@ -60,6 +64,7 @@ from .recurring import (
     add_months,
     add_period,
     detect_series,
+    is_catch_up,
 )
 from .series_confidence import REASON_OWN_NAME, own_name_contract
 from .settlement import MAX_MANUAL as MAX_MANUAL_SETTLEMENTS
@@ -89,7 +94,7 @@ _FALLBACK_DEFAULTS = SUBSCRIPTION_DEFAULTS
 
 
 # Fields a bad stored value of must never cost the contract terms (QA #113, Codex #116).
-_ADD_ONS = ("labels", "settlements", "usage_based", "cancelled_to")
+_ADD_ONS = ("labels", "settlements", "usage_based", "cancelled_to", "price_answer")
 
 REVIEW_CONTRACT = "contract"
 REVIEW_NOT_CONTRACT = "not_contract"
@@ -148,6 +153,7 @@ class Contract:
     display_name: str | None = None  # the user's name for it (#117 A)
     interval: str | None = None  # None = the detected rhythm (#117 A)
     price_reviewed: str | None = None  # date of the price step the user answered (#117 G)
+    price_answer: str | None = None  # what he answered: ANSWER_NEW_PRICE / ANSWER_ONE_OFF
     cancelled_to: str | None = None  # "gekündigt zum": the contract's last day (#157)
 
     _FIELDS = (
@@ -171,6 +177,7 @@ class Contract:
         "display_name",
         "interval",
         "price_reviewed",
+        "price_answer",
         "cancelled_to",
     )
 
@@ -279,6 +286,8 @@ def _validate(d: dict[str, Any]) -> None:
         except ValueError as err:
             raise ContractError("invalid_price_reviewed", "Must be YYYY-MM-DD") from err
         d["price_reviewed"] = str(d["price_reviewed"])
+    if d["price_answer"] is not None and d["price_answer"] not in PRICE_ANSWERS:
+        raise ContractError("invalid_price_answer", "Unknown price answer")
     if d["cancelled_to"] is not None:
         try:
             date.fromisoformat(str(d["cancelled_to"]))
@@ -290,8 +299,9 @@ def _validate(d: dict[str, Any]) -> None:
 
 
 ANSWER_COINCIDENCE = "coincidence"
-ANSWER_NEW_PRICE = "new_price"
-ANSWER_ONE_OFF = "one_off"
+PRICE_ANSWERS = (ANSWER_NEW_PRICE, ANSWER_ONE_OFF)
+# plan modes earlier versions stored with a price answer, freezing the plan
+_ANSWERED_MODES = (PLAN_MODE_LAST, PLAN_MODE_MEDIAN)
 
 
 def answer_fields(qtype: str, answer: str, item: dict[str, Any]) -> dict[str, Any]:
@@ -300,8 +310,11 @@ def answer_fields(qtype: str, answer: str, item: dict[str, Any]) -> dict[str, An
 
     ``contract``: a kind confirms the candidate (the suggested kind is kept
     as ``null`` so a better suggestion still applies), ``coincidence`` is
-    "Kein Vertrag". ``price``: a new price follows the last payment, a one-off
-    amount is ignored by the median; either way the step is marked answered.
+    "Kein Vertrag". ``price``: the answer is stored with the date of the step
+    and read by the automatic plan amount (a new price counts from that
+    payment on, a one-off payment is left out); the plan mode stays automatic,
+    so later price steps still count. ``last`` / ``median``, which such an
+    answer used to store, go back to automatic.
     """
     if qtype == "contract":
         if answer == ANSWER_COINCIDENCE:
@@ -319,11 +332,10 @@ def answer_fields(qtype: str, answer: str, item: dict[str, Any]) -> dict[str, An
         stored = (item.get("contract") or {}).get("stored") or {}
         if stored.get("plan_mode") == PLAN_MODE_FIXED:  # the user's fixed amount stays
             return {"price_reviewed": pc["date"]}
-        return {
-            "plan_mode": "last" if answer == ANSWER_NEW_PRICE else "median",
-            "plan_fixed_amount": None,
-            "price_reviewed": pc["date"],
-        }
+        fields = {"price_reviewed": pc["date"], "price_answer": answer}
+        if stored.get("plan_mode") in _ANSWERED_MODES:
+            fields["plan_mode"] = None
+        return fields
     raise ContractError("invalid_answer", "Unknown question type")
 
 
@@ -500,9 +512,12 @@ class ContractStore:
                 "plan_mode": c.plan_mode,
                 "plan_fixed_amount": c.plan_fixed_amount,
                 "settlements": list(c.settlements or ()),
+                "interval": c.interval,
+                "price_reviewed": c.price_reviewed,
+                "price_answer": c.price_answer,
             }
             for sid, c in self.contracts.items()
-            if c.plan_mode or c.settlements
+            if c.plan_mode or c.settlements or c.interval or c.price_answer
         }
 
 
@@ -762,6 +777,17 @@ def _live_merges(store: ContractStore, structure: Any) -> dict[str, list[str]] |
     }
 
 
+def _confirmed_ids(store: ContractStore) -> set[str]:
+    """Detected contracts the user confirmed or edited: these stay listed when
+    a late or unusual payment breaks their series."""
+    manual = getattr(store, "manual", {})
+    return {
+        sid
+        for sid, c in store.contracts.items()
+        if sid not in manual and not c.is_empty() and c.review != REVIEW_NOT_CONTRACT
+    }
+
+
 def build_contracts(
     transactions: list[dict[str, Any]],
     store: ContractStore,
@@ -791,6 +817,7 @@ def build_contracts(
         splits=structure.splits if structure else None,
         assignments=structure.assignments if structure else None,
         external_ids=set(getattr(store, "manual", {})),
+        confirmed_ids=_confirmed_ids(store),
     )
     out: list[dict[str, Any]] = []
     for s in series_list:
@@ -895,6 +922,7 @@ def _manual_series(
         "previous_amount": None,
         "amounts": [],
         "dates": [],
+        "streams": [],
         "next_expected": due.isoformat() if due else None,
         "expected_amount": -amount,
         "plan_mode": PLAN_MODE_FIXED,
@@ -1009,6 +1037,11 @@ def _contract_view(s: dict[str, Any], c: Contract, today: date) -> dict[str, Any
             today,
         )
         days_left = (deadline - today).days
+    # one doubled instalment is no price increase, unless the user said it is one
+    confirmed_price = bool(pc) and c.price_reviewed == pc["date"] and (
+        c.price_answer == ANSWER_NEW_PRICE or c.plan_mode == PLAN_MODE_LAST
+    )
+    catch_up = is_catch_up(s["amounts"]) and not confirmed_price
     status = s["status"]
     next_expected = s.get("next_expected")
     cancelled = None
@@ -1065,7 +1098,12 @@ def _contract_view(s: dict[str, Any], c: Contract, today: date) -> dict[str, Any
         "days_until_deadline": days_left,
         "notice_due_soon": days_left is not None and 0 <= days_left <= NOTICE_EVENT_WINDOW_DAYS,
         "special_termination_available": bool(
-            has_notice and pc and pc["increase"] and special_checked and not cancelled
+            has_notice
+            and pc
+            and pc["increase"]
+            and special_checked
+            and not cancelled
+            and not catch_up
         ),
         "monthly_total": round(annual_total / 12, 2),
         "monthly_equivalent": round(s["annual_cost"] / 12, 2),  # the advance plan alone

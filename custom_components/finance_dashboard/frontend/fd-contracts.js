@@ -401,17 +401,45 @@ function planAmount(amounts, mode, fixed) {
   if (mode === "last") return r2(m[m.length - 1]);
   if (mode === "median") return r2(median(m));
   if (mode === "highest" || mode === "fixed") return r2(Math.max(...m));  // fixed without amount: like the server
-  const last = r2(m[m.length - 1]);
-  let tail = 0;
-  for (let i = m.length - 1; i >= 0 && r2(m[i]) === last; i--) tail++;
-  const before = m.slice(0, m.length - tail);
-  if (before.length) {
-    const base = median(before);
-    if (tail >= 2 && r2(base) !== last) return last;
-    const steady = Math.max(...before) <= Math.min(...before) * 1.01;
-    if (tail === 1 && steady && base && last / base > 0.5 && last / base < 1.8) return last;
+  const w = m.slice(-12);
+  const paid = w.map(r2);
+  const n = paid.length;
+  if (n >= 2 && paid[n - 1] === paid[n - 2]) return paid[n - 1];
+  let start = -1;
+  for (let i = n - 1; i > 0 && start < 0; i--) if (paid[i] === paid[i - 1]) start = i;
+  if (start < 0) return r2(median(w));
+  while (start > 0 && paid[start - 1] === paid[start]) start--;
+  const base = w.slice(start, -1);
+  const usual = median(base);
+  const steady = Math.max(...base) <= Math.min(...base) * 1.01;
+  const ratio = usual ? w[n - 1] / usual : 0;
+  if (steady && ratio > 0.5 && ratio < 1.8) return paid[n - 1];
+  return r2(median(w.slice(start)));
+}
+
+// Mirrors recurring._answered_amounts: what a "new price" / "one-off" answer leaves for the automatic plan.
+function answeredAmounts(amounts, dates, stored) {
+  const day = stored && stored.price_reviewed;
+  const answer = stored && stored.price_answer;
+  if (!day || !amounts || !dates) return amounts;
+  if (answer === "one_off") {
+    const kept = amounts.filter((_, i) => dates[i] !== day);
+    return kept.length ? kept : amounts;
   }
-  return r2(median(m));
+  if (answer === "new_price") {
+    const since = amounts.filter((_, i) => dates[i] >= day);
+    return since.length ? [since[0], ...since] : amounts;
+  }
+  return amounts;
+}
+
+// Plan amount of a contract: a merge of parallel contracts (`streams`) costs the sum of them.
+function contractPlan(c, mode, fixed) {
+  const stored = (c.contract && c.contract.stored) || {};
+  const plan = (x) => planAmount(mode === "auto" ? answeredAmounts(x.amounts, x.dates, stored) : x.amounts, mode, fixed);
+  const streams = c.streams || [];
+  if (!streams.length || (mode === "fixed" && fixed != null && fixed !== "")) return plan(c);
+  return Math.round(streams.reduce((sum, x) => sum + plan(x), 0) * 100) / 100;
 }
 
 // Typical yearly contracts a bank rarely shows as a series (#117 D). `words`
@@ -2059,7 +2087,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
   }
 
   _previewText(s) {
-    const plan = planAmount(s.c.amounts, s.d.plan_mode, s.d.plan_fixed_amount);
+    const plan = contractPlan(s.c, s.d.plan_mode, s.d.plan_fixed_amount);
     const year = plan * (PER_YEAR[s.d.interval || s.c.interval] || 12);
     return tr(s.d.plan_mode === "auto" ? "ct.plan_preview_auto" : "ct.plan_preview",
       { month: this._m(year / 12, 2), year: this._m(year, 2) });

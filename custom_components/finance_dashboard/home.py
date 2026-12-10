@@ -668,9 +668,10 @@ BENCH_MONTHLY_UNIT = "EUR/month"
 
 
 def _price_insight(contracts: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
-    """Open price increases of shared contracts, as yearly extra cost."""
+    """Open price increases of shared contracts, as yearly extra cost (one
+    doubled or catch-up instalment is none)."""
     from .questions import _price_open
-    from .recurring import INTERVALS
+    from .recurring import INTERVALS, is_catch_up
 
     out = []
     for c in contracts:
@@ -680,6 +681,7 @@ def _price_insight(contracts: list[dict[str, Any]], today: date) -> list[dict[st
             or c.get("candidate")
             or not pc.get("increase")
             or not _price_open(c, today)
+            or is_catch_up(c.get("amounts") or [])
         ):
             continue
         per_year = INTERVALS.get(str(c.get("interval")), (0, 0, 0))[1]
