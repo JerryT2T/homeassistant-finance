@@ -21,6 +21,8 @@ Ownership resolves in a fixed chain: the account's owner (person or shared) is o
 
 **Hard rule — one counting rule**: Every total reads the same bookings: `counted.counted_transactions` (no chain leg, no `transfers`, no PayPal mirror, booked and dated), then `counted.net_counted` (refunds netted into the expense's category). Period figures come from `household_summary.figures` inside the window from `household_summary.cycle_windows`. A view must not filter bookings or pick a period by itself: five rules for one ledger is what showed saving as spending. Dates go through `tx_dates` (a test forbids a direct `bookingDate` read), owners through `plan_match.resolve_owner`, a chain's id is a hash of its member bookings.
 
+**Hard rule — live Home Assistant in Edge**: Open the user's real Home Assistant in **Edge** (Claude in Chrome tools), never in the built-in browser pane: it needs the user's sign-in, and the pane shares no logins with Edge and is often hidden. If Edge shows the login page too, stay there, leave the tab open and ask for the login in Edge. The pane is for local test pages only.
+
 ## Security Model
 
 **CRITICAL — banking-grade:**
