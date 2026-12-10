@@ -1817,7 +1817,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
   <div class="opts" role="radiogroup" aria-label="${e(tr("ct.f.plan_mode"))}">${PLAN_MODES.map((m) => opt("plan_mode", m, tr(`ct.mode.${m}`), d.plan_mode)).join("")}</div>`}
   ${d.plan_mode === "fixed" ? `<label for="f-fixed">${e(tr(manual ? "ct.f.amount" : "ct.f.fixed"))}</label><input id="f-fixed" type="number" min="0" step="0.01" data-f="plan_fixed_amount" value="${e(String(d.plan_fixed_amount ?? ""))}">` : ""}
   <div class="hint" id="planprev">${e(this._previewText(s))}</div>
-  ${this._advanceNote(s.c)}
+  ${this._advanceNote(s.c) ? `<div class="hint">${e(tr("ct.total_year"))}: ${e(this._m(this._yearly(s.c)))}</div>${this._advanceNote(s.c)}` : ""}
   ${notice ? `<label for="f-start">${e(tr("ct.f.start"))}</label><input id="f-start" type="date" data-f="start" value="${e(d.start)}">
   <label for="f-term">${e(tr("ct.f.min_term"))}</label><input id="f-term" type="number" min="0" max="240" data-f="min_term_months" value="${d.min_term_months ?? ""}">
   <label for="f-ren">${e(tr("ct.f.renewal"))}</label><input id="f-ren" type="number" min="1" max="240" data-f="renewal_months" value="${d.renewal_months ?? ""}">
