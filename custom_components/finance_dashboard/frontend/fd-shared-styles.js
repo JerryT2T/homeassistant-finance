@@ -619,6 +619,54 @@ async function getLabels(hass, force = false) {
 /** Replace the cached catalogue (after create/rename/delete). */
 function setLabels(list) { _labelCache = list; }
 
+/** Language for dates: the given hass, else the panel's, else the browser's. */
+function lang(hass) {
+  const h = hass || (window._fd && window._fd._hass);
+  return (h && h.language) || navigator.language || "de";
+}
+
+/** A person's shown name. */
+function displayName(p) { return (p.display_name || "").trim() || p.name; }
+
+/** Text of `key`, plus the server's own reason when the error carries one. */
+function errDetail(e, key) {
+  const detail = (e && e.body && (e.body.detail || e.body.error)) || (e && e.message) || "";
+  return detail ? `${tSync(key)}: ${detail}` : tSync(key);
+}
+
+/** Ask the panel shell for a toast. */
+function toast(el, message, type) {
+  el.dispatchEvent(new CustomEvent("fd-toast", { bubbles: true, composed: true, detail: { message, type } }));
+}
+
+/** toast() for a full-screen layer: the panel's toast lies under it, so the layer echoes it. */
+function layerToast(el, message, type) {
+  toast(el, message, type);
+  let box = el.shadowRoot.getElementById("wtoast");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "wtoast";
+    box.setAttribute("role", "status");
+    box.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:5;"
+      + "max-width:min(360px,calc(100vw - 32px));padding:10px 16px;border-radius:12px;"
+      + "background:var(--fd-t1);color:var(--fd-card);font-size:var(--fd-fs-sub);box-shadow:var(--fd-sh2);";
+    el.shadowRoot.appendChild(box);
+  }
+  box.textContent = message;
+  box.hidden = false;
+  clearTimeout(el._wtoastT);
+  el._wtoastT = setTimeout(() => { box.hidden = true; }, 3200);
+}
+
+let _planGate = null;
+/** Plan gate (GET plan_wizard/gate), shared and cached for 60 s; null when unknown or not allowed. */
+function planGate(hass) {
+  if (!_planGate || Date.now() - _planGate.at > 60000) {
+    _planGate = { at: Date.now(), p: hass.callApi("GET", "finance_dashboard/plan_wizard/gate").catch(() => null) };
+  }
+  return _planGate.p;
+}
+
 /** Define a custom element unless something already did (reload / double load). */
 function defineOnce(name, ctor) {
   if (!customElements.get(name)) customElements.define(name, ctor);
@@ -840,6 +888,12 @@ window._fd = {
   keyOf,
   restoreFocus,
   refreshing,
+  lang,
+  displayName,
+  errDetail,
+  toast,
+  layerToast,
+  planGate,
   _hass: null,  // Set by panel shell: window._fd._hass = hass
 };
 

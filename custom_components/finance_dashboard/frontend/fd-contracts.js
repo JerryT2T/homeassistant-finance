@@ -393,7 +393,7 @@ class FdContracts extends HTMLElement {
   _m(v, dec = 0) {
     return window._fd.money(v, { dec });
   }
-  _lang() { return (this._hass && this._hass.language) || navigator.language || "de"; }
+  _lang() { return window._fd.lang(this._hass); }
   _date(iso, long = false) {
     const d = new Date(`${iso}T12:00:00`);
     if (isNaN(d)) return "";
@@ -1861,9 +1861,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
     this._qTimer = setTimeout(() => this._setSpec({ q: raw }), 200);
   }
 
-  _toast(message, type) {
-    this.dispatchEvent(new CustomEvent("fd-toast", { bubbles: true, composed: true, detail: { message, type } }));
-  }
+  _toast(message, type) { window._fd.toast(this, message, type); }
 
   _wire() {
     const sh = this.shadowRoot;

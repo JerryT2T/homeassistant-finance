@@ -82,9 +82,7 @@ class FdHistoryImport extends HTMLElement {
 
   get _isAdmin() { return !!(this._hass && this._hass.user && this._hass.user.is_admin); }
   _api(method, path, body) { return this._hass.callApi(method, `${DOMAIN}/${path}`, body); }
-  _toast(message, type = "success") {
-    this.dispatchEvent(new CustomEvent("fd-toast", { detail: { message, type }, bubbles: true, composed: true }));
-  }
+  _toast(message, type = "success") { window._fd.toast(this, message, type); }
 
   _errText(e) {
     const code = e && e.body && e.body.error;

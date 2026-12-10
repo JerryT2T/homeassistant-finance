@@ -42,7 +42,7 @@ const CONTRACT_CATS = new Set(["housing_cold", "housing_warm", "media", "finance
 const FOCUS_ATTRS = ["data-act+data-id+data-do", "data-act+data-id", "data-act+data-k", "data-act+data-target",
   "data-act+data-section", "data-act+data-i", "data-act+data-kind", "data-act", "data-v", "data-h"];
 // Person colours come from the shared palette (identity only, #180).
-const PERSON_COLORS = (window._fd && window._fd.MEMBER_COLORS) || ["var(--fd-person-a)", "var(--fd-person-b)"];
+const PERSON_COLORS = window._fd.MEMBER_COLORS;
 
 const CSS = `
 :host { display: block; }
@@ -437,9 +437,7 @@ class FdHome extends HTMLElement {
       this._renderShell();
       this._load();
       if (this._isAdmin) {
-        const gp = window._fd._planGate && Date.now() - window._fd._planGate.at < 60000 ? window._fd._planGate.p
-          : (window._fd._planGate = { at: Date.now(), p: h.callApi("GET", `${DOMAIN}/plan_wizard/gate`).catch(() => null) }).p;
-        gp.then((g) => { this._gate = g; if (this._data) this._paint(); });
+        window._fd.planGate(h).then((g) => { this._gate = g; if (this._data) this._paint(); });
       }
     }
   }
@@ -576,7 +574,7 @@ class FdHome extends HTMLElement {
   _m(v, dec) {
     return window._fd.money(v, { dec: dec ? 2 : 0 });
   }
-  _lang() { return (this._hass && this._hass.language) || navigator.language || "de"; }
+  _lang() { return window._fd.lang(this._hass); }
   _date(iso) { return new Date(`${iso}T12:00:00`); }
   _day(iso) {
     const d = this._date(iso);

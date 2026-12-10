@@ -155,7 +155,7 @@ class FdBenchmark extends HTMLElement {
     this._render();
   }
 
-  _lang() { return (this._hass && this._hass.language) || navigator.language || "de"; }
+  _lang() { return window._fd.lang(this._hass); }
 
   /** Value with its unit, e.g. "505 €/Monat" – decimals follow the magnitude of the unit. */
   _val(v, unit) {

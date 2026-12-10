@@ -35,17 +35,7 @@
 
 const OWNER_SHARED = "__shared__";
 // Person colours come from the shared palette (identity only, #180).
-const PERSON_COLORS = (window._fd && window._fd.MEMBER_COLORS) || ["var(--fd-person-a)", "var(--fd-person-b)"];
-const SKIP_CATS = { has: (k) => k === "transfers" || String(k).startsWith("income") };
-
-/** Plan gate (GET plan_wizard/gate), shared and cached for 60 s; null when unknown or not allowed. */
-function planGate(hass) {
-  const fd = window._fd;
-  if (!fd._planGate || Date.now() - fd._planGate.at > 60000) {
-    fd._planGate = { at: Date.now(), p: hass.callApi("GET", "finance_dashboard/plan_wizard/gate").catch(() => null) };
-  }
-  return fd._planGate.p;
-}
+const PERSON_COLORS = window._fd.MEMBER_COLORS;
 
 const tr = (key, vars) => window._fd.tSync(key, vars);
 
@@ -221,7 +211,7 @@ class FdBudgetPlan extends HTMLElement {
       return this._load();
     }
     if (this._plan && this._plan.is_empty) {
-      planGate(this._hass).then((g) => { this._gate = g; this._render(); });
+      window._fd.planGate(this._hass).then((g) => { this._gate = g; this._render(); });
     }
   }
 
@@ -296,7 +286,7 @@ class FdBudgetPlan extends HTMLElement {
     }
     if (hasActual) {
       for (const [k, v] of Object.entries(sum.categories || {})) {
-        if (SKIP_CATS.has(k)) continue;
+        if (k === "transfers" || window._fd.isIncomeCat(k)) continue;
         const a = Math.max(0, toPlanSign(v));
         if (a > 0) row(k).act += a;
       }
@@ -966,7 +956,7 @@ ${field("e-tax", "tax", tr("hh.income.tax"), tr("hh.income.tax_hint"), d.tax)}
     this._edit = null;
     const host = this.shadowRoot.getElementById("sheet");
     if (host) host.innerHTML = "";
-    this.dispatchEvent(new CustomEvent("fd-toast", { bubbles: true, composed: true, detail: { message, type: "success" } }));
+    window._fd.toast(this, message, "success");
     this.dispatchEvent(new CustomEvent("fd-plan-changed", { bubbles: true, composed: true }));
     await this._load();
     if (back) this._focusBack(back);

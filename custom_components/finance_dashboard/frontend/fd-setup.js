@@ -159,7 +159,7 @@ class FdSetup extends HTMLElement {
     this.shadowRoot.querySelector("h2")?.focus();
   }
 
-  _dn(p) { return (p.display_name || "").trim() || p.name; }
+  _dn(p) { return window._fd.displayName(p); }
   _dnOf(name) { const p = (this._st.persons || []).find((x) => x.name === name); return p ? this._dn(p) : name; }
 
   /** Server value first; otherwise a state hint from hass.config when HA exposes one. */
@@ -416,10 +416,7 @@ class FdSetup extends HTMLElement {
     if (el) el.textContent = msg;
   }
 
-  _errText(e) {
-    const detail = (e && e.body && (e.body.detail || e.body.error)) || (e && e.message) || "";
-    return detail ? `${tr("setup.error")}: ${detail}` : tr("setup.error");
-  }
+  _errText(e) { return window._fd.errDetail(e, "setup.error"); }
 
   _put(body) {
     return this._hass.callApi("PUT", `${DOMAIN}/setup`, body);
@@ -510,25 +507,7 @@ class FdSetup extends HTMLElement {
     }
   }
 
-  _toast(message, type) {
-    this.dispatchEvent(new CustomEvent("fd-toast", { bubbles: true, composed: true, detail: { message, type } }));
-    // The panel's toast lives in the Overview header, under this full-screen
-    // layer — echo it inside the wizard so it is actually seen.
-    let el = this.shadowRoot.getElementById("wtoast");
-    if (!el) {
-      el = document.createElement("div");
-      el.id = "wtoast";
-      el.setAttribute("role", "status");
-      el.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:5;"
-        + "max-width:min(360px,calc(100vw - 32px));padding:10px 16px;border-radius:12px;"
-        + "background:var(--fd-t1);color:var(--fd-card);font-size:var(--fd-fs-sub);box-shadow:var(--fd-sh2);";
-      this.shadowRoot.appendChild(el);
-    }
-    el.textContent = message;
-    el.hidden = false;
-    clearTimeout(this._wtoastT);
-    this._wtoastT = setTimeout(() => { el.hidden = true; }, 3200);
-  }
+  _toast(message, type) { window._fd.layerToast(this, message, type); }
 }
 
 window._fd.defineOnce("fd-setup", FdSetup);

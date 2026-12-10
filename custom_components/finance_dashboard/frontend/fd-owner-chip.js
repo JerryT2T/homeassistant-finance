@@ -249,7 +249,7 @@ ${this._msg ? `<div class="msg" role="alert">${e(this._msg)}</div>` : ""}</div>`
       this._render();
       const detail = { ledgerId: this._o.ledgerId, owner, reach, merchant: (res && res.merchant) || this._o.merchant };
       this.dispatchEvent(new CustomEvent("fd-owner-changed", { bubbles: true, composed: true, detail }));
-      this.dispatchEvent(new CustomEvent("fd-toast", { bubbles: true, composed: true, detail: { message: tr("ownchip.saved"), type: "success" } }));
+      window._fd.toast(this, tr("ownchip.saved"), "success");
       const b = this.shadowRoot.querySelector("button.chip"); if (b) b.focus();
     } catch (err) {
       this._busy = false;

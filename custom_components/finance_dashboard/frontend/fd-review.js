@@ -238,7 +238,7 @@ class FdReview extends HTMLElement {
   }
 
   // ---- helpers ---------------------------------------------------------------
-  _lang() { return (this._hass && this._hass.language) || navigator.language || "de"; }
+  _lang() { return window._fd.lang(this._hass); }
   _eur(v) { return window._fd.eur(v); }
   _stepData(id) { return ((this._data && this._data.steps) || []).find((s) => s.id === id) || { id, groups: [], open_count: 0, auto_count: 0, open_amount: 0 }; }
   _catLabel(c) { return (window._fd.CAT_LABELS && window._fd.CAT_LABELS[c]) || c || ""; }
@@ -698,7 +698,7 @@ class FdReview extends HTMLElement {
   }
 
   _nav(detail) { this.dispatchEvent(new CustomEvent("fd-navigate", { bubbles: true, composed: true, detail })); }
-  _toast(message, type = "info") { this.dispatchEvent(new CustomEvent("fd-toast", { bubbles: true, composed: true, detail: { message, type } })); }
+  _toast(message, type = "info") { window._fd.toast(this, message, type); }
 
   _goto(k) {
     if (k < 0 || k >= STEPS.length) return;

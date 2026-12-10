@@ -37,7 +37,7 @@ const WEEK_CAP = 10;
 const RF_SHOWN = 7; // refund pick list: rows shown at once, the rest via search
 const RF_DEBOUNCE_MS = 150;
 // Person colours come from the one list (#154/#180), so a person has the same colour on every page.
-const PERSON_COLORS = (window._fd && window._fd.MEMBER_COLORS) || ["var(--fd-person-a)", "var(--fd-person-b)"];
+const PERSON_COLORS = window._fd.MEMBER_COLORS;
 
 const tr = (key, vars) => window._fd.tSync(key, vars);
 

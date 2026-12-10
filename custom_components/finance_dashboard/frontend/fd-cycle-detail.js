@@ -34,18 +34,8 @@
  */
 
 const DOMAIN = "finance_dashboard";
-const SKIP_CATS = { has: (k) => k === "transfers" || String(k).startsWith("income") };
 // Person colours come from the shared palette (identity only, #180): no status orange, no desktop purple.
-const PERSON_COLORS = (window._fd && window._fd.MEMBER_COLORS) || ["var(--fd-person-a)", "var(--fd-person-b)"];
-
-/** Plan gate (GET plan_wizard/gate), shared and cached for 60 s; null when unknown or not allowed. */
-function planGate(hass) {
-  const fd = window._fd;
-  if (!fd._planGate || Date.now() - fd._planGate.at > 60000) {
-    fd._planGate = { at: Date.now(), p: hass.callApi("GET", "finance_dashboard/plan_wizard/gate").catch(() => null) };
-  }
-  return fd._planGate.p;
-}
+const PERSON_COLORS = window._fd.MEMBER_COLORS;
 
 const tr = (key, vars) => window._fd.tSync(key, vars);
 
@@ -161,7 +151,7 @@ class FdCycleDetail extends HTMLElement {
         // The same cycle as the summary: the server picks the period, never the client.
         person ? Promise.resolve(null) : call(`plan_vs_actual?cycle=${this._cycle}`).catch(() => null),
         call("budget_plan").catch(() => null),
-        planGate(this._hass),
+        window._fd.planGate(this._hass),
       ]);
       if (seq !== this._seq) return;
       // No cycle before the first salary: the backend answers with the current one.
@@ -201,7 +191,7 @@ class FdCycleDetail extends HTMLElement {
     return tr("cd.vs_prev", { delta: `${line.delta > 0 ? "+" : "−"}${window._fd.eur(Math.abs(line.delta))}` });
   }
 
-  _lang() { return (window._fd._hass && window._fd._hass.language) || navigator.language || "de"; }
+  _lang() { return window._fd.lang(this._hass); }
 
   _render() {
     if (!this._built) return;
@@ -338,7 +328,7 @@ ${empty ? `<p class="quiet">${e(tr("cd.empty"))} <button class="link" data-act="
     if (pva.restricted) {
       return `<section class="card">${title}<p class="quiet" style="margin:0">${e(tr("cd.pva.restricted"))}</p></section>`;
     }
-    const cats = (pva.categories || []).filter((x) => !SKIP_CATS.has(x.category) && ((x.planned || 0) > 0 || (x.actual || 0) > 0));
+    const cats = (pva.categories || []).filter((x) => x.category !== "transfers" && !window._fd.isIncomeCat(x.category) && ((x.planned || 0) > 0 || (x.actual || 0) > 0));
     if (!cats.length || !pva.has_actuals) {
       return `<section class="card">${title}<p class="quiet" style="margin:0">${e(tr("cd.pva.none"))}</p></section>`;
     }

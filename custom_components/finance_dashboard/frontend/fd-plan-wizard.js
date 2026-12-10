@@ -130,7 +130,7 @@ class FdPlanWizard extends HTMLElement {
   get _isAdmin() { return !!(this._hass && this._hass.user && this._hass.user.is_admin); }
   get _step() { return STEPS[this._idx]; }
   _api(method, path, body) { return this._hass.callApi(method, `${DOMAIN}/${path}`, body); }
-  _dn(p) { return (p.display_name || "").trim() || p.name; }
+  _dn(p) { return window._fd.displayName(p); }
   _dnOf(name) { const p = this._persons.find((x) => x.name === name); return p ? this._dn(p) : name; }
 
   async _load() {
@@ -508,10 +508,7 @@ class FdPlanWizard extends HTMLElement {
     if (el) el.textContent = msg;
   }
 
-  _errText(e) {
-    const detail = (e && e.body && (e.body.detail || e.body.error)) || (e && e.message) || "";
-    return detail ? `${tr("pw.error")}: ${detail}` : tr("pw.error");
-  }
+  _errText(e) { return window._fd.errDetail(e, "pw.error"); }
 
   // ---- sheet ideas ---------------------------------------------------------
   _uploadIdeas(file) {
@@ -660,23 +657,7 @@ class FdPlanWizard extends HTMLElement {
     }
   }
 
-  _toast(message, type) {
-    this.dispatchEvent(new CustomEvent("fd-toast", { bubbles: true, composed: true, detail: { message, type } }));
-    let el = this.shadowRoot.getElementById("wtoast");
-    if (!el) {
-      el = document.createElement("div");
-      el.id = "wtoast";
-      el.setAttribute("role", "status");
-      el.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:5;"
-        + "max-width:min(360px,calc(100vw - 32px));padding:10px 16px;border-radius:12px;"
-        + "background:var(--fd-t1);color:var(--fd-card);font-size:var(--fd-fs-sub);box-shadow:var(--fd-sh2);";
-      this.shadowRoot.appendChild(el);
-    }
-    el.textContent = message;
-    el.hidden = false;
-    clearTimeout(this._wtoastT);
-    this._wtoastT = setTimeout(() => { el.hidden = true; }, 3200);
-  }
+  _toast(message, type) { window._fd.layerToast(this, message, type); }
 }
 
 window._fd.defineOnce("fd-plan-wizard", FdPlanWizard);

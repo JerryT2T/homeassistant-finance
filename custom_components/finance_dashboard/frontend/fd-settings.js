@@ -59,7 +59,7 @@ const NOTIF = ["large_debit", "double_charge", "missing_salary", "consent_expiri
 const tr = (key, vars) => window._fd.tSync(key, vars);
 
 // Person colours come from the one list (#154/#180), so a person has the same colour on every page.
-const PERSON_COLORS = (window._fd && window._fd.MEMBER_COLORS) || ["var(--fd-person-a)", "var(--fd-person-b)"];
+const PERSON_COLORS = window._fd.MEMBER_COLORS;
 
 const CSS = `
 :host { display: block; min-width: 0; }
@@ -401,7 +401,7 @@ class FdSettings extends HTMLElement {
     };
   }
 
-  _dn(p) { return (p.display_name || "").trim() || p.name; }
+  _dn(p) { return window._fd.displayName(p); }
   _personOf(userId) { return this._draft.persons.find((p) => p.ha_users.includes(userId)); }
 
   _toggleUser(u) {
@@ -1122,14 +1122,9 @@ class FdSettings extends HTMLElement {
     this._toast(msg, "error");
   }
 
-  _toast(message, type) {
-    this.dispatchEvent(new CustomEvent("fd-toast", { bubbles: true, composed: true, detail: { message, type } }));
-  }
+  _toast(message, type) { window._fd.toast(this, message, type); }
 
-  _errText(e) {
-    const detail = (e && e.body && (e.body.detail || e.body.error)) || (e && e.message) || "";
-    return detail ? `${tr("settings.error")}: ${detail}` : tr("settings.error");
-  }
+  _errText(e) { return window._fd.errDetail(e, "settings.error"); }
 
   _done(sec, payload) {
     this._msg[sec] = "";
