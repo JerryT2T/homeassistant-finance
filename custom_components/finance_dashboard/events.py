@@ -41,8 +41,14 @@ def fire_transaction_new(
     creditor: str,
     category: str,
     account_name: str = "",
+    account_key: str = "",
+    date: str = "",
 ) -> None:
-    """Fire event when a new transaction is detected."""
+    """Fire event when a new transaction is detected.
+
+    ``creditor`` is the counterparty: the payee, or the payer of a credit.
+    ``account_key`` is the account's stable hash, never its IBAN or bank uid.
+    """
     hass.bus.async_fire(
         EVENT_TRANSACTION_NEW,
         {
@@ -50,6 +56,8 @@ def fire_transaction_new(
             "creditor": creditor,
             "category": category,
             "account_name": account_name,
+            "account_key": account_key,
+            "date": date,
         },
     )
     # No amount or counterparty in the log: log files leave the house in bug reports.
@@ -61,6 +69,7 @@ def fire_balance_changed(
     account_name: str,
     old_balance: float,
     new_balance: float,
+    account_key: str = "",
 ) -> None:
     """Fire event when account balance changes."""
     change = new_balance - old_balance
@@ -68,6 +77,7 @@ def fire_balance_changed(
         EVENT_BALANCE_CHANGED,
         {
             "account_name": account_name,
+            "account_key": account_key,
             "old_balance": round(old_balance, 2),
             "new_balance": round(new_balance, 2),
             "change": round(change, 2),

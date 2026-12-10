@@ -92,8 +92,8 @@ split, refresh errors as a count; `categories` and `last_refresh_stats` are not 
 
 | Event type | Fires | Payload |
 |---|---|---|
-| `finance_dashboard_transaction_new` | per booking a live fetch adds (scheduled refresh, user import, `refresh_transactions`, refresh button, setup) | `amount` (bank sign), `creditor`, `category`, `account_name` |
-| `finance_dashboard_balance_changed` | a live fetch moves an account's balance by at least 1 EUR against the last fetch | `account_name`, `old_balance`, `new_balance`, `change` |
+| `finance_dashboard_transaction_new` | per booking a live fetch adds (scheduled refresh, user import, `refresh_transactions`, refresh button); not for history: an account's first fetch and bookings older than its last known one (minus the 7-day overlap, at most 90 days back) stay silent | `amount` (bank sign), `creditor` (the counterparty: the payee, or the payer of incoming money), `category`, `account_name`, `account_key`, `date` (`YYYY-MM-DD`) |
+| `finance_dashboard_balance_changed` | a live fetch moves an account's balance, the one its sensor shows, by at least 1 EUR against the last fetch | `account_name`, `account_key`, `old_balance`, `new_balance`, `change` |
 | `finance_dashboard_budget_exceeded` | a category's spending in the current income cycle passes its limit; once per category and cycle | `category`, `limit`, `actual`, `overshoot`, `overshoot_pct` |
 | `finance_dashboard_recurring_detected` | a newly confirmed detected series; once per series | `creditor` (display name), `amount` (plan or last amount, positive), `frequency` |
 | `finance_dashboard_notice_due` | a contract's notice deadline is within 30 days; once per deadline | `series_id`, `creditor`, `display_name`, `deadline`, `effective_end`, `days_left`, `owner` |
@@ -101,7 +101,9 @@ split, refresh errors as a count; `categories` and `last_refresh_stats` are not 
 | `finance_dashboard_weekly_digest` | once per ISO week when the digest is on | `week`, `status`, `top_changes` (`category`, `delta`), `questions_open`, `text` (summary in the HA language, de/en, with the cycle's free amount) |
 | `finance_dashboard_points_awarded` | every seventh answered question (`merchants.POINT_EVERY`) | `user_id`, `person`, `points`, `answered_total` |
 
-No event carries an IBAN or account number.
+No event carries an IBAN or account number. `account_key` is the account's stable id, a hash
+(`account_identity.account_key`): unlike `account_name` it is unique and survives renaming and
+re-linking. The recorder exclusion below already covers both events that carry it.
 
 The notification pass (`notify.async_after_refresh`) runs after the scheduled daily refresh and
 after every user-triggered import (`POST /refresh`, the refresh button, `refresh_transactions`). It

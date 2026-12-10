@@ -39,6 +39,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from ..account_identity import account_key, normalize_iban
+from ..balances import amount_of, pick_balance
 from ..budget_plan import BudgetPlan, BudgetPlanStore
 from ..const import (
     BENCHMARK_METRIC_SOURCES,
@@ -453,14 +454,12 @@ class FinanceDashboardManager(
         # after every restart fires fd_balance_changed for every account.
         for acc_id, data in self._balances.items():
             raw = data.get("balances") if isinstance(data, dict) else None
-            if not raw:
-                continue
             try:
-                self._previous_balances[acc_id] = float(
-                    raw[0].get("balanceAmount", {}).get("amount", 0)
-                )
+                shown = amount_of(pick_balance(raw or []))
             except (TypeError, ValueError, IndexError, AttributeError):
                 continue
+            if shown is not None:
+                self._previous_balances[acc_id] = shown
         self._prune_cached_balances()
         stats = meta.get("last_refresh_stats")
         if isinstance(stats, dict):

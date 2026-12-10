@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util
 
+from ..balances import amount_of, pick_balance
 from ..const import (
     BACKFILL_RETRY_DAYS,
     DEFAULT_FETCH_DAYS,
@@ -30,7 +31,8 @@ from ..const import (
 )
 from ..iban_mask import mask_iban
 from ..runtime import is_shut_down
-from ..tx_dates import parse_utc
+from ..text_norm import counterparty_name
+from ..tx_dates import effective_date_str, parse_utc
 
 if TYPE_CHECKING:
     pass
@@ -212,6 +214,19 @@ class RefreshMixin:
             begin = min(start.strftime("%Y-%m-%d"), open_from or "9999")
             return max(begin, floor)
         return floor
+
+    def _announce_from(self, account_key_: str) -> str | None:
+        """Oldest date whose new bookings are news, as the account stands before a fetch.
+
+        A fetch may open years of history. None means nothing is news yet: the
+        bank has not delivered a booking of this account before.
+        """
+        last = self._ledger.last_booked_date(account_key_)
+        if not last:
+            return None
+        start = datetime.fromisoformat(last) - timedelta(days=INCREMENTAL_OVERLAP_DAYS)
+        floor = self._bank_now() - timedelta(days=DEFAULT_FETCH_DAYS)
+        return max(start.date(), floor.date()).isoformat()
 
     def _note_window(self, account_key_: str, date_from: str, *, complete: bool) -> None:
         """Remember where an incomplete window began; forget it once covered."""
@@ -506,6 +521,7 @@ class RefreshMixin:
         errors: list[dict[str, Any]] = []
         hit_uids: set[str] = set()
         new_ids: set[str] = set()
+        announce_from: dict[str, str | None] = {}  # per account key, before its fetch
         fresh_balances: dict[str, Any] = {}
         skipped: dict[str, int] = {}
         rate_limited_round = False
@@ -582,6 +598,7 @@ class RefreshMixin:
                 if not uid:
                     continue
                 akey = account_key(account)
+                announce_from.setdefault(akey, self._announce_from(akey))
                 name = account.get("name", uid)
                 banks_called.add(bank_id)
                 self._budget.record_attempt(
@@ -772,12 +789,20 @@ class RefreshMixin:
             from ..events import fire_transaction_new
 
             for txn in new_txns:
+                akey = txn.get("_account_key", "")
+                since, day = announce_from.get(akey), effective_date_str(txn)
+                if not since or day < since:
+                    continue  # history the fetch opened (or a row without a date)
+                amount = float(txn.get("transactionAmount", {}).get("amount", 0))
                 fire_transaction_new(
                     self._hass,
-                    amount=float(txn.get("transactionAmount", {}).get("amount", 0)),
-                    creditor=txn.get("creditorName", ""),
+                    amount=amount,
+                    # A debit without a payee stays "": its debtor is the holder.
+                    creditor=counterparty_name(txn) if amount > 0 else txn.get("creditorName", ""),
                     category=txn.get("category", "other"),
                     account_name=txn.get("_account_name", ""),
+                    account_key=akey,
+                    date=day,
                 )
         except Exception:
             _LOGGER.exception("Transaction event firing failed — skipping")
@@ -848,23 +873,33 @@ class RefreshMixin:
             _LOGGER.exception("Raw archive write failed — snapshots stay queued")
 
     def _fire_balance_events(self, balances: dict[str, Any]) -> None:
-        """Fire fd_balance_changed for material changes — never crashes refresh."""
+        """Fire fd_balance_changed for material changes — never crashes refresh.
+
+        Compares the balance the sensor shows (``pick_balance``): a bank lists
+        several types, in no fixed order.  An unusable amount leaves the baseline.
+        """
         try:
+            from ..account_identity import account_key
             from ..events import fire_balance_changed
 
+            accounts = {a.get("id"): a for a in self._accounts}
             for acc_id, data in balances.items():
-                raw = data.get("balances", [])
-                if raw:
-                    new_bal = float(raw[0].get("balanceAmount", {}).get("amount", 0))
-                    old_bal = self._previous_balances.get(acc_id)
-                    if old_bal is not None and abs(new_bal - old_bal) >= 1.0:
-                        fire_balance_changed(
-                            self._hass,
-                            account_name=data.get("account_name", ""),
-                            old_balance=old_bal,
-                            new_balance=new_bal,
-                        )
-                    self._previous_balances[acc_id] = new_bal
+                new_bal = amount_of(pick_balance(data.get("balances") or []))
+                if new_bal is None:
+                    continue
+                old_bal = self._previous_balances.get(acc_id)
+                if old_bal is not None and abs(new_bal - old_bal) >= 1.0:
+                    account = accounts.get(acc_id) or {}
+                    fire_balance_changed(
+                        self._hass,
+                        account_name=account.get("custom_name")
+                        or account.get("name")
+                        or data.get("account_name", ""),
+                        old_balance=old_bal,
+                        new_balance=new_bal,
+                        account_key=account_key(account) if account else "",
+                    )
+                self._previous_balances[acc_id] = new_bal
         except Exception:
             _LOGGER.exception("Balance change event firing failed — skipping")
 

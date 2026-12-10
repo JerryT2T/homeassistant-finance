@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -522,18 +523,27 @@ def test_loading_a_polluted_cache_keeps_one_entry_per_linked_account():
 # ---------------------------------------------------------------------------
 
 
-def _refresh_client():
-    return _client(
-        [
-            (lambda p: "/transactions" in p, {"transactions": [eb_tx("r1", "2026-02-01")]}),
-            (lambda p: "/balances" in p, {"balances": []}),
-        ]
+def _day(days_ago):
+    return (datetime.now(UTC) - timedelta(days=days_ago)).strftime("%Y-%m-%d")
+
+
+def _refresh_manager():
+    """A known account (a booking of three days ago) whose bank has one new booking."""
+    mgr = _manager(
+        _client(
+            [
+                (lambda p: "/transactions" in p, {"transactions": [eb_tx("r1", _day(1))]}),
+                (lambda p: "/balances" in p, {"balances": []}),
+            ]
+        )
     )
+    mgr._ledger.ingest(KEY, [tx("r0", _day(3))], [], date_from=None, truncated=True)
+    return mgr
 
 
 @pytest.mark.asyncio
 async def test_new_booking_is_reported_although_a_derive_ran_in_between():
-    mgr = _manager(_refresh_client())
+    mgr = _refresh_manager()
     load = mgr._async_load_transfer_overrides
 
     async def load_with_concurrent_derive():
@@ -550,7 +560,7 @@ async def test_new_booking_is_reported_although_a_derive_ran_in_between():
 
 @pytest.mark.asyncio
 async def test_same_booking_id_on_another_account_does_not_hide_a_new_one():
-    mgr = _manager(_refresh_client())
+    mgr = _refresh_manager()
     mgr._transactions = [{"_ledger_id": "id:r1", "_account_key": "iban:OTHER",
                           "_status": "booked"}]
     with patch("custom_components.finance_dashboard.events.fire_transaction_new") as fired:

@@ -133,14 +133,17 @@ automation:
 
 | Event type | Fires when | Key fields |
 |---|---|---|
-| `finance_dashboard_transaction_new` | an import adds a booking | `amount`, `creditor`, `category`, `account_name` |
-| `finance_dashboard_balance_changed` | a balance moved by at least 1 EUR | `account_name`, `old_balance`, `new_balance`, `change` |
+| `finance_dashboard_transaction_new` | an import adds a recent booking (an account's first import and old history stay silent) | `amount`, `creditor` (payee, or payer of incoming money), `category`, `account_name`, `account_key`, `date` |
+| `finance_dashboard_balance_changed` | a balance moved by at least 1 EUR | `account_name`, `account_key`, `old_balance`, `new_balance`, `change` |
 | `finance_dashboard_budget_exceeded` | a category passes its limit in the income cycle | `category`, `limit`, `actual`, `overshoot` |
 | `finance_dashboard_recurring_detected` | a new recurring payment is confirmed | `creditor`, `amount`, `frequency` |
 | `finance_dashboard_notice_due` | a contract's notice deadline is within 30 days | `display_name`, `deadline`, `days_left`, `owner` |
 | `finance_dashboard_exception` | something looks off (large debit, double charge, missing salary, …) | `kind`, `person`, `merchant`, `amount`, `date` |
 | `finance_dashboard_weekly_digest` | once a week, when the digest is on | `week`, `status`, `top_changes`, `questions_open`, `text` |
 | `finance_dashboard_points_awarded` | every seventh question a person answers | `user_id`, `person`, `points`, `answered_total` |
+
+`account_key` is a stable id per account, a hash and not an IBAN: use it instead of the name, which
+may not be unique.
 
 The full payloads are in [docs/dev/entities-and-services.md](docs/dev/entities-and-services.md#events).
 
