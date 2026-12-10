@@ -586,6 +586,9 @@ class FinanceDashboardTransferChainsView(HomeAssistantView):
             )
 
         await manager.async_confirm_transfer_chain(chain_id, bool(confirmed))
+        # Derive again: a confirmed pair is linked at once, and the bookings a
+        # rejected chain gives back count under their contract's category.
+        await manager.async_categorize_transactions()
         return self.json({"success": True, "chain_id": chain_id})
 
 

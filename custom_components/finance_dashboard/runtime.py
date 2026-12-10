@@ -33,6 +33,11 @@ def get_runtime(entry: ConfigEntry) -> FinanceDashboardData | None:
     return getattr(entry, "runtime_data", None)
 
 
+def is_shut_down(manager: Any) -> bool:
+    """Whether the manager's entry was unloaded: nothing may follow a refresh it ran."""
+    return getattr(manager, "_shut_down", False) is True
+
+
 def get_manager(hass: HomeAssistant, entry: ConfigEntry | None = None) -> Any:
     """Find the manager via runtime_data, falling back to ``hass.data``."""
     if entry is not None:

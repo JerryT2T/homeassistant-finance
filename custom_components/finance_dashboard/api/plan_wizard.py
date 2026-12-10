@@ -158,6 +158,7 @@ async def _build_result(hass, manager) -> dict:
         await goals_mod.async_get_goals(hass),
         today,
         history(manager, txns, today),
+        manager._split_options(),
     )
 
 

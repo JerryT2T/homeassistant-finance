@@ -22,13 +22,19 @@ from custom_components.finance_dashboard.const import (
 )
 from custom_components.finance_dashboard.life_areas import (
     INCOME_REFUND,
+    TRANSFERS,
+    earned_income_area,
     income_area_for,
     is_income,
     is_refund,
 )
 from custom_components.finance_dashboard.own_accounts import OwnAccounts
 from custom_components.finance_dashboard.refund_matcher import amount_of
-from custom_components.finance_dashboard.text_norm import canonical_name, processor_merchant_text
+from custom_components.finance_dashboard.text_norm import (
+    canonical_name,
+    fold,
+    processor_merchant_text,
+)
 from custom_components.finance_dashboard.tx_dates import effective_day
 
 # ---------------------------------------------------------------------------
@@ -210,24 +216,17 @@ def resolve_chains(pairs, transactions):
 
 
 def kw_match(keyword: str, haystack: str) -> bool:
-    kw = keyword.lower().strip()
-    if not kw:
-        return False
-    if len(kw) <= cat_mod._WORD_MAX or kw in cat_mod._WHOLE_WORD:
-        tail = "(?![a-z0-9äöüß])"
-        return re.search(rf"(?<![a-z0-9äöüß]){re.escape(kw)}{tail}", haystack) is not None
-    return kw in haystack
+    """The rule itself is the live one: the comparison is about the matcher's shape."""
+    return cat_mod._kw_match(keyword, haystack)
 
 
 def by_keywords(categorizer, transaction: dict[str, Any]) -> str:  # noqa: PLR0911, PLR0912
     """The old ``TransactionCategorizer._by_keywords`` over ``categorizer.get_rules()``."""
     rules = categorizer.get_rules()
-    search_text = categorizer._processor_text(transaction)
-    if search_text is None:
-        search_text = categorizer._extract_searchable_text(transaction)
-    if not search_text:
+    text = categorizer._search_text(transaction)
+    if not text:
         return CATEGORY_OTHER
-    search_lower = search_text.lower()
+    search_lower = fold(text)
     amount = float(transaction.get("transactionAmount", {}).get("amount", 0))
     if amount < 0:
         for category, keywords in cat_mod.PRIORITY_RULES:
@@ -237,20 +236,25 @@ def by_keywords(categorizer, transaction: dict[str, Any]) -> str:  # noqa: PLR09
         for category, keywords in rules.items():
             if is_income(category) and any(kw_match(k, search_lower) for k in keywords):
                 return category
-        if is_refund(search_lower):
+        if is_refund(text):
             return INCOME_REFUND
+        earned = earned_income_area(text)
+        if earned and not categorizer._says_transfer(search_lower, transaction):
+            return earned
     for category, keywords in rules.items():
         if is_income(category):
             continue
         for keyword in keywords:
             if kw_match(keyword, search_lower):
                 return category
+    if categorizer._says_transfer(search_lower, transaction):
+        return TRANSFERS
     if amount < 0:
         for category, keywords in cat_mod.FALLBACK_RULES:
             if any(kw_match(k, search_lower) for k in keywords):
                 return category
     if amount > 0:
-        return income_area_for(search_lower)
+        return income_area_for(text)
     return CATEGORY_OTHER
 
 
@@ -270,16 +274,20 @@ def position_tokens(name, persons=None):
 
 
 def best_position(tx, positions, persons=None):
+    from custom_components.finance_dashboard.ownership import resolve_owner_detail
     from custom_components.finance_dashboard.plan_match import _haystack
 
     hay = _haystack(tx)
-    best, best_score = None, (0, 0)
+    scored = []
     for pos in positions:
         hits = [t for t in position_tokens(pos.name, persons) if t in hay]
-        score = (len(hits), sum(len(t) for t in hits))
-        if score > best_score:
-            best, best_score = pos, score
-    return best
+        scored.append(((len(hits), sum(len(t) for t in hits)), pos))
+    top = max((score for score, _pos in scored), default=(0, 0))
+    ties = [pos for score, pos in scored if score == top > (0, 0)]
+    # A tie goes to the owner the booking has without the plan, else to the first.
+    own = resolve_owner_detail(tx)[0]
+    same = [p for p in ties if resolve_owner_detail({}, p)[0] == own]
+    return next(iter(same or ties), None)
 
 
 # ---------------------------------------------------------------------------

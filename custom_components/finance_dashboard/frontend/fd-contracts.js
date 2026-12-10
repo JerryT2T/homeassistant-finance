@@ -28,354 +28,6 @@
 
 const DOMAIN = "finance_dashboard";
 
-// Fallback texts: used until locales/*.json carry the ct.* / rs.* keys.
-const FB = {
-  "de": {
-    "ct.next_open": "nächste Fälligkeit offen",
-    "ct.add.start_hint": "Bestimmt die Fälligkeiten. Ohne Datum bleibt die nächste Fälligkeit offen.",
-    "ct.add.err.manual_duplicate": "Einen Vertrag mit diesem Namen gibt es schon.",
-    "ct.add.err.invalid_start": "Das Datum muss zwischen 2000 und einem Jahr ab heute liegen.",
-    "ct.add.err.invalid_owner": "Diese Person ist unbekannt.",
-    "ct.st.merge_none": "Keine andere Zahlungsreihe mit dem Rhythmus „$interval“ zum Zusammenführen.",
-    "ct.st.err.merge_interval_mismatch": "Nur Zahlungsreihen mit gleichem Rhythmus lassen sich zusammenführen.",
-    "ct.st.err.merge_sign_mismatch": "Ausgaben und Einnahmen lassen sich nicht zusammenführen.",
-    "ct.st.err.invalid_merge": "Diese Zahlungsreihe steckt schon in der anderen.",
-    "ct.st.title": "Zusammenführen, teilen, Buchungen",
-    "ct.st.say": "Wirkt sofort und lässt sich jederzeit rückgängig machen.",
-    "ct.st.merged": "zusammengeführt",
-    "ct.st.unmerge": "Wieder trennen",
-    "ct.st.merge_with": "Mit einer anderen Zahlungsreihe zusammenführen (z. B. PayPal und Bank)",
-    "ct.st.merge": "Zusammenführen",
-    "ct.st.split_ref": "Nach Vertragsnummer teilen",
-    "ct.st.split_amount": "Nach Betrag teilen",
-    "ct.st.unsplit": "Teilung aufheben",
-    "ct.st.assigned": "Von Hand zugeordnete Buchungen",
-    "ct.st.none": "Keine.",
-    "ct.st.search": "Buchung suchen und zuordnen",
-    "ct.st.search_ph": "Name oder Verwendungszweck",
-    "ct.st.no_hits": "Keine passende Buchung gefunden.",
-    "ct.st.now_in": "jetzt bei $name",
-    "ct.st.assign": "Zuordnen",
-    "ct.st.unassign": "Zuordnung entfernen",
-    "ct.st.done.merge": "Zusammengeführt",
-    "ct.st.done.unmerge": "Wieder getrennt",
-    "ct.st.done.split": "Geteilt",
-    "ct.st.done.unsplit": "Teilung aufgehoben",
-    "ct.st.done.assign": "Buchung zugeordnet",
-    "ct.st.done.unassign": "Zuordnung entfernt",
-    "ct.st.err.nothing_to_split": "Keine zweite Zahlungsreihe gefunden – hier gibt es nichts zu teilen.",
-    "ct.st.err.unknown_series": "Diese Zahlungsreihe gibt es nicht mehr. Lade die Seite neu.",
-    "ct.st.err.unknown_booking": "Diese Buchung gibt es nicht mehr.",
-    "ct.manual": "von Hand",
-    "ct.f.amount": "Betrag pro Zahlung",
-    "ct.delete": "Löschen",
-    "ct.delete_confirm": "„$name“ löschen?",
-    "ct.deleted": "Vertrag gelöscht",
-    "ct.add.open": "+ Vertrag hinzufügen",
-    "ct.add.title": "Vertrag hinzufügen",
-    "ct.add.say": "Manche Verträge zahlst du nur einmal im Jahr oder über Dritte. Wähle, was fehlt – ✓ heißt: schon in der Liste.",
-    "ct.add.found": "vorhanden",
-    "ct.add.other": "Etwas anderes",
-    "ct.add.back": "Zurück",
-    "ct.add.save": "Hinzufügen",
-    "ct.add.done": "Vertrag hinzugefügt",
-    "ct.add.need_name": "Bitte einen Namen eingeben.",
-    "ct.add.need_amount": "Bitte einen Betrag größer 0 eingeben.",
-    "ct.add.private": "Der Betrag bleibt in Home Assistant. Er geht weder an die Bank noch an eine KI.",
-    "ct.add.t.car": "Kfz-Versicherung",
-    "ct.add.t.liability": "Haftpflichtversicherung",
-    "ct.add.t.contents": "Hausratversicherung",
-    "ct.add.t.broadcast": "Rundfunkbeitrag",
-    "ct.add.t.auto_club": "Automobilclub",
-    "ct.add.t.membership": "Mitgliedschaft",
-    "ct.add.t.software": "Domain oder Software",
-    "ct.f.name": "Name",
-    "ct.f.category": "Kategorie",
-    "ct.f.interval": "Rhythmus",
-    "ct.interval_detected": "Erkannt war: $interval. Jahreskosten und nächste Zahlung folgen deiner Wahl.",
-    "ct.title": "Verträge und Abos",
-    "ct.back": "Zurück",
-    "ct.loading": "Lade Verträge…",
-    "ct.error": "Verträge konnten nicht geladen werden.",
-    "ct.retry": "Erneut versuchen",
-    "ct.total_month": "Pro Monat",
-    "ct.total_year": "Pro Jahr",
-    "ct.total_note": "Feste Kosten aus $n Verträgen und Abos",
-    "ct.empty": "Noch keine wiederkehrenden Zahlungen erkannt. Sobald ein Posten mehrfach gebucht wurde, erscheint er hier.",
-    "ct.member_note": "Du siehst die Verträge, die dir oder dem Haushalt gehören, als Überblick.",
-    "ct.notice_by": "Kündigen bis $date",
-    "ct.days_left": "noch $n Tage",
-    "ct.days_one": "noch 1 Tag",
-    "ct.days_today": "heute",
-    "ct.next_deadline": "Nächste Kündigungsfrist",
-    "ct.effective_end": "Laufzeitende",
-    "ct.price_up": "Preis +$pct %",
-    "ct.price_down": "Preis $pct %",
-    "ct.price_change": "Preisänderung: von $previous auf $last",
-    "ct.special": "Sonderkündigung möglich",
-    "ct.f.cancelled": "Gekündigt zum",
-    "ct.f.cancelled_hint": "Der letzte Vertragstag, falls du schon gekündigt hast. Dann kommen keine Kündigungs-Erinnerungen mehr, und nach diesem Tag gilt der Vertrag als beendet.",
-    "ct.cancelled": "Gekündigt zum $date",
-    "ct.paid_after_cancel": "Zahlung nach Kündigung",
-    "ct.paid_after_cancel_tip": "Nach dem $date kam noch eine Zahlung. Prüf, ob die Kündigung angekommen ist.",
-    "ct.next_label": "Nächste Zahlung",
-    "ct.details": "Details",
-    "ct.close": "Schließen",
-    "ct.delete_confirm_yes": "Ja, löschen",
-    "ct.delete_confirm_hint": "Das lässt sich nicht rückgängig machen.",
-    "ct.review.banner": "$n Vorschläge prüfen",
-    "ct.review.banner_one": "1 Vorschlag prüfen",
-    "ct.review.hidden": "„$name“ ausgeblendet.",
-    "ct.review.undo": "Rückgängig",
-    "ct.review.restored": "Wieder in der Prüfliste",
-    "ct.missing": "Zahlung steht aus",
-    "ct.ended": "Nicht mehr aktiv",
-    "ct.next": "Nächste Zahlung $date",
-    "ct.per_year": "$amount pro Jahr",
-    "ct.per_month": "$amount pro Monat",
-    "ct.advance_back": "davon Abschläge $base, erwartete Nachzahlung $extra",
-    "ct.advance_refund": "Abschläge $base, abzüglich erwarteter Erstattung $extra",
-    "ct.payments": "Letzte Zahlungen",
-    "ct.interval.weekly": "wöchentlich",
-    "ct.interval.monthly": "monatlich",
-    "ct.interval.quarterly": "vierteljährlich",
-    "ct.interval.half_yearly": "halbjährlich",
-    "ct.interval.yearly": "jährlich",
-    "ct.edit": "Vertrag bearbeiten",
-    "ct.f.start": "Vertragsbeginn",
-    "ct.f.min_term": "Mindestlaufzeit (Monate)",
-    "ct.f.renewal": "Verlängerung um (Monate)",
-    "ct.f.notice": "Kündigungsfrist",
-    "ct.f.reference": "Die Frist gilt zum",
-    "ct.f.owner": "Gehört zu",
-    "ct.f.special": "Sonderkündigungsrecht bei Preiserhöhung",
-    "ct.special_prefilled": "Aus den letzten Zahlungen vorbelegt – bitte prüfen.",
-    "ct.unit.days": "Tage",
-    "ct.unit.weeks": "Wochen",
-    "ct.unit.months": "Monate",
-    "ct.ref.end_of_term": "Laufzeitende",
-    "ct.ref.end_of_month": "Monatsende",
-    "ct.owner.shared": "Haushalt",
-    "ct.defaults": "Üblich für $cat: $term Monate Laufzeit, Verlängerung um $renewal Monate, Kündigungsfrist $notice $unit.",
-    "ct.reset": "Auf Standard zurücksetzen",
-    "ct.save": "Speichern",
-    "ct.saving": "Speichere…",
-    "ct.cancel": "Abbrechen",
-    "ct.saved": "Vertrag gespeichert",
-    "ct.save_failed": "Speichern fehlgeschlagen",
-    "ct.err.read_only": "Nicht gespeichert: Die gespeicherten Verträge konnten nicht gelesen werden und sind vor dem Überschreiben geschützt. Siehe den Reparaturhinweis.",
-    "ct.cat.telecom": "Telekommunikation",
-    "rs.title": "Rücklagen für jährliche Zahlungen",
-    "rs.intro": "Seltene Zahlungen, auf den Monat verteilt. So liegt das Geld bereit, wenn sie fällig werden.",
-    "rs.total": "Zusammen $amount pro Monat",
-    "rs.month": "$amount pro Monat",
-    "rs.due": "fällig $date",
-    "st.title": "Abrechnungen",
-    "st.usage": "Verbrauchsabhängig (Abschlag + Jahresabrechnung)",
-    "st.detected": "erkannt",
-    "st.none": "Noch keine Abrechnung zugeordnet.",
-    "st.back": "Nachzahlung $amount",
-    "st.refund": "Erstattung $amount",
-    "st.src.keyword": "erkannt",
-    "st.src.manual": "zugeordnet",
-    "st.remove": "Zuordnung entfernen",
-    "st.expected_back": "Erwartet: Nachzahlung $amount bis $date · Rücklage $month/Monat",
-    "st.expected_refund": "Erwartet: Erstattung $amount bis $date · senkt die Jahreskosten",
-    "st.expected_none": "Keine Nachzahlung erwartet: der neue Abschlag deckt die letzte Abrechnung.",
-    "st.step": "Abschlag seit der letzten Abrechnung $step/Monat geändert",
-    "st.candidates": "Weitere Buchungen dieses Zahlungsempfängers",
-    "st.assign": "Als Abrechnung",
-    "st.recalc": "Wird nach dem Speichern neu berechnet.",
-    "rs.settlement": "Erwartete Jahresabrechnung",
-    "rs.empty": "Keine jährlichen oder vierteljährlichen Zahlungen erkannt.",
-    "rs.owner_total": "$owner: $amount pro Monat",
-    "rs.coverage": "Töpfe und Kontostand",
-    "rs.covered": "Gedeckt",
-    "rs.shortfall": "Es fehlen $amount",
-    "rs.unknown": "Kontostand noch unbekannt",
-    "rs.virtual": "Töpfe $amount",
-    "rs.real": "Kontostand $amount",
-    "rs.topup": "Zum Auffüllen: $amount",
-    "rs.unassigned": "Töpfe ohne Konto: $n",
-    "rs.accounts": "Sparkonten",
-    "rs.accounts_hint": "Markiere Konten, auf denen Rücklagen liegen.",
-    "rs.savings": "Ist ein Sparkonto",
-    "rs.savings_failed": "Konnte nicht gespeichert werden"
-  },
-  "en": {
-    "ct.next_open": "next due date open",
-    "ct.add.start_hint": "Sets the due dates. Without a date the next due date stays open.",
-    "ct.add.err.manual_duplicate": "A contract with this name already exists.",
-    "ct.add.err.invalid_start": "The date must lie between 2000 and one year from today.",
-    "ct.add.err.invalid_owner": "This person is unknown.",
-    "ct.st.merge_none": "No other payment series with the rhythm “$interval” to merge with.",
-    "ct.st.err.merge_interval_mismatch": "Only payment series with the same rhythm can be merged.",
-    "ct.st.err.merge_sign_mismatch": "Expenses and income cannot be merged.",
-    "ct.st.err.invalid_merge": "This payment series is already part of the other one.",
-    "ct.st.title": "Merge, split, bookings",
-    "ct.st.say": "Takes effect right away and can be undone at any time.",
-    "ct.st.merged": "merged",
-    "ct.st.unmerge": "Separate again",
-    "ct.st.merge_with": "Merge with another payment series (e.g. PayPal and bank)",
-    "ct.st.merge": "Merge",
-    "ct.st.split_ref": "Split by contract number",
-    "ct.st.split_amount": "Split by amount",
-    "ct.st.unsplit": "Undo split",
-    "ct.st.assigned": "Bookings assigned by hand",
-    "ct.st.none": "None.",
-    "ct.st.search": "Find and assign a booking",
-    "ct.st.search_ph": "Name or remittance text",
-    "ct.st.no_hits": "No matching booking found.",
-    "ct.st.now_in": "now in $name",
-    "ct.st.assign": "Assign",
-    "ct.st.unassign": "Remove assignment",
-    "ct.st.done.merge": "Merged",
-    "ct.st.done.unmerge": "Separated again",
-    "ct.st.done.split": "Split",
-    "ct.st.done.unsplit": "Split undone",
-    "ct.st.done.assign": "Booking assigned",
-    "ct.st.done.unassign": "Assignment removed",
-    "ct.st.err.nothing_to_split": "No second payment series found – nothing to split here.",
-    "ct.st.err.unknown_series": "This payment series no longer exists. Reload the page.",
-    "ct.st.err.unknown_booking": "This booking no longer exists.",
-    "ct.manual": "added by hand",
-    "ct.f.amount": "Amount per payment",
-    "ct.delete": "Delete",
-    "ct.delete_confirm": "Delete “$name”?",
-    "ct.deleted": "Contract deleted",
-    "ct.add.open": "+ Add contract",
-    "ct.add.title": "Add contract",
-    "ct.add.say": "Some contracts are paid once a year or through a third party. Pick what is missing – ✓ means it is already listed.",
-    "ct.add.found": "listed",
-    "ct.add.other": "Something else",
-    "ct.add.back": "Back",
-    "ct.add.save": "Add",
-    "ct.add.done": "Contract added",
-    "ct.add.need_name": "Please enter a name.",
-    "ct.add.need_amount": "Please enter an amount above 0.",
-    "ct.add.private": "The amount stays in Home Assistant. It never goes to the bank or an AI.",
-    "ct.add.t.car": "Car insurance",
-    "ct.add.t.liability": "Liability insurance",
-    "ct.add.t.contents": "Contents insurance",
-    "ct.add.t.broadcast": "Broadcasting fee",
-    "ct.add.t.auto_club": "Automobile club",
-    "ct.add.t.membership": "Membership",
-    "ct.add.t.software": "Domain or software",
-    "ct.f.name": "Name",
-    "ct.f.category": "Category",
-    "ct.f.interval": "Rhythm",
-    "ct.interval_detected": "Detected: $interval. Yearly cost and next payment follow your choice.",
-    "ct.title": "Contracts and subscriptions",
-    "ct.back": "Back",
-    "ct.loading": "Loading contracts…",
-    "ct.error": "Contracts could not be loaded.",
-    "ct.retry": "Try again",
-    "ct.total_month": "Per month",
-    "ct.total_year": "Per year",
-    "ct.total_note": "Fixed costs from $n contracts and subscriptions",
-    "ct.empty": "No recurring payments detected yet. Once an item has been booked several times it shows up here.",
-    "ct.member_note": "You see the contracts that belong to you or the household as an overview.",
-    "ct.notice_by": "Cancel by $date",
-    "ct.days_left": "$n days left",
-    "ct.days_one": "1 day left",
-    "ct.days_today": "today",
-    "ct.next_deadline": "Next notice deadline",
-    "ct.effective_end": "End of term",
-    "ct.price_up": "Price +$pct %",
-    "ct.price_down": "Price $pct %",
-    "ct.price_change": "Price change: from $previous to $last",
-    "ct.special": "Special termination possible",
-    "ct.f.cancelled": "Cancelled as of",
-    "ct.f.cancelled_hint": "The contract's last day if you have already cancelled. Notice reminders stop, and after this day the contract counts as ended.",
-    "ct.cancelled": "Cancelled as of $date",
-    "ct.paid_after_cancel": "Payment after cancellation",
-    "ct.paid_after_cancel_tip": "A payment arrived after $date. Check that the cancellation went through.",
-    "ct.next_label": "Next payment",
-    "ct.details": "Details",
-    "ct.close": "Close",
-    "ct.delete_confirm_yes": "Yes, delete",
-    "ct.delete_confirm_hint": "This cannot be undone.",
-    "ct.review.banner": "Review $n suggestions",
-    "ct.review.banner_one": "Review 1 suggestion",
-    "ct.review.hidden": "“$name” hidden.",
-    "ct.review.undo": "Undo",
-    "ct.review.restored": "Back in the review list",
-    "ct.missing": "Payment is due",
-    "ct.ended": "No longer active",
-    "ct.next": "Next payment $date",
-    "ct.per_year": "$amount per year",
-    "ct.per_month": "$amount per month",
-    "ct.advance_back": "of which advances $base, expected back-payment $extra",
-    "ct.advance_refund": "advances $base, less an expected refund of $extra",
-    "ct.payments": "Recent payments",
-    "ct.interval.weekly": "weekly",
-    "ct.interval.monthly": "monthly",
-    "ct.interval.quarterly": "quarterly",
-    "ct.interval.half_yearly": "half-yearly",
-    "ct.interval.yearly": "yearly",
-    "ct.edit": "Edit contract",
-    "ct.f.start": "Contract start",
-    "ct.f.min_term": "Minimum term (months)",
-    "ct.f.renewal": "Renews by (months)",
-    "ct.f.notice": "Notice period",
-    "ct.f.reference": "The period counts to",
-    "ct.f.owner": "Belongs to",
-    "ct.f.special": "Special termination right on a price increase",
-    "ct.special_prefilled": "Prefilled from the latest payments – please check.",
-    "ct.unit.days": "days",
-    "ct.unit.weeks": "weeks",
-    "ct.unit.months": "months",
-    "ct.ref.end_of_term": "End of term",
-    "ct.ref.end_of_month": "End of month",
-    "ct.owner.shared": "Household",
-    "ct.defaults": "Usual for $cat: $term months term, renewal by $renewal months, notice period $notice $unit.",
-    "ct.reset": "Reset to defaults",
-    "ct.save": "Save",
-    "ct.saving": "Saving…",
-    "ct.cancel": "Cancel",
-    "ct.saved": "Contract saved",
-    "ct.save_failed": "Saving failed",
-    "ct.err.read_only": "Not saved: the stored contracts could not be read and are protected from being overwritten. See the repair notice.",
-    "ct.cat.telecom": "Telecom",
-    "rs.title": "Reserves for yearly payments",
-    "rs.intro": "Rare payments spread over the months, so the money is ready when they fall due.",
-    "rs.total": "Together $amount per month",
-    "rs.month": "$amount per month",
-    "rs.due": "due $date",
-    "st.title": "Settlements",
-    "st.usage": "Usage-based (advance + annual settlement)",
-    "st.detected": "detected",
-    "st.none": "No settlement assigned yet.",
-    "st.back": "Back-payment $amount",
-    "st.refund": "Refund $amount",
-    "st.src.keyword": "detected",
-    "st.src.manual": "assigned",
-    "st.remove": "Remove assignment",
-    "st.expected_back": "Expected: back-payment $amount by $date · reserve $month/month",
-    "st.expected_refund": "Expected: refund $amount by $date · lowers the yearly cost",
-    "st.expected_none": "No back-payment expected: the new advance covers the last settlement.",
-    "st.step": "Advance changed by $step/month since the last settlement",
-    "st.candidates": "Other bookings of this payee",
-    "st.assign": "As settlement",
-    "st.recalc": "Recalculated after saving.",
-    "rs.settlement": "Expected annual settlement",
-    "rs.empty": "No yearly or quarterly payments detected.",
-    "rs.owner_total": "$owner: $amount per month",
-    "rs.coverage": "Pots and account balance",
-    "rs.covered": "Covered",
-    "rs.shortfall": "$amount missing",
-    "rs.unknown": "Balance not known yet",
-    "rs.virtual": "Pots $amount",
-    "rs.real": "Balance $amount",
-    "rs.topup": "To top up: $amount",
-    "rs.unassigned": "Pots without an account: $n",
-    "rs.accounts": "Savings accounts",
-    "rs.accounts_hint": "Mark the accounts that hold reserves.",
-    "rs.savings": "Is a savings account",
-    "rs.savings_failed": "Could not be saved"
-  }
-};
-
 // Old servers without `contract.defaults`: mirrors contracts.CATEGORY_DEFAULTS.
 const CAT_DEFAULTS = {
   health: [12, 12, 3, "months"],
@@ -401,17 +53,45 @@ function planAmount(amounts, mode, fixed) {
   if (mode === "last") return r2(m[m.length - 1]);
   if (mode === "median") return r2(median(m));
   if (mode === "highest" || mode === "fixed") return r2(Math.max(...m));  // fixed without amount: like the server
-  const last = r2(m[m.length - 1]);
-  let tail = 0;
-  for (let i = m.length - 1; i >= 0 && r2(m[i]) === last; i--) tail++;
-  const before = m.slice(0, m.length - tail);
-  if (before.length) {
-    const base = median(before);
-    if (tail >= 2 && r2(base) !== last) return last;
-    const steady = Math.max(...before) <= Math.min(...before) * 1.01;
-    if (tail === 1 && steady && base && last / base > 0.5 && last / base < 1.8) return last;
+  const w = m.slice(-12);
+  const paid = w.map(r2);
+  const n = paid.length;
+  if (n >= 2 && paid[n - 1] === paid[n - 2]) return paid[n - 1];
+  let start = -1;
+  for (let i = n - 1; i > 0 && start < 0; i--) if (paid[i] === paid[i - 1]) start = i;
+  if (start < 0) return r2(median(w));
+  while (start > 0 && paid[start - 1] === paid[start]) start--;
+  const base = w.slice(start, -1);
+  const usual = median(base);
+  const steady = Math.max(...base) <= Math.min(...base) * 1.01;
+  const ratio = usual ? w[n - 1] / usual : 0;
+  if (steady && ratio > 0.5 && ratio < 1.8) return paid[n - 1];
+  return r2(median(w.slice(start)));
+}
+
+// Mirrors recurring._answered_amounts: what a "new price" / "one-off" answer leaves for the automatic plan.
+function answeredAmounts(amounts, dates, stored) {
+  const day = stored && stored.price_reviewed;
+  const answer = stored && stored.price_answer;
+  if (!day || !amounts || !dates) return amounts;
+  if (answer === "one_off") {
+    const kept = amounts.filter((_, i) => dates[i] !== day);
+    return kept.length ? kept : amounts;
   }
-  return r2(median(m));
+  if (answer === "new_price") {
+    const since = amounts.filter((_, i) => dates[i] >= day);
+    return since.length ? [since[0], ...since] : amounts;
+  }
+  return amounts;
+}
+
+// Plan amount of a contract: a merge of parallel contracts (`streams`) costs the sum of them.
+function contractPlan(c, mode, fixed) {
+  const stored = (c.contract && c.contract.stored) || {};
+  const plan = (x) => planAmount(mode === "auto" ? answeredAmounts(x.amounts, x.dates, stored) : x.amounts, mode, fixed);
+  const streams = c.streams || [];
+  if (!streams.length || (mode === "fixed" && fixed != null && fixed !== "")) return plan(c);
+  return Math.round(streams.reduce((sum, x) => sum + plan(x), 0) * 100) / 100;
 }
 
 // Typical yearly contracts a bank rarely shows as a series (#117 D). `words`
@@ -430,14 +110,7 @@ const TERM_FIELDS = ["min_term_months", "renewal_months", "notice_value", "notic
 
 const READ_ONLY = "storage_read_only"; // a write refused: the stored file could not be read
 
-function tr(key, vars = {}) {
-  let s = window._fd.tSync(key, vars);
-  if (s !== key) return s;
-  const raw = ((window._fd._hass && window._fd._hass.language) || navigator.language || "en").toLowerCase();
-  s = (FB[raw.startsWith("de") ? "de" : "en"][key]) || key;
-  for (const [k, v] of Object.entries(vars)) s = s.replace(new RegExp(`\\$${k}`, "g"), String(v));
-  return s;
-}
+const tr = (key, vars) => window._fd.tSync(key, vars);
 
 const CSS = `
 :host { display: block; }
@@ -664,6 +337,7 @@ class FdContracts extends HTMLElement {
       this._hass.callApi("GET", `${DOMAIN}/contracts/query`),
       this._hass.callApi("GET", `${DOMAIN}/reserves`),
       this._isAdmin ? this._hass.callApi("GET", `${DOMAIN}/balances`) : Promise.resolve(null),
+      this._isAdmin ? this._hass.callApi("GET", `${DOMAIN}/budget_plan`) : Promise.resolve(null),
     ]);
     try {
       const [r, labels] = await Promise.all([
@@ -689,7 +363,7 @@ class FdContracts extends HTMLElement {
     }
     this._render();
 
-    const [ai, res, bal] = await addOns;
+    const [ai, res, bal, plan] = await addOns;
     if (stale()) return;
     // The AI search is an add-on too: no status, no AI row.
     this._ai = ai.status === "fulfilled" ? ai.value : null;
@@ -697,6 +371,8 @@ class FdContracts extends HTMLElement {
     const rv = res.status === "fulfilled" ? res.value : null;
     this._reserves = (rv && rv.reserves) || null;
     this._coverage = (rv && rv.coverage) || null;
+    // Without the plan's positions the contract sheet hides their select.
+    this._positions = (plan.status === "fulfilled" && plan.value && plan.value.positions) || [];
     this._accounts = [];
     // No account list on failure: the toggles simply stay hidden.
     if (bal.status === "fulfilled" && bal.value) {
@@ -717,7 +393,7 @@ class FdContracts extends HTMLElement {
   _m(v, dec = 0) {
     return window._fd.money(v, { dec });
   }
-  _lang() { return (this._hass && this._hass.language) || navigator.language || "de"; }
+  _lang() { return window._fd.lang(this._hass); }
   _date(iso, long = false) {
     const d = new Date(`${iso}T12:00:00`);
     if (isNaN(d)) return "";
@@ -1466,6 +1142,8 @@ class FdContracts extends HTMLElement {
       add(n <= 7 ? 1 : 3, `<span class="badge ${n <= 7 ? "urgent" : "warn"}">${e(tr("ct.notice_by", { date: this._date(c.next_deadline) }))} · ${e(left)}</span>`);
     } else if (notice && c.next_deadline) {
       add(7, `<span class="badge">${e(tr("ct.next_deadline"))}: ${e(this._date(c.next_deadline, true))}</span>`);
+    } else if (notice && c.cancel_any_time) {
+      add(8, `<span class="badge">${e(tr("ct.cancel_any_time"))}</span>`);
     }
     const pc = c.price_change;
     if (pc && pc.change_pct != null) {
@@ -1583,7 +1261,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
         start: k.start || c.first_seen || "",
         min_term_months: k.min_term_months, renewal_months: k.renewal_months,
         notice_value: k.notice_value, notice_unit: k.notice_unit, notice_reference: k.notice_reference,
-        owner: c.owner || "shared", special_termination: !!k.special_termination,
+        owner: this._setOwner(c), special_termination: !!k.special_termination,
         kind: this._kindOf(c),
         plan_mode: c.plan_mode || "auto",
         plan_fixed_amount: c.plan_fixed_amount ?? "",
@@ -1593,6 +1271,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
         display_name: (k.stored || {}).display_name || "",
         cancelled_to: (c.cancelled && c.cancelled.end) || "",
         category: c.category || "other",
+        plan_position_id: (k.stored || {}).plan_position_id || "",
         interval: c.interval,
       },
     };
@@ -1630,6 +1309,26 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
     const keys = Object.keys(window._fd.CAT_LABELS || {}).filter((k) => !k.startsWith("income") && k !== "transfers");
     if (cur && !keys.includes(cur)) keys.push(cur);
     return keys;
+  }
+
+  /** Which plan position the contract's bookings count for; "" = found by its name. */
+  _positionSelect(cur) {
+    const e = window._fd.escHtml;
+    const list = this._positions || [];
+    if (!list.length) return "";
+    const opt = (id, label) => `<option value="${e(id)}"${id === cur ? " selected" : ""}>${e(label)}</option>`;
+    return `<label for="f-pos">${e(tr("ct.f.plan_position"))}</label><select id="f-pos" data-f="plan_position_id">${opt("", tr("ct.position.auto"))}${list.map((p) => opt(p.id, `${p.name} · ${this._ownerLabel(p.owner === "__shared__" ? "shared" : p.owner)}`)).join("")}</select>`;
+  }
+
+  /** The owner set on the contract; "" = automatic (its payments decide). A manual one always has an owner. */
+  _setOwner(c) {
+    return c.source === "manual" ? c.owner || "shared" : ((c.contract && c.contract.stored) || {}).owner || "";
+  }
+
+  /** The "automatic" choice of the sheet; names the owner it stands for while it is the stored one. */
+  _autoOwnerLabel(c) {
+    const now = this._setOwner(c) ? "" : this._ownerLabel(c.owner);
+    return now ? `${tr("ct.owner.auto")} (${now})` : tr("ct.owner.auto");
   }
 
   _owners(s) {
@@ -1808,6 +1507,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
   <div class="l2 sb">${this._badges(s.c).filter((b) => b.prio !== 9).map((b) => b.html).join("")}</div>
   <label for="f-name">${e(tr("ct.f.name"))}</label><input id="f-name" type="text" maxlength="80" autocomplete="off" data-f="display_name" value="${e(d.display_name)}" placeholder="${e(s.c.display_name_detected || s.c.creditor || "")}">
   <label for="f-cat">${e(tr("ct.f.category"))}</label><select id="f-cat" data-f="category">${this._categoryOptions(d.category).map((k) => `<option value="${e(k)}"${k === d.category ? " selected" : ""}>${e(this._catLabel(k))}</option>`).join("")}</select>
+  ${this._positionSelect(d.plan_position_id)}
   <div class="lbl" id="ivh">${e(tr("ct.f.interval"))}</div>
   <div class="opts" role="radiogroup" aria-labelledby="ivh">${Object.keys(PER_YEAR).map((iv) => opt("interval", iv, tr(`ct.interval.${iv}`), d.interval)).join("")}</div>
   ${s.c.interval_detected && d.interval !== s.c.interval_detected ? `<div class="hint">${e(tr("ct.interval_detected", { interval: tr(`ct.interval.${s.c.interval_detected}`) }))}</div>` : ""}
@@ -1829,7 +1529,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
   ${notice ? `<label for="f-cxl">${e(tr("ct.f.cancelled"))}</label><input id="f-cxl" type="date" data-f="cancelled_to" min="2000-01-01" value="${e(d.cancelled_to)}" aria-describedby="f-cxl-h">
   <div class="hint" id="f-cxl-h">${e(tr("ct.f.cancelled_hint"))}</div>` : ""}
   <div class="lbl">${e(tr("ct.f.owner"))}</div>
-  <div class="opts" role="radiogroup">${this._owners(s).map((o) => opt("owner", o, this._ownerLabel(o), d.owner)).join("")}</div>
+  <div class="opts" role="radiogroup" aria-label="${e(tr("ct.f.owner"))}">${manual ? "" : opt("owner", "", this._autoOwnerLabel(s.c), d.owner)}${this._owners(s).map((o) => opt("owner", o, this._ownerLabel(o), d.owner)).join("")}</div>
   ${notice ? `<div class="rw" style="margin-top:8px"><span><b>${e(tr("ct.f.special"))}</b>${s.c.contract.special_termination_prefilled ? `<span class="muted">${e(tr("ct.special_prefilled"))}</span>` : ""}</span>
     <span class="hit"><button type="button" class="sw" role="switch" aria-checked="${d.special_termination}" data-grp="special" aria-label="${e(tr("ct.f.special"))}"></button></span></div>
   <div class="hint">${e(tr("ct.defaults", { cat: d.kind === "contract" ? this._catLabel(s.c.category) : tr(`ct.kind.${d.kind}`), term: def.min_term_months, renewal: def.renewal_months, notice: def.notice_value, unit: tr("ct.unit." + def.notice_unit) }))}</div>` : ""}
@@ -2059,7 +1759,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
   }
 
   _previewText(s) {
-    const plan = planAmount(s.c.amounts, s.d.plan_mode, s.d.plan_fixed_amount);
+    const plan = contractPlan(s.c, s.d.plan_mode, s.d.plan_fixed_amount);
     const year = plan * (PER_YEAR[s.d.interval || s.c.interval] || 12);
     return tr(s.d.plan_mode === "auto" ? "ct.plan_preview_auto" : "ct.plan_preview",
       { month: this._m(year / 12, 2), year: this._m(year, 2) });
@@ -2089,11 +1789,12 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
     const name = String(d.display_name || "").trim();
     if (name !== ((k.stored || {}).display_name || "")) body.display_name = name || null;
     if (d.category !== (s.c.category || "other")) body.category = d.category;
+    if (d.plan_position_id !== ((k.stored || {}).plan_position_id || "")) body.plan_position_id = d.plan_position_id || null;
     // The detected rhythm is stored as null, so a later better detection still applies.
     if (d.interval !== s.c.interval) body.interval = d.interval === s.c.interval_detected ? null : d.interval;
     const prevLabels = s.c.labels || [];
     if (d.labels.length !== prevLabels.length || d.labels.some((id) => !prevLabels.includes(id))) body.labels = d.labels.length ? d.labels : null;
-    if (d.owner !== (s.c.owner || "shared")) body.owner = d.owner;
+    if (d.owner !== this._setOwner(s.c)) body.owner = d.owner || null; // null = back to automatic
     const st = s.c.settlement;
     if (st) {
       if (d.usage_based !== st.usage_based) body.usage_based = d.usage_based === st.usage_based_detected ? null : d.usage_based;
@@ -2160,9 +1861,7 @@ ${shown.length ? `<div class="l2">${shown.map((b) => b.html).join("")}</div>` : 
     this._qTimer = setTimeout(() => this._setSpec({ q: raw }), 200);
   }
 
-  _toast(message, type) {
-    this.dispatchEvent(new CustomEvent("fd-toast", { bubbles: true, composed: true, detail: { message, type } }));
-  }
+  _toast(message, type) { window._fd.toast(this, message, type); }
 
   _wire() {
     const sh = this.shadowRoot;

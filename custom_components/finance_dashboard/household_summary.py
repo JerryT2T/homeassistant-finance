@@ -26,6 +26,7 @@ as totals only (``restricted: true``) and their categories are left out.
 from __future__ import annotations
 
 import calendar
+import logging
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Callable, Iterable
@@ -47,8 +48,11 @@ from .counted import (
 from .cycle import calendar_cycle, household_cycle, household_starts, typical_length
 from .ownership import resolve_owner_detail
 from .plan_match import ActivePositions, best_position
+from .recurring import pattern_alive
 from .text_norm import counterparty_name
 from .tx_dates import effective_day
+
+_LOGGER = logging.getLogger(__name__)
 
 CYCLES = ("current", "previous")
 MONTH_ANCHOR_DAY = 15
@@ -453,6 +457,21 @@ def owner_fields(clf: Classifier, tx: dict[str, Any], today: date | None = None)
     }
 
 
+def owner_lookup(manager: Any) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    """``tx -> owner_fields(tx)`` from the one chain, with the manager's plan if it has one.
+
+    Without it the booking's own corrections, rules and account still decide.
+    """
+    clf = Classifier(None, None)
+    build = getattr(manager, "_classifier", None)
+    if build is not None:
+        try:
+            clf = build()
+        except Exception:  # no plan must not stop the caller
+            _LOGGER.exception("Owner lookup without the household plan")
+    return lambda tx: owner_fields(clf, tx)
+
+
 def plan_persons(plan: BudgetPlan | None, accounts: list[dict[str, Any]] | None) -> list[str]:
     """Names a position may be named after without being about that person."""
     names = {str(a.get("person") or "") for a in accounts or []}
@@ -573,6 +592,8 @@ def _income_pending(
                 continue
             dom = int(p.get("expected_day", 0))
         except (TypeError, ValueError):
+            continue
+        if not pattern_alive(p, today):  # a former employer pays nothing more
             continue
         name = " ".join(str(p.get("creditor") or "").lower().split())
         if name in seen or not 1 <= dom <= 31:

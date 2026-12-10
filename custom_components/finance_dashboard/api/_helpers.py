@@ -38,6 +38,13 @@ def _get_manager(hass: HomeAssistant):
     return None
 
 
+async def push_sensors(manager) -> None:
+    """Let the sensors re-read the cache after a correction (never a bank call)."""
+    push = getattr(manager, "_request_push", None)
+    if push is not None:  # a slim host without the questions mixin has no sensors
+        await push()
+
+
 async def _get_setup_client(hass: HomeAssistant, *, enforce_rate_limit: bool = True):
     """Return an EnableBankingClient for setup-wizard endpoints.
 

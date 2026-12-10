@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -142,16 +143,16 @@ def test_category_defaults():
 
 
 def test_notice_deadline_end_of_term_and_rollover():
-    # 1y term from 2026-01-01, 3 months notice -> term end 2027-01-01, deadline 2026-10-01
+    # 1y term from 2026-01-01: last day 2026-12-31, 3 months notice by 2026-09-30
     d, eff = next_notice_deadline(
         date(2026, 1, 1), 12, 12, 3, "months", "end_of_term", date(2026, 6, 15)
     )
-    assert (d, eff) == (date(2026, 10, 1), date(2027, 1, 1))
+    assert (d, eff) == (date(2026, 9, 30), date(2026, 12, 31))
     # deadline passed -> next renewal period
     d, _ = next_notice_deadline(
         date(2026, 1, 1), 12, 12, 3, "months", "end_of_term", date(2026, 11, 1)
     )
-    assert d == date(2027, 10, 1)
+    assert d == date(2027, 9, 30)
 
 
 def test_notice_deadline_end_of_month_reference():
@@ -159,16 +160,42 @@ def test_notice_deadline_end_of_month_reference():
         date(2026, 1, 10), 24, 12, 1, "months", "end_of_month", date(2026, 6, 1)
     )
     assert eff == date(2028, 1, 31) and d == date(2027, 12, 31)
+    # a start on the 1st ends with the month before, never a month later
+    assert next_notice_deadline(
+        date(2025, 1, 1), 24, 12, 3, "months", "end_of_month", date(2026, 6, 1)
+    ) == (date(2026, 9, 30), date(2026, 12, 31))
+
+
+@pytest.mark.parametrize(
+    ("start", "terms", "today", "deadline", "end"),
+    [
+        # the last day of a short month
+        ("2025-03-01", (12, 12, 3, "months"), "2025-06-01", "2025-11-30", "2026-02-28"),
+        ("2023-03-01", (12, 12, 1, "months"), "2023-06-01", "2024-01-31", "2024-02-29"),
+        # a start on the 31st: never later than the whole notice period allows
+        ("2025-01-31", (12, 12, 3, "months"), "2025-02-01", "2025-10-30", "2026-01-30"),
+        ("2025-08-31", (6, 6, 1, "months"), "2025-09-01", "2026-01-31", "2026-02-28"),
+        # mid-month, weeks and days
+        ("2026-01-10", (12, 12, 2, "weeks"), "2026-06-01", "2026-12-26", "2027-01-09"),
+        ("2026-01-10", (12, 12, 30, "days"), "2026-06-01", "2026-12-10", "2027-01-09"),
+    ],
+)
+def test_notice_deadline_leaves_the_whole_period(start, terms, today, deadline, end):
+    term, renewal, value, unit = terms
+    assert next_notice_deadline(
+        date.fromisoformat(start), term, renewal, value, unit, "end_of_term",
+        date.fromisoformat(today),
+    ) == (date.fromisoformat(deadline), date.fromisoformat(end))
 
 
 def test_notice_deadline_keeps_the_start_day_after_a_short_month():
     """Each term end counts from the start: Feb 28 must not pin later ends to the 28th."""
     monthly = (date(2025, 1, 31), 0, 1, 0, "days", "end_of_term")
-    assert next_notice_deadline(*monthly, date(2025, 3, 15))[1] == date(2025, 3, 31)
+    assert next_notice_deadline(*monthly, date(2025, 3, 15))[1] == date(2025, 3, 30)
     assert next_notice_deadline(*monthly, date(2025, 4, 1))[1] == date(2025, 4, 30)
     assert next_notice_deadline(*monthly, date(2025, 2, 10))[1] == date(2025, 2, 28)
     leap = (date(2024, 2, 29), 12, 12, 0, "days", "end_of_term")
-    assert next_notice_deadline(*leap, date(2027, 6, 1))[1] == date(2028, 2, 29)
+    assert next_notice_deadline(*leap, date(2027, 6, 1))[1] == date(2028, 2, 28)
     assert next_notice_deadline(*leap, date(2024, 6, 1))[1] == date(2025, 2, 28)
 
 
@@ -197,8 +224,8 @@ def test_build_contracts_sorted_and_flags(monkeypatch):
     out = build_contracts(rows, store, today=TODAY)
     assert {c["creditor"] for c in out} == {"strom ag", "streamingdienst"}
     assert {c["display_name"] for c in out} == {"Strom AG", "Streamingdienst"}
-    deadlines = [c["next_deadline"] for c in out]
-    assert deadlines == sorted(deadlines)
+    # the subscription can be cancelled any month: no deadline, so it comes last
+    assert [bool(c["next_deadline"]) for c in out] == [True, False]
     strom = next(c for c in out if c["creditor"] == "strom ag")
     assert strom["special_termination_available"] is True
     assert strom["contract"]["notice_unit"] == "months"
@@ -234,6 +261,47 @@ def test_reserves_from_irregular_series():
     assert [i["creditor"] for i in res["items"]] == ["haftpflicht"]
     assert res["items"][0]["monthly_reserve"] == 10.0
     assert res["total_monthly"] == 10.0
+
+
+def _yearly(*days):
+    return [txn(d, -120, "Haftpflicht", "insurance") for d in days]
+
+
+def _reserve_of(store, rows, **contract):
+    (c,) = build_contracts(rows, store, today=TODAY)
+    store.contracts[c["id"]] = Contract(c["id"], **contract)
+    return build_reserves(build_contracts(rows, store, today=TODAY))
+
+
+def test_no_reserve_for_a_payment_that_never_comes():
+    rows = _yearly("2025-01-01", "2026-01-01")
+    res = _reserve_of(blank_store(), rows, cancelled_to="2026-12-31")
+    assert res["items"] == [] and res["total_monthly"] == 0 and res["by_owner"] == {}
+    # one more payment before the last day is still saved for
+    res = _reserve_of(blank_store(), rows, cancelled_to="2027-01-01")
+    assert [i["next_due"] for i in res["items"]] == ["2027-01-01"]
+    # money still went out after the end: worth a look, not over
+    res = _reserve_of(blank_store(), rows, cancelled_to="2025-12-31")
+    assert res["total_monthly"] == 10.0
+
+
+@pytest.mark.parametrize(
+    ("paid", "status"),
+    [("2025-03-06", "missing"), ("2024-11-25", "ended")],  # 100 and 200 days overdue
+)
+def test_a_yearly_contract_ends_half_a_year_after_the_missed_payment(paid, status):
+    first = add_months(date.fromisoformat(paid), -12).isoformat()
+    (c,) = build_contracts(_yearly(first, paid), blank_store(), today=TODAY)
+    assert c["interval"] == "yearly" and c["status"] == status
+    assert bool(build_reserves([c])["items"]) is (status == "missing")
+
+    # the same with the rhythm set by the user
+    rows = monthly([-10] * 4, start=add_months(date.fromisoformat(paid), -3))
+    store = blank_store()
+    (c,) = build_contracts(rows, store, today=TODAY)
+    store.contracts[c["id"]] = Contract(c["id"], interval="yearly")
+    (c,) = build_contracts(rows, store, today=TODAY)
+    assert c["interval"] == "yearly" and c["status"] == status
 
 
 def test_pot_coverage():
@@ -299,6 +367,82 @@ async def test_notice_due_event_fires_once(monkeypatch):
     assert "amount" not in fired[0][1]
     again = await mod.async_fire_contract_events(hass, rows, today=today)
     assert again["notice_due"] == 0
+
+
+def _contract_with(today, **terms):
+    """One monthly contract with these terms, read at ``today``."""
+    store = blank_store()
+    end = add_months(today, -1)
+    rows = monthly([-30] * 4, name="Funknetz", start=add_months(end, -3))
+    (c,) = build_contracts(rows, store, today=today)
+    store.contracts[c["id"]] = Contract(c["id"], **terms)
+    (c,) = build_contracts(rows, store, today=today)
+    return c
+
+
+@pytest.mark.asyncio
+async def test_a_monthly_subscription_never_reminds(monkeypatch):
+    import custom_components.finance_dashboard.contracts as mod
+
+    store = blank_store()
+    store.async_save = AsyncMock()
+    store.async_save_if_changed = AsyncMock()
+    monkeypatch.setattr(mod, "async_get_store", AsyncMock(return_value=store))
+    rows = monthly([-9.99] * 4, name="Streamly Abo", start=date(2026, 3, 10))
+    contracts = build_contracts(rows, store, today=TODAY)
+    (c,) = contracts
+    assert c["kind"] == "subscription" and c["cancel_any_time"] is True
+    assert c["next_deadline"] is None and c["days_until_deadline"] is None
+    assert c["notice_due_soon"] is False and c["effective_end"]
+    hass = MagicMock()
+    for day in range(30):
+        today = TODAY + timedelta(days=day)
+        assert (await mod.async_fire_contract_events(hass, rows, today=today))["notice_due"] == 0
+
+    store.contracts[c["id"]] = Contract(c["id"], cancelled_to="2026-12-31")
+    (c,) = build_contracts(rows, store, today=TODAY)
+    assert c["cancel_any_time"] is False
+
+
+@pytest.mark.parametrize(
+    ("value", "unit", "any_time"),
+    [
+        (1, "months", True), (4, "weeks", True), (31, "days", True),
+        (2, "months", False), (5, "weeks", False), (32, "days", False),
+    ],
+)
+def test_only_a_short_notice_is_any_time(value, unit, any_time):
+    c = _contract_with(
+        TODAY, kind="contract", start="2024-01-10", min_term_months=1, renewal_months=1,
+        notice_value=value, notice_unit=unit,
+    )
+    assert c["cancel_any_time"] is any_time
+    assert (c["next_deadline"] is None) is any_time
+
+
+def test_a_first_term_reminds_until_its_deadline_and_never_after():
+    terms = {
+        "kind": "contract", "start": "2024-07-01", "min_term_months": 24, "renewal_months": 1,
+        "notice_value": 1, "notice_unit": "months",
+    }
+    c = _contract_with(date(2026, 5, 31), **terms)
+    assert (c["next_deadline"], c["cancel_any_time"]) == ("2026-05-31", False)
+    assert c["notice_due_soon"] is True
+    c = _contract_with(date(2026, 6, 1), **terms)
+    assert (c["next_deadline"], c["cancel_any_time"]) == (None, True)
+
+
+def test_a_subscription_paid_by_the_year_has_one_deadline_a_year():
+    store = blank_store()
+    rows = [txn(d, -60, "Domain", "media") for d in ("2024-08-01", "2025-08-01")]
+    (c,) = build_contracts(rows, store, today=TODAY)
+    store.contracts[c["id"]] = Contract(c["id"], kind="subscription")
+    found = {
+        build_contracts(rows, store, today=date(2026, 1, 1) + timedelta(days=n))[0]["next_deadline"]
+        for n in range(365)
+    }
+    assert found == {"2026-07-31", "2027-07-31"}
+    assert c["contract"]["defaults_by_kind"]["subscription"]["min_term_months"] == 12
 
 
 def test_set_account_savings_flags_known_key_without_mutating_source() -> None:

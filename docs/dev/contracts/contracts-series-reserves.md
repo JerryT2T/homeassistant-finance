@@ -18,20 +18,32 @@ payments each within the date tolerance of the predicted date, finite instalment
 a band, and a band that continues where another stopped is joined (price step), so a real price step is never split. The part with the earliest payment keeps the payee id;
 other parts get `sha1(name tag)`. Each part remembers its id under `alias_keys`: the payee key (earliest part), a
 name-independent hashed reference key and a hashed band key - never a number or an amount in clear.
-One price step is allowed, and with >= 4 payments one single outlier (a doubled instalment); anything noisier is rejected.
+Price steps are allowed (one, or several when every price but the latest was paid at least three times), and with >= 4
+payments one single outlier (a doubled instalment); anything noisier is rejected.
+Two contracts with one payee: a payee paid from several accounts is split by account (tag `@<account hash>`), same-day bookings
+(>= 3 days and at least half of all days) by account, amount or their order within the day (`=<n>`), only when at least two
+regular parts run in parallel (two payments of each inside the time both cover). The old series keeps its tag and id
+(`_adopt`); a newborn part never takes the payee id.
 Pauses (#114): weekly and monthly series may skip whole periods (gaps of 2-4 periods) as long as at most a third of the
-gaps are pauses; quarterly and longer gaps stay strict. Fields: `id`, `alias_key`, `alias_keys`,
+gaps are pauses; quarterly and longer gaps stay strict. Last resort after the bands (`_broken_series`): a history with longer
+gaps (moved debit day, long break, import that ends before the live data) stays one series with all its payments when runs
+of >= 3 strictly regular payments hold two thirds of them (at least 5). A contract the user confirmed or edited
+(`confirmed_ids`) is listed even when that fails (`_relaxed_part`: +-20 days, amounts within 0.5-2x of the median, no more
+payments than the rhythm allows; the user's interval when none fits); reference or amount parts of a split payee are not
+rescued. Fields: `id`, `alias_key`, `alias_keys`,
 `interval`, `next_expected`, `expected_amount`/`plan_amount`, `plan_mode` (`auto` default: the new price after a price step -
-two payments at it, or one after a steady price that is below 1.8x - else the median, so a single catch-up never moves the
-plan; explicit `highest` / `average` / `last` / `median` / `fixed`), `annual_cost` (always the full rhythm, pauses ignored),
+two payments at it, or one after a steady price that is below 1.8x - else the median since the latest price, over the last 12
+payments, so a single catch-up never moves the plan; explicit `highest` / `average` / `last` / `median` / `fixed`), `annual_cost` (always the full rhythm, pauses ignored),
 `pauses` (skipped periods), `pauses_recent` (within the last 12 periods), `pause_pattern` (>= 3 recent; the question whether
 to project with the pause rate belongs to the review flow #117), `pending_since` (#115: a pending debit of the payee at
 most 14 days old, on the expected next date (+- a quarter period, at least the date tolerance) and within the amount tolerance
 of the plan counts as the next payment; with several series per payee it goes to the one with its contract reference, else
 the closest amount (a tie proves nothing) -
 it moves `last_seen`, `next_expected` and the status, never the amounts; callers add `household_summary.pending_debits`
-to the counted transactions), `status` (`active` / `missing` > date tolerance overdue / `ended` > 2 periods overdue),
-`price_change {previous,last,change_pct,increase,date}`, `category`, `account_key`, `account_type`, `account_person`.
+to the counted transactions), `status` (`active` / `missing` > date tolerance overdue / `ended` > 2 periods overdue, at most half a year: `recurring.ended_after_days`),
+`price_change {previous,last,change_pct,increase,date}` (a single payment >= 1.8x the steady price, `is_catch_up`, raises no
+price notice and no Start hint until it is paid twice (`questions.price_rise_open`), and no special termination until it is
+paid twice or answered "neuer Preis"), `streams`, `category`, `account_key`, `account_type`, `account_person`.
 Confidence (#129, `series_confidence.score_series`): every series carries `confidence {score 0-100, reasons[]}` and
 `candidate` (score < 50). Signals: contract reference / direct-debit marker (+), card-payment marker (-), contract keywords
 (Abo, Beitrag, Miete, Abschlag ...) (+), stable amount or one price step (+) vs varying (-), >= 4 payments (+) vs only 2 for
@@ -45,14 +57,17 @@ restores. `GET /contracts?include=dismissed` (admin) adds `dismissed`: those ser
 own account holder's name is dropped as a transfer, unless its text carries a contract word or number and the amount is
 stable (`series_confidence.own_name_contract`) - then it is a candidate with the first reason `own_name`. Candidates are left out of reserves, plan prefill, notice
 events and the contracts page list/totals; non-admin views carry `candidate` too.
-`detect_recurring` (monthly, home screen) is unchanged. `recurring.add_months` is a public helper.
+Start's costs still to come are read from this view (`home._upcoming_contracts`): running contracts of every interval,
+due up to 5 days ago counts as due today, nothing after a cancellation's end, no weekly habit. `detect_recurring` (monthly
+patterns) only stands in when the view fails, without patterns not seen for 45 days (`recurring.pattern_alive`). `recurring.add_months` is a public helper.
 
 ## Contract model (`contracts.Contract`, stored in `.storage/finance_dashboard_contracts`)
 Fields (all optional, `null` = prefilled default): `start`, `min_term_months`, `renewal_months`, `notice_value`,
 `notice_unit` (days/weeks/months), `notice_reference` (`end_of_term`/`end_of_month`), `owner`, `category`,
 `plan_position_id`, `special_termination` (null = derive), `plan_mode`, `plan_fixed_amount`, `review` (#130), `kind` (#111),
 `display_name` and `interval` (#117 A: the user's name and rhythm; yearly cost, next date, status and reserves follow the
-interval, the view keeps `display_name_detected` / `interval_detected`), `price_reviewed` (#117 G: date of the answered price step),
+interval, the view keeps `display_name_detected` / `interval_detected`), `price_reviewed` (#117 G: date of the answered price step) with
+`price_answer` (`new_price` / `one_off`),
 `cancelled_to` (#157: ISO date, the contract's last day after the user cancelled it; `null` = not cancelled).
 
 ## Review flow (#117)
@@ -60,11 +75,12 @@ interval, the view keeps `display_name_detected` / `interval_detected`), `price_
   detected name/interval are sent as `null` so a better detection still applies.
 - **Questions** (`questions.contract_questions`, `api/questions.py`): every non-ended candidate becomes a card
   `{type: "contract", id: "contract:<sid>"}` ("Vertrag, Abo, regelmäßige Ausgabe oder Zufall?"), every series whose last
-  payment jumped after a steady price (<= 60 days ago, not yet answered) a card `{type: "price", id: "price:<sid>"}`
+  payment jumped after a steady price, or rose again on a quarterly to yearly contract that only ever got dearer (<= 60 days ago, not yet answered) a card `{type: "price", id: "price:<sid>"}`
   ("neuer Preis oder einmaliger Betrag?"). At most 5 per week, in front of the merchant cards, same weekly quota and points
   (`manager.async_count_contract_answer`). `contracts.answer_fields` maps answers onto the sheet's fields: a kind ->
-  `review: contract` + `kind` (null when it is the suggestion), `coincidence` -> `review: not_contract`; `new_price` ->
-  `plan_mode: last`, `one_off` -> `plan_mode: median`, both set `price_reviewed`.
+  `review: contract` + `kind` (null when it is the suggestion), `coincidence` -> `review: not_contract`; `new_price` /
+  `one_off` -> `price_answer` + `price_reviewed`; the plan mode stays `auto`, where a new price counts from its payment on and
+  a one-off payment is left out. `last` / `median`, stored by such an answer before, go back to `auto` with the next answer.
 - **Manual contracts** (#117 D): `ContractStore.manual {id: {name, interval, created}}` in the contracts store, id
   `m_<slug>`. Amount (= `plan_mode: fixed` + `plan_fixed_amount`), kind, category, owner, start live in the normal
   contract fields, so the same sheet edits them (PUT rejects another plan mode with `manual_needs_amount`). The view is a
@@ -81,7 +97,10 @@ interval, the view keeps `display_name_detected` / `interval_detected`), `price_
   `detect_series(merges=, splits=, assignments=, external_ids=)` applies them on every pass: a split forces
   `_series_parts` (by contract reference or amount band; fewer than two parts = no split); an assigned booking leaves its
   payee group and joins the target (same sign = payment, opposite sign = hand-assigned settlement; to a manual contract
-  it is only linked via `ledger_ids`); merge sources' payments move into the target (`merged_from: [{id, name}]`).
+  it is only linked via `ledger_ids`); merge sources' payments move into the target (`merged_from: [{id, name}]`); a source that
+  continues the target is one stream with it, one that runs in parallel (the earlier one is still paid after the later one
+  began; one shared period at the same price after a longer history is a switch) is priced on its own and the contract costs the
+  sum of the streams that have not ended (`streams: [{amounts, dates}]`, empty for one stream).
   A booking assigned to an id that is neither detected nor manual returns to its payee. Merges stay flat (a merge into
   a merged series goes to its final target; cycles are rejected), need one direction and interval
   (`merge_sign_mismatch` / `merge_interval_mismatch`) and carry the source's settlements over. "Kein Vertrag" on a
@@ -98,12 +117,15 @@ the suggestion, `null` follows it — nothing is migrated. Suggestion order: yea
 contract word or number -> contract; subscription word -> subscription; not monthly or an everyday category -> regular;
 health without an insurance word -> irregular; leisure -> subscription with a subscription or gym word, else regular;
 contract area (or media with the telecom trait) -> contract; fixed monthly price -> subscription; else regular.
-Defaults by kind: subscription 1/1 + 0 days; contract by life area (health 12/12 + 3 months, housing_warm/finance/housing_cold
+Defaults by kind: subscription 1/1 + 0 days (paid quarterly, half-yearly or yearly: 3, 6 or 12 months); contract by life area (health 12/12 + 3 months, housing_warm/finance/housing_cold
 12/12 + 1/3/3 months, telecom trait 24/12 + 1 month, else 12/12 + 1 month). `regular` and `irregular` have no notice:
-`next_deadline`, `effective_end`, `days_until_deadline` are `null`, `notice_due_soon` false, no notice event. The
+`next_deadline`, `effective_end`, `days_until_deadline` are `null`, `notice_due_soon` false, no notice event. A contract that renews by the month with at most a month's notice has `cancel_any_time: true` and no
+`next_deadline` (`contracts.cancelable_any_time`), so it sorts after real deadlines and fires no notice event; a longer
+first term reminds until its own deadline. The
 payload carries `kind`, `kind_suggested`, `kind_trait` and `contract.defaults` / `contract.has_notice`.
 `contracts.category_defaults` is kept for old callers.
-Start falls back to the first seen payment. Deadline = (term end, or month end of it) - notice; rolls to the next renewal if passed.
+Start falls back to the first seen payment. The term end is the contract's last day, the day before start + term. Deadline = the last day
+that leaves the whole notice period before it (or before the end of its month); rolls to the next renewal if passed.
 Special termination prefill: last 3 payments, traits amount / booking day / gap; >=2 traits differing -> unchecked, else checked.
 `special_termination_available` = latest price change is an increase and the (stored or prefilled) flag is checked and the contract is not cancelled.
 Cancelled (#157): the view carries `cancelled = {end, paid_after}` (also in the member view). No deadline, no notice
@@ -204,7 +226,7 @@ Where netting applies: the household summary, the plan wizard's history averages
 - `PUT /api/finance_dashboard/accounts/{key}/savings` `{savings: bool}` (admin) - sets `savings` on the account record via `async_set_accounts`; kept across `async_refresh_accounts`.
 
 ## Reserves and coverage
-Reserve = every quarterly/half-yearly/yearly expense series (not `ended`, no candidate): `annual_cost / 12`, grouped by owner,
+Reserve = every quarterly/half-yearly/yearly expense series (not `ended`, no candidate, not cancelled with its last payment behind it): `annual_cost / 12`, grouped by owner,
 plus one `type: "settlement"` item per usage-based contract with an expected back-payment (`monthly_reserve`, `next_due`).
 Coverage: `Pot.account_key` (new optional field) names the account a `reserve`-kind pot sits on; per account
 virtual total (pot `cycle_budget`) vs real balance (`pick_balance`) -> `covered` / `shortfall` (+`top_up`) / `unknown` (no cached balance).
@@ -224,7 +246,7 @@ grouped fixed / regular like `contract_totals`. The filter is kept per user in l
 ## Notice event hook
 `await contracts.async_fire_contract_events(hass, counted_transactions(manager._transactions, manager._accounts))` - called by
 `notify.async_after_refresh` after every refresh, also with in-app notifications off. Fires `finance_dashboard_notice_due`
-(`series_id, creditor, deadline, effective_end, days_left, owner`; no amount) for deadlines 0..30 days away, once per contract per
+(`series_id, creditor, deadline, effective_end, days_left, owner`; no amount) for deadlines 0..30 days away (never a monthly cancelable contract), once per contract per
 deadline, and `finance_dashboard_recurring_detected` once per newly confirmed series (markers persisted in the contract store).
 Returns `{notice_due, recurring_detected, contracts}`.
 

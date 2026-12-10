@@ -61,8 +61,39 @@ def test_metadata_feature_detects_new_fields():
     declared = StatisticMetaData.__annotations__
     assert ("unit_class" in meta) == ("unit_class" in declared)
     assert ("mean_type" in meta) == ("mean_type" in declared)
-    if "mean_type" not in declared:
-        assert meta["has_mean"] is False
+    # without a mean or a sum no chart type is valid, so nothing can be charted
+    if "mean_type" in declared:
+        from homeassistant.components.recorder.models import StatisticMeanType
+
+        assert meta["mean_type"] is StatisticMeanType.ARITHMETIC
+    if "has_mean" in declared or "mean_type" not in declared:
+        assert meta["has_mean"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    [
+        (None, None),
+        # imported before the mean was sent: everything is sent again, once
+        ({"start": 1777622400.0, "state": 1.0}, None),
+        ({"start": 1777622400.0, "mean": None}, None),
+        ({"start": 1777622400.0, "mean": 0.0}, datetime.fromtimestamp(1777622400.0, tz=UTC)),
+    ],
+)
+async def test_last_imported_needs_a_row_with_a_mean(monkeypatch, row, expected):
+    from homeassistant.components import recorder
+
+    asked: list = []
+
+    class _Instance:
+        async def async_add_executor_job(self, _fn, *args):
+            asked.append(args)
+            return {"finance_dashboard:balance_x": [row]} if row else {}
+
+    monkeypatch.setattr(recorder, "get_instance", lambda hass: _Instance())
+    assert await stats._last_imported(object(), "finance_dashboard:balance_x") == expected
+    assert asked[0][-1] == {"mean"}
 
 
 class _Manager:
@@ -97,6 +128,8 @@ async def test_import_sends_hourly_statistics_once(monkeypatch):
     assert meta["source"] == "finance_dashboard"
     assert meta["has_sum"] is False
     assert [d["state"] for d in data] == [110.0, 130.0]
+    for d in data:
+        assert d["mean"] == d["min"] == d["max"] == d["state"]
 
     # second run: watermark is the last hour, only that hour is re-sent (upsert)
     assert await stats.async_import_balance_statistics(hass, manager) == 1

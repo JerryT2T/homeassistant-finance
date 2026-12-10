@@ -81,7 +81,13 @@ request) starts a background task and returns `{ok, started, status}` at once ->
 `manager.async_refresh_transactions()` (lock-guarded) -> balances + transactions per
 bank in one round -> stats written to cache -> coordinator pushes to entities -> notification pass.
 The panel polls `GET /refresh_status` (cache only) until `import.running` is false and reports
-`import.outcome`; a panel opened meanwhile follows the same import, a second POST joins it. The `refresh_transactions` service and the refresh button call
+`import.outcome`; a panel opened meanwhile follows the same import, a second POST joins it. An unload (reload,
+disable) cancels a running import: `async_shutdown` stops the fetch, waits for it and for a rebuild
+or history import holding `_refresh_lock`, saves once and closes the ledger, so the next manager
+never shares the file; the run's outcome is `interrupted`, bookings and balances already fetched are kept.
+New bookings wait in the ledger meta (`unannounced`) until a run gets to its end, which fires their
+`transaction_new`; the 60 s debounce of a bank the run did not finish is taken back, so the import can be
+repeated at once. The `refresh_transactions` service and the refresh button call
 the manager directly, without a request and so as background fetches. Cache-read endpoints (`/balances`, `/transactions`, `/summary`, `/refresh_status`)
 never hit the bank.
 
@@ -135,7 +141,8 @@ Fernet encryption, decryption and parsing run in the executor. The on-disk envel
   e.g. one whose snapshot was lost, is carried over. Stats report `carried`, `dropped` and
   `renamed`. A dropped row matched to its re-identified successor (also one dropped inside an
   untruncated window, matched against what the carried rows left) takes its one-off answers,
-  series membership, labels, manual refunds and contract assignments along: the old→new ids go
+  series membership, labels, manual refunds, contract assignments, hand-assigned settlements and
+  transfer decisions (a chain's id is recomputed from the new ids) along: the old→new ids go
   to ledger meta `lid_renames` with the rebuilt ledger and are cleared once every store has
   followed, so a crash halfway is retried at the next start. Imported rows are never renamed.
   Service `reprocess_data` forces it.

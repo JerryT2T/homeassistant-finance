@@ -27,18 +27,21 @@ import logging
 import re
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any
+from itertools import combinations, product
+from typing import Any, NamedTuple
 
 from .account_identity import normalize_iban
 from .const import (
-    REFUND_KEYWORDS,
     TRANSFER_AMOUNT_TOLERANCE,
     TRANSFER_AUTO_CONFIDENCE,
     TRANSFER_REFUND_WINDOW_DAYS,
     TRANSFER_TIME_WINDOW_DAYS,
 )
+from .import_match import amount_cents
+from .life_areas import is_refund
 from .own_accounts import OwnAccounts
 from .text_norm import remittance_text
 from .tx_dates import effective_day
@@ -118,12 +121,88 @@ def _txn_id(txn: dict[str, Any]) -> str:
 
 def stable_chain_id(members: list[dict[str, Any]]) -> str:
     """Deterministic chain id: the same member bookings always give the same id."""
-    joined = "\n".join(sorted(_txn_id(t) for t in members))
+    return _chain_id_of(_txn_id(t) for t in members)
+
+
+def _chain_id_of(refs: Iterable[str]) -> str:
+    joined = "\n".join(sorted(refs))
     return CHAIN_ID_PREFIX + hashlib.sha256(joined.encode("utf-8")).hexdigest()[:24]
 
 
 def is_stable_chain_id(chain_id: Any) -> bool:
     return isinstance(chain_id, str) and chain_id.startswith(CHAIN_ID_PREFIX)
+
+
+# Longest cascade looked for (pairs), and how many similar bookings per
+# direction may lie around a renamed one before only its pairs are tried.
+_RENAME_MAX_PAIRS = 3
+_RENAME_MAX_NEAR = 5
+
+
+class _Leg(NamedTuple):
+    cents: int  # absolute amount
+    outgoing: bool
+    day: int
+    ref: str  # "<account_key>|<ledger_id>"
+
+
+def renamed_decisions(
+    accounts: dict[str, list[dict[str, Any]]],
+    decided: Collection[str],
+    renames: dict[str, str],
+) -> dict[str, str]:
+    """``{decided chain id: the same chain's id now}`` after bookings were renamed.
+
+    A chain id is a hash and does not tell its members, and a rejected pair is
+    not detected as a chain any more. So the bookings that can form a chain
+    with a renamed one (amount and date, as the detector pairs them) are put
+    together under their old ids: a hash that was decided on is that chain.
+
+    ``accounts`` holds the ledger rows by account key, under the new ids;
+    ``renames`` maps ``"<account_key>|<old id>"`` to ``"<account_key>|<new id>"``.
+    """
+    if not decided or not renames:
+        return {}
+    before: dict[str, list[str]] = defaultdict(list)
+    for old_ref, new_ref in renames.items():
+        before[new_ref].append(old_ref)
+    legs: list[_Leg] = []
+    for account, rows in accounts.items():
+        for row in rows:
+            cents, day = amount_cents(row), effective_day(row)
+            if row.get("_status") == "booked" and row.get("_ledger_id") and cents and day:
+                ref = f"{account}|{row['_ledger_id']}"
+                legs.append(_Leg(abs(cents), cents < 0, day.toordinal(), ref))
+    legs.sort()
+    tolerance = round(TRANSFER_AMOUNT_TOLERANCE * 100)
+    moved: dict[str, str] = {}
+    for leg in legs:
+        if leg.ref not in before:
+            continue
+        for pairs in range(1, _RENAME_MAX_PAIRS + 1):
+            # every step of a cascade may drift once more
+            reach = 2 * pairs - 1
+            lo = bisect_left(legs, (leg.cents - reach * tolerance,))
+            hi = bisect_left(legs, (leg.cents + reach * tolerance + 1,))
+            near = [
+                other
+                for other in legs[lo:hi]
+                if other.ref != leg.ref
+                and abs(other.day - leg.day) <= reach * TRANSFER_TIME_WINDOW_DAYS
+            ]
+            same = [other.ref for other in near if other.outgoing == leg.outgoing]
+            opposite = [other.ref for other in near if other.outgoing != leg.outgoing]
+            if pairs > 1 and max(len(same), len(opposite)) > _RENAME_MAX_NEAR:
+                break
+            for own_side, other_side in product(
+                combinations(same, pairs - 1), combinations(opposite, pairs)
+            ):
+                refs = (leg.ref, *own_side, *other_side)
+                for old_refs in product(*((*before.get(ref, ()), ref) for ref in refs)):
+                    old_id = _chain_id_of(old_refs)
+                    if old_id in decided and old_refs != refs:
+                        moved[old_id] = _chain_id_of(refs)
+    return moved
 
 
 def detect_transfer_chains(
@@ -728,8 +807,7 @@ def _detect_refunds(
         text = _normalize(txn.get("remittanceInformationUnstructured", ""))
         creditor_text = _normalize(txn.get("creditorName", ""))
         combined = f"{text} {creditor_text}"
-        is_refund_text = any(kw in combined for kw in REFUND_KEYWORDS)
-        if not is_refund_text:
+        if not is_refund(combined):
             continue
 
         in_date = effective_day(txn)

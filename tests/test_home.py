@@ -120,7 +120,7 @@ def test_person_without_mapping_degrades_to_household() -> None:
 
 
 def test_pending_booking_listed_in_next_with_label_flag() -> None:
-    out = _home("household", None)
+    out = _recent("household", None, include_recent=True)  # an admin's request
     assert out["next"][0]["pending"] is True
     assert out["next"][0]["label"] == "Pending Market"
 
@@ -201,6 +201,7 @@ def _manager():
         _demo_mode=False, _accounts=ACCOUNTS, persons=[], _transactions=TXS, budget_plan=BudgetPlan(),
         pots=pots, _recurring_patterns=[], _last_refresh=NOW,
         get_bank_status=lambda: [], _banking_client=MagicMock(), _refresh_lock=MagicMock(),
+        _split_options=lambda: ("pooled_equal", "none", {}, {}),
     )
     mgr.resolve_person = lambda user: FinanceDashboardManager.resolve_person(mgr, user)
     mgr.get_home = lambda **kw: FinanceDashboardManager.get_home(mgr, **kw)
@@ -379,9 +380,62 @@ def test_person_budget_from_plan_uses_own_items_only() -> None:
     )
     pb = out["person_budget"]
     assert pb["source"] == "plan"
-    assert pb["budget"] == 2000.0  # 3000 income - 1000 own fixed (Max's 400 ignored)
-    assert pb["spent"] == 60.0 and pb["remaining"] == 1940.0
+    assert pb["budget"] == 500.0  # half of the pooled 3000 - 1000 own fixed (Max's 400 ignored)
+    assert pb["spent"] == 60.0 and pb["remaining"] == 440.0
     assert "Max" not in str(pb)
+
+
+def _budget_of(plan: BudgetPlan, person: str = "Anna", split_options=None) -> dict:
+    return build_home(
+        accounts=ACCOUNTS, transactions=TXS, plan=plan, pots=[], recurring=[], banks=[],
+        as_of=NOW, now=NOW, person=person, view="person", horizon="cycle",
+        split_options=split_options,
+    )["person_budget"]
+
+
+def _split_plan(shared: float, *own, incomes=(3000.0, 3000.0)) -> BudgetPlan:
+    """Anna and Max with a shared rent and ``own`` positions of Anna's."""
+    from custom_components.finance_dashboard.budget_plan import CostPosition, IncomeEntry
+    from custom_components.finance_dashboard.const import OWNER_SHARED
+
+    plan = BudgetPlan(persons=["Anna", "Max"])
+    for person, deposit in zip(plan.persons, incomes, strict=True):
+        plan.set_income(IncomeEntry(person=person, deposit=deposit))
+    plan.upsert_position(CostPosition(id="rent", name="Rent", owner=OWNER_SHARED, amount=shared,
+                                      category="housing"))
+    for position in own:
+        plan.upsert_position(position)
+    return plan
+
+
+def test_person_budget_pays_the_persons_part_of_the_shared_costs() -> None:
+    from custom_components.finance_dashboard.budget_plan import CostPosition
+
+    fixed = CostPosition(id="phone", name="Mobilfunk", owner="Anna", amount=300.0,
+                         category="communication")
+    pb = _budget_of(_split_plan(2000.0, fixed))
+    assert (pb["source"], pb["budget"], pb["spent"]) == ("plan", 1700.0, 60.0)
+    # Max's budget carries no cost of Anna's.
+    assert _budget_of(_split_plan(2000.0, fixed), "Max")["budget"] == 2000.0
+
+    # An own buffer is the person's to spend: its bookings count in ``spent``.
+    buffer = CostPosition(id="food", name="Essen", owner="Anna", kind="buffer",
+                          category="groceries", buffer_units=4, buffer_unit_price=50.0)
+    assert _budget_of(_split_plan(2000.0, fixed, buffer))["budget"] == 1700.0
+
+
+def test_person_budget_follows_the_configured_split_model() -> None:
+    plan = _split_plan(2000.0, incomes=(4000.0, 1000.0))
+    assert _budget_of(plan)["budget"] == 1500.0  # pooled: (5000 - 2000) / 2
+    proportional = ("proportional", "none", {}, {})
+    assert _budget_of(plan, split_options=proportional)["budget"] == 2400.0  # 4000 - 80 %
+
+
+def test_person_budget_is_never_below_zero_and_needs_planned_income() -> None:
+    pb = _budget_of(_split_plan(9000.0))
+    assert (pb["source"], pb["budget"], pb["remaining"]) == ("plan", 0.0, -60.0)
+    # a plan without income says nothing about the free money
+    assert _budget_of(_split_plan(2000.0, incomes=(0.0, 0.0)))["source"] == "history"
 
 
 def test_person_budget_absent_in_household_view() -> None:
@@ -479,6 +533,201 @@ async def test_home_view_serves_recent_rows_to_admins_only(is_admin, expect) -> 
     assert resp._status == 200 and ("recent" in resp._data) is expect
 
 
+# --- pending lines: rows for admins, one sum for everybody else (security rule 5) ---
+
+
+def _pending_text(amount: float, day: int, text: str) -> dict:
+    """A pending line of Anna's that only its remittance text names."""
+    tx = _tx("a1", amount, "leisure", day, "", status="pending")
+    return {**tx, "remittanceInformationUnstructured": text}
+
+
+async def _home_response(horizon: str, view: str, uid: str, is_admin: bool) -> dict:
+    from custom_components.finance_dashboard.api import FinanceDashboardHomeView
+
+    mgr = _manager()
+    mgr._transactions = [*TXS, _pending_text(-19.0, 15, "Geheime Praxis Rechnung")]
+    api = FinanceDashboardHomeView()
+    api.json = _Json().json
+    user = SimpleNamespace(id=uid, name="n", is_admin=is_admin)
+    with patch("custom_components.finance_dashboard.api.home._get_manager", return_value=mgr):
+        resp = await api.get(_request(user, {"horizon": horizon, "view": view}))
+    assert resp._status == 200
+    return resp._data
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("horizon", ["today", "week", "cycle", "year"])
+@pytest.mark.parametrize(
+    ("view", "uid"),
+    [("person", "u-anna"), ("household", "u-anna"), ("person", "u-none"), ("household", "u-none")],
+)
+async def test_home_view_names_no_pending_booking_to_a_member(horizon, view, uid) -> None:
+    blob = str(await _home_response(horizon, view, uid, is_admin=False))
+    assert "Pending Market" not in blob and "Geheime Praxis" not in blob
+
+
+@pytest.mark.asyncio
+async def test_home_view_lists_pending_bookings_for_an_admin() -> None:
+    for horizon in ("cycle", "year"):
+        out = await _home_response(horizon, "person", "u-anna", is_admin=True)
+        assert "Geheime Praxis Rechnung" in [r["label"] for r in out["next_all"]]
+        out = await _home_response(horizon, "household", "u-anna", is_admin=True)
+        assert "Pending Market" in [r["label"] for r in out["next"]]
+    out = await _home_response("week", "household", "u-anna", is_admin=True)
+    assert "Pending Market" in [r["label"] for r in out["week"]["upcoming"]["items"]]
+
+
+def test_member_rows_fold_pending_lines_and_keep_the_expected_contract() -> None:
+    """Two pending lines become one row; the third is a known contract's and stays that."""
+    txs = [
+        *TXS,
+        _tx("a1", -12.0, "leisure", 16, "Kino", status="pending"),
+        _tx("a1", -8.0, "leisure", 17, "Arzt", status="pending"),
+        _tx("a1", -35.0, "leisure", 18, "Gym", status="pending"),
+    ]
+    gym = {"creditor": "Gym", "average_amount": -35.0, "expected_day": 20, "category": "leisure"}
+
+    def home(horizon: str, admin: bool) -> dict:
+        return build_home(
+            accounts=ACCOUNTS, transactions=txs, plan=BudgetPlan(), pots=POTS, recurring=[gym],
+            banks=[], as_of=NOW, now=NOW, person="Anna", view="person", horizon=horizon,
+            include_recent=admin,
+        )
+
+    admin, member = home("cycle", True), home("cycle", False)
+    assert [r["label"] for r in admin["next_all"]] == ["Kino", "Arzt", "Gym"]
+    assert member["next_all"] == [
+        {"date": "2026-04-15", "label": "", "amount": 20.0, "pending": True, "count": 2},
+        {"date": "2026-04-20", "label": "Gym", "amount": 35.0, "pending": False},
+    ]
+    assert member["next"] == member["next_all"] and member["next_total"] == 2
+    assert member["projection"] == admin["projection"]
+    assert member["pots"] == admin["pots"]
+
+    week = home("week", False)["week"]["upcoming"]
+    assert week["sum"] == home("week", True)["week"]["upcoming"]["sum"] == 55.0
+    assert week["count"] == 1 and week["items"][0]["count"] == 2
+    assert week["items"][0]["label"] == "" and "category" not in week["items"][0]
+
+
+def test_demo_home_names_no_pending_booking_to_a_member() -> None:
+    from custom_components.finance_dashboard.demo import generate_demo_home
+
+    for horizon in ("cycle", "year"):
+        out = generate_demo_home(person="Anna", view="person", horizon=horizon, now=NOW)
+        assert all(not r["label"] for r in out["next_all"] if r["pending"])
+
+
+# --- the automatic "Taschengeld" pot: whatever nothing else covers ------------------
+
+
+def _pocket_home(txs: list[dict], *, plan=None, pots=(), day: int = 30, **kw) -> dict:
+    tg = Pot("tg", "Taschengeld", "Anna", 300.0, auto="remainder")
+    now = datetime(2026, 4, day, 12, 0).astimezone()
+    args = {"person": "Anna", "view": "person", "horizon": "cycle", **kw}
+    salaries = [t for t in TXS if t["category"] == "income"]
+    return build_home(
+        accounts=ACCOUNTS, transactions=[*salaries, *txs], plan=plan, pots=[tg, *pots],
+        recurring=[], banks=[], as_of=now, now=now, **args,
+    )
+
+
+def test_remainder_pot_counts_the_owners_uncovered_spending() -> None:
+    txs = [
+        _tx("a1", -500.0, "leisure", 10),
+        _tx("a2", -70.0, "leisure", 10),  # Max's
+        _tx("a3", -90.0, "leisure", 10),  # shared
+        _tx("a1", -60.0, "leisure", 11, status="pending"),
+    ]
+    out = _pocket_home(txs)
+    assert (out["cycle"]["day"], out["cycle"]["days"]) == (30, 31)
+    (pot,) = out["pots"]
+    left = round(300 * 30 / 31 - 500, 2)
+    assert (pot["spent"], pot["balance"], pot["status"]) == (500.0, left, "over")
+    assert pot["category_keys"] == []  # the stored list: an edit must not freeze the catch-all
+    assert out["projection"]["upcoming"] == 60.0
+
+    household = _pocket_home(txs, person=None, view="household")
+    (row,) = household["persons"]
+    assert (row["spent"], row["balance"], row["status"]) == (500.0, left, "over")
+
+    assert _pocket_home(txs, day=10, horizon="today")["today"]["spent"] == 500.0
+    assert _pocket_home(txs, day=10, horizon="week")["week"]["spent"] == 500.0
+
+
+def test_remainder_pot_leaves_out_what_a_pot_or_plan_position_covers() -> None:
+    from custom_components.finance_dashboard.budget_plan import CostPosition
+
+    plan = BudgetPlan(persons=["Anna"])
+    for pid, name, category in (
+        ("phone", "Mobilfunk", "other"),  # uncategorised: hides only its own booking
+        ("gym", "Fitnessclub", "sports"),
+    ):
+        plan.upsert_position(CostPosition(id=pid, name=name, owner="Anna", amount=30.0,
+                                          category=category))
+    pots = [
+        Pot("fun", "Freizeit", "Anna", 100.0, ["leisure"]),
+        Pot("trip", "Reise", "Anna", 100.0, ["travel"], kind="reserve"),
+    ]
+    txs = [
+        _tx("a1", -40.0, "leisure", 5),  # own pot
+        _tx("a1", -50.0, "travel", 5),  # own reserve
+        _tx("a1", -30.0, "other", 5, "Mobilfunk GmbH"),  # own plan position
+        _tx("a1", -20.0, "sports", 5, "Verein"),  # category of an own plan position
+        _tx("a1", -7.0, "other", 5, "Kiosk"),  # uncovered
+        _tx("a1", -9.0, "media", 5, "Buchladen"),  # uncovered
+    ]
+    rows = {p["id"]: p for p in _pocket_home(txs, plan=plan, pots=pots)["pots"]}
+    assert rows["tg"]["spent"] == 16.0
+    assert rows["fun"]["spent"] == 40.0
+
+
+def test_remainder_pot_takes_a_booking_another_pot_refuses_by_account() -> None:
+    bound = Pot("fun", "Freizeit", "Anna", 100.0, ["leisure"], account_keys=["acc-x"])
+    txs = [{**_tx("a1", -40.0, "leisure", 5), "_account_key": "acc-y"},
+           {**_tx("a1", -15.0, "leisure", 6), "_account_key": "acc-x"}]
+    rows = {p["id"]: p for p in _pocket_home(txs, pots=[bound])["pots"]}
+    assert rows["tg"]["spent"] == 40.0 and rows["fun"]["spent"] == 15.0
+
+
+def test_personal_pots_keep_shared_debits_in_the_household_week() -> None:
+    """Only a shared pot narrows the shared debits; a person's pot never owns one."""
+    rent = _tx("a3", -1150.0, "housing", 16, "Vermieter", status="pending")
+    max_tg = Pot("tg_max", "Taschengeld", "Max", 200.0, auto="remainder")
+    fun = Pot("fun", "Freizeit", "Max", 100.0, ["leisure"])
+    food = Pot("food", "Essen", "shared", 300.0, ["food"])
+
+    def upcoming(pots: list[Pot], admin: bool = True) -> dict:
+        return _pocket_home([rent], pots=pots, day=15, person=None, view="household",
+                            horizon="week", include_recent=admin)["week"]["upcoming"]
+
+    for pots in ([max_tg], [max_tg, fun]):
+        up = upcoming(pots)
+        assert (up["sum"], up["count"]) == (1150.0, 1)
+        assert [r["label"] for r in up["items"]] == ["Vermieter"]
+        member = upcoming(pots, admin=False)
+        assert (member["sum"], member["count"]) == (1150.0, 1)
+        assert member["items"][0]["label"] == ""
+    assert upcoming([max_tg, food])["sum"] == 0
+
+
+def test_remainder_pot_still_narrows_its_owners_week() -> None:
+    txs = [_tx("a1", -60.0, "leisure", 16, "Kino", status="pending"),
+           _tx("a1", -45.0, "travel", 16, "Bahn", status="pending")]
+    trip = Pot("trip", "Reise", "Anna", 100.0, ["travel"], kind="reserve")
+    out = _pocket_home(txs, pots=[trip], day=15, horizon="week", include_recent=True)
+    up = out["week"]["upcoming"]
+    assert [r["label"] for r in up["items"]] == ["Kino"] and up["sum"] == 60.0
+
+
+def test_remainder_pot_with_picked_categories_keeps_to_them() -> None:
+    picked = Pot("tg2", "Taschengeld", "Max", 100.0, ["media"], auto="remainder")
+    out = _pocket_home(
+        [_tx("a2", -40.0, "leisure", 5), _tx("a2", -5.0, "media", 5)], pots=[picked], person="Max"
+    )
+    (pot,) = out["pots"]
+    assert pot["spent"] == 5.0
 
 
 # ---------------------------------------------------------------------------
@@ -582,7 +831,7 @@ def test_plan_month_is_the_month_the_cycle_goes_by_not_today() -> None:
     assert cycle["start"] == "2026-11-27"
     window = (date.fromisoformat(cycle["start"]), date.fromisoformat(cycle["end"]))
     assert month_of_cycle(out["txs"], window, now.date()) == (12, 2026)
-    assert out["anna"]["person_budget"]["budget"] == -2000.0  # 3000 - December's 5000
+    assert out["anna"]["person_budget"]["budget"] == 0.0  # 3000 - December's 5000, floored
     assert out["household"]["fixed_costs_covered"] is False  # 3000 income < 5000 fixed
 
 
@@ -600,7 +849,7 @@ def test_plan_month_of_a_cycle_that_runs_into_the_next_month() -> None:
     assert cycle["start"] == "2026-11-10"
     window = (date.fromisoformat(cycle["start"]), date.fromisoformat(cycle["end"]))
     assert month_of_cycle(out["txs"], window, now.date()) == (11, 2026)
-    assert out["anna"]["person_budget"]["budget"] == -2000.0  # 3000 - November's 5000
+    assert out["anna"]["person_budget"]["budget"] == 0.0  # 3000 - November's 5000, floored
     assert out["household"]["fixed_costs_covered"] is False
 
 
@@ -625,7 +874,7 @@ def test_plan_month_of_a_person_cycle_that_starts_in_the_previous_household_cycl
             as_of=now, now=now, person="Anna", view="person", horizon="cycle",
         )
         assert out["cycle"]["start"] == "2026-12-01"
-        assert out["person_budget"]["budget"] == 1500.0  # 2000 - December's 500
+        assert out["person_budget"]["budget"] == 2500.0  # 6000 / 2 - December's 500
 
 
 def test_alert_actions_follow_the_alert_kind() -> None:

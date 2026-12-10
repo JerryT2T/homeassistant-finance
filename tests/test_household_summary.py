@@ -214,6 +214,17 @@ def test_income_pending_when_salary_not_yet_in_calendar_cycle():
     assert out["expected_income_date"] == "2026-04-30"
 
 
+def test_a_former_salary_is_not_expected_any_more():
+    txs = [tx("a3", -70, 5, "Market")]
+    old = {"creditor": "former", "average_amount": 4000.0, "expected_day": 25, "last_seen": "2025-02-25"}
+    out = build(txs, recurring=[old])
+    assert out["income_pending"] is False and out["expected_income_date"] is None
+
+    new = {"creditor": "employer", "average_amount": 5750.0, "expected_day": 30, "last_seen": "2026-03-30"}
+    out = build(txs, recurring=[old, new])
+    assert out["income_pending"] is True and out["expected_income_date"] == "2026-04-30"
+
+
 def test_fixed_variable_and_owner_resolution_with_plan_and_correction():
     plan = BudgetPlan(
         persons=["Anna", "Max"],

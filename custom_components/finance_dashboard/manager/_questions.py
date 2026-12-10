@@ -16,10 +16,17 @@ from typing import Any
 from homeassistant.util import dt as dt_util
 
 from ..const import CATEGORY_OTHER, DEFAULT_CATEGORIES, DOMAIN
+from ..labels import booking_key
 from ..merchants import POINT_EVERY, _counterparty, merchant_key
 from ..points_target import async_award, person_of_user
-from ..questions import MAX_CONTRACT_QUESTIONS, WEEKLY_QUESTIONS, contract_questions
+from ..questions import (
+    BOOKING_PREFIX,
+    MAX_CONTRACT_QUESTIONS,
+    WEEKLY_QUESTIONS,
+    contract_questions,
+)
 from ..refund_matcher import QUESTION_PREFIX, refund_questions
+from ..runtime import is_shut_down
 from ..storage_guard import StorageReadOnlyError, check_writable
 from ..transfer_detector import transfer_questions
 
@@ -84,6 +91,53 @@ def require_writable(store: Any) -> None:
         check_writable(store)
     except StorageReadOnlyError as err:
         raise QuestionError("storage_read_only", err.api_detail()) from err
+
+
+def merchant_refs(manager: Any, merchant: str) -> set[str]:
+    """The booking keys of every booking of a merchant."""
+    return {
+        key
+        for tx in manager._transactions
+        if (key := booking_key(tx)) and merchant_key(tx) == merchant
+    }
+
+
+def forget_series_decisions(manager: Any, mem: Any, refs: set[str]) -> None:
+    """A later owner answer for these bookings beats what was decided for their series.
+
+    A series decision outranks a merchant rule, so without this the answer would
+    be stored and change nothing. The caller saves and re-derives.
+    """
+    series_of = getattr(manager, "_contract_series", None) or {}
+    mem.forget_series_owners(refs, {series_of[r] for r in refs if r in series_of})
+
+
+async def async_answer_contract_owner(
+    manager: Any,
+    owner: str | None,
+    *,
+    merchant: str = "",
+    series_id: str = "",
+    ledger_ids: list[str] | None = None,
+) -> None:
+    """The owner set in a contract's sheet follows a later merchant or series answer.
+
+    Saved here, ahead of the answer itself; the caller re-derives the bookings.
+    """
+    from ..contracts import answer_contract_owner, async_get_store
+
+    contracts_of = getattr(manager, "async_contracts", None)  # a slim host has no contracts
+    if contracts_of is None:
+        return
+    store = await async_get_store(manager._hass)
+    if not any(c.owner for c in store.contracts.values()):
+        return
+    keys = set(ledger_ids or ())
+    if merchant:
+        keys |= merchant_refs(manager, merchant)
+    contracts = await contracts_of(persist=False)
+    if answer_contract_owner(store, contracts, keys, owner, series_id=series_id):
+        await store.async_save()
 
 
 class QuestionsMixin:
@@ -167,6 +221,8 @@ class QuestionsMixin:
         """
         if getattr(self, "_demo_mode", False) or getattr(self, "_memory", None) is None:
             return
+        if is_shut_down(self):
+            return
         running = getattr(self, "_ai_task", None)
         if running is not None and not running.done():
             return
@@ -208,10 +264,11 @@ class QuestionsMixin:
             cfg,
             has_key=bool(ai.read_key(cfg, creds)),
             has_ai_task=services.has_service("ai_task", "generate_data"),
-            has_conversation=services.has_service("conversation", "process"),
+            has_conversation=ai.conversation_agent_safe(self._hass, cfg["ha_agent"]),
         ):
             return 0
         tried: set[str] = self.__dict__.setdefault("_ai_tried", set())
+        refused: set[str] = self.__dict__.setdefault("_ai_refused", set())
         candidates = ai.select_candidates(
             # What does not count (a PayPal debit, a transfer) is worth no AI call.
             counted_transactions(self._transactions, getattr(self, "_accounts", None) or []),
@@ -232,24 +289,38 @@ class QuestionsMixin:
         categories = list(dict.fromkeys(c for c in known if c and c not in ai.NEVER_AI))
         # Never a person's name in the payload (security rule 6).
         names = household_name_tokens(getattr(self, "persons", None), self._accounts)
-        learned = 0
+        learned = refusals = 0
         for cand in candidates:
+            # Read again for every merchant: a pass runs for minutes and a
+            # revoked consent must stop it. `break` keeps what was learned.
+            if not await async_granted(self._hass, "categorize"):
+                break
             today = dt_util.now().date()
             current = await ai.async_load_config(self._hass)
             if cand["id"] not in current["cache"] and ai.usage_view(current, today)["remaining"] <= 0:
                 continue  # monthly cap reached - only cached answers are still free
             tried.add(cand["id"])
-            category, tendency = await ai.async_categorize_full(
-                self._hass,
-                credentials=creds,
-                opt_in=True,
-                merchant_id=cand["id"],
-                merchant=cand["merchant"],
-                remittance=cand["remittance"],
-                categories=categories,
-                today=today,
-                names=names,
-            )
+            try:
+                category, tendency = await ai.async_categorize_full(
+                    self._hass,
+                    credentials=creds,
+                    merchant_id=cand["id"],
+                    merchant=cand["merchant"],
+                    remittance=cand["remittance"],
+                    categories=categories,
+                    today=today,
+                    names=names,
+                )
+            except ai.AiError:
+                # It stays tried, or one text the provider's filter refuses
+                # would head every pass and keep the rest from being asked.
+                refused.add(cand["id"])
+                refusals += 1
+                if refusals >= ai.MAX_REFUSALS:
+                    break
+                continue
+            if cand["id"] not in current["cache"]:  # a cached answer proves nothing
+                refusals = 0
             if (
                 category
                 and category not in ai.NEVER_AI
@@ -267,17 +338,38 @@ class QuestionsMixin:
             await self._push_coordinator()
         return learned
 
-    async def _push_coordinator(self) -> None:
-        from ..const import DOMAIN
+    def forget_ai_refusals(self) -> None:
+        """Ask the merchants the provider refused again (its model, key or agent changed)."""
+        refused: set[str] = self.__dict__.get("_ai_refused") or set()
+        self.__dict__.setdefault("_ai_tried", set()).difference_update(refused)
+        refused.clear()
 
+    def _coordinator(self) -> Any:
         data = self._hass.data.get(DOMAIN, {})
         entry = data.get("entry")
-        coordinator = data.get(f"{entry.entry_id}_coordinator") if entry else None
-        if coordinator is not None:
-            try:
+        return data.get(f"{entry.entry_id}_coordinator") if entry else None
+
+    async def _push_coordinator(self) -> None:
+        """Re-read the cache into the sensors now (never a bank call)."""
+        try:
+            coordinator = self._coordinator()
+            if coordinator is not None:
                 await coordinator.async_refresh()
-            except Exception:  # noqa: BLE001
-                _LOGGER.debug("Coordinator push after AI pass failed", exc_info=True)
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Coordinator push failed", exc_info=True)
+
+    async def _request_push(self) -> None:
+        """Like :meth:`_push_coordinator`, but a burst of corrections is one re-read.
+
+        The coordinator's own debouncer: the first call runs at once, the
+        next ones together once its cooldown is over.
+        """
+        try:
+            coordinator = self._coordinator()
+            if coordinator is not None:
+                await coordinator.async_request_refresh()
+        except Exception:  # the correction itself is saved
+            _LOGGER.debug("Coordinator push after a correction failed", exc_info=True)
 
     def _valid_owners(self) -> set[str]:
         owners = {"shared"}
@@ -295,8 +387,14 @@ class QuestionsMixin:
         user_id: str | None = None,
         choice: str | None = None,
         expenses: list[str] | None = None,
+        bookings: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Apply an answer; returns counters. Raises :class:`QuestionError`."""
+        """Apply an answer; returns counters. Raises :class:`QuestionError`.
+
+        ``bookings``: for ``reach="booking"`` the card's ``booking_refs``, the
+        only bookings that answer may change. A ``booking:<ref>`` question is
+        about that booking alone, whatever ``bookings`` says.
+        """
         mem = getattr(self, "_memory", None)
         if mem is None or getattr(self, "_demo_mode", False):
             raise QuestionError("unavailable")
@@ -304,11 +402,13 @@ class QuestionsMixin:
             return await self._answer_refund(mem, question_id, choice, expenses, user_id)
         if isinstance(question_id, str) and question_id.startswith(TRANSFER_PREFIX):
             return await self._answer_transfer(mem, question_id, choice, user_id)
-        if not isinstance(question_id, str) or not question_id or len(question_id) > _MAX_ID:
+        single = isinstance(question_id, str) and question_id.startswith(BOOKING_PREFIX)
+        limit = _MAX_ID * 2 if single else _MAX_ID  # account key + the bank's own booking id
+        if not isinstance(question_id, str) or not question_id or len(question_id) > limit:
             raise QuestionError("invalid_id")
         if not isinstance(category, str) or not _SLUG.match(category) or category == CATEGORY_OTHER:
             raise QuestionError("invalid_category")
-        if reach not in (REACH_BOOKING, REACH_MERCHANT):
+        if reach not in (REACH_BOOKING, REACH_MERCHANT) or (single and reach != REACH_BOOKING):
             raise QuestionError("invalid_reach")
         if owner not in (None, "") and (not isinstance(owner, str) or owner not in self._valid_owners()):
             raise QuestionError("invalid_owner")
@@ -317,17 +417,31 @@ class QuestionsMixin:
         if reach == REACH_MERCHANT:
             # Like a one-off answer: an owner the card did not send keeps an
             # earlier owner correction ("für alle von X merken"); "" clears it.
-            if owner is None:
+            if owner is not None:
+                await async_answer_contract_owner(self, owner or None, merchant=question_id)
+                forget_series_decisions(self, mem, merchant_refs(self, question_id))
+            else:
                 owner = (mem.known_merchants().get(question_id) or {}).get("owner")
             mem.learn_merchant(question_id, category, owner or None)
         else:
+            if single:
+                bookings = [question_id[len(BOOKING_PREFIX) :]]
+            if (
+                not isinstance(bookings, list)
+                or not bookings
+                or not all(isinstance(ref, str) for ref in bookings)
+            ):
+                raise QuestionError("invalid_bookings")
+            # only what the card showed: the merchant's older bookings stay as they
+            # are, one answered elsewhere meanwhile is skipped
+            asked = set(bookings)
             refs = [
-                mem.booking_ref(tx)
+                ref
                 for tx in self._transactions
-                if tx.get("_ledger_id")
+                if (ref := mem.booking_ref(tx)) in asked
                 and tx.get("category") == CATEGORY_OTHER
                 and not tx.get("_transfer_chain_id")
-                and merchant_key(tx) == question_id
+                and (single or merchant_key(tx) == question_id)
             ]
             if not refs:
                 raise QuestionError("unknown_question")
@@ -490,6 +604,7 @@ class QuestionsMixin:
                 person=person_of_user(self.persons, user_id),
                 answered=mem.answered_of(who),
             )
+        await self._request_push()
         return {
             "answered_total": mem.answered_of(who),
             "answered_household": mem.answered,

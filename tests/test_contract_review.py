@@ -107,8 +107,8 @@ def test_unknown_answer_is_rejected():
         _answer(store, cand, "contract", "maybe")
 
 
-@pytest.mark.parametrize(("answer", "mode", "plan"), [("new_price", "last", -15.0), ("one_off", "median", -10.0)])
-def test_price_jump_question_sets_the_plan_mode(answer, mode, plan):
+@pytest.mark.parametrize(("answer", "plan"), [("new_price", -15.0), ("one_off", -10.0)])
+def test_price_jump_question_sets_the_plan_amount(answer, plan):
     from custom_components.finance_dashboard.questions import contract_questions
 
     rows = monthly([-10, -10, -10, -10, -15], name="Streamly", start=date(2026, 1, 10))
@@ -118,7 +118,7 @@ def test_price_jump_question_sets_the_plan_mode(answer, mode, plan):
     assert q["type"] == "price" and q["previous"] == -10 and q["last"] == -15
     _answer(store, c, "price", answer)
     (c,) = build_contracts(rows, store, today=TODAY)
-    assert c["plan_mode"] == mode and c["plan_amount"] == plan
+    assert c["plan_mode"] == "auto" and c["plan_amount"] == plan  # still automatic
     assert contract_questions([c], today=TODAY) == ([], 0)
 
 

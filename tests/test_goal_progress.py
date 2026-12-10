@@ -249,3 +249,54 @@ def test_shared_goal_reads_the_household_cycle_in_the_person_view() -> None:
     assert rows["cap"]["spent"] == 160.0  # household cycle, not Anna's 40
     assert rows["rate"]["rate_percent"] is not None
     assert rows["own"]["spent"] == 30.0  # Anna's own cycle
+
+
+def test_a_persons_savings_rate_pays_their_part_of_the_shared_costs() -> None:
+    own = {"id": "r", "kind": "savings_rate", "name": "Sparen", "owner": "Anna",
+           "rate_percent": 60.0}
+    fig = _fig(income=3000.0, expenses=2500.0, owners={
+        "Anna": {"income": 3000.0, "expenses": 500.0}, OWNER_SHARED: {"expenses": 2000.0}})
+    (row,) = goal_progress([own], fig, WINDOW, TODAY, person="Anna", shared_part=1000.0)
+    assert row["rate_percent"] == 50.0 and row["status"] == "over"
+    # the household's rate holds the shared costs already
+    shared = {**own, "owner": "shared"}
+    (row,) = goal_progress([shared], fig, WINDOW, TODAY, shared_part=1000.0)
+    assert row["rate_percent"] == 16.7
+
+
+def test_home_savings_rate_goal_agrees_with_the_year_view() -> None:
+    """One cycle, the person's window is the household's: both views name one rate."""
+    from custom_components.finance_dashboard.budget_plan import CostPosition, IncomeEntry
+
+    accounts = [*ACCOUNTS, {"id": "m1", "type": "personal", "person": "Max"}]
+    txs = [
+        _tx("a1", 3000, "income_work", 1),
+        _tx("a1", -500.0, "leisure", 5),
+        _tx("a3", -2000.0, "housing_cold", 3),
+    ]
+    txs = [{**t, "_account_key": t["_account_type"]} for t in txs]
+    plan = BudgetPlan(persons=["Anna", "Max"])
+    plan.set_income(IncomeEntry(person="Anna", deposit=3000.0))
+    plan.set_income(IncomeEntry(person="Max", deposit=1000.0))
+    plan.upsert_position(CostPosition(id="rent", name="Miete", owner=OWNER_SHARED, amount=2000.0,
+                                      category="housing_cold"))
+    goals = [
+        {"id": "own", "kind": "savings_rate", "name": "Sparen", "owner": "Anna",
+         "rate_percent": 60.0},
+        {"id": "hh", "kind": "savings_rate", "name": "Sparen", "owner": "shared",
+         "rate_percent": 60.0},
+    ]
+    now = datetime(2026, 4, 15, 12, 0).astimezone()
+    for options, rate in ((None, 50.0), (("proportional", "none", {}, {}), 33.3)):
+        def home(horizon, options=options):
+            return build_home(
+                accounts=accounts, transactions=txs, plan=plan, pots=[], recurring=[], banks=[],
+                as_of=now, now=now, person="Anna", view="person", horizon=horizon, goals=goals,
+                split_options=options,
+            )
+
+        rows = {g["id"]: g for g in home("cycle")["goals"]}
+        year = home("year")["year"]["balance"]
+        assert rows["own"]["rate_percent"] == rate == round(year["savings_rate"] * 100, 1)
+        assert rows["own"]["status"] == "over"
+        assert rows["hh"]["rate_percent"] == 16.7  # household: 3000 - 2500, as before

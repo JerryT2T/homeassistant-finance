@@ -297,14 +297,20 @@ def goal_months(goal: dict[str, Any], today: date) -> int | None:
     return (due.year - today.year) * 12 + due.month - today.month
 
 
+def goal_start(goal: dict[str, Any]) -> date | None:
+    """First day of the month a dated goal started (``start``, ``YYYY-MM``)."""
+    return _parse(f"{str(goal.get('start') or '')[:7]}-01")
+
+
 def goal_monthly(goal: dict[str, Any], income: float, today: date) -> float:
     """Monthly set-aside a goal asks for (plan sign). Caps add nothing.
 
     ``income`` is the income a savings rate is taken of: the goal owner's for a
-    person's goal, the household's for a shared one. A dated goal asks for the
-    rest spread over the months left (the full rest in its due month) and for
-    nothing once its month has passed: an overdue goal is shown as overdue,
-    it does not claim the whole amount every month.
+    person's goal, the household's for a shared one. A dated goal asks for
+    target_amount / months from start to due, constant; 0 in the due month and
+    after, unless the goal was created in its due month (then the full amount).
+    The payments from the start to the month before the due month add up to the
+    target. Without a usable ``start`` it starts today.
     """
     kind = goal.get("kind")
     if kind == "reserve_topup":
@@ -312,10 +318,15 @@ def goal_monthly(goal: dict[str, Any], income: float, today: date) -> float:
     if kind == "savings_rate":
         return max(0.0, income) * float(goal.get("rate_percent") or 0) / 100
     if kind == "target_by_date":
-        months = goal_months(goal, today)
-        if months is None or months < 0:
+        left = goal_months(goal, today)
+        if left is None or left < 0:
             return 0.0
-        return float(goal.get("target_amount") or 0) / max(1, months)
+        started = goal_start(goal) or today
+        total = goal_months(goal, min(started, today)) or 0
+        amount = float(goal.get("target_amount") or 0)
+        if total <= 0:  # created in its due month
+            return amount
+        return 0.0 if left == 0 else amount / total
     return 0.0
 
 
@@ -352,8 +363,16 @@ def build_result(
     goals: list[dict[str, Any]],
     today: date,
     history: dict[str, Any],
+    split_options: tuple | None = None,
 ) -> dict[str, Any]:
-    """Monthly balance of the plan: income - fixed - pots - goals = left over."""
+    """Monthly balance of the plan: income - fixed - pots - goals = left over.
+
+    Each person's pocket money is what the configured split model
+    (``split_options``, as ``household.split_model`` reads them) leaves them,
+    the shared pots and goals being shared costs and their own ones theirs.
+    """
+    from .household import split_model
+
     month, year = today.month, today.year
     income_total = plan.income_net_total()
     fixed_total = plan.cost_grand_total(month, year)
@@ -362,28 +381,36 @@ def build_result(
     goals_total = round(sum(a for _, a in goal_amounts), 2)
     left_over = round(income_total - fixed_total - pots_total - goals_total, 2)
 
-    shared = (
-        plan.cost_shared(month, year)
-        + sum(p.cycle_budget for p in pots if p.owner == "shared")
-        + sum(a for g, a in goal_amounts if g.get("owner", "shared") == "shared")
-    )
-    per_person = []
-    for person in (p for p in plan.persons if p not in (OWNER_SHARED, "shared")):
-        income = plan.income_net(person)
-        share = plan.income_rel(person)
-        own = (
-            plan.cost_individual(person, month, year)
-            + sum(p.cycle_budget for p in pots if p.owner == person)
-            + sum(a for g, a in goal_amounts if g.get("owner") == person)
+    model, shared = split_model(plan, month, year, split_options)
+    # Shared pots and goals as items too: with category overrides the engine
+    # splits the items, so one left out would be charged to nobody.
+    items = [
+        (p.category_keys[0] if len(p.category_keys) == 1 else "", p.cycle_budget)
+        for p in pots
+        if p.owner == "shared"
+    ]
+    items += [("", a) for g, a in goal_amounts if (g.get("owner") or "shared") == "shared"]
+    shared += sum(amount for _category, amount in items)
+    model.shared_cost_items = [
+        *(model.shared_cost_items or []),
+        *({"category": category, "amount": amount} for category, amount in items),
+    ]
+    for member in model.members:
+        member.individual_costs += sum(p.cycle_budget for p in pots if p.owner == member.name)
+        member.individual_costs += sum(
+            a for g, a in goal_amounts if g.get("owner") == member.name
         )
-        per_person.append(
-            {
-                "person": person,
-                "income": round(income, 2),
-                "share": round(share, 4),
-                "pocket_money": round(income - shared * share - own, 2),
-            }
-        )
+    ratios = model.shared_cost_ratios(shared)
+    per_person = [
+        {
+            "person": r.person,
+            "income": round(r.net_income, 2),
+            "share": round(ratios.get(r.person, 0.0), 4),
+            "pocket_money": r.spielgeld,
+        }
+        for r in model.calculate_split(shared)
+        if r.person not in (OWNER_SHARED, "shared")
+    ]
     remainder = {
         "total": left_over,
         "per_person": [{"person": x["person"], "amount": x["pocket_money"]} for x in per_person],

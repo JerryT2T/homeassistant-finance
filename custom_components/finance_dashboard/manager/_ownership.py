@@ -15,7 +15,15 @@ from homeassistant.util import dt as dt_util
 
 from ..const import CATEGORY_OTHER, DEFAULT_CATEGORIES, OWNER_SHARED
 from ..merchants import merchant_key
-from ._questions import REACH_BOOKING, REACH_MERCHANT, QuestionError, require_writable
+from ._questions import (
+    REACH_BOOKING,
+    REACH_MERCHANT,
+    QuestionError,
+    async_answer_contract_owner,
+    forget_series_decisions,
+    merchant_refs,
+    require_writable,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -25,6 +33,7 @@ _MAX_SERIES_LEDGER_IDS = 2000
 REASON_NO_CONSENT = "no_consent"
 REASON_UNUSABLE = "provider_unusable"
 REASON_UNAVAILABLE = "unavailable"
+REASON_REJECTED = "provider_rejected"
 
 
 class OwnershipMixin:
@@ -78,6 +87,8 @@ class OwnershipMixin:
         if reach == REACH_MERCHANT:
             if not key:
                 raise QuestionError("no_merchant")
+            await async_answer_contract_owner(self, owner, merchant=key)
+            forget_series_decisions(self, mem, merchant_refs(self, key))
             mem.set_merchant_owner(key, owner)
         else:
             mem.set_booking_owner(mem.booking_ref(tx), owner)
@@ -102,6 +113,10 @@ class OwnershipMixin:
         ):
             raise QuestionError("invalid_ledger_ids")
         owner = self._check_owner(owner)
+        decided = (mem.series_decisions().get(series_id) or {}).get("ledger_ids")
+        await async_answer_contract_owner(
+            self, owner, series_id=series_id, ledger_ids=ledger_ids or decided
+        )
         if owner:
             mem.learn_series_owner(series_id, owner, ledger_ids)
         else:
@@ -166,7 +181,7 @@ class OwnershipMixin:
             cfg,
             has_key=bool(ai.read_key(cfg, creds)),
             has_ai_task=services.has_service("ai_task", "generate_data"),
-            has_conversation=services.has_service("conversation", "process"),
+            has_conversation=ai.conversation_agent_safe(self._hass, cfg["ha_agent"]),
         ):
             return {**out, "reason": REASON_UNUSABLE}
         wanted = [m for m in dict.fromkeys(merchants or []) if isinstance(m, str) and m]
@@ -198,10 +213,15 @@ class OwnershipMixin:
             *(r.get("category") for r in mem.known_merchants().values()),
         ]
         categories = list(dict.fromkeys(c for c in known if c and c not in ai.NEVER_AI))
+        refusals = 0
         for key in wanted:
             group = groups.get(key)
             if group is None:
                 continue
+            # A revoke during the pass stops it; answers already here are saved.
+            if not await async_granted(self._hass, "categorize"):
+                out["reason"] = REASON_NO_CONSENT
+                break
             today = dt_util.now().date()
             current = await ai.async_load_config(self._hass)
             cached = key in current["cache"] and key in current["tendency"]
@@ -209,18 +229,26 @@ class OwnershipMixin:
                 out["skipped_budget"] += 1
                 continue
             out["asked"] += 0 if cached else 1
-            category, tendency = await ai.async_categorize_full(
-                self._hass,
-                credentials=creds,
-                opt_in=True,
-                merchant_id=key,
-                merchant=group["merchant"],
-                remittance=group["remittance"],
-                categories=categories,
-                today=today,
-                ask_missing_tendency=True,
-                names=names,
-            )
+            try:
+                category, tendency = await ai.async_categorize_full(
+                    self._hass,
+                    credentials=creds,
+                    merchant_id=key,
+                    merchant=group["merchant"],
+                    remittance=group["remittance"],
+                    categories=categories,
+                    today=today,
+                    ask_missing_tendency=True,
+                    names=names,
+                )
+            except ai.AiError:
+                out["reason"] = REASON_REJECTED
+                refusals += 1
+                if refusals >= ai.MAX_REFUSALS:
+                    break
+                continue
+            if not cached:  # the provider answers: only that one text was refused
+                refusals, out["reason"] = 0, None
             if (
                 group["undecided"]
                 and category

@@ -2,7 +2,7 @@
 
 **Your personal finance command center — right inside Home Assistant.**
 
-**Version: 0.48.0**
+**Version: 0.49.0**
 
 > [!WARNING]
 > **Alpha — not recommended for use.** Finance is under active redesign. Features, data model and storage format may change without migration, and things may break. Do not rely on it for your real finances yet.
@@ -116,31 +116,40 @@ fetches. To fetch by hand, use "Neu importieren" in the panel instead.
 The built-in daily refresh already fetches once a day; do not add a second
 scheduled `refresh_transactions` call, it would spend another of the bank's
 four background fetches. Its time is fixed at 06:30 and cannot be changed from
-the UI yet. Build your automations on the events the integration fires instead:
+the UI yet. Build your automations on what the integration reports instead: in the automation
+editor add a device trigger and pick the device **Finance Dashboard** (for example "Category over its
+budget", optionally for one category). In YAML:
 
 ```yaml
 # Notify when a category exceeds its budget in the current income cycle
 automation:
   - alias: "Finance budget exceeded"
     trigger:
-      - platform: event
-        event_type: finance_dashboard_budget_exceeded
+      - platform: device
+        domain: finance_dashboard
+        device_id: 0123456789abcdef0123456789abcdef # the editor fills this in
+        type: budget_exceeded
     action:
       - service: notify.notify
         data:
           message: "Budget exceeded: {{ trigger.event.data.category }}"
 ```
 
+Every trigger is also a plain event for `platform: event` triggers:
+
 | Event type | Fires when | Key fields |
 |---|---|---|
-| `finance_dashboard_transaction_new` | an import adds a booking | `amount`, `creditor`, `category`, `account_name` |
-| `finance_dashboard_balance_changed` | a balance moved by at least 1 EUR | `account_name`, `old_balance`, `new_balance`, `change` |
+| `finance_dashboard_transaction_new` | an import adds a recent booking (an account's first import and old history stay silent) | `amount`, `creditor` (payee, or payer of incoming money), `category`, `account_name`, `account_key`, `date` |
+| `finance_dashboard_balance_changed` | a balance moved by at least 1 EUR | `account_name`, `account_key`, `old_balance`, `new_balance`, `change` |
 | `finance_dashboard_budget_exceeded` | a category passes its limit in the income cycle | `category`, `limit`, `actual`, `overshoot` |
 | `finance_dashboard_recurring_detected` | a new recurring payment is confirmed | `creditor`, `amount`, `frequency` |
 | `finance_dashboard_notice_due` | a contract's notice deadline is within 30 days | `display_name`, `deadline`, `days_left`, `owner` |
 | `finance_dashboard_exception` | something looks off (large debit, double charge, missing salary, …) | `kind`, `person`, `merchant`, `amount`, `date` |
 | `finance_dashboard_weekly_digest` | once a week, when the digest is on | `week`, `status`, `top_changes`, `questions_open`, `text` |
 | `finance_dashboard_points_awarded` | every seventh question a person answers | `user_id`, `person`, `points`, `answered_total` |
+
+`account_key` is a stable id per account, a hash and not an IBAN: use it instead of the name, which
+may not be unique.
 
 The full payloads are in [docs/dev/entities-and-services.md](docs/dev/entities-and-services.md#events).
 

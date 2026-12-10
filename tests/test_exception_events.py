@@ -10,6 +10,8 @@ from datetime import date
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from custom_components.finance_dashboard import notify
 from custom_components.finance_dashboard.account_identity import account_key
 from custom_components.finance_dashboard.contracts import Contract, ContractStore
@@ -326,7 +328,8 @@ def test_price_increase_after_a_steady_price() -> None:
     found = notify.detect_price_increases(_priced([-10.0, -10.0, -10.0, -12.0]), TODAY)
     assert len(found) == 1
     exc = found[0]
-    assert exc["kind"] == "price_increase" and exc["person"] == "shared"
+    # the contract's account has no owner yet: nobody's, not the household's
+    assert exc["kind"] == "price_increase" and exc["person"] == ""
     assert exc["amount"] == 12.0 and exc["previous"] == 10.0 and exc["change_pct"] == 20.0
     assert exc["date"] == "2026-06-10" and exc["special_termination"] in (True, False)
     assert "iban" not in str(exc).lower()
@@ -335,6 +338,53 @@ def test_price_increase_after_a_steady_price() -> None:
     assert again[0]["id"] == exc["id"]
     higher = notify.detect_price_increases(_priced([-10.0, -10.0, -10.0, -14.0]), TODAY)
     assert higher[0]["id"] != exc["id"]
+
+
+def test_a_second_price_increase_is_news_again() -> None:
+    first = _priced([-10.0] * 4 + [-12.0], date(2026, 7, 20))
+    (one,) = notify.detect_price_increases(first, date(2026, 7, 20))
+    second = _priced([-10.0] * 4 + [-12.0] * 4 + [-14.0], date(2026, 11, 20))
+    (two,) = notify.detect_price_increases(second, date(2026, 11, 20))
+    assert (one["amount"], two["amount"]) == (12.0, 14.0) and one["id"] != two["id"]
+
+
+def _every(months: int, amounts: list[float]) -> list[dict]:
+    """The contract paid every ``months`` months, last on 2026-06-10."""
+    from custom_components.finance_dashboard.contracts import build_contracts
+
+    store = _store()
+    sid = series_id("musterschutz", True)
+    store.contracts[sid] = Contract(sid, start="2022-06-10")
+    rows = [
+        {
+            **_txn(add_months(date(2026, 6, 10), -months * i), -a, "Musterschutz"),
+            "category": "insurance",
+        }
+        for i, a in enumerate(reversed(amounts))
+    ]
+    return build_contracts(rows, store, today=TODAY)
+
+
+@pytest.mark.parametrize(
+    ("months", "amounts", "news"),
+    [
+        (12, [400.0, 420.0], True),
+        (12, [400.0, 420.0, 450.0], True),
+        (12, [400.0, 350.0, 450.0], False),  # up and down: no price to speak of
+        (12, [450.0, 420.0], False),
+        (12, [400.0, 800.0], False),  # two payments in one, not a new price
+        (3, [50.0, 52.0, 55.0], True),
+        (3, [50.0, 46.0, 55.0], False),
+    ],
+)
+def test_a_price_set_anew_each_year_is_news_when_it_rises(months, amounts, news) -> None:
+    from custom_components.finance_dashboard.questions import contract_questions
+
+    contracts = _every(months, amounts)
+    assert [c["interval"] for c in contracts] == ["yearly" if months == 12 else "quarterly"]
+    assert bool(notify.detect_price_increases(contracts, TODAY)) is news
+    cards = contract_questions(contracts, today=TODAY)[0]
+    assert [c["type"] for c in cards] == (["price"] if news else [])
 
 
 def test_price_decrease_varying_amounts_and_old_steps_stay_quiet() -> None:
@@ -366,6 +416,90 @@ def test_price_increase_mentions_special_termination(monkeypatch) -> None:
     notify.deliver_exception(hass, {**exc, "person": "shared", "special_termination": True})
     assert messages[1].startswith("Please take a look, for the household: a contract's price")
     assert messages[1].endswith(", special termination possible.")
+
+
+# --- whose booking: the merchant is shown for shared items only ----------------
+
+SECRET = "Juwelier Geheim"
+
+
+def _big(**stamp) -> dict:
+    return {**_txn(date(2026, 6, 19), -900.0, SECRET), "category": "leisure", **stamp}
+
+
+SHARED_ACCOUNT = {"_account_type": "shared"}
+ANNAS_ACCOUNT = {"_account_type": "personal", "_account_person": "Anna"}
+
+
+def _notice(monkeypatch, found: list[dict]) -> tuple[dict, str]:
+    messages: list[str] = []
+    monkeypatch.setattr(notify, "_persistent", lambda _h, _i, _t, msg: messages.append(msg))
+    hass = SimpleNamespace(bus=MagicMock(), config=SimpleNamespace(language="de"))
+    (exc,) = found
+    notify.deliver_exception(hass, exc)
+    return hass.bus.async_fire.call_args.args[1], messages[0]
+
+
+@pytest.mark.parametrize(
+    ("stamp", "owner"),
+    [
+        ({}, ""),  # freshly linked account, nobody assigned yet
+        ({"_account_type": "personal", "_account_person": ""}, ""),
+        ({**SHARED_ACCOUNT, "_owner_override": "Anna"}, "Anna"),  # the user's correction
+        ({**SHARED_ACCOUNT, "_card_person": "Anna"}, "Anna"),
+        (ANNAS_ACCOUNT, "Anna"),
+    ],
+)
+def test_private_purchase_keeps_its_merchant_out_of_the_notice(monkeypatch, stamp, owner) -> None:
+    for found in (
+        notify.detect_large_debits([_big(**stamp)], TODAY, 3.0, 500.0),
+        notify.detect_double_charges([_big(**stamp), _big(**stamp)], TODAY),
+    ):
+        event, message = _notice(monkeypatch, found)
+        assert event["person"] == owner
+        assert SECRET not in message and "Haushalt" not in message
+        assert "für :" not in message and "  " not in message  # no empty name
+
+
+def test_household_purchase_names_the_merchant(monkeypatch) -> None:
+    # the household's cost on Anna's account is announced for the household
+    for stamp in (SHARED_ACCOUNT, {**ANNAS_ACCOUNT, "_owner_override": "shared"}):
+        event, message = _notice(
+            monkeypatch, notify.detect_large_debits([_big(**stamp)], TODAY, 3.0, 500.0)
+        )
+        assert event["person"] == "shared"
+        assert SECRET in message and "den Haushalt" in message
+
+
+def test_one_private_booking_of_a_double_charge_keeps_it_private(monkeypatch) -> None:
+    pair = [_big(**SHARED_ACCOUNT, _owner_override="Anna"), _big(**SHARED_ACCOUNT)]
+    event, message = _notice(monkeypatch, notify.detect_double_charges(pair, TODAY))
+    assert event["person"] == "Anna" and SECRET not in message
+
+
+def test_owner_comes_from_the_managers_classifier() -> None:
+    """The household plan decides too: a plan position makes the booking Anna's."""
+    clf = SimpleNamespace(classify_detail=lambda tx, day: ("Anna", False, "plan", 90))
+    mgr = SimpleNamespace(persons=[], _classifier=lambda: clf)
+    found = notify._exceptions(
+        mgr, [_big(**SHARED_ACCOUNT)], [], TODAY,
+        {"large_debit": True, "large_debit_factor": 3.0, "large_debit_threshold": 500.0},
+    )
+    assert [e["person"] for e in found] == ["Anna"]
+
+    def broken():
+        raise RuntimeError("no plan")
+
+    mgr._classifier = broken  # no plan: the booking's own account still decides
+    assert notify._owner_resolver(mgr)(_big(**SHARED_ACCOUNT)) == "shared"
+
+
+def test_price_increase_of_an_unassigned_contract_names_nothing(monkeypatch) -> None:
+    event, message = _notice(
+        monkeypatch, notify.detect_price_increases(_priced([-10.0, -10.0, -10.0, -12.0]), TODAY)
+    )
+    assert event["person"] == "" and "Streamingdienst" not in message
+    assert message.startswith("Bitte kurz ansehen: ")
 
 
 # --- projected shortfall (#76) ------------------------------------------------

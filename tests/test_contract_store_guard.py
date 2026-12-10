@@ -261,7 +261,9 @@ async def test_renames_are_kept_while_the_contract_overrides_are_unreadable() ->
     from custom_components.finance_dashboard.refund_store import RefundStore
 
     store = await _unreadable()
-    host = SimpleNamespace(_hass=MagicMock(), _memory=None)
+    host = SimpleNamespace(
+        _hass=MagicMock(), _memory=None, _async_move_transfer_decisions=AsyncMock()
+    )
     labels = LabelStore(None, store=FakeStore())
     refunds = RefundStore(None, store=FakeStore())
     with (

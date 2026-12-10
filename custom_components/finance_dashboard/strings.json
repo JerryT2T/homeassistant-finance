@@ -391,6 +391,18 @@
         "finance": "Finance & obligations",
         "other": "Other"
       }
+    },
+    "exception_kind": {
+      "options": {
+        "large_debit": "Unusually large debit",
+        "double_charge": "Possible double charge",
+        "missing_salary": "Expected salary is missing",
+        "consent_expiring": "Bank access expires soon",
+        "consent_expired": "Bank access has expired",
+        "pot_shortfall": "Reserves not covered by the account",
+        "price_increase": "Price increase of a contract",
+        "projected_shortfall": "Budget will not last until the end of the cycle"
+      }
     }
   },
   "exceptions": {
@@ -429,6 +441,21 @@
     },
     "update_failed": {
       "message": "The finance data could not be updated ({error})."
+    }
+  },
+  "device_automation": {
+    "trigger_type": {
+      "transaction_new": "New booking imported",
+      "balance_changed": "Account balance changed",
+      "budget_exceeded": "Category over its budget",
+      "recurring_detected": "New recurring payment found",
+      "notice_due": "Notice deadline of a contract is near",
+      "exception": "Something unusual found",
+      "weekly_digest": "Weekly digest ready"
+    },
+    "extra_fields": {
+      "category": "Category",
+      "kind": "Kind"
     }
   }
 }

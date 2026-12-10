@@ -38,11 +38,12 @@ notifications off, and the contract store keeps their markers.
 Delivery
 --------
 * HA event ``finance_dashboard_exception``. Payload: ``kind``, ``person``
-  (owner or ``"shared"``), ``merchant`` (display name), ``amount`` (rounded,
-  allowed because ``events.py`` events carry amounts too), ``date``. Never an
+  (owner, ``"shared"`` or ``""`` while nobody is assigned), ``merchant``
+  (display name), ``amount`` (rounded, allowed because ``events.py`` events carry amounts too), ``date``. Never an
   IBAN or account number.
 * ``persistent_notification`` is visible to every HA user, so it is generic:
-  kind + person, and the merchant only for shared items. Its text follows the
+  kind + person, and the merchant only for shared items - by the booking's own
+  owner (``plan_match.resolve_owner``), not the account's. Its text follows the
   Home Assistant language (de, else en).
 * Each exception is delivered once (hashed id in the wizard store, pruned).
 
@@ -60,6 +61,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from statistics import median
 from typing import Any
@@ -78,7 +80,7 @@ from .cycle import (
     typical_length,
 )
 from .entity import home_currency
-from .household_summary import person_incomes
+from .household_summary import owner_lookup, person_incomes
 from .life_areas import is_income
 from .setup_wizard import (
     amount_of,
@@ -154,9 +156,24 @@ def _debits(transactions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def _owner_resolver(manager: Any) -> Callable[[dict[str, Any]], str]:
+    """``tx -> owner`` from the one chain: ``"shared"``, a person or ``""`` (open).
+
+    With the manager's plan when it has one; without it the booking's own
+    corrections, rules and account still decide.
+    """
+    lookup = owner_lookup(manager)
+    return lambda tx: str(lookup(tx)["owner"])
+
+
 def detect_large_debits(
-    transactions: list[dict[str, Any]], today: date, factor: float, threshold: float
+    transactions: list[dict[str, Any]],
+    today: date,
+    factor: float,
+    threshold: float,
+    owner_of: Callable[[dict[str, Any]], str] | None = None,
 ) -> list[dict[str, Any]]:
+    owner_of = owner_of or _owner_resolver(None)
     debits = _debits(transactions)
     history: dict[str, list[float]] = defaultdict(list)
     for t in debits:
@@ -172,11 +189,16 @@ def detect_large_debits(
         relative = len(past) >= MIN_MERCHANT_HISTORY and amount > factor * median(past)
         absolute = threshold > 0 and amount > threshold
         if relative or absolute:
-            out.append(_exc("large_debit", _tx_id(t), tx_owner(t), merchant_of(t), amount, day))
+            out.append(_exc("large_debit", _tx_id(t), owner_of(t), merchant_of(t), amount, day))
     return out
 
 
-def detect_double_charges(transactions: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:
+def detect_double_charges(
+    transactions: list[dict[str, Any]],
+    today: date,
+    owner_of: Callable[[dict[str, Any]], str] | None = None,
+) -> list[dict[str, Any]]:
+    owner_of = owner_of or _owner_resolver(None)
     groups: dict[tuple[str, float], list[tuple[date, dict[str, Any]]]] = defaultdict(list)
     for t in _debits(transactions):
         day = day_of(t)
@@ -184,11 +206,14 @@ def detect_double_charges(transactions: list[dict[str, Any]], today: date) -> li
     out = []
     for items in groups.values():
         items.sort(key=lambda x: x[0])
-        for (d1, _), (d2, t2) in zip(items, items[1:], strict=False):
+        for (d1, t1), (d2, t2) in zip(items, items[1:], strict=False):
             if 0 <= (d2 - d1).days <= DOUBLE_CHARGE_DAYS and 0 <= (today - d2).days <= LOOKBACK_DAYS:
+                owner = owner_of(t2)
+                if owner == "shared":
+                    # one private booking of the pair keeps the merchant private
+                    owner = owner_of(t1)
                 out.append(
-                    _exc("double_charge", _tx_id(t2), tx_owner(t2), merchant_of(t2),
-                         amount_of(t2), d2)
+                    _exc("double_charge", _tx_id(t2), owner, merchant_of(t2), amount_of(t2), d2)
                 )
     return out
 
@@ -289,15 +314,17 @@ def detect_all(
     persons: list[dict[str, Any]],
     today: date,
     settings: dict[str, Any],
+    owner_of: Callable[[dict[str, Any]], str] | None = None,
 ) -> list[dict[str, Any]]:
     found: list[dict[str, Any]] = []
     if settings.get("large_debit"):
         found += detect_large_debits(
             transactions, today,
             float(settings["large_debit_factor"]), float(settings["large_debit_threshold"]),
+            owner_of,
         )
     if settings.get("double_charge"):
-        found += detect_double_charges(transactions, today)
+        found += detect_double_charges(transactions, today, owner_of)
     if settings.get("missing_salary"):
         found += detect_missing_salary(transactions, persons, today)
     return found
@@ -350,12 +377,13 @@ def detect_price_increases(
 
     ``contracts`` are :func:`contracts.build_contracts` items. A price step
     counts only when the contracts page would ask about it too
-    (``questions._price_open``: the last payment differs after a steady price,
-    nobody answered it yet, the amount is not fixed by the user), so amounts
-    that always vary never raise it. The id holds the series and the new
-    price: a second increase is news again.
+    (``questions.price_rise_open``: the last payment differs after a steady
+    price, or rises again on a contract paid by the quarter or year, nobody answered it yet, the amount is not fixed by the user), so
+    amounts that always vary never raise it; nor does one doubled or catch-up
+    instalment (``recurring.is_catch_up``) until that price is paid again.
+    The id holds the series and the new price: a second increase is news again.
     """
-    from .questions import _price_open
+    from .questions import price_rise_open
 
     out = []
     for c in contracts:
@@ -364,19 +392,18 @@ def detect_price_increases(
             c.get("candidate")
             or c.get("status") == "ended"
             or c.get("direction", "out") != "out"
-            or not pc.get("increase")
-            or not pc.get("date")
+            or not price_rise_open(c, today)
         ):
             continue
-        try:
-            day = date.fromisoformat(str(pc["date"]))
-        except ValueError:
-            continue
-        if not 0 <= (today - day).days <= PRICE_NOTICE_DAYS or not _price_open(c, today):
+        day = date.fromisoformat(c["dates"][-1])  # the payment that made it news
+        if not 0 <= (today - day).days <= PRICE_NOTICE_DAYS:
             continue
         last = round(abs(float(pc.get("last") or 0)), 2)
         exc = _exc(
-            "price_increase", f"{c['id']}:{last:.2f}", str(c.get("owner") or "shared"),
+            # "" = nobody assigned yet: not shared, so its name stays out of the notice;
+            # nor is one only the AI calls shared (``contracts.visible_to``)
+            "price_increase", f"{c['id']}:{last:.2f}",
+            str(c.get("owner_private") or c.get("owner") or ""),
             str(c.get("display_name") or c.get("creditor") or ""), last, day,
         )
         exc["previous"] = round(abs(float(pc.get("previous") or 0)), 2)
@@ -446,6 +473,7 @@ def consent_exceptions(banks: list[dict[str, Any]], today: date) -> list[dict[st
 _TEXT = {
     "de": {
         "exception": "Bitte kurz ansehen für {who}: {what}{detail}.",
+        "exception_open": "Bitte kurz ansehen: {what}{detail}.",
         "household": "den Haushalt",
         "termination": ", Sonderkündigung möglich",
         "digest_title": "Finance – Wochenüberblick",
@@ -456,6 +484,7 @@ _TEXT = {
     },
     "en": {
         "exception": "Please take a look, for {who}: {what}{detail}.",
+        "exception_open": "Please take a look: {what}{detail}.",
         "household": "the household",
         "termination": ", special termination possible",
         "digest_title": "Finance – Weekly overview",
@@ -513,6 +542,7 @@ _KIND = {
         "projected_shortfall": "the budget will probably not last until the end of the cycle",
     },
 }
+EXCEPTION_KINDS = tuple(_KIND["en"])
 
 
 def _lang(hass: HomeAssistant) -> str:
@@ -611,7 +641,7 @@ def deliver_exception(hass: HomeAssistant, exc: dict[str, Any]) -> None:
         hass,
         exc["id"],
         "Finance",
-        text["exception"].format(who=who, what=what, detail=detail),
+        text["exception" if who else "exception_open"].format(who=who, what=what, detail=detail),
     )
 
 
@@ -632,15 +662,33 @@ def _pot_shortfalls(
     return detect_pot_shortfall(coverage, accounts, window[0] if window else today, today)
 
 
-def _projected_shortfalls(manager: Any, today: date) -> list[dict[str, Any]]:
+async def _home_contracts(manager: Any) -> list[dict[str, Any]] | None:
+    """The contracts the home payload reads its coming costs from (cache only)."""
+    build = getattr(manager, "async_contracts", None)
+    if build is None:
+        return None
+    try:
+        return await build(persist=False)
+    except Exception:  # noqa: BLE001 - the home falls back to the monthly patterns
+        _LOGGER.exception("Contracts for the home figures failed")
+        return None
+
+
+def _projected_shortfalls(
+    manager: Any, today: date, contracts: list[dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
     """Household (shared pots) and every person, from cached cycle home payloads."""
-    home = manager.get_home(person=None, view="household", horizon="cycle")
+    home = manager.get_home(
+        person=None, view="household", horizon="cycle", contracts=contracts
+    )
     out = detect_projected_shortfall(home, today, "shared", "household")
     for p in manager.persons or []:
         name = str(p.get("name") or "")
         if not name:
             continue
-        home = manager.get_home(person=name, view="person", horizon="cycle")
+        home = manager.get_home(
+            person=name, view="person", horizon="cycle", contracts=contracts
+        )
         if home.get("view") == "person":
             out += detect_projected_shortfall(home, today, name, f"person:{name}")
     return out
@@ -658,12 +706,15 @@ async def _contract_pass(
     from .contracts import async_fire_contract_events, own_account_names
 
     accounts = getattr(manager, "_accounts", None) or []
+    owners_of = getattr(manager, "_valid_owners", None)
     try:
         result = await async_fire_contract_events(
             hass,
             counted_transactions(manager._transactions, accounts),  # noqa: SLF001
             today=today,
             own_names=own_account_names(accounts),
+            owner_of=owner_lookup(manager),
+            valid_owners=owners_of() if owners_of is not None else None,
         )
     except Exception:  # noqa: BLE001 - a contract-store problem must not stop the rest
         _LOGGER.exception("Contract events failed")
@@ -685,9 +736,10 @@ def _exceptions(
     contracts: list[dict[str, Any]],
     today: date,
     settings: dict[str, Any],
+    home_contracts: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Every enabled exception kind; one failing check does not stop the others."""
-    found = detect_all(transactions, manager.persons, today, settings)
+    found = detect_all(transactions, manager.persons, today, settings, _owner_resolver(manager))
     if settings.get("consent_expiring"):
         found += consent_exceptions(manager.get_bank_status(), today)
     if settings.get("pot_shortfall"):
@@ -699,7 +751,7 @@ def _exceptions(
         found += detect_price_increases(contracts, today)
     if settings.get("projected_shortfall"):
         try:
-            found += _projected_shortfalls(manager, today)
+            found += _projected_shortfalls(manager, today, home_contracts)
         except Exception:  # noqa: BLE001 - a projection gap must not stop the other checks
             _LOGGER.exception("Projected shortfall check failed")
     return found
@@ -763,7 +815,10 @@ async def _run(hass: HomeAssistant, manager: Any, now: datetime | None) -> None:
         getattr(manager, "_accounts", None) or [],
         include_pending=True,
     )
-    found = _exceptions(manager, transactions, contracts, today, settings)
+    home_contracts = (
+        await _home_contracts(manager) if settings.get("projected_shortfall") else None
+    )
+    found = _exceptions(manager, transactions, contracts, today, settings, home_contracts)
     for exc in found:
         if exc["id"] in notified:
             continue

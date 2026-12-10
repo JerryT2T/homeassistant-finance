@@ -18,11 +18,14 @@ import logging
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, Platform
-from homeassistant.core import HomeAssistant, SupportsResponse
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant, SupportsResponse, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_time_change
+from homeassistant.helpers.start import async_at_started
 
+from .account_identity import account_key
+from .balances import amount_of, pick_balance
 from .const import (
     DEFAULT_CATEGORIES,
     DOMAIN,
@@ -39,7 +42,7 @@ from .const import (
     SERVICE_SET_BUDGET_LIMIT,
     SERVICE_TOGGLE_DEMO,
 )
-from .runtime import FinanceDashboardData
+from .runtime import FinanceDashboardData, is_shut_down
 
 PLATFORMS: list[Platform] = [
     Platform.BUTTON,
@@ -62,8 +65,6 @@ def _structure_signature(entry: ConfigEntry) -> tuple:
     only at platform setup. ``demo_mode`` is applied live by the listener.
     """
     import json
-
-    from .account_identity import account_key
 
     subs = getattr(entry, "subentries", None) or {}
     banks = tuple(
@@ -245,6 +246,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: FinanceDashboardConfigEn
         # Never block setup over registry housekeeping.
         _LOGGER.exception("Account entity reconciliation failed — continuing setup")
 
+    # The cached snapshot BEFORE the platforms: an entity added without one is
+    # "unavailable", and at boot automations then see unavailable -> value, so a
+    # numeric_state trigger fired again on every restart. Cache only, no bank
+    # call; a failed load publishes an empty snapshot.
+    await coordinator.async_load_cached()
+
     # Forward platform setup — sensors/numbers/selects will register themselves
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -260,36 +267,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: FinanceDashboardConfigEn
     except Exception:
         _LOGGER.exception("Stale device cleanup failed — continuing setup")
 
-    # Load cached data into coordinator — NO external API calls.
-    # Entities are populated immediately from the transaction cache
-    # that was loaded in manager.async_initialize(). The user must
-    # click "Aktualisieren" to trigger real banking API calls.
-    # Run for ALL entry states (configured / pending / demo) so sensors
-    # always have a valid coordinator snapshot — without this,
-    # half-configured setups leave entities permanently "unavailable"
-    # until a full HA restart.
-    async def _initial_load() -> None:
-        try:
-            await coordinator.async_load_cached()
-            _LOGGER.info("Initial cached data loaded (no API calls)")
-        except Exception:
-            _LOGGER.exception("Initial cached data load failed")
+    # The statistics import waits for the recorder, so it never holds up setup:
+    # at boot once Home Assistant has started, on a reload right away.
+    # ``@callback`` keeps it in the event loop: a plain function would run in a
+    # worker thread, where creating a task trips HA's thread-safety guard.
+    @callback
+    def _import_statistics(_hass: HomeAssistant) -> None:
+        entry.async_create_background_task(
+            hass, coordinator.async_import_statistics(), "finance_dashboard_statistics"
+        )
 
-    if hass.is_running:
-        hass.async_create_task(_initial_load())
-    else:
-        # The listener MUST be a coroutine function. A sync lambda calling
-        # hass.async_create_task is invoked from a worker thread, which trips
-        # HA's thread-safety guard: the guard raises, the coroutine is never
-        # awaited, and the cache is never loaded — leaving every entity empty
-        # after each restart until a manual refresh. HA awaits async listeners
-        # itself, so no task creation is needed.
-        async def _on_hass_started(_event) -> None:
-            await _initial_load()
-
-        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _on_hass_started)
+    entry.async_on_unload(async_at_started(hass, _import_statistics))
 
     _register_daily_refresh(hass, entry, manager, coordinator)
+    _register_midnight_reread(hass, entry, manager, coordinator)
 
     entry.async_on_unload(
         entry.add_update_listener(
@@ -379,6 +370,8 @@ def _register_daily_refresh(
         # inside the refresh, the others still run.
         try:
             await manager.async_refresh_transactions(scheduled=True)
+            if is_shut_down(manager):
+                return  # the entry was unloaded meanwhile
             stats = manager.last_refresh_stats
             await coordinator.async_refresh()
             await manager.async_update_consent_issues()
@@ -399,6 +392,32 @@ def _register_daily_refresh(
         async_track_time_change(hass, _daily_refresh, hour=hour, minute=minute, second=0)
     )
     _LOGGER.info("Daily live refresh scheduled for %02d:%02d local time", hour, minute)
+
+
+def _register_midnight_reread(
+    hass: HomeAssistant,
+    entry: FinanceDashboardConfigEntry,
+    manager,
+    coordinator,
+) -> None:
+    """Re-read the cache once after midnight, when the date changes what it means.
+
+    Consent state, the fetches used today and the current income cycle follow
+    the local day, but entities only write state on a coordinator update. Cache
+    only: no bank call, so this is not polling. Registered with the daily
+    refresh on or off.
+    """
+
+    async def _reread(now) -> None:
+        if is_shut_down(manager):
+            return
+        await coordinator.async_refresh()
+        try:
+            await manager.async_update_consent_issues()
+        except Exception:
+            _LOGGER.exception("Consent check after midnight failed")
+
+    entry.async_on_unload(async_track_time_change(hass, _reread, hour=0, minute=0, second=30))
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: FinanceDashboardConfigEntry) -> bool:
@@ -527,17 +546,32 @@ async def _require_admin(hass: HomeAssistant, call) -> None:
         raise Unauthorized(context=getattr(call, "context", None))
 
 
-def _balance_response(balances: dict) -> dict:
-    """Service view of the cached balances: never the full IBAN (rule 5)."""
-    return {
-        str(account_id): {
+def _balance_response(balances: dict, accounts: list | None = None) -> dict:
+    """Service view of the cached balances: never the full IBAN (rule 5).
+
+    The cache is keyed by the account uid, which changes with every re-link;
+    the response is keyed by the stable account key. A uid no account names,
+    or a key already taken, keeps its uid so no row is lost.
+    """
+    keys = {
+        str(a["id"]): account_key(a) for a in accounts or [] if isinstance(a, dict) and a.get("id")
+    }
+    out: dict[str, dict] = {}
+    for uid, data in (balances or {}).items():
+        key = keys.get(str(uid), str(uid))
+        if key in out:
+            key = str(uid)
+        rows = data.get("balances") or []
+        chosen = pick_balance(rows)  # the one the balance sensor shows
+        out[key] = {
             "account_name": data.get("account_name", ""),
             "iban_masked": data.get("iban_masked", "****"),
             "institution": data.get("institution", ""),
-            "balances": data.get("balances", []),
+            "balance": amount_of(chosen),
+            "currency": ((chosen or {}).get("balanceAmount") or {}).get("currency"),
+            "balances": rows,
         }
-        for account_id, data in (balances or {}).items()
-    }
+    return out
 
 
 def _loaded_entry(hass: HomeAssistant) -> ConfigEntry:
@@ -600,6 +634,8 @@ async def _async_register_services(hass: HomeAssistant) -> None:
             await manager.async_refresh_transactions(days=int(days))
         else:
             await manager.async_refresh_transactions()
+        if is_shut_down(manager):  # the entry was unloaded meanwhile
+            return manager.get_refresh_status()
         # Push fresh data to all entities via coordinator
         await coordinator.async_refresh()
         from .notify import async_after_refresh
@@ -609,7 +645,9 @@ async def _async_register_services(hass: HomeAssistant) -> None:
 
     async def handle_get_balance(call) -> dict:
         manager = _runtime(hass).manager
-        return _balance_response(await manager.async_get_balance())
+        return _balance_response(
+            await manager.async_get_balance(), getattr(manager, "_accounts", None)
+        )
 
     async def handle_get_summary(call) -> dict:
         from .api.data import public_summary

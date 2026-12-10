@@ -9,13 +9,15 @@ Handles:
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import Coroutine
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     pass
 
-from ..transfer_detector import is_stable_chain_id
+from ..transfer_detector import is_stable_chain_id, renamed_decisions
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -48,6 +50,18 @@ def _rename_keys(mapping: dict[str, Any], renames: dict[str, str]) -> bool:
     for key in moved:
         mapping[renames[key]] = mapping.pop(key)
     return bool(moved)
+
+
+def _rename_settlements(contracts: dict[str, Any], renames: dict[str, str]) -> bool:
+    """Hand-assigned settlements of ``contracts`` follow their bookings; True when one moved."""
+    changed = False
+    for contract in contracts.values():
+        keys = contract.settlements or []
+        moved = list(dict.fromkeys(renames.get(key, key) for key in keys))
+        if moved != keys:
+            contract.settlements = moved
+            changed = True
+    return changed
 
 
 def _dropped_bank_rows(old_accounts: dict[str, Any], new_accounts: dict[str, Any]) -> int:
@@ -116,9 +130,23 @@ class PersistenceMixin:
         meta["bank_budget"] = self._budget.to_dict()
         meta["consent_errors"] = dict(self._consent_errors)
         try:
-            await self._ledger.async_save()
+            await self._async_finish_write(self._ledger.async_save())
         except Exception:
             _LOGGER.exception("Ledger write failed — data stays in memory only")
+
+    async def _async_finish_write(self, write: Coroutine[Any, Any, Any]) -> None:
+        """Await a store write that runs to its end even when the caller is cancelled.
+
+        A cancelled save would leave its executor job behind, whose older
+        content could reach the disk after ``async_shutdown``'s final save.
+        """
+        writes = getattr(self, "_writes", None)
+        if writes is None:
+            writes = self._writes = set()
+        task = asyncio.create_task(write)
+        writes.add(task)
+        task.add_done_callback(writes.discard)
+        await asyncio.shield(task)
 
     async def async_reprocess(self, *, force: bool = False) -> dict:
         """Rebuild the ledger from the raw archive and log the run (no bank call)."""
@@ -211,6 +239,9 @@ class PersistenceMixin:
         stats["renamed"] = sum(len(ids) for ids in renames.values())
 
         self._ledger.data["accounts"] = accounts
+        rename_covers = getattr(self._ledger, "rename_covers", None)
+        if rename_covers is not None:
+            rename_covers(renames)
         # imported history the rebuilt bank rows now cover: the bank wins (#121)
         reconcile = getattr(self._ledger, "reconcile_imports", None)
         if reconcile is not None:
@@ -527,15 +558,43 @@ class PersistenceMixin:
         except Exception:  # noqa: BLE001 - kept in memory, repeated at the next start
             _LOGGER.warning("One-off answers not re-keyed on disk", exc_info=True)
 
-    async def _async_rename_booking_refs(self, renames: dict[str, dict[str, str]]) -> None:
-        """One-off answers, series members, labels, manual refunds and assignments
-        follow a new ledger id.
+    async def _async_split_processor_rules(self) -> None:
+        """Rules learned for a payment processor go to the merchants behind it, once.
 
-        Raises :class:`StorageReadOnlyError` when the merchant memory or the
-        contract overrides could not be read: such a store runs on an empty
-        state then, so finding nothing to move proves nothing, and the caller
-        must keep the renames for a later start.  The other stores still
-        follow (moving a key is idempotent).
+        Like :meth:`_async_scope_booking_answers` it waits for a start that has
+        the ledger.
+        """
+        memory = getattr(self, "_memory", None)
+        if (
+            memory is None
+            or memory.processors_split
+            or not memory.writable
+            or not self._ledger_writable
+        ):
+            return
+        rows = [
+            (f"{akey}|{tx['_ledger_id']}", tx)
+            for akey in self._ledger.account_keys()
+            for tx in self._ledger.transactions(akey)
+            if tx.get("_ledger_id")
+        ]
+        if not rows:
+            return
+        memory.split_processor_rules(rows)
+        try:
+            await memory.async_save()
+        except Exception:  # noqa: BLE001 - kept in memory, repeated at the next start
+            _LOGGER.warning("Processor rules not split on disk", exc_info=True)
+
+    async def _async_rename_booking_refs(self, renames: dict[str, dict[str, str]]) -> None:
+        """One-off answers, series members, labels, manual refunds, assignments,
+        hand-assigned settlements and transfer decisions follow a new ledger id.
+
+        Raises :class:`StorageReadOnlyError` when the merchant memory, the
+        contracts or the contract overrides could not be read: such a store
+        runs on an empty state then, so finding nothing to move proves nothing,
+        and the caller must keep the renames for a later start.  The other
+        stores still follow (moving a key is idempotent).
         """
         from ..contracts import async_get_store
         from ..labels import async_get_label_store
@@ -565,14 +624,38 @@ class PersistenceMixin:
             refunds.manual[key] = moved
         if changed:
             await refunds.async_save()
-        structure = (await async_get_store(self._hass)).structure
+        contracts = await async_get_store(self._hass)
+        contracts_read_only = not getattr(contracts, "writable", True)
+        if not contracts_read_only:  # a save while read-only would wipe its memory state
+            if _rename_settlements(getattr(contracts, "contracts", None) or {}, by_key):
+                await contracts.async_save()
+        structure = contracts.structure
         structure_read_only = not getattr(structure, "writable", True)
         if not structure_read_only and _rename_keys(structure.assignments, by_key):
             await structure.async_save()
+        await self._async_move_transfer_decisions(by_key)
         if memory_read_only:
             check_writable(memory)
         if structure_read_only:  # its assignments follow at a start that can read the file
             check_writable(structure)
+        if contracts_read_only:
+            check_writable(contracts)
+
+    async def _async_move_transfer_decisions(self, by_key: dict[str, str]) -> None:
+        """A chain's id hashes its bookings' ids: a decision moves to the new id.
+
+        Read from the file: at startup this runs before the decisions are in
+        memory.  A load error propagates, so the caller keeps the renames.
+        """
+        decided = await self._async_load_transfer_overrides()
+        rows = {key: self._ledger.transactions(key) for key in self._ledger.account_keys()}
+        renamed = renamed_decisions(rows, decided, by_key)
+        if not renamed:
+            return
+        answers = {new_id: decided.pop(old_id) for old_id, new_id in renamed.items()}
+        for new_id, answer in answers.items():
+            decided.setdefault(new_id, answer)  # asked and answered again meanwhile: that one wins
+        await self._transfer_override_store.async_save(decided)
 
     def _clear_storage_corrupt_issue(self, storage_key: str) -> None:
         """Drop the repair of a store that loads fine again (a persistent issue

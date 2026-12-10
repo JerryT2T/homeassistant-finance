@@ -20,7 +20,7 @@
  *                                              PUT {purpose, granted}; the setup shows only "categorize", Settings lists all
  *   GET/PUT finance_dashboard/setup/points     {entity_id}
  *   GET/POST finance_dashboard/setup/goals, DELETE setup/goals/{id}
- *   GET/PUT finance_dashboard/setup/split     {split_model, applies, persons, categories, category_overrides:{area:{person:pct}}}
+ *   GET/PUT finance_dashboard/setup/split     {split_model, applies, persons, categories, category_overrides:{area:{person:pct}}, custom_ratios:{person:pct}}
  *
  * Properties: hass (required), data (optional pre-loaded /assignments payload),
  *   demo (boolean, set by the shell: the current demo state shown under Erweitert).
@@ -33,6 +33,8 @@
  */
 
 const DOMAIN = "finance_dashboard";
+// Key of the "custom" split model's own shares among the per-area drafts (no life area has it).
+const SPLIT_ALL = "*";
 const ALL = ["persons", "accounts", "review", "payday", "region", "notifications", "ai", "history", "points", "goals", "split", "banks", "advanced"];
 const POINTS_EVENT = "finance_dashboard_points_awarded";
 const STATES = [
@@ -54,407 +56,10 @@ function aiTestText(t) {
 const GOAL_KINDS = ["target_by_date", "category_cap", "savings_rate", "reserve_topup"];
 const NOTIF = ["large_debit", "double_charge", "missing_salary", "consent_expiring", "pot_shortfall", "price_increase", "projected_shortfall", "digest_enabled"];
 
-// Fallback texts: used until locales/*.json carry the settings.* keys.
-const FB = {
-  de: {
-    "settings.title": "Personen & Konten",
-    "settings.intro": "Lege fest, wer zum Haushalt gehört und welchem Konto wer zugeordnet ist. Die Zuordnung ist nur der Standard – Haushaltsplan und Korrekturen gehen vor.",
-    "settings.step1": "Wer gehört zum Haushalt?",
-    "settings.step1_hint": "Jeder Home-Assistant-Benutzer, der zum Haushalt gehört, wird zu einer Person. Der Anzeigename wird überall angezeigt.",
-    "settings.user_toggle": "Gehört zum Haushalt",
-    "settings.suggested": "Vorgeschlagen",
-    "settings.admin": "Admin",
-    "settings.reason.person": "Bereits Person",
-    "settings.reason.active_user": "Aktiver Benutzer",
-    "settings.reason.system": "Systembenutzer",
-    "settings.reason.inactive": "Inaktiv",
-    "settings.reason.no_person": "Keine Person in Home Assistant",
-    "settings.more_users": "Weitere Benutzer ($n)",
-    "settings.person_name": "Name der Person",
-    "settings.nickname": "Anzeigename",
-    "settings.person_remove": "Person entfernen",
-    "settings.persons_free": "Personen ohne Benutzer",
-    "settings.add_person": "Person hinzufügen",
-    "settings.step2": "Welches Konto gehört wem?",
-    "settings.step2_hint": "Offen heißt: noch nicht entschieden. Haushalt = gemeinsames Konto.",
-    "settings.owner_shared": "Haushalt",
-    "settings.owner_none": "Offen",
-    "settings.owner_household_too": "Auch für den Haushalt genutzt",
-    "settings.owner_household_hint": "Was nicht als Haushalt erkannt wird, zählt für die Person.",
-    "settings.cards.title": "Karten auf diesem Konto",
-    "settings.cards.hint": "Wird mit der Karte einer Person bezahlt, zählt die Buchung für sie – außer bei Haushaltskategorien wie Lebensmittel. Die Nummer wird nur lokal gelesen.",
-    "settings.cards.suffix": "Letzte 4 Ziffern",
-    "settings.cards.person": "Person",
-    "settings.cards.add": "Karte hinzufügen",
-    "settings.cards.remove": "Karte entfernen",
-    "settings.cards.err": "Kartenkennung: genau 4 Ziffern und eine Person angeben.",
-    "settings.owner_rule": "Ein Konto gehört einer Person, einer Person und dem Haushalt, oder nur dem Haushalt.",
-    "settings.hhcat.title": "Haushalt-Kategorien",
-    "settings.hhcat.hint": "Auf Konten mit Person und Haushalt zählen diese Kategorien standardmäßig zum Haushalt.",
-    "settings.hhcat.reset": "Auf Standard zurücksetzen",
-    "settings.hhcat.saved": "Haushalt-Kategorien gespeichert",
-    "settings.hhcat.default": "Standard",
-    "settings.recalculated": "Zahlen werden neu berechnet",
-    "settings.ai.reconsent": "Neu fragen: Der Zweck ist gewachsen, Finance schlägt jetzt auch gemeinsam oder persönlich vor. Bitte erneut zustimmen.",
-    "settings.ai.reconsent_btn": "Erneut zustimmen",
-    "settings.no_accounts": "Noch keine Konten verbunden.",
-    "settings.connect_bank": "Bank verbinden",
-    "settings.acc.since": "Daten ab $month",
-    "settings.acc.type.CACC": "Girokonto",
-    "settings.acc.type.SVGS": "Sparkonto",
-    "settings.acc.type.CARD": "Kreditkarte",
-    "settings.ai.consent_title": "Zustimmung je Zweck",
-    "settings.ai.consent_on": "Zugestimmt am $date",
-    "settings.ai.consent_off": "Nicht zugestimmt",
-    "settings.ai.used": "Zuletzt genutzt: $date",
-    "settings.ai.used_never": "Noch nie genutzt",
-    "settings.ai.pros": "Vorteile",
-    "settings.ai.risks": "Risiken",
-    "settings.ai.consent_err": "Zustimmung konnte nicht gespeichert werden",
-    "ai.mode.once": "einmalig",
-    "ai.mode.recurring": "regelmäßig",
-    "ai.purpose.categorize.title": "Buchungen kategorisieren",
-    "ai.purpose.sheet_analysis.title": "Haushaltstabelle analysieren",
-    "ai.purpose.history_import.title": "Buchungshistorie importieren",
-    "ai.purpose.contract_query.title": "KI-Suche in den Verträgen",
-    "settings.no_persons": "Lege zuerst oben mindestens eine Person fest.",
-    "settings.save": "Speichern",
-    "settings.saving": "Speichere…",
-    "settings.unsaved": "Nicht gespeichert",
-    "settings.saved": "Gespeichert",
-    "settings.saved_assign": "Zuordnung gespeichert",
-    "settings.saved_payday": "Zahltag gespeichert",
-    "settings.saved_region": "Region gespeichert",
-    "settings.saved_notifications": "Benachrichtigungen gespeichert",
-    "settings.saved_ai": "KI-Einstellungen gespeichert",
-    "settings.saved_points": "Punkte-Entität gespeichert",
-    "settings.saved_split": "Aufteilung gespeichert",
-    "settings.consent_granted": "KI-Einwilligung erteilt",
-    "settings.consent_revoked": "KI-Einwilligung widerrufen",
-    "settings.leave_unsaved": "Ungespeicherte Änderungen in den Einstellungen verwerfen?",
-    "settings.error": "Speichern fehlgeschlagen",
-    "settings.err_name": "Jede Person braucht einen Namen.",
-    "settings.err_dup": "Jeder Name darf nur einmal vorkommen.",
-    "settings.load_error": "Konnte nicht geladen werden.",
-    "settings.nav": "Bereiche",
-    "settings.sec.persons": "Personen",
-    "settings.sec.accounts": "Konten",
-    "settings.sec.payday": "Zahltag",
-    "settings.sec.region": "Region",
-    "settings.sec.notifications": "Benachrichtigungen",
-    "settings.sec.ai": "KI",
-    "settings.sec.history": "Buchungshistorie",
-    "settings.sec.points": "Punkte",
-    "settings.sec.goals": "Sparziele",
-    "settings.sec.split": "Aufteilung je Bereich",
-    "settings.split.intro": "Gemeinsame Kosten werden nach dem Aufteilungsmodell verteilt. Für einzelne Lebensbereiche kannst du eine eigene Aufteilung festlegen, zum Beispiel Wohnen 60/40.",
-    "settings.split.pooled": "Beim Modell „Gemeinsamer Topf“ zahlt der Topf alle gemeinsamen Kosten. Eine Aufteilung je Bereich wirkt dort nicht.",
-    "settings.split.need_two": "Eine eigene Aufteilung braucht mindestens zwei Personen.",
-    "settings.split.empty": "Noch keine eigene Aufteilung: alle Bereiche folgen dem Aufteilungsmodell.",
-    "settings.split.add": "Bereich hinzufügen",
-    "settings.split.remove": "Entfernen",
-    "settings.split.sum": "Summe: $sum %",
-    "settings.split.sum_err": "$category: Die Anteile müssen zusammen 100 % ergeben.",
-    "settings.sec.banks": "Banken",
-    "settings.sec.advanced": "Erweitert",
-    "settings.sec.review": "Abgleich",
-    "settings.review.hint": "Prüfe Schritt für Schritt, ob Konten, Zuordnung (Haushalt oder Person) und Kategorien stimmen. Danach zeigen alle Ansichten dieselbe Wahrheit. Du kannst jederzeit erneut abgleichen.",
-    "settings.review.start": "Abgleich starten",
-    "settings.review.again": "Erneut prüfen",
-    "settings.review.checked": "Stand geprüft am $date",
-    "settings.review.never": "Noch nicht abgeglichen",
-    "settings.payday_hint": "Dein Monat beginnt mit dem Gehalt. Leer lassen heißt: Kalendermonat.",
-    "settings.payday_day": "Tag im Monat",
-    "settings.payday_err": "Der Tag muss zwischen 1 und 31 liegen.",
-    "settings.region_hint": "Das Bundesland brauchen wir nur für den Vergleich mit typischen Ausgaben. Die Postleitzahl ist freiwillig.",
-    "settings.postcode": "Postleitzahl (optional)",
-    "settings.postcode_err": "Die Postleitzahl hat 5 Ziffern.",
-    "settings.notif_hint": "Ruhig und selten: nur Ausnahmen und eine Wochenübersicht.",
-    "settings.notif.enabled": "Benachrichtigungen",
-    "settings.notif.large_debit": "Ungewöhnlich hohe Abbuchung",
-    "settings.notif.double_charge": "Doppelt abgebucht",
-    "settings.notif.missing_salary": "Gehalt nicht eingegangen",
-    "settings.notif.consent_expiring": "Bankzugang läuft bald ab",
-    "settings.notif.pot_shortfall": "Rücklagen nicht gedeckt",
-    "settings.notif.price_increase": "Preiserhöhung bei einem Vertrag",
-    "settings.notif.projected_shortfall": "Budget reicht voraussichtlich nicht bis Zyklusende",
-    "settings.notif.digest_enabled": "Wochenübersicht",
-    "settings.ai.toggle": "KI-Kategorisierung erlauben",
-    "settings.ai.privacy": "Gesendet werden nur Händlername und Verwendungszweck, nie Betrag, IBAN oder Datum. Ohne Zustimmung bleibt alles lokal.",
-    "settings.ai.provider": "Anbieter",
-    "settings.ai.ha": "Home Assistant (zuerst)",
-    "settings.ai.ha_hint": "Zuerst wird die KI deiner Home-Assistant-Installation genutzt. Es verlässt nichts dein System außer dem, was dein HA-Agent selbst sendet.",
-    "settings.ai.ha_agent": "Agent (optional)",
-    "settings.ai.model": "Modell",
-    "settings.ai.key": "API-Schlüssel",
-    "settings.ai.key_ph": "Neuen Schlüssel einfügen",
-    "settings.ai.key_saved": "Schlüssel gespeichert",
-    "settings.ai.key_none": "Noch kein Schlüssel",
-    "settings.ai.key_remove": "Schlüssel entfernen",
-    "settings.ai.key_hint": "Der Schlüssel wird verschlüsselt abgelegt und nie wieder angezeigt.",
-    "settings.ai.key_removed": "Schlüssel entfernt",
-    "settings.ai.budget": "Monatsbudget (Aufrufe)",
-    "settings.ai.budget_hint": "0 bis $cap Aufrufe pro Monat. Ist das Budget aufgebraucht, pausiert die KI bis zum nächsten Monat. Mit Home Assistant (z. B. Gemini gratis) kostet ein Aufruf nichts, mit eigenem Schlüssel zahlst du je Aufruf.",
-    "settings.ai.budget_err": "Bitte eine ganze Zahl von 0 bis $cap eingeben.",
-    "settings.ai.usage": "Diesen Monat: $calls von $cap Aufrufen, $left übrig",
-    "settings.ai.test": "Verbindung testen",
-    "settings.ai.test_busy": "Teste …",
-    "settings.ai.test_hint": "Fragt die KI mit einem erfundenen Händler – keine Bankdaten, zählt als ein Aufruf. Gespeicherte Änderungen gelten erst nach „Speichern“.",
-    "settings.ai.test_none": "Noch nicht getestet",
-    "settings.ai.test_ok": "Test erfolgreich ($time): Antwort „$cat“",
-    "settings.ai.test_fail": "Test fehlgeschlagen ($time): $why",
-    "ai.err.not_opted_in": "KI-Kategorisierung ist nicht erlaubt",
-    "ai.err.no_key": "kein API-Schlüssel gespeichert",
-    "ai.err.no_provider": "keine KI in Home Assistant eingerichtet",
-    "ai.err.budget_exhausted": "Monatsbudget aufgebraucht",
-    "ai.err.timeout": "keine Antwort in 20 s",
-    "ai.err.request_failed": "Anfrage fehlgeschlagen",
-    "ai.err.no_answer": "leere Antwort oder Fehler beim Anbieter",
-    "ai.err.unparsable": "Antwort war keine bekannte Kategorie",
-    "settings.points.intro": "Immer wenn eine Person weitere $every Fragen selbst beantwortet hat, löst Finance das Home-Assistant-Ereignis $event aus (mit dieser Person). Eure Automatisierung vergibt damit die Punkte im eigenen System.",
-    "settings.points.entity": "Hilfs-Entität (optional)",
-    "settings.points.entity_hint": "Ein Zähler oder Eingabezahl-Helfer, den deine Automatisierung hochzählt. Finance führt selbst kein Punktekonto.",
-    "settings.points.search": "Entität suchen",
-    "settings.points.none": "Keine passende Entität gefunden.",
-    "settings.points.clear": "Entität entfernen",
-    "settings.points.answered": "Von dir bisher beantwortet: $n",
-    "settings.goals.intro": "Ziele, die Finance im Blick behält. Du kannst jederzeit weitere anlegen oder entfernen.",
-    "settings.goals.empty": "Noch keine Sparziele.",
-    "settings.goals.add": "Ziel hinzufügen",
-    "settings.goals.remove": "Ziel entfernen",
-    "settings.goals.removed": "Ziel entfernt",
-    "settings.goals.added": "Ziel angelegt",
-    "settings.goals.name": "Name",
-    "settings.goals.owner": "Für wen",
-    "settings.goals.kind.target_by_date": "Betrag bis Datum",
-    "settings.goals.kind.category_cap": "Kategorie-Limit",
-    "settings.goals.kind.savings_rate": "Sparquote",
-    "settings.goals.kind.reserve_topup": "Rücklage auffüllen",
-    "settings.goals.target_amount": "Zielbetrag (€)",
-    "settings.goals.target_date": "Bis wann (JJJJ-MM-TT)",
-    "settings.goals.category": "Kategorie",
-    "settings.goals.cap_amount": "Limit pro Monat (€)",
-    "settings.goals.rate_percent": "Sparquote (% vom Einkommen)",
-    "settings.goals.reserve_id": "Rücklage (Kennung)",
-    "settings.goals.monthly_amount": "Monatlich zurücklegen (€)",
-    "settings.goals.err": "Bitte alle Felder ausfüllen.",
-    "settings.goals.sum.target_by_date": "$amount bis $date",
-    "settings.goals.sum.category_cap": "max. $amount pro Monat · $category",
-    "settings.goals.sum.savings_rate": "$rate % des Einkommens",
-    "settings.goals.sum.reserve_topup": "$amount pro Monat · $reserve",
-    "settings.banks.body": "Bankverbindungen verwaltest du auf der Integrationsseite von Home Assistant: neue Bank hinzufügen, Zugang erneuern oder entfernen.",
-    "settings.banks.open": "Integrationsseite öffnen",
-    "settings.adv.demo": "Demo-Modus",
-    "settings.adv.demo_hint": "Zeigt Beispieldaten statt deiner Bankdaten. Deine echten Daten bleiben unberührt.",
-    "settings.adv.setup": "Einrichtung erneut starten",
-    "settings.adv.setup_hint": "Geht die Einrichtungsschritte noch einmal durch. Bereits Gespeichertes bleibt erhalten.",
-  },
-  en: {
-    "settings.title": "People & accounts",
-    "settings.intro": "Decide who belongs to the household and which account belongs to whom. This is only the default – the household plan and corrections take precedence.",
-    "settings.step1": "Who is part of the household?",
-    "settings.step1_hint": "Every Home Assistant user who belongs to the household becomes a person. The display name is shown everywhere.",
-    "settings.user_toggle": "Part of the household",
-    "settings.suggested": "Suggested",
-    "settings.admin": "Admin",
-    "settings.reason.person": "Already a person",
-    "settings.reason.active_user": "Active user",
-    "settings.reason.system": "System user",
-    "settings.reason.inactive": "Inactive",
-    "settings.reason.no_person": "No person in Home Assistant",
-    "settings.more_users": "More users ($n)",
-    "settings.person_name": "Person name",
-    "settings.nickname": "Display name",
-    "settings.person_remove": "Remove person",
-    "settings.persons_free": "People without a user",
-    "settings.add_person": "Add person",
-    "settings.step2": "Which account belongs to whom?",
-    "settings.step2_hint": "Open means not decided yet. Household = shared account.",
-    "settings.owner_shared": "Household",
-    "settings.owner_none": "Open",
-    "settings.owner_household_too": "Also used for the household",
-    "settings.owner_household_hint": "Whatever is not recognised as household counts for the person.",
-    "settings.cards.title": "Cards on this account",
-    "settings.cards.hint": "When a person's own card pays, the booking counts for them – except household categories such as groceries. The number is only read locally.",
-    "settings.cards.suffix": "Last 4 digits",
-    "settings.cards.person": "Person",
-    "settings.cards.add": "Add card",
-    "settings.cards.remove": "Remove card",
-    "settings.cards.err": "Card: enter exactly 4 digits and a person.",
-    "settings.owner_rule": "An account belongs to one person, one person and the household, or the household only.",
-    "settings.hhcat.title": "Household categories",
-    "settings.hhcat.hint": "On accounts with a person and the household, these categories count as household by default.",
-    "settings.hhcat.reset": "Reset to defaults",
-    "settings.hhcat.saved": "Household categories saved",
-    "settings.hhcat.default": "Default",
-    "settings.recalculated": "Numbers are being recalculated",
-    "settings.ai.reconsent": "Asking again: the purpose has grown, Finance now also suggests shared or personal. Please consent again.",
-    "settings.ai.reconsent_btn": "Consent again",
-    "settings.no_accounts": "No accounts connected yet.",
-    "settings.connect_bank": "Connect a bank",
-    "settings.acc.since": "Data from $month",
-    "settings.acc.type.CACC": "Current account",
-    "settings.acc.type.SVGS": "Savings account",
-    "settings.acc.type.CARD": "Credit card",
-    "settings.ai.consent_title": "Consent per purpose",
-    "settings.ai.consent_on": "Consent given on $date",
-    "settings.ai.consent_off": "No consent",
-    "settings.ai.used": "Last used: $date",
-    "settings.ai.used_never": "Never used",
-    "settings.ai.pros": "Advantages",
-    "settings.ai.risks": "Risks",
-    "settings.ai.consent_err": "Consent could not be saved",
-    "ai.mode.once": "one-time",
-    "ai.mode.recurring": "recurring",
-    "ai.purpose.categorize.title": "Categorise transactions",
-    "ai.purpose.sheet_analysis.title": "Analyse household spreadsheet",
-    "ai.purpose.history_import.title": "Import booking history",
-    "ai.purpose.contract_query.title": "AI search in contracts",
-    "settings.no_persons": "Add at least one person above first.",
-    "settings.save": "Save",
-    "settings.saving": "Saving…",
-    "settings.unsaved": "Not saved",
-    "settings.saved": "Saved",
-    "settings.saved_assign": "Assignment saved",
-    "settings.saved_payday": "Payday saved",
-    "settings.saved_region": "Region saved",
-    "settings.saved_notifications": "Notifications saved",
-    "settings.saved_ai": "AI settings saved",
-    "settings.saved_points": "Points entity saved",
-    "settings.saved_split": "Split saved",
-    "settings.consent_granted": "AI consent given",
-    "settings.consent_revoked": "AI consent withdrawn",
-    "settings.leave_unsaved": "Discard unsaved changes in Settings?",
-    "settings.error": "Saving failed",
-    "settings.err_name": "Every person needs a name.",
-    "settings.err_dup": "Each name may appear only once.",
-    "settings.load_error": "Could not be loaded.",
-    "settings.nav": "Sections",
-    "settings.sec.persons": "People",
-    "settings.sec.accounts": "Accounts",
-    "settings.sec.payday": "Payday",
-    "settings.sec.region": "Region",
-    "settings.sec.notifications": "Notifications",
-    "settings.sec.ai": "AI",
-    "settings.sec.history": "Booking history",
-    "settings.sec.points": "Points",
-    "settings.sec.goals": "Savings goals",
-    "settings.sec.split": "Split per area",
-    "settings.split.intro": "Shared costs follow the split model. For single life areas you can set a split of their own, for example housing 60/40.",
-    "settings.split.pooled": "With the “shared pool” model the pool pays every shared cost, so a split per area has no effect.",
-    "settings.split.need_two": "A split of its own needs at least two people.",
-    "settings.split.empty": "No split of its own yet: every area follows the split model.",
-    "settings.split.add": "Add area",
-    "settings.split.remove": "Remove",
-    "settings.split.sum": "Total: $sum %",
-    "settings.split.sum_err": "$category: the shares must add up to 100 %.",
-    "settings.sec.banks": "Banks",
-    "settings.sec.advanced": "Advanced",
-    "settings.sec.review": "Reconciliation",
-    "settings.review.hint": "Check step by step that accounts, assignment (household or person) and categories are right. Afterwards every view shows the same truth. You can reconcile again at any time.",
-    "settings.review.start": "Start reconciliation",
-    "settings.review.again": "Check again",
-    "settings.review.checked": "Checked on $date",
-    "settings.review.never": "Not reconciled yet",
-    "settings.payday_hint": "Your month starts with your salary. Leave empty to use the calendar month.",
-    "settings.payday_day": "Day of month",
-    "settings.payday_err": "The day must be between 1 and 31.",
-    "settings.region_hint": "We only need the state to compare against typical spending. The postcode is optional.",
-    "settings.postcode": "Postcode (optional)",
-    "settings.postcode_err": "The postcode has 5 digits.",
-    "settings.notif_hint": "Calm and rare: exceptions and a weekly digest only.",
-    "settings.notif.enabled": "Notifications",
-    "settings.notif.large_debit": "Unusually large debit",
-    "settings.notif.double_charge": "Charged twice",
-    "settings.notif.missing_salary": "Salary not received",
-    "settings.notif.consent_expiring": "Bank access expires soon",
-    "settings.notif.pot_shortfall": "Reserves not covered",
-    "settings.notif.price_increase": "Contract price increase",
-    "settings.notif.projected_shortfall": "Budget likely won't last until cycle end",
-    "settings.notif.digest_enabled": "Weekly digest",
-    "settings.ai.toggle": "Allow AI categorisation",
-    "settings.ai.privacy": "Only merchant name and remittance text are sent, never amount, IBAN or date. Without consent everything stays local.",
-    "settings.ai.provider": "Provider",
-    "settings.ai.ha": "Home Assistant (first)",
-    "settings.ai.ha_hint": "Your Home Assistant's own AI is used first. Nothing leaves your system except what your HA agent itself sends.",
-    "settings.ai.ha_agent": "Agent (optional)",
-    "settings.ai.model": "Model",
-    "settings.ai.key": "API key",
-    "settings.ai.key_ph": "Paste a new key",
-    "settings.ai.key_saved": "Key stored",
-    "settings.ai.key_none": "No key yet",
-    "settings.ai.key_remove": "Remove key",
-    "settings.ai.key_hint": "The key is stored encrypted and never shown again.",
-    "settings.ai.key_removed": "Key removed",
-    "settings.ai.budget": "Monthly budget (calls)",
-    "settings.ai.budget_hint": "0 to $cap calls per month. Once the budget is used up, the AI pauses until next month. Through Home Assistant (e.g. free Gemini) a call costs nothing; with an own key you pay per call.",
-    "settings.ai.budget_err": "Please enter a whole number from 0 to $cap.",
-    "settings.ai.usage": "This month: $calls of $cap calls used, $left left",
-    "settings.ai.test": "Test connection",
-    "settings.ai.test_busy": "Testing …",
-    "settings.ai.test_hint": "Asks the AI about a made-up merchant – no bank data, counts as one call. Unsaved changes apply only after \"Save\".",
-    "settings.ai.test_none": "Not tested yet",
-    "settings.ai.test_ok": "Test succeeded ($time): answer \"$cat\"",
-    "settings.ai.test_fail": "Test failed ($time): $why",
-    "ai.err.not_opted_in": "AI categorisation is not allowed",
-    "ai.err.no_key": "no API key stored",
-    "ai.err.no_provider": "no AI set up in Home Assistant",
-    "ai.err.budget_exhausted": "monthly budget used up",
-    "ai.err.timeout": "no answer within 20 s",
-    "ai.err.request_failed": "request failed",
-    "ai.err.no_answer": "empty answer or provider error",
-    "ai.err.unparsable": "answer was not a known category",
-    "settings.points.intro": "Each time one person has answered another $every questions themselves, Finance fires the Home Assistant event $event (with that person). Your own automation turns it into points in your household's system.",
-    "settings.points.entity": "Helper entity (optional)",
-    "settings.points.entity_hint": "A counter or number helper your automation increments. Finance keeps no points ledger itself.",
-    "settings.points.search": "Search entity",
-    "settings.points.none": "No matching entity found.",
-    "settings.points.clear": "Remove entity",
-    "settings.points.answered": "Answered by you so far: $n",
-    "settings.goals.intro": "Goals Finance keeps an eye on. Add or remove them at any time.",
-    "settings.goals.empty": "No savings goals yet.",
-    "settings.goals.add": "Add goal",
-    "settings.goals.remove": "Remove goal",
-    "settings.goals.removed": "Goal removed",
-    "settings.goals.added": "Goal added",
-    "settings.goals.name": "Name",
-    "settings.goals.owner": "For whom",
-    "settings.goals.kind.target_by_date": "Amount by date",
-    "settings.goals.kind.category_cap": "Category cap",
-    "settings.goals.kind.savings_rate": "Savings rate",
-    "settings.goals.kind.reserve_topup": "Top up a reserve",
-    "settings.goals.target_amount": "Target amount (€)",
-    "settings.goals.target_date": "By when (YYYY-MM-DD)",
-    "settings.goals.category": "Category",
-    "settings.goals.cap_amount": "Cap per month (€)",
-    "settings.goals.rate_percent": "Savings rate (% of income)",
-    "settings.goals.reserve_id": "Reserve (identifier)",
-    "settings.goals.monthly_amount": "Set aside per month (€)",
-    "settings.goals.err": "Please fill in all fields.",
-    "settings.goals.sum.target_by_date": "$amount by $date",
-    "settings.goals.sum.category_cap": "max. $amount per month · $category",
-    "settings.goals.sum.savings_rate": "$rate % of income",
-    "settings.goals.sum.reserve_topup": "$amount per month · $reserve",
-    "settings.banks.body": "Manage bank connections on Home Assistant's integration page: add a bank, renew access or remove one.",
-    "settings.banks.open": "Open integration page",
-    "settings.adv.demo": "Demo mode",
-    "settings.adv.demo_hint": "Shows sample data instead of your bank data. Your real data stays untouched.",
-    "settings.adv.setup": "Restart setup",
-    "settings.adv.setup_hint": "Walks through the setup steps again. Anything already saved is kept.",
-  },
-};
-
-function tr(key, vars = {}) {
-  let s = window._fd.tSync(key, vars);
-  if (s !== key) return s;
-  const raw = ((window._fd._hass && window._fd._hass.language) || navigator.language || "en").toLowerCase();
-  s = (FB[raw.startsWith("de") ? "de" : "en"][key]) || key;
-  for (const [k, v] of Object.entries(vars)) s = s.replace(new RegExp(`\\$${k}`, "g"), String(v));
-  return s;
-}
+const tr = (key, vars) => window._fd.tSync(key, vars);
 
 // Person colours come from the one list (#154/#180), so a person has the same colour on every page.
-const PERSON_COLORS = (window._fd && window._fd.MEMBER_COLORS) || ["var(--fd-person-a)", "var(--fd-person-b)"];
+const PERSON_COLORS = window._fd.MEMBER_COLORS;
 
 const CSS = `
 :host { display: block; min-width: 0; }
@@ -740,6 +345,12 @@ class FdSettings extends HTMLElement {
     } else if (key === "split") {
       this._dr.split = Object.fromEntries(Object.entries(v.category_overrides || {}).map(([cat, shares]) =>
         [cat, Object.fromEntries(Object.entries(shares || {}).map(([p, pct]) => [p, String(pct)]))]));
+      if (v.split_model === "custom" && (v.persons || []).length > 1) {
+        const stored = v.custom_ratios || {};
+        // without a share for everybody the model splits equally: show that
+        if (v.persons.every((p) => p in stored)) this._dr.split[SPLIT_ALL] = Object.fromEntries(v.persons.map((p) => [p, String(stored[p])]));
+        else this._splitAdd(SPLIT_ALL);
+      }
     }
     const actions = { setup: ["payday", "region", "notif"], ai: ["ai"], hhcat: ["hhcat"], points: ["points"], split: ["split"] }[key] || [];
     for (const a of actions) this._base[a] = this._snap(a);
@@ -790,7 +401,7 @@ class FdSettings extends HTMLElement {
     };
   }
 
-  _dn(p) { return (p.display_name || "").trim() || p.name; }
+  _dn(p) { return window._fd.displayName(p); }
   _personOf(userId) { return this._draft.persons.find((p) => p.ha_users.includes(userId)); }
 
   _toggleUser(u) {
@@ -1089,7 +700,7 @@ class FdSettings extends HTMLElement {
     if (a.provider === "ha") {
       prov = `<p class="muted">${escHtml(tr("settings.ai.ha_hint"))}</p>
         <div class="f"><label for="ai-agent">${escHtml(tr("settings.ai.ha_agent"))}</label>
-        <input type="text" id="ai-agent" data-b="ai.ha_agent" value="${escHtml(a.ha_agent)}" placeholder="conversation.home_assistant" autocomplete="off" autocapitalize="off" spellcheck="false"></div>`;
+        <input type="text" id="ai-agent" data-b="ai.ha_agent" value="${escHtml(a.ha_agent)}" placeholder="ai_task.…" autocomplete="off" autocapitalize="off" spellcheck="false"></div>`;
     } else {
       prov = `<div class="f"><label for="ai-model">${escHtml(tr("settings.ai.model"))}</label>
         <input type="text" id="ai-model" data-b="ai.model" value="${escHtml(a.model)}" placeholder="${escHtml(cur.default_model || v.effective_model || "")}" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
@@ -1273,17 +884,23 @@ class FdSettings extends HTMLElement {
     if (persons.length < 2) return `${intro}<p class="muted">${escHtml(tr("settings.split.need_two"))}</p>`;
     const dr = this._dr.split || (this._dr.split = {});
     const dn = (n) => { const p = this._personList().find((x) => x.name === n); return p ? this._dn(p) : n; };
-    const rows = Object.keys(dr).map((cat) => {
+    const row = (cat) => {
       const fields = persons.map((p) => `<div class="f"><label>${escHtml(dn(p))}
         <input type="number" min="0" max="100" step="any" inputmode="decimal" data-sp="${escHtml(cat)}|${escHtml(p)}" value="${escHtml(dr[cat][p] ?? "")}"></label></div>`).join("");
-      return `<div class="row"><div class="who"><b>${escHtml(catLabel(cat))}</b><span data-spsum="${escHtml(cat)}">${escHtml(this._splitSumText(cat))}</span></div>
+      return `<div class="row"><div class="who"><b>${escHtml(this._splitLabel(cat))}</b><span data-spsum="${escHtml(cat)}">${escHtml(this._splitSumText(cat))}</span></div>
         <div class="flds">${fields}</div>
-        <button type="button" class="btn ghost sm" data-sprm="${escHtml(cat)}" aria-label="${escHtml(tr("settings.split.remove") + ": " + catLabel(cat))}">${escHtml(tr("settings.split.remove"))}</button></div>`;
-    }).join("");
+        ${cat === SPLIT_ALL ? "" : `<button type="button" class="btn ghost sm" data-sprm="${escHtml(cat)}" aria-label="${escHtml(tr("settings.split.remove") + ": " + catLabel(cat))}">${escHtml(tr("settings.split.remove"))}</button>`}</div>`;
+    };
+    const rows = Object.keys(dr).filter((cat) => cat !== SPLIT_ALL).map(row).join("");
+    const custom = dr[SPLIT_ALL] ? `<p class="muted">${escHtml(tr("settings.split.custom_hint"))}</p>${row(SPLIT_ALL)}` : "";
     const free = (v.categories || []).filter((c) => !(c in dr));
     const add = free.length ? `<h4>${escHtml(tr("settings.split.add"))}</h4><div class="opts">${free.map((c) =>
       `<button type="button" class="chip-btn" data-spadd="${escHtml(c)}">+ ${escHtml(catLabel(c))}</button>`).join("")}</div>` : "";
-    return `${intro}${rows || `<p class="muted">${escHtml(tr("settings.split.empty"))}</p>`}${add}${this._bar("split")}`;
+    return `${custom}${intro}${rows || `<p class="muted">${escHtml(tr("settings.split.empty"))}</p>`}${add}${this._bar("split")}`;
+  }
+
+  _splitLabel(cat) {
+    return cat === SPLIT_ALL ? tr("settings.split.custom") : window._fd.catLabel(cat);
   }
 
   _splitShares(cat) {
@@ -1306,17 +923,19 @@ class FdSettings extends HTMLElement {
   }
 
   async _saveSplit() {
-    const body = {};
+    const overrides = {};
+    const body = { category_overrides: overrides };
     for (const cat of Object.keys(this._dr.split || {})) {
       const shares = this._splitShares(cat);
       if (shares.some(([, x]) => !Number.isFinite(x) || x < 0 || x > 100)
         || Math.abs(shares.reduce((a, [, x]) => a + x, 0) - 100) > 0.01) {
-        return this._fail(tr("settings.split.sum_err", { category: window._fd.catLabel(cat) }), "split"), false;
+        return this._fail(tr("settings.split.sum_err", { category: this._splitLabel(cat) }), "split"), false;
       }
-      body[cat] = Object.fromEntries(shares);
+      if (cat === SPLIT_ALL) body.custom_ratios = Object.fromEntries(shares);
+      else overrides[cat] = Object.fromEntries(shares);
     }
     try {
-      this._d.split = await this._put("setup/split", { category_overrides: body });
+      this._d.split = await this._put("setup/split", body);
       this._initDraft("split");
       this._renderSec("split"); this._done("split", this._d.split);
       this._toast(tr("settings.recalculated"), "success");
@@ -1503,14 +1122,9 @@ class FdSettings extends HTMLElement {
     this._toast(msg, "error");
   }
 
-  _toast(message, type) {
-    this.dispatchEvent(new CustomEvent("fd-toast", { bubbles: true, composed: true, detail: { message, type } }));
-  }
+  _toast(message, type) { window._fd.toast(this, message, type); }
 
-  _errText(e) {
-    const detail = (e && e.body && (e.body.detail || e.body.error)) || (e && e.message) || "";
-    return detail ? `${tr("settings.error")}: ${detail}` : tr("settings.error");
-  }
+  _errText(e) { return window._fd.errDetail(e, "settings.error"); }
 
   _done(sec, payload) {
     this._msg[sec] = "";

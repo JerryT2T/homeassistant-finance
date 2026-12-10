@@ -32,10 +32,10 @@ from ..contracts import (
 from ..labels import booking_key
 from ..recurring import PLAN_MODE_FIXED
 from ..pots import pot_coverage
-from ..household_summary import counted_transactions, pending_debits
+from ..household_summary import counted_transactions, owner_lookup, pending_debits
 from ..manager._derived import DerivedMixin
 from ..storage_guard import StorageReadOnlyError, check_writable
-from ._helpers import _get_manager, is_admin, read_only_response
+from ._helpers import _get_manager, is_admin, push_sensors, read_only_response
 
 
 def _viewer(manager, request: web.Request) -> dict:
@@ -51,6 +51,11 @@ def _viewer(manager, request: web.Request) -> dict:
         return {"me": me, "persons": [me] if me else []}
     persons = [str(p.get("name")) for p in getattr(manager, "persons", None) or [] if p.get("name")]
     return {"me": me, "persons": persons}
+
+
+def _position_ids(manager) -> set[str]:
+    plan = getattr(manager, "budget_plan", None)
+    return {p.id for p in plan.positions} if plan is not None else set()
 
 
 async def _contracts_for(request: web.Request, manager, dismissed: list | None = None):
@@ -71,6 +76,7 @@ async def _contracts_for(request: web.Request, manager, dismissed: list | None =
             store,
             own_names=own_account_names(manager._accounts),  # noqa: SLF001
             dismissed=dismissed,
+            owner_of=owner_lookup(manager),
         )
         await store.async_save_if_changed()
     remember = getattr(manager, "remember_contract_categories", None)
@@ -176,7 +182,7 @@ async def _query_ai_status(hass, manager) -> dict:
         cfg,
         has_key=bool(ai_provider.read_key(cfg, creds)),
         has_ai_task=svc.has_service("ai_task", "generate_data"),
-        has_conversation=svc.has_service("conversation", "process"),
+        has_conversation=ai_provider.conversation_agent_safe(hass, cfg["ha_agent"]),
     )
     usage = ai_provider.usage_view(cfg, dt_util.now().date())
     return {
@@ -305,6 +311,8 @@ class FinanceDashboardContractView(HomeAssistantView):
         contract = Contract.from_dict(series_id, store.get(series_id).to_dict())  # a copy
         try:
             contract.apply(body)
+            if body.get("plan_position_id") and contract.plan_position_id not in _position_ids(manager):
+                raise ContractError("unknown_position", "The plan has no such position")
             if series_id in store.manual and contract.plan_mode != PLAN_MODE_FIXED:
                 # no payments to derive an amount from: the user's amount is the plan
                 raise ContractError("manual_needs_amount", "A manual contract keeps a fixed amount")
@@ -320,6 +328,7 @@ class FinanceDashboardContractView(HomeAssistantView):
         if contract.review == REVIEW_NOT_CONTRACT and store.structure.merges.pop(series_id, None):
             await store.structure.async_save()  # its merged sources come back on their own
         _store, contracts = await _contracts_for(request, manager)
+        await push_sensors(manager)  # its bookings count under the contract's category
         item = next((c for c in contracts if c["id"] == series_id), None)
         if item is None:  # answered "Kein Vertrag": the series is gone for good
             return self.json({"id": series_id, "dismissed": True})
@@ -339,6 +348,12 @@ class FinanceDashboardContractView(HomeAssistantView):
             return self.json({"error": "not_manual"}, status_code=404)
         await store.async_save()
         await store.structure.async_save()  # its booking assignments were dropped
+        # no contract list is built here: its bookings count under their own category again
+        manager = _get_manager(request.app["hass"])
+        refresh = getattr(manager, "_async_refresh_contract_categories", None)
+        if refresh is not None:
+            await refresh()
+        await push_sensors(manager)
         return self.json({"id": series_id, "deleted": True})
 
 
@@ -421,6 +436,7 @@ class FinanceDashboardContractOverridesView(HomeAssistantView):
             return self.json({"error": err.code, "detail": err.detail}, status_code=400)
         await st.async_save()
         _store, contracts = await _contracts_for(request, manager)
+        await push_sensors(manager)
         return self.json({"contracts": contracts, "totals": contract_totals(contracts)})
 
 

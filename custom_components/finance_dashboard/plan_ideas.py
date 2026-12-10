@@ -9,6 +9,7 @@ matching cannot place may go to the AI, but only with the one-time
 
 from __future__ import annotations
 
+import asyncio
 import difflib
 import re
 import unicodedata
@@ -16,7 +17,7 @@ from collections import defaultdict
 from datetime import date
 from typing import Any
 
-from .const import CATEGORY_OTHER
+from .const import CATEGORY_OTHER, DOMAIN
 from .recurring import IRREGULAR_INTERVALS, STATUS_ENDED, detect_series
 from .spreadsheet_import import categorize_position, parse_workbook
 
@@ -161,6 +162,41 @@ def match_locally(
     return ideas
 
 
+def _analysis_lock(hass: Any) -> asyncio.Lock:
+    """One analysis at a time: two concurrent uploads must not share the one-time consent."""
+    data = hass.data.setdefault(DOMAIN, {})
+    lock = data.get("_sheet_analysis_lock")
+    if lock is None:
+        lock = data["_sheet_analysis_lock"] = asyncio.Lock()
+    return lock
+
+
+async def _ask_ai(hass: Any, manager: Any, names: list[str], today: date) -> dict[str, str] | None:
+    """Kinds the AI names for ``names`` (None: no answer); the caller holds the consent."""
+    from . import ai_provider
+    from .own_accounts import household_name_tokens
+
+    cfg = await ai_provider.async_load_config(hass)
+    creds = getattr(manager, "_credential_manager", None)
+    usable = ai_provider.provider_usable(
+        cfg,
+        has_key=bool(ai_provider.read_key(cfg, creds)),
+        has_ai_task=hass.services.has_service("ai_task", "generate_data"),
+        has_conversation=ai_provider.conversation_agent_safe(hass, cfg["ha_agent"]),
+    )
+    return await ai_provider.async_classify_names(
+        hass,
+        credentials=creds,
+        names=names,
+        today=today,
+        usable=usable,
+        # Never a person's name in the payload (security rule 6).
+        household=household_name_tokens(
+            getattr(manager, "persons", None), getattr(manager, "_accounts", None) or []
+        ),
+    )
+
+
 async def async_sheet_ideas(
     hass: Any, manager: Any, workbook: bytes, today: date
 ) -> dict[str, Any]:
@@ -190,32 +226,20 @@ async def async_sheet_ideas(
     needs_consent = False
     ai_used = False
     if unmatched:
-        if not await ai_consent.async_granted(hass, "sheet_analysis"):
-            needs_consent = True
-        else:
-            cfg = await ai_provider.async_load_config(hass)
-            creds = getattr(manager, "_credential_manager", None)
-            services = hass.services
-            usable = ai_provider.provider_usable(
-                cfg,
-                has_key=bool(ai_provider.read_key(cfg, creds)),
-                has_ai_task=services.has_service("ai_task", "generate_data"),
-                has_conversation=services.has_service("conversation", "process"),
-            )
-            kinds = await ai_provider.async_classify_names(
-                hass,
-                credentials=creds,
-                names=[i["name"] for i in unmatched],
-                today=today,
-                usable=usable,
-            )
-            if kinds is not None:
-                ai_used = True
-                for idea in unmatched:
-                    kind = kinds.get(idea["name"])
-                    if kind in ai_provider.POSITION_KINDS:
-                        idea["matched"] = "ai"
-                        idea["kind"] = kind
-                # A real answer consumes the one-time consent; a failed call keeps it.
-                await ai_consent.async_mark_used(hass, "sheet_analysis")
+        # Check, ask and consume as one step: a second upload waits, then sees
+        # the consent spent.
+        async with _analysis_lock(hass):
+            if not await ai_consent.async_granted(hass, "sheet_analysis"):
+                needs_consent = True
+            else:
+                kinds = await _ask_ai(hass, manager, [i["name"] for i in unmatched], today)
+                if kinds is not None:
+                    ai_used = True
+                    for idea in unmatched:
+                        kind = kinds.get(idea["name"])
+                        if kind in ai_provider.POSITION_KINDS:
+                            idea["matched"] = "ai"
+                            idea["kind"] = kind
+                    # A real answer consumes the one-time consent; a failed call keeps it.
+                    await ai_consent.async_mark_used(hass, "sheet_analysis")
     return {"ideas": ideas, "needs_consent": needs_consent, "ai_used": ai_used}

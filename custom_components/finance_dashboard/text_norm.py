@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from typing import Any
 
 _MOJIBAKE_MARKERS = ("Ã", "Â", "â€")
 _LEGAL_FORMS = {
@@ -17,6 +18,28 @@ _LEGAL_FORMS = {
     "inc", "ltd", "llc", "plc", "bv", "nv", "sa", "sarl", "sas", "sca", "cie", "et",
 }
 _UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
+
+
+_CARD_PAYMENT = re.compile(r"kartenumsatz|kartenzahlung", re.IGNORECASE)
+
+
+def fold(text: str) -> str:
+    """Lower case with umlauts as digraphs, so "VERGUETUNG" and "Vergütung" are one word.
+
+    Only the umlaut itself is folded (SEPA writes ue for ü), never a bare vowel.
+    """
+    return unicodedata.normalize("NFC", text or "").lower().translate(_UMLAUTS)
+
+
+def is_card_payment(remittance: str) -> bool:
+    """The remittance marks a card payment ("VISA Debitkartenumsatz vom ...")."""
+    return _CARD_PAYMENT.search(remittance or "") is not None
+
+
+def without_city(name: str) -> str:
+    """A card creditor's "Name/City" without the city; "APPLE.COM/BILL" is a name."""
+    head, _slash, tail = name.partition("/")
+    return name if re.match(r"\s*bill\b", tail, re.IGNORECASE) or not head.strip() else head
 
 
 def repair_mojibake(text: str) -> str:
@@ -49,7 +72,7 @@ def canonical_name(name: str) -> str:
     return " ".join(tokens) or " ".join(text.split()) or repaired
 
 
-def remittance_text(tx: dict, *, first_line_only: bool = False) -> str:
+def remittance_text(tx: dict[str, Any], *, first_line_only: bool = False) -> str:
     """Purpose text of a booking: the unstructured field, else its array lines.
 
     ``first_line_only`` keeps only the array's first line. Merchant keys were
@@ -65,7 +88,7 @@ def remittance_text(tx: dict, *, first_line_only: bool = False) -> str:
     return " ".join(str(line) for line in lines)
 
 
-def counterparty_name(tx: dict) -> str:
+def counterparty_name(tx: dict[str, Any]) -> str:
     """Raw name of the other side of a booking ("" when the bank names none).
 
     The creditor of a debit, the debtor of a credit. Many banks fill the
@@ -94,20 +117,38 @@ _PROCESSOR_FILLER = {
     "europe", "bank", "payments", "payment", "services", "deutschland", "de", "ab",
     "international", "luxembourg", "s", "a", "r", "l", "c",
 }
+# "Klarna Bank AB (publ)", "SumUp Payments Limited", "PayPal Pte. Ltd.": learned
+# under the processor's own name until these counted as fillers too (see
+# ``merchants.MerchantMemory.split_processor_rules``).
+_PROCESSOR_FILLER_LATER = {"publ", "limited", "pte", "technology", "branch", "german"}
+_PROCESSOR_WORD = re.compile(
+    r"\b(?:" + "|".join(sorted(_PROCESSOR_BRANDS)) + r")\b", re.IGNORECASE
+)
+# The number PayPal opens its remittance with: "1040123456789/PP.4471.PP/. Zalando".
+_PAYPAL_REFERENCE = re.compile(r"^\s*\d{8,}\s*/?\s*(?:pp\.\d+\.pp)?[\s/.,]*", re.IGNORECASE)
 _PROCESSOR_REF = re.compile(r"\bpp\.\d+\.pp\b\s*\.?", re.IGNORECASE)
 _PROCESSOR_MERCHANT = re.compile(
     r"(?:ihr einkauf bei|einkauf bei|purchase at|zahlung an)\s+([^,;/]+)", re.IGNORECASE
 )
 
 
-def is_processor_only(name: str) -> bool:
+def is_processor_only(name: str, *, before_fillers: bool = False) -> bool:
     """The counterparty is a payment processor itself ("PayPal Europe S.a r.l.").
 
     A processor name that still carries the merchant ("PAYPAL *BOOKINGKIT")
-    is not: its merchant is right there in the name.
+    is not: its merchant is right there in the name. ``before_fillers`` answers
+    as before ``_PROCESSOR_FILLER_LATER``.
     """
     tokens = set(canonical_name(name).split())
-    return bool(tokens & _PROCESSOR_BRANDS) and tokens <= _PROCESSOR_BRANDS | _PROCESSOR_FILLER
+    allowed = _PROCESSOR_BRANDS | _PROCESSOR_FILLER
+    if not before_fillers:
+        allowed = allowed | _PROCESSOR_FILLER_LATER
+    return bool(tokens & _PROCESSOR_BRANDS) and tokens <= allowed
+
+
+def without_paypal_reference(text: str) -> str:
+    """A processor line's text without the leading PayPal booking number."""
+    return _PAYPAL_REFERENCE.sub("", text)
 
 
 def processor_merchant_text(remittance: str) -> str:
@@ -126,5 +167,6 @@ def processor_merchant_text(remittance: str) -> str:
 
 
 def processor_remittance(remittance: str) -> str:
-    """Remittance of a processor line without the processor's own references."""
-    return " ".join(_PROCESSOR_REF.sub(" ", repair_mojibake(remittance or "")).split())
+    """Remittance of a processor line without the processor's own references and name."""
+    text = _PROCESSOR_REF.sub(" ", repair_mojibake(remittance or ""))
+    return " ".join(_PROCESSOR_WORD.sub(" ", text).split())

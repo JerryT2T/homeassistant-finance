@@ -46,6 +46,8 @@ def test_fire_transaction_new_emits_full_payload():
         creditor="Amazon",
         category="subscriptions",
         account_name="Hauptkonto",
+        account_key="0123456789abcdef",
+        date="2026-03-04",
     )
     hass.bus.async_fire.assert_called_once()
     event_name, payload = hass.bus.async_fire.call_args.args
@@ -55,6 +57,8 @@ def test_fire_transaction_new_emits_full_payload():
         "creditor": "Amazon",
         "category": "subscriptions",
         "account_name": "Hauptkonto",
+        "account_key": "0123456789abcdef",
+        "date": "2026-03-04",
     }
 
 
@@ -63,7 +67,7 @@ def test_fire_transaction_new_default_account_empty():
     hass = _make_hass()
     fire_transaction_new(hass, amount=0.0, creditor="", category="other")
     payload = hass.bus.async_fire.call_args.args[1]
-    assert payload["account_name"] == ""
+    assert payload["account_name"] == payload["account_key"] == payload["date"] == ""
 
 
 # ---------------------------------------------------------------------------
@@ -73,10 +77,13 @@ def test_fire_transaction_new_default_account_empty():
 def test_fire_balance_changed_positive_delta():
     """Happy: salary arrives — new > old → positive change."""
     hass = _make_hass()
-    fire_balance_changed(hass, "Lohnkonto", old_balance=100.0, new_balance=2500.0)
+    fire_balance_changed(
+        hass, "Lohnkonto", old_balance=100.0, new_balance=2500.0, account_key="0123456789abcdef"
+    )
     payload = hass.bus.async_fire.call_args.args[1]
     assert payload == {
         "account_name": "Lohnkonto",
+        "account_key": "0123456789abcdef",
         "old_balance": 100.0,
         "new_balance": 2500.0,
         "change": 2400.0,

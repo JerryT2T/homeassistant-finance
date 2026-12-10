@@ -157,6 +157,7 @@ class FinanceDashboardQuestionAnswerView(_AdminView):
                 owner=body["owner"] if body.get("owner") == "" else (body.get("owner") or None),
                 choice=body.get("choice"),
                 expenses=body.get("expenses"),
+                bookings=body.get("bookings"),
                 user_id=request["hass_user"].id,
             )
         except QuestionError as err:

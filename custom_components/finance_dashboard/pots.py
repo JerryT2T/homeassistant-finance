@@ -17,7 +17,12 @@ A *booking* in this module is a dict::
 Balance model: a pot earns ``cycle_budget / days_in_cycle`` every day of the
 cycle. Money not spent on a day stays in the pot (carry-over), overspending
 makes the balance negative. A new cycle starts from zero again - nothing is
-carried across the cycle boundary.
+carried across the cycle boundary. A carry-over the user dropped stays dropped
+for the rest of its cycle.
+
+A remainder pot ("Taschengeld", :func:`is_catch_all`) has no categories of its
+own: it takes its owner's spending that nothing else covers. The caller marks
+those bookings with ``in_remainder`` (``home.mark_remainder``).
 
 Status (±10 % rule): spent up to the linear amount to date -> ``good``; up to
 10 % above it -> ``knapp`` (still fine); above -> ``over``.
@@ -293,11 +298,27 @@ def status_for(spent: float, linear_to_date: float) -> str:
     return STATUS_OVER
 
 
+def is_catch_all(pot: Pot) -> bool:
+    """A wizard-managed "Taschengeld" pot without categories picked by hand."""
+    return (
+        pot.auto == POT_AUTO_REMAINDER
+        and pot.kind == POT_KIND_SPEND
+        and not pot.is_shared
+        and not pot.category_keys
+    )
+
+
+def _covers(pot: Pot, b: dict[str, Any]) -> bool:
+    """Whether ``b`` is what ``pot`` is for: its category, or what is left over."""
+    if is_catch_all(pot):
+        return bool(b.get("in_remainder"))
+    return b["category"] in pot.category_keys
+
+
 def _matching(pot: Pot, bookings: list[dict[str, Any]], cycle: tuple[date, date], upto: date):
-    keys = set(pot.category_keys)
     for b in bookings:
         if (
-            b["category"] in keys
+            _covers(pot, b)
             and pot_accepts_account(pot, b.get("account_key"))
             and not b.get("pending")
             and not b.get("upcoming")
@@ -312,6 +333,17 @@ def week_bounds(today: date) -> tuple[date, date]:
     return monday, monday + timedelta(days=6)
 
 
+def _dropped_monday(pot: Pot, cycle: tuple[date, date], upto: date) -> date | None:
+    """The latest Monday of this cycle, up to ``upto``, whose carry-over was dropped.
+
+    A drop lasts until the cycle ends, so the weeks before that Monday never
+    reach the balance again. A drop on or before the cycle start had nothing of
+    this cycle to drop.
+    """
+    days = [date.fromisoformat(k) for k, v in pot.carry_decisions.items() if v == CARRY_DROP]
+    return max((d for d in days if cycle[0] < d <= upto), default=None)
+
+
 def pot_status(
     pot: Pot,
     bookings_in_cycle: list[dict[str, Any]],
@@ -324,9 +356,11 @@ def pot_status(
     cycle), ``per_day_typical`` (the pot's daily allowance), ``spent``,
     ``linear_to_date``, ``status`` and ``carry_in_week`` (balance carried into
     the current week from earlier weeks of the same cycle - 0 in the first week)
-    and ``carry_decision``. A ``drop`` decision for the current week removes the
-    carry from the balance (the week starts fresh); ``carry_in_week`` still shows
-    the raw amount so the UI can say what was dropped.
+    and ``carry_decision`` (the current week's). A ``drop`` removes the carry
+    from the balance for the rest of the cycle; a later accept does not bring it
+    back. ``carry_in_week`` is what is up for decision now: what an earlier week
+    dropped is out of it, what the current week dropped still shows so the UI
+    can say how much.
     """
     total_days = cycle_days(cycle)
     daily = pot.cycle_budget / total_days
@@ -335,18 +369,22 @@ def pot_status(
     linear = daily * elapsed
     spent = sum(b["amount"] for b in _matching(pot, bookings_in_cycle, cycle, today))
     week_start, _ = week_bounds(today)
-    before_week = week_start - timedelta(days=1)
-    if before_week < cycle[0]:
-        carry = 0.0
-    else:
-        days_before = (before_week - cycle[0]).days + 1
-        carry = daily * days_before - sum(
-            b["amount"] for b in _matching(pot, bookings_in_cycle, cycle, before_week)
+
+    def left_before(day: date | None) -> float:
+        """What the days of this cycle before ``day`` left over (or overspent)."""
+        if day is None or day <= cycle[0]:
+            return 0.0
+        return daily * (day - cycle[0]).days - sum(
+            b["amount"]
+            for b in _matching(pot, bookings_in_cycle, cycle, day - timedelta(days=1))
         )
+
+    earlier = _dropped_monday(pot, cycle, week_start - timedelta(days=7))
+    carry = left_before(week_start) - left_before(earlier)
+    dropped = left_before(_dropped_monday(pot, cycle, week_start))
     decision = pot.carry_decisions.get(week_start.isoformat())
-    dropped = decision == CARRY_DROP
     return {
-        "balance": round(linear - spent - (carry if dropped else 0.0), 2),
+        "balance": round(linear - spent - dropped, 2),
         "per_day_typical": round(daily, 2),
         "spent": round(spent, 2),
         "linear_to_date": round(linear, 2),
@@ -382,14 +420,14 @@ def pot_cycle_history(
     return out
 
 
-def _in_pot(pot: Pot, b: dict[str, Any]) -> bool:
+def in_pot(pot: Pot, b: dict[str, Any]) -> bool:
     """Whether booking ``b`` is spending of ``pot``: its category, owner and account.
 
     The same match the pot's own status uses. A booking without an ``owner``
     (a caller that never set one) is not held against the pot's owner.
     """
     return (
-        b["category"] in pot.category_keys
+        _covers(pot, b)
         and b.get("owner", pot.owner) == pot.owner
         and pot_accepts_account(pot, b.get("account_key"))
     )
@@ -410,7 +448,7 @@ def pot_projection(
     """
     ahead = [
         b for b in upcoming
-        if b["date"] <= end and any(_in_pot(p, b) for p in pots)
+        if b["date"] <= end and any(in_pot(p, b) for p in pots)
     ]
     return {
         "budget": round(sum(s["cycle_budget"] for s in statuses), 2),
@@ -420,11 +458,20 @@ def pot_projection(
     }
 
 
-def _upcoming_items(
+def upcoming_items(
     bookings: list[dict[str, Any]], pots: list[Pot], start: date, end: date
 ) -> list[dict[str, Any]]:
-    """Pending bookings (and known upcoming ones) between ``start`` and ``end``."""
-    keyed = any(p.category_keys for p in pots)
+    """Pending bookings (and known upcoming ones) between ``start`` and ``end``.
+
+    Pots that say what they cover limit the list to it, each only for its own
+    owner: a person's pocket money says nothing about the shared rent.
+    """
+    limiting = [p for p in pots if p.category_keys or is_catch_all(p)]
+
+    def listed(b: dict[str, Any]) -> bool:
+        own = [p for p in limiting if b.get("owner", p.owner) == p.owner]
+        return not own or any(in_pot(p, b) for p in own)
+
     items = [
         {
             "date": b["date"].isoformat(),
@@ -436,7 +483,7 @@ def _upcoming_items(
         for b in bookings
         if (b.get("pending") or b.get("upcoming"))
         and start <= b["date"] <= end
-        and (not keyed or any(_in_pot(p, b) for p in pots))
+        and listed(b)
     ]
     items.sort(key=lambda i: (i["date"], i["label"]))
     return items
@@ -452,7 +499,8 @@ def week_status(
 
     - ``daily_budget``: sum of the spend pots' daily allowance.
     - ``carry_over``: what earlier weeks *of this cycle* left (+) or overspent
-      (-). Never reaches back before the cycle start.
+      (-). Never reaches back before the cycle start; per pot not behind the
+      last Monday whose carry-over was dropped.
     - ``week_budget``: ``max(0, carry_over + daily_budget * days_in_week)``.
     - ``linear_line``: cumulative allowance per day with the carry-over spread
       evenly over the week's days.
@@ -468,7 +516,7 @@ def week_status(
     real = [
         b
         for b in bookings
-        if not b.get("upcoming") and not b.get("pending") and any(_in_pot(p, b) for p in spend)
+        if not b.get("upcoming") and not b.get("pending") and any(in_pot(p, b) for p in spend)
     ]
 
     def _spent_on(day: date) -> float:
@@ -500,26 +548,27 @@ def week_status(
 
     if week_start > cycle[0]:
         for pot in spend:
-            if pot.carry_decisions.get(week_start.isoformat()) != CARRY_DROP:
+            base = _dropped_monday(pot, cycle, week_start)
+            if base is None:
                 continue
             pdaily = pot.cycle_budget / total_days
             d = cycle[0]
-            while d < week_start:
+            while d < base:
                 carry -= pdaily - sum(
-                    b["amount"] for b in real if _in_pot(pot, b) and b["date"] == d
+                    b["amount"] for b in real if in_pot(pot, b) and b["date"] == d
                 )
                 d += timedelta(days=1)
 
     week_budget = max(0.0, carry + daily * in_cycle_days)
     n = max(1, in_cycle_days)
     linear, zero_carry, running = [], [], 0
-    for i, day in enumerate(days):
+    for day in days:
         running += 1 if day["in_cycle"] else 0
         linear.append(round(week_budget * running / n, 2))
         zero_carry.append(round(daily * running, 2) if week_budget > 0 else 0.0)
 
     spent = sum(d["actual"] for d in days)
-    pending = _upcoming_items(bookings, spend, today, week_end)
+    pending = upcoming_items(bookings, spend, today, week_end)
     return {
         "start": week_start.isoformat(),
         "end": week_end.isoformat(),

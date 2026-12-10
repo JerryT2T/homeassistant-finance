@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from contextlib import nullcontext
 from datetime import date, datetime
 from typing import Any
 
@@ -38,17 +39,18 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from ..account_identity import account_key, normalize_iban
+from ..balances import amount_of, pick_balance
 from ..budget_plan import BudgetPlan, BudgetPlanStore
 from ..const import (
     BENCHMARK_METRIC_SOURCES,
     DEFAULT_CATEGORIES,
-    DEFAULT_SPLIT_MODEL,
     DEFAULT_WATER_BENCHMARK,
     DOMAIN,
     ENABLEBANKING_RATE_LIMIT_DAILY,
     OPT_BENCHMARK_POSTCODE,
     OPT_BENCHMARK_STATE,
     OPT_CATEGORY_OVERRIDES,
+    OPT_CUSTOM_RATIOS,
     OPT_WATER_RATIO,
     OWNER_SHARED,
     STORAGE_KEY_BUDGET_PLAN,
@@ -57,7 +59,13 @@ from ..const import (
 )
 from ..data_store import Ledger, StorageDecryptError
 from ..fetch_budget import FetchBudget
-from ..household import HouseholdMember, HouseholdModel, model_from_plan, override_fractions
+from ..household import (
+    HouseholdMember,
+    HouseholdModel,
+    configured_split_model,
+    model_from_plan,
+    override_fractions,
+)
 from ..pots import Pot, PotStore
 from ..counted import counted_transactions, is_income_line, movement_reasons, net_counted
 from ..iban_mask import iban_last4
@@ -71,9 +79,18 @@ from ..household_summary import (
     scale_plan_to_span,
     window_of_month,
 )
-from ..labels import apply_contract_categories, contract_categories
+from ..labels import (
+    apply_contract_categories,
+    apply_contract_owners,
+    apply_contract_positions,
+    booking_key,
+    contract_categories,
+    contract_owners,
+    contract_positions,
+)
 from ..ownership import account_kind, apply_owner_set, clean_card_owners, owner_set_label
 from ..plan_match import assign_positions
+from ..runtime import is_shut_down
 from ..storage_guard import check_writable
 from ..tx_dates import effective_date_str, effective_day
 from ..transfer_detector import (
@@ -186,6 +203,12 @@ class FinanceDashboardManager(
         self._transfer_override_store = Store(hass, 1, STORAGE_KEY_TRANSFER_OVERRIDES)
         self._transfer_overrides: dict[str, bool] = {}
         self._contract_categories: dict[str, str] = {}
+        # booking -> owner the user set on its contract, same lifecycle
+        self._contract_owners: dict[str, str] = {}
+        # booking -> plan position its contract is linked to, same lifecycle
+        self._contract_positions: dict[str, str] = {}
+        # booking -> id of the contract (series) it belongs to, same lifecycle
+        self._contract_series: dict[str, str] = {}
         self._memory = None  # MerchantMemory, created in async_initialize
         self._recurring_patterns: list[dict[str, Any]] = []
         self._previous_balances: dict[str, float] = {}
@@ -202,6 +225,12 @@ class FinanceDashboardManager(
         # ``is_refreshing`` so the frontend can poll for completion.
         self._refresh_lock = asyncio.Lock()
         self._refresh_in_flight: bool = False
+        # The fetch in flight and the store writes under way (async_shutdown).
+        self._refresh_task: asyncio.Task | None = None
+        # What the run in flight brought beside bookings (_keep_interrupted_run).
+        self._run_balances: dict[str, Any] = {}
+        self._run_open_banks: dict[str, str | None] = {}
+        self._writes: set[asyncio.Task] = set()
         # OAuth state tokens: {state_str: created_iso} — one-time-use, 10min TTL
         self._oauth_states: dict[str, str] = {}
         # The PLAN side: the migrated household spreadsheet (cost positions +
@@ -381,6 +410,7 @@ class FinanceDashboardManager(
 
         await self._async_migrate_ledger_ids()
         await self._async_scope_booking_answers()
+        await self._async_split_processor_rules()
 
         # Processing changed since the ledger was written -> rebuild it from
         # the raw archive (no bank call).  Failure keeps the old ledger.
@@ -448,14 +478,12 @@ class FinanceDashboardManager(
         # after every restart fires fd_balance_changed for every account.
         for acc_id, data in self._balances.items():
             raw = data.get("balances") if isinstance(data, dict) else None
-            if not raw:
-                continue
             try:
-                self._previous_balances[acc_id] = float(
-                    raw[0].get("balanceAmount", {}).get("amount", 0)
-                )
+                shown = amount_of(pick_balance(raw or []))
             except (TypeError, ValueError, IndexError, AttributeError):
                 continue
+            if shown is not None:
+                self._previous_balances[acc_id] = shown
         self._prune_cached_balances()
         stats = meta.get("last_refresh_stats")
         if isinstance(stats, dict):
@@ -508,15 +536,30 @@ class FinanceDashboardManager(
         self._previous_balances = previous
 
     async def async_shutdown(self) -> None:
-        """Clean shutdown — persist cache, clear sensitive data from memory."""
+        """Clean shutdown — stop the fetch, persist once, clear sensitive data.
+
+        HA awaits the unload before it sets the entry up again, so the next
+        manager loads a finished ledger: no bank call and no ledger write of
+        this one happens after it returned.
+        """
         self._shut_down = True
         # HA cancels the entry-owned AI task on unload; cancel it here as well.
         ai_task = getattr(self, "_ai_task", None)
         if ai_task is not None and not ai_task.done():
             ai_task.cancel()
-        # Only persist real transactions — never overwrite cache with demo data
-        if not self._demo_mode:
-            await self._persist_transactions()
+        refresh = getattr(self, "_refresh_task", None)
+        if refresh is not None and not refresh.done():
+            refresh.cancel()
+            await asyncio.wait({refresh})
+        await asyncio.gather(*getattr(self, "_writes", ()), return_exceptions=True)
+        # The lock is free once the interrupted refresh, a rebuild or a history
+        # import in flight has finished; a refresh queued on it returns at once.
+        async with getattr(self, "_refresh_lock", None) or nullcontext():
+            # Only persist real transactions — never overwrite cache with demo data
+            if not self._demo_mode:
+                await self._async_flush_raw()
+                await self._persist_transactions()
+            self._ledger_writable = False  # closed: the next manager owns the file
         self._banking_client = None
         self._balances.clear()
         _LOGGER.info("Finance Manager shut down")
@@ -533,6 +576,8 @@ class FinanceDashboardManager(
         """
         if not isinstance(accounts, list):
             raise TypeError(f"async_set_accounts: expected list, got {type(accounts).__name__}")
+        if is_shut_down(self):
+            return  # the next manager owns the entry's accounts
         self._accounts = accounts
         # Mirror to config-entry data so accounts survive HA restart
         try:
@@ -585,6 +630,8 @@ class FinanceDashboardManager(
                 acc_id = account.get("id")
                 if not acc_id:
                     continue
+                if is_shut_down(self):
+                    return self._accounts  # unloaded: no further bank call
                 akey = account_key(account)
                 self._budget.record_attempt(bank_id, akey, attended=False)
                 try:
@@ -796,23 +843,57 @@ class FinanceDashboardManager(
         }
 
     def remember_contract_categories(self, contracts: list[dict[str, Any]]) -> None:
-        """Contract views changed: their categories are what the bookings count under.
+        """Contract views changed: what their bookings count under follows.
 
-        The categories are rewritten in place, so a change bumps
+        Their category, the owner the user set on the contract, the plan
+        position it is linked to and the owner decided for the whole series (a
+        new payment joins it here). All are
+        written onto the bookings in place, so a change bumps
         ``_contract_cat_rev`` (part of the data-version cache key). The same
-        map on the same ledger list changes nothing and is skipped.
+        maps on the same ledger list change nothing and are skipped.
         """
         categories = contract_categories(contracts)
+        positions = contract_positions(contracts)
+        owners = contract_owners(contracts)
+        if owners:  # a removed person owns nothing
+            valid = self._valid_owners()
+            owners = {key: owner for key, owner in owners.items() if owner in valid}
+        series = {
+            key: str(item.get("id") or "")
+            for item in contracts
+            for key in item.get("ledger_ids") or ()
+        }
         txs = self._transactions
         if (
             categories == getattr(self, "_contract_categories", None)
+            and series == (getattr(self, "_contract_series", None) or {})
+            and owners == (getattr(self, "_contract_owners", None) or {})
+            and positions == (getattr(self, "_contract_positions", None) or {})
             and getattr(self, "_contract_cat_applied_to", None) is txs
         ):
             return
         self._contract_categories = categories
+        self._contract_owners = owners
+        self._contract_positions = positions
+        self._contract_series = series
         self._contract_cat_applied_to = txs
         apply_contract_categories(txs, categories)
+        apply_contract_owners(txs, owners)
+        apply_contract_positions(txs, positions)
+        self._apply_series_owners(txs)
         self._contract_cat_rev = getattr(self, "_contract_cat_rev", 0) + 1
+
+    def _apply_series_owners(self, txs: list[dict[str, Any]]) -> None:
+        """Stamp the owner decided for a whole series on its bookings, in place."""
+        memory = getattr(self, "_memory", None)
+        if memory is None or not memory.series_decisions():
+            return  # none decided: the derive already left every stamp empty
+        valid = self._valid_owners() | {OWNER_SHARED}
+        for tx in txs:
+            sid = self._contract_series.get(booking_key(tx) or "", "")
+            for stamp, old in (("_series_owner", False), ("_series_owner_old", True)):
+                owner = memory.series_owner(tx, sid, old=old)
+                tx[stamp] = owner if owner in valid else None
 
     async def _async_refresh_contract_categories(self) -> None:
         """Rebuild the booking -> contract category map (cache only, #177)."""
@@ -829,6 +910,7 @@ class FinanceDashboardManager(
         self._derive_from_ledger(self._transfer_overrides)
         await self._async_refresh_contract_categories()
         _LOGGER.info("Re-categorized %d transactions", len(self._transactions))
+        await self._request_push()
 
     async def async_set_budget_limit(self, category: str, limit: float) -> None:
         """Set a category's budget limit through its Number entity.
@@ -952,9 +1034,9 @@ class FinanceDashboardManager(
         (``{life_area: {person: 0.6}}``); the option stores percentages.
         """
         return (
-            self._entry.options.get("split_model", DEFAULT_SPLIT_MODEL),
+            configured_split_model(self._entry.options),
             self._entry.options.get("remainder_mode", "none"),
-            self._entry.options.get("custom_ratios", {}) or {},
+            self._entry.options.get(OPT_CUSTOM_RATIOS, {}) or {},
             override_fractions(self._entry.options.get(OPT_CATEGORY_OVERRIDES)),
         )
 
@@ -1267,6 +1349,8 @@ class FinanceDashboardManager(
     async def async_set_pot_carry(self, pot_id: str, action: str) -> dict[str, Any] | None:
         """Accept or drop the current week's carry-over of a pot (idempotent per week).
 
+        A drop lasts for the rest of the cycle; a later accept is for a later carry.
+
         Returns the decision (``week_start``, ``action``) or ``None`` for an unknown pot.
         """
         from ..pots import week_bounds
@@ -1292,6 +1376,7 @@ class FinanceDashboardManager(
         year_inputs: dict[str, Any] | None = None,
         goals: list[dict[str, Any]] | None = None,
         insight_inputs: dict[str, Any] | None = None,
+        contracts: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Home-screen payload from cached data. Never contacts a bank.
 
@@ -1300,6 +1385,7 @@ class FinanceDashboardManager(
         ``goals`` (horizon cycle): the stored savings goals, for their progress.
         ``insight_inputs`` (household cycle, from ``async_home_insight_inputs``):
         contracts and benchmark rows for the "Wusstest du schon?" hint.
+        ``contracts`` (from ``async_contracts``): the costs still to come.
         """
         from ..home import build_home, daily_refresh_schedule
 
@@ -1333,10 +1419,11 @@ class FinanceDashboardManager(
             horizon=horizon,
             goals=goals,
             insight_inputs=insight_inputs,
+            contracts=contracts,
+            split_options=self._split_options(),
             year_inputs=(
                 {
                     "ledger_earliest": earliest_booked_by_key(getattr(self, "_ledger", None)),
-                    "split_options": self._split_options(),
                     **(year_inputs or {}),
                 }
                 if horizon == "year"
@@ -1480,6 +1567,7 @@ class FinanceDashboardManager(
             },
             "split": {
                 "model": split_mode,
+                "remainder_mode": remainder_mode,
                 "members": [
                     {
                         "person": r.person,
@@ -1537,9 +1625,9 @@ class FinanceDashboardManager(
         Matching happens on two levels because neither alone is reliable:
 
         - **per category**, which always adds up but is coarse
-        - **per position**, by matching the distinctive words of a position
-          name against the transaction text; unmatched positions are reported
-          as such rather than silently showing 0
+        - **per position**, by the contract linked to it, else by matching the
+          distinctive words of its name against the transaction text; unmatched
+          positions are reported as such rather than silently showing 0
 
         Amounts are normalised to the plan's sign convention (expense
         positive), so plan and actual are directly comparable. A window

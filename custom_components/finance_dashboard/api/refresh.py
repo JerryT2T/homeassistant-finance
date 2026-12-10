@@ -20,12 +20,11 @@ from homeassistant.components.http import HomeAssistantView
 
 from ..const import DOMAIN, EXPLICIT_IMPORT_TRIGGER
 from ..freshness import public_refresh_stats
+from ..psu import request_psu
+from ..runtime import is_shut_down
 from ._helpers import _get_manager, is_admin
 
 _LOGGER = logging.getLogger(__name__)
-
-# Upper bound for a forwarded Psu-User-Agent; real browser UAs stay far below.
-_PSU_UA_MAX_LEN = 256
 
 # hass.data key of the user import: {"id", "running", "outcome", "fresh"}.  Not kept on
 # the manager, so a config-entry reload during an import does not lose it.
@@ -69,6 +68,10 @@ async def _run_import(
     try:
         before = (manager.get_refresh_status().get("stats") or {}).get("started_at")
         await manager.async_refresh_transactions(psu_ip=psu_ip, psu_ua=psu_ua)
+        if is_shut_down(manager):
+            # Unloaded meanwhile: this manager's data is not what is shown.
+            outcome = "interrupted"
+            return
         stats = manager.get_refresh_status().get("stats") or {}
         # A debounced run leaves the previous run's stats in place.
         fresh = stats.get("started_at") != before
@@ -181,14 +184,10 @@ class FinanceDashboardRefreshTriggerView(HomeAssistantView):
             )
 
         # Forward PSU IP from the originating request so Enable Banking can
-        # include it in audit trails as required by PSD2 RTS.  ``request.remote``
-        # is the direct-connection IP; when behind a proxy the real IP may be
-        # in X-Forwarded-For, but we intentionally use only the direct value
-        # to avoid header-injection spoofing.
-        psu_ip: str | None = getattr(request, "remote", None)
-        # Psu-User-Agent is the PSU's own browser UA from this same request,
-        # never a value of ours; without one the header is simply omitted.
-        psu_ua = _psu_user_agent(request) if psu_ip else None
+        # include it in audit trails as required by PSD2 RTS.  Psu-User-Agent
+        # is the PSU's own browser UA from this same request, never a value of
+        # ours; without one the header is simply omitted.
+        psu_ip, psu_ua = request_psu(request)
 
         # Short-circuit when already rate-limited so the UI can show a clear
         # message instead of waiting for an HTTP 429 round-trip.  This gate
@@ -207,22 +206,6 @@ class FinanceDashboardRefreshTriggerView(HomeAssistantView):
 
         started = _start_import(hass, manager, psu_ip, psu_ua)
         return self.json({"ok": True, "started": started, "status": _status(hass, manager)})
-
-
-def _psu_user_agent(request: web.Request) -> str | None:
-    """The request's User-Agent, fit for a header — or None, never a default."""
-    headers = getattr(request, "headers", None)
-    try:
-        value = headers.get("User-Agent") if headers is not None else None
-    except Exception:
-        return None
-    if not isinstance(value, str):
-        return None
-    value = value.strip()
-    # Control characters (CR/LF above all) would split the header.
-    if not value or not value.isprintable():
-        return None
-    return value[:_PSU_UA_MAX_LEN]
 
 
 async def _is_explicit_import(request: web.Request) -> bool:

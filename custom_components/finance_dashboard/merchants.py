@@ -14,6 +14,7 @@ bookings' ledger ids and counters -- never amounts, IBANs or dates.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from datetime import date
 from typing import Any
 
@@ -26,6 +27,7 @@ from .text_norm import (
     is_processor_only,
     processor_merchant_text,
     remittance_text,
+    without_paypal_reference,
 )
 
 STORAGE_KEY_MERCHANTS = f"{DOMAIN}_merchants"
@@ -73,6 +75,11 @@ def _clean(raw: str) -> list[str]:
     return out
 
 
+# What a PayPal line without a merchant leaves over ("Ihr Einkauf bei" and nothing
+# after it, "Zahlung an"): no merchant, so every such line is a question of its own.
+_BARE_MARKERS = {("ihr", "einkauf", "bei"), ("ihr", "einkauf"), ("einkauf", "bei"),
+                 ("purchase", "at"), ("an",)}
+
 # Sign-aware counterparty name; kept under its old name for existing callers.
 _counterparty = counterparty_name
 
@@ -87,13 +94,33 @@ def merchant_key(tx: dict[str, Any]) -> str:
     counterparty = _counterparty(tx)
     remit = remittance_text(tx, first_line_only=True)
     if is_processor_only(counterparty):
-        merchant = processor_merchant_text(remit)
-        tokens = _clean(merchant) if merchant else _clean(remit)[:3]
-        return " ".join(tokens[:4])
+        merchant = without_paypal_reference(processor_merchant_text(remit))
+        tokens = _clean(merchant) if merchant else _clean(without_paypal_reference(remit))[:3]
+        return "" if tuple(tokens) in _BARE_MARKERS else " ".join(tokens[:4])
+    return _named_key(counterparty, remit)
+
+
+def _named_key(counterparty: str, remit: str) -> str:
     tokens = _clean(counterparty)
     if not tokens:
         tokens = _clean(remit)[:3]
     return " ".join(tokens[:4])
+
+
+def former_merchant_key(tx: dict[str, Any]) -> str:
+    """The key a processor line was learned under before it was read for its merchant.
+
+    "Klarna Bank AB (publ)" was one merchant for every purchase, and so was
+    "Ihr Einkauf bei" of the PayPal lines that name none.
+    """
+    counterparty = _counterparty(tx)
+    if not is_processor_only(counterparty):
+        return merchant_key(tx)
+    remit = remittance_text(tx, first_line_only=True)
+    if not is_processor_only(counterparty, before_fillers=True):
+        return _named_key(counterparty, remit)
+    merchant = processor_merchant_text(remit)
+    return " ".join((_clean(merchant) if merchant else _clean(remit)[:3])[:4])
 
 
 def display_name(tx: dict[str, Any]) -> str:
@@ -123,13 +150,17 @@ class MerchantMemory:
         # One-off answers ("bookings") are keyed "<account_key>|<ledger_id>":
         # a ledger id is unique per account only.  ``bookings_scoped`` is False
         # while a file from before that still holds bare ledger ids.
+        # ``processors_split`` is False while a rule may still be keyed by a
+        # payment processor (see split_processor_rules).
         return {"merchants": {}, "bookings": {}, "bookings_scoped": True,
+                "processors_split": True,
                 "answered": 0, "points": 0,
                 "week": "", "week_answered": 0,
                 # answered questions per answerer (person name, "user:<id>" or "");
                 # a point is earned by one answerer's own 7th answer
                 "answered_by": {},
-                # owner decided once for a recurring series: id -> {owner, ledger_ids}
+                # owner decided once for a recurring series:
+                # id -> {owner, ledger_ids, explicit}; see series_owner
                 "series": {},
                 # AI tendency per merchant key: "shared" | "personal"
                 "tendencies": {},
@@ -159,7 +190,10 @@ class MerchantMemory:
             if "bookings_scoped" not in data:
                 # a file from before: its one-off answers carry bare ledger ids
                 self._data["bookings_scoped"] = not self._data["bookings"]
+            if "processors_split" not in data:
+                self._data["processors_split"] = not self._data["merchants"]
         self._migrate_owner_only_bookings()
+        self._migrate_other_merchants()
 
     def _migrate_owner_only_bookings(self) -> None:
         """Booking rules that only set an owner used to pin the category.
@@ -182,6 +216,25 @@ class MerchantMemory:
                 rule["category"] = None
                 if not rule.get("owner"):
                     bookings.pop(lid)
+
+    def _migrate_other_merchants(self) -> None:
+        """Merchant rules with the category "other" block keywords and the AI.
+
+        The review stored one when an uncategorised group was confirmed. A rule
+        keeps its owner; one left with nothing is dropped, and with it the
+        "confirmed" mark of its group: nothing was answered there.
+        """
+        merchants = self._data["merchants"]
+        confirmed = self._data["review"].get("confirmed")
+        for key, rule in list(merchants.items()):
+            if rule.get("category") != CATEGORY_OTHER:
+                continue
+            rule["category"] = None
+            rule.pop("source", None)
+            if not rule.get("owner"):
+                merchants.pop(key)
+                if isinstance(confirmed, dict):
+                    confirmed.pop(f"merchant:{key}", None)
 
     async def async_save(self) -> None:
         if not self.writable:
@@ -235,6 +288,54 @@ class MerchantMemory:
             scoped = dict(list(scoped.items())[excess:])
         self._data["bookings"] = scoped
         self._data["bookings_scoped"] = True
+        return True
+
+    @property
+    def processors_split(self) -> bool:
+        return bool(self._data.get("processors_split", True))
+
+    def split_processor_rules(self, rows: Iterable[tuple[str, dict[str, Any]]]) -> bool:
+        """Hand a rule learned for a payment processor down to the merchants behind it. Once.
+
+        ``rows``: ``(booking ref, booking)`` of the whole ledger. What the user
+        answered keeps applying to every booking it reached: under the
+        booking's merchant now, or as a one-off answer where the line names
+        none or where that merchant also has bookings the rule never reached (a
+        card payment made there directly). A category the AI gave is not handed
+        down: it was asked about one of the merchants only, so the others are
+        asked about on their own.
+        Nothing a merchant or a booking already has is replaced.
+        """
+        if self.processors_split:
+            return False
+        merchants, bookings = self._data["merchants"], self._data["bookings"]
+        before, current = dict(merchants), set()
+        replaced: set[str] = set()
+        keyed = [(ref, merchant_key(tx), former_merchant_key(tx)) for ref, tx in rows]
+        formers: dict[str, set[str]] = {}
+        for _ref, new, old in keyed:
+            formers.setdefault(new, set()).add(old)
+        for ref, new, old in keyed:
+            current.add(new)
+            rule = before.get(old) if old != new else None
+            if not rule:
+                continue
+            replaced.add(old)
+            category = None if rule.get("source") == "ai" else rule.get("category")
+            owner = rule.get("owner")
+            if not category and not owner:
+                continue
+            handed = {"category": category, **({"owner": owner} if owner else {})}
+            if new in before:
+                continue
+            if new and formers[new] == {old}:
+                merchants[new] = handed
+            else:
+                own = {k: v for k, v in (bookings.get(ref) or {}).items() if v}
+                self._store_booking(ref, {**handed, **own})
+        for old in replaced - current:
+            merchants.pop(old, None)
+        self._data["processors_split"] = True
         return True
 
     # --- lookups (used inside the categorisation chain) -------------------
@@ -413,14 +514,46 @@ class MerchantMemory:
         self._data["series"][series_id] = {
             "owner": owner,
             "ledger_ids": sorted({str(i) for i in ledger_ids or []})[:2000],
+            "explicit": True,
         }
 
     def forget_series_owner(self, series_id: str) -> bool:
         return self._data["series"].pop(series_id, None) is not None
 
-    def series_owner(self, tx: dict[str, Any], sid: str = "") -> str | None:
-        """Decided owner of the series ``tx`` belongs to (by id or by member booking)."""
-        series = self._data["series"]
+    def forget_series_owners(self, refs: set[str], sids: set[str]) -> bool:
+        """A later owner answer for the bookings ``refs`` ends what was decided for them.
+
+        The series ``sids`` (those the detector finds the bookings in) lose their
+        decision; any other decision only loses these member bookings.
+        """
+        changed = False
+        for sid, rule in list(self._data["series"].items()):
+            members = rule.get("ledger_ids") or []
+            kept = [m for m in members if m not in refs]
+            if sid in sids or (members and not kept):
+                del self._data["series"][sid]
+            elif len(kept) < len(members):
+                rule["ledger_ids"] = kept
+            else:
+                continue
+            changed = True
+        return changed
+
+    def series_owner(
+        self, tx: dict[str, Any], sid: str = "", *, old: bool = False
+    ) -> str | None:
+        """Decided owner of the series ``tx`` belongs to (by id or by member booking).
+
+        ``sid``: the series the detector finds the booking in. The payee alone
+        is no member: a one-off purchase at the same payee is not the series.
+
+        ``old``: the decisions without the ``explicit`` mark instead. The review
+        used to store one for every series confirmed, also for an owner nobody
+        picked, so they keep the rank they had then (``_series_owner_old``).
+        """
+        series = {
+            s: rule for s, rule in self._data["series"].items() if bool(rule.get("explicit")) != old
+        }
         if not series:
             return None
         if sid and sid in series:
@@ -431,16 +564,7 @@ class MerchantMemory:
             for rule in series.values():
                 if ref in rule.get("ledger_ids", ()):
                     return rule.get("owner") or None
-        # a booking not yet in any stored member list: the series of its payee
-        from .recurring import series_id
-
-        name = str(tx.get("creditorName") or tx.get("debtorName") or "")
-        try:
-            negative = float((tx.get("transactionAmount") or {}).get("amount", 0) or 0) < 0
-        except (TypeError, ValueError):
-            return None
-        rule = series.get(series_id(name, negative)) if name else None
-        return (rule or {}).get("owner") or None
+        return None
 
     def series_decisions(self) -> dict[str, dict[str, Any]]:
         return dict(self._data["series"])

@@ -69,8 +69,7 @@ export function escHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
-/** Category color mapping (life areas, issue #112). Unknown slugs: use CAT_FALLBACK_COLOR. */
-export const CAT_FALLBACK_COLOR = "#6b7280";
+/** Category color mapping (life areas, issue #112). */
 export const CAT_COLORS = {
   housing_cold: "#3b82f6",
   housing_warm: "#f97316",
@@ -176,12 +175,6 @@ export const CAT_ICONS = {
  *  Never a status hue, never the desktop purple, never the household neutral. */
 export const MEMBER_COLORS = [
   "var(--fd-person-a)", "var(--fd-person-b)", "var(--fd-person-c)", "var(--fd-person-d)",
-];
-
-/** German month names (abbreviated). */
-export const MONTH_NAMES = [
-  "Jan", "Feb", "Mär", "Apr", "Mai", "Jun",
-  "Jul", "Aug", "Sep", "Okt", "Nov", "Dez",
 ];
 
 /**
@@ -552,6 +545,16 @@ function _resolveLang() {
 }
 
 /**
+ * Replace the $name placeholders of text in one pass: longest name first, so $n never
+ * eats the start of $name, and a value is inserted literally (no $&, no second pass).
+ */
+function fill(text, vars) {
+  const names = Object.keys(vars || {}).sort((a, b) => b.length - a.length);
+  if (!names.length) return text;
+  return text.replace(new RegExp(`\\$(${names.join("|")})`, "g"), (_, k) => String(vars[k]));
+}
+
+/**
  * Translate a key with optional variable substitution.
  * Variables replace $key occurrences in the string.
  * Synchronously returns the key as fallback if locale is not yet loaded.
@@ -562,25 +565,16 @@ async function t(key, vars = {}) {
   if (!strings || !strings[key]) {
     if (lang !== "en") strings = await _loadLocale("en");
   }
-  let text = (strings && strings[key]) ? strings[key] : key;
-  for (const [k, v] of Object.entries(vars)) {
-    text = text.replace(new RegExp(`\\$${k}`, "g"), String(v));
-  }
-  return text;
+  return fill((strings && strings[key]) || key, vars);
 }
 
 /**
- * Synchronous translation — returns cached value or key as fallback.
+ * Synchronous translation — the cached value, else the English one, else the key.
  * Pre-warm the cache by calling t() once during component init.
  */
 function tSync(key, vars = {}) {
-  const lang = _resolveLang();
-  const strings = _i18nCache[lang] || _i18nCache["en"] || {};
-  let text = strings[key] || key;
-  for (const [k, v] of Object.entries(vars)) {
-    text = text.replace(new RegExp(`\\$${k}`, "g"), String(v));
-  }
-  return text;
+  const own = _i18nCache[_resolveLang()] || {};
+  return fill(own[key] || (_i18nCache.en || {})[key] || key, vars);
 }
 
 /**
@@ -624,6 +618,54 @@ async function getLabels(hass, force = false) {
 }
 /** Replace the cached catalogue (after create/rename/delete). */
 function setLabels(list) { _labelCache = list; }
+
+/** Language for dates: the given hass, else the panel's, else the browser's. */
+function lang(hass) {
+  const h = hass || (window._fd && window._fd._hass);
+  return (h && h.language) || navigator.language || "de";
+}
+
+/** A person's shown name. */
+function displayName(p) { return (p.display_name || "").trim() || p.name; }
+
+/** Text of `key`, plus the server's own reason when the error carries one. */
+function errDetail(e, key) {
+  const detail = (e && e.body && (e.body.detail || e.body.error)) || (e && e.message) || "";
+  return detail ? `${tSync(key)}: ${detail}` : tSync(key);
+}
+
+/** Ask the panel shell for a toast. */
+function toast(el, message, type) {
+  el.dispatchEvent(new CustomEvent("fd-toast", { bubbles: true, composed: true, detail: { message, type } }));
+}
+
+/** toast() for a full-screen layer: the panel's toast lies under it, so the layer echoes it. */
+function layerToast(el, message, type) {
+  toast(el, message, type);
+  let box = el.shadowRoot.getElementById("wtoast");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "wtoast";
+    box.setAttribute("role", "status");
+    box.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:5;"
+      + "max-width:min(360px,calc(100vw - 32px));padding:10px 16px;border-radius:12px;"
+      + "background:var(--fd-t1);color:var(--fd-card);font-size:var(--fd-fs-sub);box-shadow:var(--fd-sh2);";
+    el.shadowRoot.appendChild(box);
+  }
+  box.textContent = message;
+  box.hidden = false;
+  clearTimeout(el._wtoastT);
+  el._wtoastT = setTimeout(() => { box.hidden = true; }, 3200);
+}
+
+let _planGate = null;
+/** Plan gate (GET plan_wizard/gate), shared and cached for 60 s; null when unknown or not allowed. */
+function planGate(hass) {
+  if (!_planGate || Date.now() - _planGate.at > 60000) {
+    _planGate = { at: Date.now(), p: hass.callApi("GET", "finance_dashboard/plan_wizard/gate").catch(() => null) };
+  }
+  return _planGate.p;
+}
 
 /** Define a custom element unless something already did (reload / double load). */
 function defineOnce(name, ctor) {
@@ -818,19 +860,17 @@ window._fd = {
   eur,
   money,
   numFmt,
-  numLocale,
   pct,
   CAT_COLORS,
   CAT_LABELS,
   CAT_ICONS,
-  CAT_FALLBACK_COLOR,
   catLabel,
   isIncomeCat,
   MEMBER_COLORS,
-  MONTH_NAMES,
   SHARED_CSS,
   t,
   tSync,
+  fill,
   defineOnce,
   registerCard,
   navigate,
@@ -843,12 +883,17 @@ window._fd = {
   INTEGRATION_PATH,
   isTextTarget,
   deepActive,
-  focusables,
   trapTab,
   focusKey,
   keyOf,
   restoreFocus,
   refreshing,
+  lang,
+  displayName,
+  errDetail,
+  toast,
+  layerToast,
+  planGate,
   _hass: null,  // Set by panel shell: window._fd._hass = hass
 };
 

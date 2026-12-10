@@ -296,6 +296,44 @@ def _detector_allocations(counted: list[dict[str, Any]]) -> dict[str, dict[str, 
     return out
 
 
+def _merged_allocations(
+    counted: list[dict[str, Any]], allocations: dict[str, dict[str, float]] | None
+) -> dict[str, dict[str, float]]:
+    """``{refund: {expense: amount}}``: the matcher's, over the detector's own pairs."""
+    return {**_detector_allocations(counted), **(allocations or {})}
+
+
+def refund_flows(
+    counted: list[dict[str, Any]], allocations: dict[str, dict[str, float]] | None = None
+) -> list[tuple[dict[str, Any], dict[str, Any], float]]:
+    """``(expense, refund, amount)`` of every refund part :func:`net_counted` nets.
+
+    Netting says what was spent in the end; this says where the money went: a
+    refund may land on another account than the bill it repays, which the
+    settlement has to know. ``counted`` are the bookings *before* netting. Only
+    parts whose both bookings count, and never more than the expense or the
+    refund holds.
+    """
+    by_id = {rid: t for t in counted if (rid := ref_id(t))}
+    open_c = {rid: abs(round(amount_of(t) * 100)) for rid, t in by_id.items()}
+    out: list[tuple[dict[str, Any], dict[str, Any], float]] = []
+    for rid, parts in _merged_allocations(counted, allocations).items():
+        refund = by_id.get(rid)
+        if refund is None or amount_of(refund) <= 0:
+            continue
+        for eid, amount in parts.items():
+            expense = by_id.get(eid)
+            if expense is None or amount_of(expense) >= 0:
+                continue
+            cents = min(round(float(amount) * 100), open_c[rid], open_c[eid])
+            if cents <= 0:
+                continue
+            open_c[rid] -= cents
+            open_c[eid] -= cents
+            out.append((expense, refund, cents / 100))
+    return out
+
+
 def _merchant_categories(counted: list[dict[str, Any]]) -> dict[str, str]:
     """The category a merchant's debits mostly carry."""
     seen: dict[str, Counter[str]] = defaultdict(Counter)
@@ -316,7 +354,7 @@ def net_counted(
     the merchant's usual category, so an annual settlement lowers energy, not
     "other", and is no income (#170).
     """
-    merged = {**_detector_allocations(counted), **(allocations or {})}
+    merged = _merged_allocations(counted, allocations)
     netted = net_refunds(counted, merged) if merged else list(counted)
     by_merchant = _merchant_categories(netted)
     out: list[dict[str, Any]] = []

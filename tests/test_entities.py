@@ -7,7 +7,7 @@ HA >= 2026.3 and is listed in the hand-off notes.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -508,8 +508,9 @@ def test_monthly_summary_is_unknown_without_a_summary():
     attrs = ent.extra_state_attributes
     for key in ("month", "year", "total_income", "total_expenses", "transaction_count"):
         assert key not in attrs
-    assert attrs["is_refreshing"] is True
-    assert "cache_is_stale" in attrs and "demo_mode" in attrs
+    assert attrs["demo_mode"] is False
+    # frozen at the last refresh, so they are gone
+    assert not {"is_refreshing", "cache_age_seconds", "cache_is_stale"} & set(attrs)
 
     c.data["summary"] = None
     assert ent.native_value is None
@@ -521,6 +522,87 @@ def test_monthly_summary_reports_a_real_zero_balance():
     ent = sensor_mod.MonthlySummarySensor(c, FakeEntry(c.manager, c))
     assert ent.native_value == 0
     assert ent.extra_state_attributes["month"] == 5
+
+
+_FILLED = {
+    "balance": 120.5,
+    "total_income": 3000,
+    "total_expenses": 2879.5,
+    "categories": {"groceries": -300},
+    "transaction_count": 12,
+    "fixed_costs": 900,
+    "variable_costs": 600,
+    "month": 5,
+    "year": 2026,
+    "period": {"start": "2026-04-28", "end": "2026-05-27"},
+}
+
+
+def _summary_sensor(manager_demo=False, snapshot_demo=False, **summary):
+    c = _coord()
+    c.manager.demo_mode = manager_demo
+    c.data["summary"] = {**_FILLED, **summary}
+    c.data["refresh_status"] = {"demo_mode": snapshot_demo}
+    return sensor_mod.MonthlySummarySensor(c, FakeEntry(c.manager, c))
+
+
+@pytest.mark.parametrize(
+    ("manager_demo", "snapshot_demo"),
+    [(True, True), (True, False), (False, True)],  # last: demo just switched off
+)
+def test_monthly_summary_publishes_no_demo_figure(manager_demo, snapshot_demo):
+    """It is the real entity: a demo state would stay in history and statistics."""
+    ent = _summary_sensor(manager_demo, snapshot_demo)
+    assert ent.native_value is None
+    assert ent.last_reset is None
+    attrs = ent.extra_state_attributes
+    assert attrs["demo_mode"] is True
+    assert not set(attrs) & {
+        "total_income", "total_expenses", "categories", "transaction_count",
+        "fixed_costs", "variable_costs", "month", "year",
+    }
+
+
+def test_monthly_summary_publishes_the_balance_without_demo():
+    ent = _summary_sensor()
+    assert ent.native_value == 120.5
+    attrs = ent.extra_state_attributes
+    assert attrs["total_income"] == 3000 and attrs["demo_mode"] is False
+
+
+def test_total_balance_publishes_no_demo_figure():
+    c = _coord()
+    ent = sensor_mod.TotalBalanceSensor(c, FakeEntry(c.manager, c), [ACCOUNT])
+    assert ent.native_value == 10.5
+    c.manager.demo_mode = True
+    assert ent.native_value is None and ent.available is False
+    assert ent.extra_state_attributes["accounts"] == {}
+
+
+def test_monthly_summary_last_reset_is_the_cycle_start():
+    from homeassistant.util import dt as dt_util
+
+    reset = _summary_sensor().last_reset
+    assert reset == dt_util.start_of_local_day(date(2026, 4, 28))
+    assert reset.tzinfo is not None
+    assert _summary_sensor(balance=-5).last_reset == reset  # only the balance moved
+    later = _summary_sensor(period={"start": "2026-05-28"}).last_reset
+    assert later == dt_util.start_of_local_day(date(2026, 5, 28))
+
+
+@pytest.mark.parametrize("period", [None, {}, {"start": None}, {"start": "soon"}])
+def test_monthly_summary_invents_no_last_reset(period):
+    assert _summary_sensor(period=period).last_reset is None
+    c = _coord()
+    c.data["summary"] = {}
+    assert sensor_mod.MonthlySummarySensor(c, FakeEntry(c.manager, c)).last_reset is None
+
+
+def test_names_and_account_lists_stay_out_of_the_recorder():
+    assert {"person", "ha_users"} <= sensor_mod.AccountBalanceSensor._unrecorded_attributes
+    assert {
+        "accounts", "excluded_accounts"
+    } <= sensor_mod.TotalBalanceSensor._unrecorded_attributes
 
 
 # -- admin gate on config entities (select / number) ----------------------------

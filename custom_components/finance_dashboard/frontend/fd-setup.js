@@ -29,7 +29,6 @@ const FOCUS_ATTRS = ["data-a", "data-sw", "data-state", "data-use", "data-day-of
 // region and points have no backend step status: the wizard only walks through them.
 const CLIENT_ONLY = new Set(["region", "points"]);
 
-// Fallback texts: used until locales/*.json carry the setup.* keys.
 // Federal states (ISO 3166-2:DE) for the benchmark comparison.
 const STATES = [
   ["DE-BW", "Baden-Württemberg"], ["DE-BY", "Bayern"], ["DE-BE", "Berlin"], ["DE-BB", "Brandenburg"],
@@ -38,165 +37,7 @@ const STATES = [
   ["DE-SN", "Sachsen"], ["DE-ST", "Sachsen-Anhalt"], ["DE-SH", "Schleswig-Holstein"], ["DE-TH", "Thüringen"],
 ];
 
-const FB = {
-  de: {
-    "setup.title": "Einrichtung",
-    "setup.step_of": "Schritt $n von $total",
-    "setup.later": "Später",
-    "setup.back": "Zurück",
-    "setup.next": "Weiter",
-    "setup.skip": "Überspringen",
-    "setup.saving": "Speichere…",
-    "setup.error": "Speichern fehlgeschlagen",
-    "setup.load_error": "Die Einrichtung konnte nicht geladen werden.",
-    "setup.retry": "Erneut versuchen",
-    "setup.admin_only": "Die Einrichtung übernimmt ein Administrator. Du musst nichts tun.",
-    "setup.persons.title": "Wer gehört zum Haushalt?",
-    "setup.persons.body": "Jeder Home-Assistant-Benutzer, der mitmacht, wird eine Person. Den Anzeigenamen kannst du anpassen.",
-    "setup.persons.need_one": "Wähle mindestens eine Person.",
-    "setup.accounts.title": "Welches Konto gehört wem?",
-    "setup.accounts.body": "Das ist nur der Standard. Haushaltsplan und Korrekturen gehen vor. Offene Konten kannst du später zuordnen.",
-    "setup.payday.title": "Wann ist Zahltag?",
-    "setup.payday.body": "Dein Monat beginnt mit dem Gehalt. Wir haben auf deinen Konten nach dem größten regelmäßigen Eingang gesucht.",
-    "setup.payday.day": "Tag im Monat",
-    "setup.payday.suggest": "Vorschlag: der $day. (aus $source, ca. $amount)",
-    "setup.payday.suggest_short": "Vorschlag: der $day.",
-    "setup.payday.none": "Kein Vorschlag gefunden. Trag den Tag ein oder lass das Feld leer, dann gilt der Kalendermonat.",
-    "setup.payday.use": "Übernehmen",
-    "setup.payday.confirmed": "Bestätigt",
-    "setup.payday.no_persons": "Noch keine Personen. Dieser Schritt kann warten.",
-    "setup.payday.err": "Der Tag muss zwischen 1 und 31 liegen.",
-    "setup.region.title": "Wo wohnt ihr?",
-    "setup.region.body": "Das Bundesland brauchen wir nur für den Vergleich mit typischen Ausgaben in deiner Region. Die Postleitzahl ist freiwillig.",
-    "setup.region.state": "Bundesland",
-    "setup.region.postcode": "Postleitzahl (optional)",
-    "setup.region.err_postcode": "Die Postleitzahl hat 5 Ziffern.",
-    "setup.summary.region": "Region",
-    "setup.points.title": "Punkte",
-    "setup.points.body": "Wenn ihr ein eigenes Punktesystem zuhause habt, kann Finance es füttern.",
-    "setup.summary.points": "Punkte",
-    "setup.summary.none": "keine",
-    "setup.notif.title": "Benachrichtigungen",
-    "setup.notif.body": "Ruhig und selten: nur Ausnahmen und eine Wochenübersicht. Alles lässt sich abschalten.",
-    "setup.notif.enabled": "Benachrichtigungen",
-    "setup.notif.large_debit": "Ungewöhnlich hohe Abbuchung",
-    "setup.notif.double_charge": "Doppelt abgebucht",
-    "setup.notif.missing_salary": "Gehalt nicht eingegangen",
-    "setup.notif.consent_expiring": "Bankzugang läuft bald ab",
-    "setup.notif.pot_shortfall": "Rücklagen nicht gedeckt",
-    "setup.notif.price_increase": "Preiserhöhung bei einem Vertrag",
-    "setup.notif.projected_shortfall": "Budget reicht voraussichtlich nicht bis Zyklusende",
-    "setup.notif.digest_enabled": "Wochenübersicht",
-    "setup.notif.factor": "Hoch heißt: mehr als so viel mal das Übliche",
-    "setup.notif.factor_label": "Faktor",
-    "setup.notif.threshold": "Oder ab diesem Betrag in Euro (0 = aus)",
-    "setup.ai.title": "KI-Kategorisierung",
-    "setup.ai.body": "Für Buchungen, die keine Regel erkennt, kann eine KI die Kategorie vorschlagen. Zuerst wird die KI deiner Home-Assistant-Installation genutzt, sonst ein eigener Schlüssel (Grok, Claude oder ChatGPT).",
-    "setup.ai.privacy": "Gesendet werden nur Händlername und Verwendungszweck, nie Betrag, IBAN oder Datum. Ohne Zustimmung bleibt alles lokal.",
-    "setup.ai.toggle": "KI-Kategorisierung erlauben",
-    "setup.done.title": "Fertig",
-    "setup.done.body": "Das ist dein Stand. Alles Übersprungene findest du später unter Einrichtung.",
-    "setup.done.cta": "Zur Startseite",
-    "setup.gate.cta": "Haushaltsplan erstellen",
-    "setup.gate.wait": "Haushaltsplan ab ca. $date möglich – dafür braucht es $required volle Monate Buchungen (bisher $cycles).",
-    "setup.gate.wait_nodate": "Haushaltsplan möglich, sobald $required volle Monate Buchungen da sind (bisher $cycles).",
-    "setup.gate.no_data": "Noch keine Buchungen. Für den Haushaltsplan braucht es $required volle Monate Buchungen.",
-    "setup.gate.history": "Ältere Buchungen nachladen",
-    "setup.status.done": "erledigt",
-    "setup.status.skipped": "übersprungen",
-    "setup.status.pending": "offen",
-    "setup.status.on": "an",
-    "setup.status.off": "aus",
-    "setup.summary.persons": "Personen",
-    "setup.summary.accounts": "Konten",
-    "setup.summary.payday": "Zahltag",
-    "setup.summary.notifications": "Benachrichtigungen",
-    "setup.summary.ai": "KI-Kategorisierung",
-  },
-  en: {
-    "setup.title": "Setup",
-    "setup.step_of": "Step $n of $total",
-    "setup.later": "Later",
-    "setup.back": "Back",
-    "setup.next": "Next",
-    "setup.skip": "Skip",
-    "setup.saving": "Saving…",
-    "setup.error": "Saving failed",
-    "setup.load_error": "The setup could not be loaded.",
-    "setup.retry": "Try again",
-    "setup.admin_only": "An administrator takes care of the setup. You do not need to do anything.",
-    "setup.persons.title": "Who is part of the household?",
-    "setup.persons.body": "Every Home Assistant user who takes part becomes a person. You can adjust the display name.",
-    "setup.persons.need_one": "Pick at least one person.",
-    "setup.accounts.title": "Which account belongs to whom?",
-    "setup.accounts.body": "This is only the default. The household plan and corrections take precedence. You can assign open accounts later.",
-    "setup.payday.title": "When is payday?",
-    "setup.payday.body": "Your month starts with your salary. We looked for the largest regular deposit on your accounts.",
-    "setup.payday.day": "Day of month",
-    "setup.payday.suggest": "Suggestion: the $day. (from $source, about $amount)",
-    "setup.payday.suggest_short": "Suggestion: the $day.",
-    "setup.payday.none": "No suggestion found. Enter the day or leave it empty to use the calendar month.",
-    "setup.payday.use": "Use",
-    "setup.payday.confirmed": "Confirmed",
-    "setup.payday.no_persons": "No people yet. This step can wait.",
-    "setup.payday.err": "The day must be between 1 and 31.",
-    "setup.region.title": "Where do you live?",
-    "setup.region.body": "We only need the state to compare against typical spending in your region. The postcode is optional.",
-    "setup.region.state": "State",
-    "setup.region.postcode": "Postcode (optional)",
-    "setup.region.err_postcode": "The postcode has 5 digits.",
-    "setup.summary.region": "Region",
-    "setup.points.title": "Points",
-    "setup.points.body": "If your household has its own points system, Finance can feed it.",
-    "setup.summary.points": "Points",
-    "setup.summary.none": "none",
-    "setup.notif.title": "Notifications",
-    "setup.notif.body": "Quiet and rare: only exceptions and a weekly overview. Everything can be turned off.",
-    "setup.notif.enabled": "Notifications",
-    "setup.notif.large_debit": "Unusually large debit",
-    "setup.notif.double_charge": "Charged twice",
-    "setup.notif.missing_salary": "Salary not received",
-    "setup.notif.consent_expiring": "Bank access expires soon",
-    "setup.notif.pot_shortfall": "Reserves not covered",
-    "setup.notif.price_increase": "Contract price increase",
-    "setup.notif.projected_shortfall": "Budget likely won't last until cycle end",
-    "setup.notif.digest_enabled": "Weekly overview",
-    "setup.notif.factor": "Large means more than this factor times the usual",
-    "setup.notif.factor_label": "Factor",
-    "setup.notif.threshold": "Or from this amount in euros (0 = off)",
-    "setup.ai.title": "AI categorisation",
-    "setup.ai.body": "For transactions no rule recognises, an AI can suggest the category. Your Home Assistant's own AI is used first.",
-    "setup.ai.privacy": "Only merchant name and remittance text are sent, never amount, IBAN or date. Without consent everything stays local.",
-    "setup.ai.toggle": "Allow AI categorisation",
-    "setup.done.title": "All set",
-    "setup.done.body": "This is where you stand. Anything skipped can be done later under Setup.",
-    "setup.done.cta": "Go to Start",
-    "setup.gate.cta": "Create household plan",
-    "setup.gate.wait": "Household plan possible from about $date – it needs $required full months of bookings (so far $cycles).",
-    "setup.gate.wait_nodate": "Household plan possible once $required full months of bookings are in (so far $cycles).",
-    "setup.gate.no_data": "No bookings yet. The household plan needs $required full months of bookings.",
-    "setup.gate.history": "Load older bookings",
-    "setup.status.done": "done",
-    "setup.status.skipped": "skipped",
-    "setup.status.pending": "open",
-    "setup.status.on": "on",
-    "setup.status.off": "off",
-    "setup.summary.persons": "People",
-    "setup.summary.accounts": "Accounts",
-    "setup.summary.payday": "Payday",
-    "setup.summary.notifications": "Notifications",
-    "setup.summary.ai": "AI categorisation",
-  },
-};
-
-function tr(key, vars = {}) {
-  let s = window._fd.tSync(key, vars);
-  if (s !== key) return s;
-  const raw = ((window._fd._hass && window._fd._hass.language) || navigator.language || "en").toLowerCase();
-  s = (FB[raw.startsWith("de") ? "de" : "en"][key]) || key;
-  for (const [k, v] of Object.entries(vars)) s = s.replace(new RegExp(`\\$${k}`, "g"), String(v));
-  return s;
-}
+const tr = (key, vars) => window._fd.tSync(key, vars);
 
 const CSS = `
 :host { display: block; position: fixed; inset: 0; z-index: 60; background: var(--fd-page); overflow-y: auto; overscroll-behavior: contain; }
@@ -318,7 +159,7 @@ class FdSetup extends HTMLElement {
     this.shadowRoot.querySelector("h2")?.focus();
   }
 
-  _dn(p) { return (p.display_name || "").trim() || p.name; }
+  _dn(p) { return window._fd.displayName(p); }
   _dnOf(name) { const p = (this._st.persons || []).find((x) => x.name === name); return p ? this._dn(p) : name; }
 
   /** Server value first; otherwise a state hint from hass.config when HA exposes one. */
@@ -575,10 +416,7 @@ class FdSetup extends HTMLElement {
     if (el) el.textContent = msg;
   }
 
-  _errText(e) {
-    const detail = (e && e.body && (e.body.detail || e.body.error)) || (e && e.message) || "";
-    return detail ? `${tr("setup.error")}: ${detail}` : tr("setup.error");
-  }
+  _errText(e) { return window._fd.errDetail(e, "setup.error"); }
 
   _put(body) {
     return this._hass.callApi("PUT", `${DOMAIN}/setup`, body);
@@ -669,25 +507,7 @@ class FdSetup extends HTMLElement {
     }
   }
 
-  _toast(message, type) {
-    this.dispatchEvent(new CustomEvent("fd-toast", { bubbles: true, composed: true, detail: { message, type } }));
-    // The panel's toast lives in the Overview header, under this full-screen
-    // layer — echo it inside the wizard so it is actually seen.
-    let el = this.shadowRoot.getElementById("wtoast");
-    if (!el) {
-      el = document.createElement("div");
-      el.id = "wtoast";
-      el.setAttribute("role", "status");
-      el.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:5;"
-        + "max-width:min(360px,calc(100vw - 32px));padding:10px 16px;border-radius:12px;"
-        + "background:var(--fd-t1);color:var(--fd-card);font-size:var(--fd-fs-sub);box-shadow:var(--fd-sh2);";
-      this.shadowRoot.appendChild(el);
-    }
-    el.textContent = message;
-    el.hidden = false;
-    clearTimeout(this._wtoastT);
-    this._wtoastT = setTimeout(() => { el.hidden = true; }, 3200);
-  }
+  _toast(message, type) { window._fd.layerToast(this, message, type); }
 }
 
 window._fd.defineOnce("fd-setup", FdSetup);

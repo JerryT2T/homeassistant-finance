@@ -31,8 +31,11 @@ def home_currency(hass: Any) -> str:
     return str(currency) if currency else "EUR"
 
 
+MAIN_DEVICE_PREFIX = "main_"
+
+
 def main_device_identifier(entry: ConfigEntry) -> tuple[str, str]:
-    return (DOMAIN, f"main_{entry.entry_id}")
+    return (DOMAIN, f"{MAIN_DEVICE_PREFIX}{entry.entry_id}")
 
 
 def bank_device_identifier(bank_id: str) -> tuple[str, str]:

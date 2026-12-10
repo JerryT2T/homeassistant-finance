@@ -160,7 +160,8 @@ async def test_point_goes_to_the_person_with_their_own_seventh_answer() -> None:
     with patch("custom_components.finance_dashboard.manager._questions.dt_util") as du:
         du.now.return_value = NOW
         out = await m.async_answer_question(
-            question_id="unknown kiosk", category="leisure", reach="booking", user_id="u2")
+            question_id="unknown kiosk", category="leisure", reach="booking", user_id="u2",
+            bookings=["|c"])
         assert out["point_awarded"] is False and out["answered_total"] == 6
         assert out["answered_household"] == 12
         m._hass.bus.async_fire.assert_not_called()
@@ -228,6 +229,29 @@ async def test_load_releases_categories_pinned_by_an_owner_correction() -> None:
         "L1": {"category": None, "owner": "Anna"},
         "L3": {"category": "food", "owner": "Ben"},
     }
+
+
+@pytest.mark.asyncio
+async def test_load_drops_merchant_rules_that_say_other() -> None:
+    """Confirming an uncategorised group stored one; it blocked keywords and the AI."""
+    store = FakeStore()
+    store._data = {
+        "merchants": {
+            "kletterhalle": {"category": "other"},
+            "kino": {"category": "other", "owner": "Anna", "source": "ai"},
+            "rewe": {"category": "food"},
+        },
+        "review": {"confirmed": {"merchant:kletterhalle": "x", "merchant:kino": "x"}},
+    }
+    mem = MerchantMemory(store=store)
+    await mem.async_load()
+    assert mem.known_merchants() == {
+        "kino": {"category": None, "owner": "Anna"}, "rewe": {"category": "food"},
+    }
+    assert mem.review_state()["confirmed"] == {"merchant:kino": "x"}
+    assert mem.learn_ai_merchant("kletterhalle", "leisure")
+    assert mem.learn_ai_merchant("kino", "leisure")
+    assert mem.known_merchants()["kino"]["owner"] == "Anna"
 
 
 def test_history_is_newest_first_and_a_user_answer_moves_the_merchant_up() -> None:
@@ -416,7 +440,8 @@ async def test_answer_booking_reach_is_one_off_and_7th_fires_point() -> None:
     with patch("custom_components.finance_dashboard.manager._questions.dt_util") as du:
         du.now.return_value = NOW
         out = await m.async_answer_question(
-            question_id="unknown kiosk", category="leisure", reach="booking", user_id="u1")
+            question_id="unknown kiosk", category="leisure", reach="booking", user_id="u1",
+            bookings=["|c"])
     assert out["point_awarded"] is True
     m._hass.bus.async_fire.assert_called_once_with(
         "finance_dashboard_points_awarded",
@@ -426,12 +451,36 @@ async def test_answer_booking_reach_is_one_off_and_7th_fires_point() -> None:
 
 
 @pytest.mark.asyncio
+async def test_answer_for_only_these_bookings_leaves_the_older_ones_alone() -> None:
+    now = {**_tx("Unknown Kiosk", amount=-35, lid="now"), "_account_key": "k"}
+    old = {**_tx("Unknown Kiosk", amount=-20, lid="old"), "_account_key": "k",
+           "bookingDate": "2025-10-20"}
+    m = _Mgr([now, old])
+    m._derive_from_ledger()
+    (card,) = m.get_questions()["questions"]
+    assert card["count"] == 1 and card["booking_refs"] == ["k|now"]
+    with patch("custom_components.finance_dashboard.manager._questions.dt_util") as du:
+        du.now.return_value = NOW
+        await m.async_answer_question(
+            question_id=card["id"], category="leisure", reach="booking",
+            bookings=card["booking_refs"])
+    assert (now["category"], old["category"]) == ("leisure", "other")
+    assert m._memory._data["bookings"] == {"k|now": {"category": "leisure"}}
+    assert m._memory.known_merchants() == {}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("kw", "code"),
     [({"category": "other"}, "invalid_category"), ({"category": "Bad Cat!"}, "invalid_category"),
      ({"reach": "everything"}, "invalid_reach"), ({"owner": "Mallory"}, "invalid_owner"),
-     ({"question_id": ""}, "invalid_id"), ({"question_id": "nope", "reach": "booking"},
-                                           "unknown_question")],
+     ({"question_id": ""}, "invalid_id"), ({"question_id": "nope", "reach": "booking",
+                                            "bookings": ["|c"]}, "unknown_question"),
+     # a booking of another merchant, none at all, not a list of keys
+     ({"reach": "booking", "bookings": ["|a"]}, "unknown_question"),
+     ({"reach": "booking"}, "invalid_bookings"),
+     ({"reach": "booking", "bookings": []}, "invalid_bookings"),
+     ({"reach": "booking", "bookings": [{}]}, "invalid_bookings")],
 )
 async def test_answer_validation(kw, code) -> None:
     args = {"question_id": "unknown kiosk", "category": "food", "reach": "merchant"} | kw
@@ -577,3 +626,33 @@ def test_digest_names_the_whole_queue() -> None:
     assert notify._with_question_queue(SimpleNamespace(), {"questions_open": 1}, []) == {
         "questions_open": 1}
     assert notify._with_question_queue(mgr, None, []) is None
+
+
+@pytest.mark.asyncio
+async def test_a_booking_without_a_merchant_is_answered_on_its_own() -> None:
+    paypal = "PayPal Europe S.a.r.l. et Cie S.C.A"
+    one, two = (
+        {**_tx(paypal, f"10401234567{n} . , Ihr Einkauf bei", amount=-n, lid=f"id:{n}"),
+         "_account_key": "k"}
+        for n in (10, 20)
+    )
+    m = _Mgr([one, two])
+    m._derive_from_ledger()
+    cards = m.get_questions()["questions"]
+    assert [c["id"] for c in cards] == ["booking:k|id:20", "booking:k|id:10"]
+    with patch("custom_components.finance_dashboard.manager._questions.dt_util") as du:
+        du.now.return_value = NOW
+        with pytest.raises(QuestionError) as err:
+            await m.async_answer_question(
+                question_id=cards[0]["id"], category="leisure", reach="merchant")
+        assert err.value.code == "invalid_reach"
+        await m.async_answer_question(
+            question_id=cards[0]["id"], category="leisure", reach="booking",
+            bookings=cards[0]["booking_refs"])
+        assert (two["category"], one["category"]) == ("leisure", "other")
+        with pytest.raises(QuestionError) as err:  # already answered
+            await m.async_answer_question(
+                question_id=cards[0]["id"], category="leisure", reach="booking")
+        assert err.value.code == "unknown_question"
+    assert m._memory.known_merchants() == {}
+    assert [c["id"] for c in m.get_questions()["questions"]] == ["booking:k|id:10"]

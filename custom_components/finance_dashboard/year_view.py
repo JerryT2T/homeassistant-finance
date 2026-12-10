@@ -33,9 +33,9 @@ from datetime import date, timedelta
 from typing import Any
 
 from .budget_plan import BudgetPlan
-from .const import DEFAULT_SPLIT_MODEL, OWNER_SHARED
+from .const import OWNER_SHARED
 from .counted import amount_of, is_income_line
-from .household import HouseholdModel, model_from_plan
+from .household import plan_split, shared_share
 from .household_summary import (
     OWNER_OPEN,
     Classifier,
@@ -135,27 +135,6 @@ def _rate(income: float, expenses: float) -> float | None:
     return round((income - expenses) / income, 4) if income > 0 else None
 
 
-def _split_model(
-    plan: BudgetPlan, month: int, year: int, split_options: tuple | None
-) -> tuple[HouseholdModel, float]:
-    """The configured split model of that month and its planned shared costs."""
-    opts = tuple(split_options or (DEFAULT_SPLIT_MODEL, "none", {}))
-    mode, remainder, ratios = opts[:3]
-    overrides = opts[3] if len(opts) > 3 else {}  # the 4th value is optional
-    return model_from_plan(
-        plan, month, year, split_mode=mode, remainder_mode=remainder, custom_ratios=ratios,
-        category_overrides=overrides,
-    )
-
-
-def _split(
-    plan: BudgetPlan, month: int, year: int, split_options: tuple | None
-) -> dict[str, Any]:
-    """The plan's split of that month, keyed by person (the configured model)."""
-    model, shared = _split_model(plan, month, year, split_options)
-    return {r.person: r for r in model.calculate_split(shared)}
-
-
 def _month_budget(
     plan: BudgetPlan | None,
     month: int,
@@ -168,47 +147,26 @@ def _month_budget(
 
     The bar it is compared with counts every expense of the scope, pocket money
     included, so the budget must too: a person's own costs plus the free money
-    the split leaves them; the household's planned costs plus every person's
-    free money. Comparing against planned costs alone made every month "over".
+    the split leaves them (none when it is negative); the household's planned
+    costs plus the free money left over all persons together, because one
+    person's minus is paid from the other's plus. Comparing against planned
+    costs alone made every month "over".
     """
     if plan is None or plan.is_empty():
         return None
     try:
-        results = _split(plan, month, year, split_options)
+        results = plan_split(plan, month, year, split_options)
     except Exception:  # noqa: BLE001 - a broken split must not break the year view
         results = {}
-    free = {name: max(0.0, r.spielgeld) for name, r in results.items()}
     if view == "person":
         r = results.get(person or "")
-        value = (r.individual_costs + free[person]) if r is not None else plan.cost_total(
+        value = (r.individual_costs + max(0.0, r.spielgeld)) if r is not None else plan.cost_total(
             person or "", month, year
         )
     else:
-        value = plan.cost_grand_total(month, year) + sum(free.values())
+        free = sum(r.spielgeld for r in results.values())
+        value = plan.cost_grand_total(month, year) + max(0.0, free)
     return round(value, 2) if value > 0 else None
-
-
-def shared_share(
-    plan: BudgetPlan | None,
-    person: str | None,
-    persons_seen: list[str],
-    split_options: tuple | None,
-    month: int,
-    year: int,
-) -> float:
-    """The person's part of that month's shared spending.
-
-    The configured split model decides, as on the split card; without a plan
-    everyone carries the same part.
-    """
-    equal = 1 / len(persons_seen) if person in persons_seen else 0.0
-    if plan is None or plan.is_empty() or not plan.persons:
-        return equal
-    try:
-        model, shared = _split_model(plan, month, year, split_options)
-        return model.shared_cost_ratios(shared).get(person or "", 0.0)
-    except Exception:  # noqa: BLE001 - a broken split must not break the year view
-        return equal
 
 
 def _scope_categories(fig: dict[str, Any], view: str, person: str | None) -> dict[str, float]:
@@ -225,7 +183,7 @@ def fixed_year(contracts: list[dict[str, Any]] | None, view: str, person: str | 
 
     Person view: the person's own contracts; household view: shared ones only
     (a person's contract is private). Candidates and ended series never count.
-    Contracts spell the household ``"shared"`` (``contracts._owner_of``), not
+    Contracts spell the household ``"shared"`` (``owner_fields``), not
     ``OWNER_SHARED``; both are read, ``owner`` is the contracts filter token.
     """
     owner = person if view == "person" else CONTRACT_SHARED

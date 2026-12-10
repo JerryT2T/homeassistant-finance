@@ -8,7 +8,7 @@
 * ``GET/POST /api/finance_dashboard/setup/goals``              savings goals (list / add)
 * ``DELETE /api/finance_dashboard/setup/goals/{goal_id}``      remove a goal
 * ``GET/PUT /api/finance_dashboard/setup/points``              points hand-off helper
-* ``GET/PUT /api/finance_dashboard/setup/split``               per-category split override
+* ``GET/PUT /api/finance_dashboard/setup/split``               split shares: per category, custom model
 * ``GET/PUT /api/finance_dashboard/setup/ai``                  AI provider, key, budget, results
 * ``POST /api/finance_dashboard/setup/ai/test``                one test call (made-up merchant)
 """
@@ -27,17 +27,21 @@ from .. import setup_wizard as wiz
 from ..account_identity import account_key
 from ..const import (
     DEFAULT_CATEGORIES,
-    DEFAULT_SPLIT_MODEL,
     DOMAIN,
     OPT_BENCHMARK_POSTCODE,
     OPT_BENCHMARK_STATE,
     OPT_CATEGORY_OVERRIDES,
+    OPT_CUSTOM_RATIOS,
     SPLIT_MODEL_POOLED_EQUAL,
 )
 from ..contracts import async_get_store as async_get_contract_store
-from ..contracts import build_contracts, own_account_names
-from ..household import validate_category_overrides
-from ..household_summary import counted_transactions, pending_debits
+from ..contracts import Contract, build_contracts, own_account_names
+from ..household import (
+    configured_split_model,
+    validate_category_overrides,
+    validate_custom_ratios,
+)
+from ..household_summary import counted_transactions, owner_lookup, pending_debits
 from ..life_areas import LIFE_AREAS
 from ..merchants import POINT_EVERY
 from ..pots import Pot
@@ -77,21 +81,18 @@ def _region(raw) -> dict | None:
 
 
 async def _ai_opt_in(hass, state: dict) -> bool:
-    """Categorisation consent: the per-purpose store when present, else the legacy flag."""
-    try:
-        from .. import ai_consent
-    except ImportError:  # parallel module not merged yet
-        return bool(state.get("ai_opt_in"))
+    """Categorisation consent: the per-purpose store only, never the legacy flag."""
+    from .. import ai_consent
+
     return bool(await ai_consent.async_granted(hass, "categorize"))
 
 
 async def _set_ai_opt_in(hass, state: dict, value: bool) -> None:
-    state["ai_opt_in"] = value  # legacy mirror
-    try:
-        from .. import ai_consent
-    except ImportError:
-        return
+    """Raises ``StorageReadOnlyError`` when the consent file cannot be read."""
+    from .. import ai_consent
+
     await ai_consent.async_set(hass, "categorize", value)
+    state["ai_opt_in"] = value  # legacy mirror, grants nothing
 
 
 async def _payload(hass, manager) -> dict:
@@ -170,9 +171,16 @@ class FinanceDashboardSetupView(HomeAssistantView):
         region = _region(body["region"]) if "region" in body else None
         if "region" in body and region is None:
             return self.json({"error": "invalid_region"}, status_code=400)
+        if (paydays or nicknames) and getattr(manager, "demo_mode", False):
+            return self.json({"error": "demo_mode"}, status_code=400)
+        # After the last check, before every other write: a refused request grants
+        # no consent, and a refused consent leaves nothing half-saved.
+        if "ai_opt_in" in body:
+            try:
+                await _set_ai_opt_in(hass, state, state["ai_opt_in"])
+            except StorageReadOnlyError as err:
+                return read_only_response(self, err)
         if paydays:
-            if getattr(manager, "demo_mode", False):
-                return self.json({"error": "demo_mode"}, status_code=400)
             hass.config_entries.async_update_entry(
                 manager._entry,  # noqa: SLF001
                 data={
@@ -181,8 +189,6 @@ class FinanceDashboardSetupView(HomeAssistantView):
                 },
             )
         if nicknames:
-            if getattr(manager, "demo_mode", False):
-                return self.json({"error": "demo_mode"}, status_code=400)
             hass.config_entries.async_update_entry(
                 manager._entry,  # noqa: SLF001
                 data={
@@ -195,8 +201,6 @@ class FinanceDashboardSetupView(HomeAssistantView):
                 manager._entry,  # noqa: SLF001
                 options={**manager._entry.options, **region},  # noqa: SLF001
             )
-        if "ai_opt_in" in body:
-            await _set_ai_opt_in(hass, state, state["ai_opt_in"])
         await wiz.async_save_state(hass, state)
         return self.json(await _payload(hass, manager))
 
@@ -292,7 +296,7 @@ def _split_persons(manager) -> list[str]:
 
 def _split_payload(manager) -> dict:
     options = _options(manager)
-    model = options.get("split_model", DEFAULT_SPLIT_MODEL)
+    model = configured_split_model(options)
     return {
         "split_model": model,
         # pooled_equal pays shared costs from the pool: a per-category share has no effect
@@ -300,12 +304,16 @@ def _split_payload(manager) -> dict:
         "persons": _split_persons(manager),
         "categories": list(LIFE_AREAS),
         "category_overrides": options.get(OPT_CATEGORY_OVERRIDES) or {},
+        # the shares of the "custom" model, {person: pct}; empty = equal shares
+        "custom_ratios": options.get(OPT_CUSTOM_RATIOS) or {},
     }
 
 
 class FinanceDashboardSplitView(HomeAssistantView):
-    """Per-category split override ``{life_area: {person: pct}}`` (entry option).
+    """The household's own split shares (entry options).
 
+    ``category_overrides`` ``{life_area: {person: pct}}`` and ``custom_ratios``
+    ``{person: pct}`` of the "custom" split model.
     Config only: the split is recomputed from the cache on the next read.
     """
 
@@ -322,7 +330,8 @@ class FinanceDashboardSplitView(HomeAssistantView):
         return self.json(_split_payload(manager))
 
     async def put(self, request: web.Request) -> web.Response:
-        """Body ``{"category_overrides": {...}}``; replaces the whole mapping."""
+        """Body ``{"category_overrides"?, "custom_ratios"?}``; a key sent replaces its
+        whole mapping, a key left out stays as it is."""
         if (denied := admin_denied(self, request)) is not None:
             return denied
         hass = request.app["hass"]
@@ -330,21 +339,47 @@ class FinanceDashboardSplitView(HomeAssistantView):
         if not manager:
             return self.json({"error": "Not configured"}, status_code=404)
         body = await _body(request)
-        if body is None or "category_overrides" not in body:
+        checks = {
+            OPT_CATEGORY_OVERRIDES: validate_category_overrides,
+            OPT_CUSTOM_RATIOS: validate_custom_ratios,
+        }
+        if not isinstance(body, dict) or not any(key in body for key in checks):
             return self.json({"error": "invalid_body"}, status_code=400)
-        try:
-            overrides = validate_category_overrides(
-                body["category_overrides"], _split_persons(manager)
-            )
-        except ValueError as err:
-            return self.json(
-                {"error": "invalid_category_overrides", "detail": str(err)}, status_code=400
-            )
+        persons = _split_persons(manager)
+        changed: dict = {}
+        for key, check in checks.items():
+            if key not in body:
+                continue
+            try:
+                changed[key] = check(body[key], persons)
+            except ValueError as err:
+                return self.json({"error": f"invalid_{key}", "detail": str(err)}, status_code=400)
         hass.config_entries.async_update_entry(
             manager._entry,  # noqa: SLF001
-            options={**manager._entry.options, OPT_CATEGORY_OVERRIDES: overrides},  # noqa: SLF001
+            options={**manager._entry.options, **changed},  # noqa: SLF001
         )
         return self.json(_split_payload(manager))
+
+
+async def _link_contracts(hass, manager, links: dict[str, str]) -> None:
+    """Link each contract to the plan position made from it, so its bookings count there.
+
+    The positions are saved already: a contract file that cannot be written
+    only leaves the words of the position's name to find its bookings.
+    """
+    if not links:
+        return
+    store = await async_get_contract_store(hass)
+    if not getattr(store, "writable", True):
+        return
+    for series_id, position_id in links.items():
+        contract = Contract.from_dict(series_id, store.get(series_id).to_dict())  # a copy
+        contract.apply({"plan_position_id": position_id})
+        store.contracts[series_id] = contract
+    await store.async_save()
+    refresh = getattr(manager, "_async_refresh_contract_categories", None)
+    if refresh is not None:
+        await refresh()
 
 
 class FinanceDashboardPlanPrefillView(HomeAssistantView):
@@ -364,7 +399,10 @@ class FinanceDashboardPlanPrefillView(HomeAssistantView):
             txns = counted_transactions(manager._transactions, manager._accounts)  # noqa: SLF001
             txns += pending_debits(manager._transactions)  # noqa: SLF001
             contracts = build_contracts(
-                txns, store, own_names=own_account_names(manager._accounts)  # noqa: SLF001
+                txns,
+                store,
+                own_names=own_account_names(manager._accounts),  # noqa: SLF001
+                owner_of=owner_lookup(manager),
             )
             await store.async_save_if_changed()
         return prefill.propose_positions(contracts, manager.budget_plan.positions)
@@ -397,14 +435,19 @@ class FinanceDashboardPlanPrefillView(HomeAssistantView):
             return self.json({"error": err.code, "detail": err.detail}, status_code=400)
         existing = {p.id for p in manager.budget_plan.positions}
         created, skipped = [], []
+        links: dict[str, str] = {}  # series id -> the position made from it
         try:
-            for pos in positions:
+            # one position per accepted item, in its order (validate_acceptance)
+            for item, pos in zip(body["accept"], positions, strict=True):
                 if pos.id in existing:
                     skipped.append(pos.id)  # never overwrite a plan position the user has
                     continue
-                created.append(await manager.async_set_cost_position(pos.to_dict()))
+                made = await manager.async_set_cost_position(pos.to_dict())
+                created.append(made)
+                links[str(item["series_id"])] = made["id"]
         except StorageReadOnlyError as err:
             return read_only_response(self, err)
+        await _link_contracts(hass, manager, links)
         return self.json({"ok": True, "created": created, "skipped": skipped}, status_code=201)
 
 
@@ -502,13 +545,20 @@ class FinanceDashboardPointsView(HomeAssistantView):
         return self.json(await self._view(hass, manager, request["hass_user"].id))
 
 
+def _forget_ai_refusals(manager) -> None:
+    """The provider may accept now what it refused: those merchants are asked again."""
+    forget = getattr(manager, "forget_ai_refusals", None)
+    if forget is not None:
+        forget()
+
+
 def _ai_usable(hass, cfg: dict, manager) -> bool:
     creds = getattr(manager, "_credential_manager", None)
     return ai.provider_usable(
         cfg,
         has_key=bool(ai.read_key(cfg, creds)),
         has_ai_task=hass.services.has_service("ai_task", "generate_data"),
-        has_conversation=hass.services.has_service("conversation", "process"),
+        has_conversation=ai.conversation_agent_safe(hass, cfg["ha_agent"]),
     )
 
 
@@ -536,6 +586,8 @@ class FinanceDashboardAiTestView(HomeAssistantView):
             today=dt_util.now().date(),
             usable=_ai_usable(hass, cfg, manager),
         )
+        if result.get("ok"):
+            _forget_ai_refusals(manager)
         return self.json({"test": result, "ai": await FinanceDashboardAiView._view(hass)})
 
 
@@ -581,13 +633,20 @@ class FinanceDashboardAiView(HomeAssistantView):
             if "ai_opt_in" in body and not isinstance(body["ai_opt_in"], bool):
                 raise ai.AiError("invalid_ai_opt_in", "ai_opt_in must be a boolean")
             creds = getattr(manager, "_credential_manager", None)
+            if changes.get("api_key") and creds is None:
+                raise ai.AiError("unavailable", "Credential store not ready")
+            # After the last check, before every other write (see PUT /setup).
+            if "ai_opt_in" in body:
+                state = await wiz.async_load_state(hass)
+                await _set_ai_opt_in(hass, state, body["ai_opt_in"])
+                await wiz.async_save_state(hass, state)
             # under the AI config lock: a call that finishes meanwhile must
             # not write the old key or cap back over this change
             await ai.async_update_config(hass, lambda cfg: ai.apply_update(cfg, changes, creds))
         except ai.AiError as err:
             return self.json({"error": err.code, "detail": err.detail}, status_code=400)
-        if "ai_opt_in" in body:
-            state = await wiz.async_load_state(hass)
-            await _set_ai_opt_in(hass, state, body["ai_opt_in"])
-            await wiz.async_save_state(hass, state)
+        except StorageReadOnlyError as err:
+            return read_only_response(self, err)
+        if changes.keys() & {"provider", "model", "ha_agent", "api_key"}:
+            _forget_ai_refusals(manager)
         return self.json(await self._view(hass))

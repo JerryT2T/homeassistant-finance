@@ -60,6 +60,7 @@ def test_every_locale_key_is_used() -> None:
     """A dead or misspelled key fails: each is a literal or starts like a built one."""
     paths = [*FRONTEND.glob("*.js"), *FRONTEND.parent.rglob("*.py")]
     src = "\n".join(p.read_text(encoding="utf-8") for p in paths)
+    src = re.sub(r"^const FB = \{.*?^\};$", "", src, flags=re.S | re.M)  # a fallback copy is no use
     literals = set(re.findall(r"""["'`]([a-z]\w*(?:\.\w+)+)["'`]""", src))
     # `prefix.${x}` and "prefix." + x
     built = tuple(set(re.findall(r"""["'`]([a-z]\w*\.[\w.]*)(?:\$\{|["']\s*\+)""", src)))
@@ -71,6 +72,25 @@ def test_every_locale_key_is_used() -> None:
         and not (key.endswith("_one") and key.removesuffix("_one") in literals)  # _plural()
     ]
     assert dead == []
+
+
+def test_every_text_comes_from_the_locales() -> None:
+    """No fallback copy in a component, and every key handed to a text function exists."""
+    de = _locale("de")
+    key = r'"([a-z]\w*(?:\.\w+)+)"'
+    missing = []
+    for path in sorted(FRONTEND.glob("*.js")):
+        src = path.read_text(encoding="utf-8")
+        if path.name == "finance-status-chip.js":  # may render before the kit is ready
+            src = re.sub(r"^const FB = \{.*?^\};$", "", src, flags=re.S | re.M)
+        assert not re.search(r"^const (?:FB|KEY) = \{", src, re.M), path.name
+        call = r"\b(?:tr|t|tSync|_t)\("
+        used = set(re.findall(rf"{call}\s*{key}(?!\s*\+)", src))
+        used |= {k for pair in re.findall(rf'{call}[^"`]*\? {key} : {key}', src) for k in pair}
+        plural = re.findall(rf"\b_plural\(\s*{key}", src)
+        used |= {*plural, *(f"{k}_one" for k in plural)}
+        missing += [f"{path.name}: {k}" for k in sorted(used) if k not in de]
+    assert missing == []
 
 
 ERROR_CODES = {
@@ -99,6 +119,13 @@ def test_every_import_error_has_a_text() -> None:
         assert {k.removeprefix("shell.err.") for k in texts} == ERROR_CODES.keys()
         for code, params in ERROR_CODES.items():
             assert set(re.findall(r"\$(\w+)", texts[f"shell.err.{code}"])) == set(params), code
+
+
+def test_every_ai_dialog_names_a_refused_request() -> None:
+    for lang in ("de", "en"):
+        texts = _locale(lang)
+        for prefix in ("ai.err.", "hist.err.", "ct.ai.err."):
+            assert texts[f"{prefix}rejected"]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
@@ -227,7 +254,7 @@ def test_setup_summary_escapes_person_names_once() -> None:
 
 def test_shared_focus_helpers_are_exported() -> None:
     src = _src("fd-shared-styles.js")
-    for name in ("isTextTarget", "deepActive", "focusables", "trapTab", "focusKey", "restoreFocus"):
+    for name in ("isTextTarget", "deepActive", "trapTab", "focusKey", "restoreFocus"):
         assert re.search(rf"^function {name}\(", src, re.M), name
         assert re.search(rf"^  {name},$", src, re.M), name
     assert "isContentEditable" in src
@@ -473,7 +500,10 @@ def test_review_saves_the_group_of_the_shown_step() -> None:
         _block(src, r"^const STEPS = .*?;$"),
         "const tr = (k, v) => (v ? `${k}:${v.n}` : k);",
         "class R {",
-        *(_block(src, rf"^  {m}\(.*?\) \{{.*?\}}$") for m in ("_stepData", "_openGroups")),
+        *(
+            _block(src, rf"^  {m}\(.*?\) \{{.*?\}}$")
+            for m in ("_stepData", "_openGroups", "_cat")
+        ),
         *(
             _block(src, rf"^  {m}\(.*?\) \{{.*?^  \}}$")
             for m in (
@@ -491,7 +521,7 @@ const other = () => grp(M, { owner: "__shared__", category: "other" });
 const data = () => ({ steps: [
   { id: "fixed", groups: [grp(S, { owner: "Ben" })] },
   { id: "owner", groups: [other(), grp(S, { owner: "Anna" })] },
-  { id: "cat", groups: [other()] },
+  { id: "cat", groups: [other(), grp(S, { category: "other", suggested_category: "media" })] },
 ] });
 const make = (step, answers = {}) => {
   const r = Object.assign(new R(), {
@@ -515,6 +545,9 @@ const out = {};
   await r._confirm(M, { category: "housing" });
   out.cat = [r.sent[0], marked(r)];
   r = make("cat");
+  // "other" is no answer: nothing is sent for it, nothing shows as saved
+  out.other = [await r._confirm(M), r.sent.length, marked(r)];
+  r._data.steps[2].groups.shift();
   await r._confirmAll("cat");
   out.all = [r.sent[0].category, r.sent[0].owner, marked(r)];
   r = make("owner");
@@ -545,11 +578,80 @@ const out = {};
         "cat": [
             {"group_id": "merchant:hornbach", "kind": "merchant", "category": "housing"}, "cat",
         ],
-        "all": ["other", None, "cat"],
+        "other": [False, 0, ""],
+        "all": ["media", None, "cat"],
         "owner": ["Anna", "owner"],
         "moved": [["__shared__", "Anna"], "owner"],
         "ai": [True, False, "housing", False, "review.ai_done_one:1"],
     }
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
+def test_review_offers_only_answers_that_can_be_saved() -> None:
+    src = _src("fd-review.js")
+    methods = ("_hasValue", "_actions", "_picker", "_bulk", "async _confirm", "_findGroup")
+    out = _run_node(
+        _block(src, r"^const STEPS = .*?;$"),
+        'const SHARED = "__shared__";',
+        "const tr = (k, v) => (v && v.what ? `${k}:${v.what}` : k);",
+        "const CAT_COLORS = { food: 1, other: 1, income_work: 1 };",
+        "const window = { _fd: { escHtml: String, CAT_COLORS } };",
+        "class R {",
+        *(
+            _block(src, rf"^  {m}\(.*?\) \{{.*?\}}$")
+            for m in ("_stepData", "_openGroups", "_cat")
+        ),
+        *(_block(src, rf"^  {m}\(.*?\) \{{.*?^  \}}$") for m in methods),
+        "}",
+        """
+const r = Object.assign(new R(), {
+  _persons: [], _busy: new Set(), _i: STEPS.indexOf("links"), _q: (p) => p, _li: () => null,
+  _paintGroup() {}, _paintCounts() {},
+  _ownerLabel: (o) => o, _ownerColor: () => "", _catLabel: (c) => c,
+  _hass: { callApi: async () => ({}) },
+});
+const has = (html, ...words) => words.map((w) => html.includes(w));
+const other = { group_id: "merchant:x", kind: "merchant", category: "other" };
+const food = { ...other, suggested_category: "food" };
+const chain = { group_id: "chain:c", kind: "chain", confirmed: true, rejected: true };
+const out = {
+  other: has(r._actions("cat", other), "data-confirm", "data-change", "choose_cat"),
+  food: has(r._actions("cat", food), "data-confirm", "data-change", "confirm_as:food"),
+  bulk: [[other, food], [food, food]].map((g) => r._bulk("cat", { groups: g }).includes("data-all")),
+  pick: has(r._picker("cat", other), 'data-v="food"', 'data-v="other"', "income_work"),
+  open: has(r._actions("owner", { ...other, owner: "open" }), "data-confirm", "choose_owner"),
+  susp: ["series", "position"].map((kind) =>
+    r._actions("fixed", { group_id: `${kind}:1`, kind, owner: "Anna", plan_position: {} })
+      .includes("data-susp")),
+  rejected: has(r._actions("links", chain), "review.transfer_isnt", 'data-v="1"'),
+};
+(async () => {
+  r._data = { steps: [{ id: "links", groups: [chain] }] };
+  await r._confirm("chain:c", { confirmed: true });
+  out.restored = has(r._actions("links", chain), "transfer_isnt", 'data-v="0"');
+  console.log(JSON.stringify(out));
+})();
+""",
+    )
+    assert out == {
+        "other": [False, True, True],
+        "food": [True, True, True],
+        "bulk": [False, True],
+        "pick": [True, False, False],
+        "open": [False, True],
+        "susp": [False, True],
+        "rejected": [True, True],
+        "restored": [False, True],
+    }
+
+
+def test_question_card_offers_expense_categories_and_sends_its_bookings() -> None:
+    src = _src("fd-questions.js")
+    card = _block(src, r"^  _cardHtml\(\) \{.*?^  \}$")
+    assert 'k !== "other" && k !== "transfers" && !k.startsWith("income")' in card
+    assert "credit" not in card  # the total is an amount spent, never a credit
+    answer = _block(src, r"^  async _answer\(.*?^  \}$")
+    assert 'if (this._reach === "booking") body.bookings = c.booking_refs;' in answer
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
@@ -566,6 +668,7 @@ def test_home_reload_keeps_figures_and_drops_stale_answers() -> None:
             for m, one_line in (
                 ("reload", False),
                 ("_needsSummary", False),
+                ("_ownBudget", False),
                 ("_needsAccounts", True),
                 ("_loadSummary", False),
                 ("_loadAccounts", False),
@@ -864,3 +967,80 @@ console.log(JSON.stringify({
         "point": "1.234,50 €", "none": "€1234.50", "dec": "1.235 €", "usd": "$2.00",
         "empty": "€0.00",
     }
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
+def test_placeholders_are_filled_in_one_pass() -> None:
+    """`$n` must not eat the start of `$name`, and a value is never read as a pattern."""
+    shared = _src("fd-shared-styles.js")
+    harness = """
+console.log(JSON.stringify([
+  fill("$n x $name", { n: 1, name: "Eva" }), fill("[$m]", { m: "A$&B" }),
+  fill("$a", { a: "$name", name: "x" }), fill("a $ b", {}), fill("$x", { y: 1 }),
+]));
+"""
+    assert _run_node(_block(shared, r"^function fill\(.*?^\}$"), harness) == [
+        "1 x Eva", "[A$&B]", "$name", "a $ b", "$x",
+    ]
+    assert shared.count("return fill(") == 2  # t() and tSync()
+    assert "  fill,\n" in shared
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
+def test_owner_chip_renders_once_per_change() -> None:
+    """Run the real chip: six properties in a row and an equal hass are one render."""
+    src = _src("fd-owner-chip.js")
+    assert "SHARED_CSS" not in _block(src, r"^  _render\(\) \{.*?^  \}$")
+    stub = """
+const tick = () => new Promise((r) => setTimeout(r, 0));
+let renders = 0, Chip = null;
+globalThis.CSSStyleSheet = class { replaceSync(t) { this.text = t; } };
+globalThis.HTMLElement = class {
+  attachShadow() {
+    this.shadowRoot = { set innerHTML(v) { renders++; }, querySelector: () => null };
+  }
+};
+globalThis.window = { _fd: {
+  SHARED_CSS: "x", tSync: (k) => k, escHtml: String, MEMBER_COLORS: ["a"],
+  defineOnce: (n, c) => { Chip = c; },
+} };
+"""
+    run = """
+(async () => {
+  const c = new Chip(), d = new Chip(), out = {};
+  out.sheet = c.shadowRoot.adoptedStyleSheets[0] === d.shadowRoot.adoptedStyleSheets[0];
+  const hass = () => ({ language: "de", user: { is_admin: true }, callApi: async () => ({}) });
+  c.isConnected = true;
+  c.connectedCallback();
+  c.persons = [{ name: "Eva" }]; c.hass = hass(); c.ledgerId = "1"; c.owner = "Eva";
+  c.source = "plan"; c.confidence = 90; c.merchant = "Shop";
+  await tick(); out.first = renders;
+  c.persons = [{ name: "Eva" }]; await tick(); renders = 0;
+  c.hass = hass(); c.owner = "Eva"; c.confidence = 90; await tick(); out.same = renders;
+  c.owner = "shared"; await tick(); out.changed = renders;
+  renders = 0; c.source = "ai"; c._render(); await tick(); out.sync = renders;
+  console.log(JSON.stringify(out));
+})();
+"""
+    assert _run_node(stub, src, run) == {
+        "sheet": True, "first": 1, "same": 0, "changed": 1, "sync": 1,
+    }
+
+
+def _leaves(node: dict | str, path: str = "") -> dict[str, str]:
+    if isinstance(node, str):
+        return {path: node}
+    return {k: v for key, sub in node.items() for k, v in _leaves(sub, f"{path}.{key}").items()}
+
+
+def test_backend_texts_have_the_same_keys_and_placeholders() -> None:
+    """strings.json, translations/de.json and translations/en.json."""
+    base = FRONTEND.parent
+    strings = _leaves(json.loads((base / "strings.json").read_text(encoding="utf-8")))
+    for lang in ("de", "en"):
+        path = base / "translations" / f"{lang}.json"
+        texts = _leaves(json.loads(path.read_text(encoding="utf-8")))
+        assert texts.keys() == strings.keys(), lang
+        for key, text in texts.items():
+            wanted = set(re.findall(r"\{\w+\}", strings[key]))
+            assert set(re.findall(r"\{\w+\}", text)) == wanted, (lang, key)

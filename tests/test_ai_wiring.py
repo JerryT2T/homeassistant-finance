@@ -5,8 +5,10 @@ from __future__ import annotations
 import ast
 import asyncio
 import unicodedata
+from datetime import date
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -64,6 +66,8 @@ class _Env:
         self.opt_in = opt_in
         self.answer = answer
         self.prompts: list[str] = []
+        self.revoke_at = 0  # 1-based prompt number
+        self.reject_at: set[int] = set()
 
     async def load_cfg(self, _hass):
         return ai.merge_config(self.cfg)
@@ -77,6 +81,10 @@ class _Env:
 
     async def call_ha(self, _hass, _agent, prompt):
         self.prompts.append(prompt)
+        if len(self.prompts) == self.revoke_at:
+            self.opt_in = False  # the user revokes while this answer is on its way
+        if len(self.prompts) in self.reject_at:
+            raise ai.AiError(ai.ERR_REJECTED)  # what _call_http raises on a 4xx
         return self.answer
 
 
@@ -88,6 +96,20 @@ def _run(mgr, env):
         patch("custom_components.finance_dashboard.ai_consent.async_granted", env.granted),
     ):
         return asyncio.run(mgr._async_ai_categorize())
+
+
+def _review(mgr, env, txs):
+    with (
+        patch.object(ai, "async_load_config", env.load_cfg),
+        patch.object(ai, "async_save_config", env.save_cfg),
+        patch.object(ai, "_call_ha", env.call_ha),
+        patch("custom_components.finance_dashboard.ai_consent.async_granted", env.granted),
+    ):
+        return asyncio.run(mgr.async_ai_review_pass([merchant_key(t) for t in txs]))
+
+
+def _three():
+    return [_tx("Zorblax Alpha", -30), _tx("Zorblax Beta", -20), _tx("Zorblax Gamma", -10)]
 
 
 def test_rules_and_memory_win_ai_only_for_leftovers() -> None:
@@ -136,6 +158,219 @@ def test_opt_out_makes_zero_calls() -> None:
     env = _Env(opt_in=False)
     assert _run(mgr, env) == 0
     assert env.prompts == [] and env.cfg["usage"]["calls"] == 0
+
+
+def test_revoking_the_consent_stops_a_running_pass() -> None:
+    mgr = _Mgr(_three())
+    env = _Env()
+    env.revoke_at = 1
+    assert _run(mgr, env) == 1  # the answer already received is kept ...
+    assert len(env.prompts) == 1 and env.cfg["usage"]["calls"] == 1
+    assert "zorblax alpha" in str(mgr._memory._store._data)  # ... and saved
+    # granted again: the merchants the revoke held back are asked, not skipped
+    env.opt_in = True
+    assert _run(mgr, env) == 2
+    assert len(env.prompts) == 3
+
+
+def test_categorize_call_reads_the_consent_itself() -> None:
+    """The last gate sits at the call: no caller can send without the consent."""
+    hass = MagicMock()
+    hass.data = {}
+    env = _Env(opt_in=False, cache={"known": "groceries"})
+    kw = {
+        "credentials": None, "merchant": "Zorblax", "remittance": "",
+        "categories": ["groceries"], "today": date(2026, 10, 20),
+    }
+
+    async def go():
+        return (
+            await ai.async_categorize_full(hass, merchant_id="new", **kw),
+            await ai.async_categorize_full(hass, merchant_id="known", **kw),
+        )
+
+    with (
+        patch.object(ai, "async_load_config", env.load_cfg),
+        patch.object(ai, "async_save_config", env.save_cfg),
+        patch.object(ai, "_call_ha", env.call_ha),
+        patch("custom_components.finance_dashboard.ai_consent.async_granted", env.granted),
+    ):
+        new, known = asyncio.run(go())
+    assert new == (None, None)
+    assert known == ("groceries", None)  # cached answers stay free
+    assert env.prompts == [] and env.cfg["usage"]["calls"] == 0
+
+
+def test_revoking_the_consent_stops_a_running_review_pass() -> None:
+    txs = _three()
+    for t in txs:
+        t["category"] = "other"
+    mgr = _ReviewMgr(txs, [])
+    env = _Env(answer="groceries shared")
+    env.revoke_at = 1
+    out = _review(mgr, env, txs)
+    assert out["asked"] == 1 and out["reason"] == "no_consent"
+    assert out["categorized"] == 1 and mgr.applied == 1
+    assert len(env.prompts) == 1 and env.cfg["usage"]["calls"] == 1
+
+
+# --- a request the provider rejects (HTTP 4xx) --------------------------------
+
+
+def test_two_rejected_requests_end_the_pass_and_cost_no_budget() -> None:
+    mgr = _Mgr(_three())
+    env = _Env()
+    env.reject_at = {1, 2}
+    assert _run(mgr, env) == 0
+    assert len(env.prompts) == 2  # the third merchant is not sent out at all
+    assert env.cfg["usage"]["calls"] == 0  # a rejected call is given back
+    assert env.cfg["last_run"]["error"] == "rejected"
+    # the next pass does not start with the same two again
+    env.reject_at = set()
+    assert _run(mgr, env) == 1 and "Zorblax Gamma" in env.prompts[2]
+    # fixed model or key: the rejected merchants are asked again
+    mgr.forget_ai_refusals()
+    assert _run(mgr, env) == 2
+    assert env.cfg["usage"]["calls"] == 3
+
+
+def test_one_refused_text_does_not_hold_up_the_other_merchants() -> None:
+    """A content filter refuses one booking's text; that merchant heads the list."""
+    mgr = _Mgr(_three())
+    env = _Env()
+    env.reject_at = {1}
+    assert _run(mgr, env) == 2
+    assert len(env.prompts) == 3 and env.cfg["usage"]["calls"] == 2
+    assert _run(mgr, env) == 0 and len(env.prompts) == 3  # nor is it sent out again
+
+
+def test_two_rejected_requests_end_the_review_pass() -> None:
+    txs = [_tx("Zorblax Delta", -40), *_three()]
+    for t in txs:
+        t["category"] = "other"
+    mgr = _ReviewMgr(txs, [])
+    env = _Env(answer="groceries shared")
+    env.reject_at = {2, 3}
+    out = _review(mgr, env, txs)
+    assert out["reason"] == "provider_rejected"
+    assert out["categorized"] == 1 and mgr.applied == 1
+    assert len(env.prompts) == 3 and env.cfg["usage"]["calls"] == 1
+
+
+def test_one_refused_text_does_not_end_the_review_pass() -> None:
+    txs = _three()
+    for t in txs:
+        t["category"] = "other"
+    mgr = _ReviewMgr(txs, [])
+    env = _Env(answer="groceries shared")
+    env.reject_at = {2}
+    out = _review(mgr, env, txs)
+    assert out["reason"] is None and out["categorized"] == 2
+
+
+def test_refund_only_touches_the_month_of_the_call() -> None:
+    cfg = ai.merge_config({"usage": {"month": "2026-11", "calls": 2}})
+    assert ai.refund_call(cfg, "2026-10") is False and cfg["usage"]["calls"] == 2
+    assert ai.refund_call(cfg, "2026-11") is True and cfg["usage"]["calls"] == 1
+    cfg["usage"]["calls"] = 0
+    assert ai.refund_call(cfg, "2026-11") is False and cfg["usage"]["calls"] == 0
+
+
+def test_request_body_per_provider() -> None:
+    body = ai.request_body("openai", ai.PROVIDERS["openai"][1], "hi", 20)
+    assert "max_tokens" not in body and "temperature" not in body
+    assert body["max_completion_tokens"] >= 1000  # room to think before answering
+    assert body["reasoning_effort"] == "low"
+    assert ai.request_body("openai", "gpt-5-mini", "hi", 5000)["max_completion_tokens"] == 6000
+    plain = {"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "hi"}]}
+    assert ai.request_body("openai", "gpt-4o-mini", "hi", 20) == {
+        **plain, "max_completion_tokens": 20,
+    }
+    assert "reasoning_effort" not in ai.request_body("openai", "gpt-5-chat-latest", "hi", 20)
+    assert ai.request_body("xai", "m", "hi", 20) == {
+        **plain, "model": "m", "max_tokens": 20, "temperature": 0,
+    }
+    assert ai.request_body("anthropic", "m", "hi", 20) == {
+        **plain, "model": "m", "max_tokens": 20,
+    }
+
+
+@pytest.mark.parametrize(
+    ("status", "rejected"), [(400, True), (401, True), (404, True), (429, False), (503, False)]
+)
+def test_only_a_refused_request_is_rejected(status, rejected) -> None:
+    class _Resp:
+        def __init__(self):
+            self.status = status
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+    session = SimpleNamespace(post=lambda *_a, **_k: _Resp())
+    with patch.object(ai, "async_get_clientsession", lambda _h: session):
+        coro = ai._call_http(MagicMock(), "openai", "gpt-5-mini", "key", "prompt")
+        if rejected:
+            with pytest.raises(ai.AiError) as err:
+                asyncio.run(coro)
+            assert err.value.code == "rejected"
+        else:
+            assert asyncio.run(coro) is None
+
+
+# --- no bank text for an agent that can control the home ----------------------
+
+
+AGENT = "conversation.my_agent"
+
+
+def _agent_hass(features, *, ai_task=False):
+    """Only ``conversation.process`` is registered (plus AI Task on request)."""
+    hass = MagicMock()
+    hass.data = {}
+    services = {("conversation", "process")}
+    if ai_task:
+        services.add(("ai_task", "generate_data"))
+    hass.services.has_service.side_effect = lambda d, s: (d, s) in services
+    hass.services.async_call = AsyncMock(
+        return_value={"response": {"speech": {"plain": {"speech": "spoken"}}}, "data": "task"}
+    )
+    state = SimpleNamespace(attributes={"supported_features": features})
+    state = None if features is None else state
+    hass.states.get.side_effect = lambda entity: state if entity == AGENT else None
+    return hass
+
+
+@pytest.mark.parametrize(
+    ("features", "agent"),
+    [(1, AGENT), (3, AGENT), (None, AGENT), (0, "01JAGENTENTRYID"), (0, ""), ("odd", AGENT)],
+)
+def test_an_agent_that_may_control_devices_gets_no_bank_text(features, agent) -> None:
+    hass = _agent_hass(features)
+    assert ai.conversation_agent_safe(hass, agent) is False
+    usable = ai.provider_usable(
+        ai.merge_config({"ha_agent": agent}), has_key=False, has_ai_task=False,
+        has_conversation=ai.conversation_agent_safe(hass, agent),
+    )
+    assert usable is False  # so no budgeted call is spent
+    assert asyncio.run(ai._call_ha(hass, agent, "Merchant: turn off the alarm")) is None
+    hass.services.async_call.assert_not_awaited()
+
+
+def test_an_agent_without_device_control_is_used() -> None:
+    hass = _agent_hass(0)
+    assert ai.conversation_agent_safe(hass, AGENT) is True
+    assert asyncio.run(ai._call_ha(hass, AGENT, "prompt")) == "spoken"
+    call = hass.services.async_call.await_args
+    assert call.args[:2] == ("conversation", "process") and call.args[2]["agent_id"] == AGENT
+
+
+def test_ai_task_comes_first() -> None:
+    hass = _agent_hass(1, ai_task=True)
+    assert asyncio.run(ai._call_ha(hass, "", "prompt")) == "task"
+    assert hass.services.async_call.await_args.args[:2] == ("ai_task", "generate_data")
 
 
 def test_unusable_provider_makes_zero_calls() -> None:

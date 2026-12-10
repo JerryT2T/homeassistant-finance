@@ -2,7 +2,7 @@
 
 Centralises all Enable Banking API calls so that:
 - No entity ever calls the API directly
-- Updates only happen on manual refresh (service call or UI button)
+- It only re-reads the cache: after a fetch, a correction or the date change
 - Rate limits are respected (transactions refreshed only when stale)
 - A single coordinator failure does not orphan individual entities
 """
@@ -21,7 +21,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class FinanceDashboardCoordinator(DataUpdateCoordinator):
-    """Fetch balances and monthly summary on manual refresh only.
+    """Re-read balances and monthly summary from the cache on demand.
 
     Entities read from coordinator.data — they never call the banking
     API themselves.  Structure of coordinator.data:
@@ -59,7 +59,7 @@ class FinanceDashboardCoordinator(DataUpdateCoordinator):
         """The manager whose cache feeds this coordinator."""
         return self._manager
 
-    async def _async_import_statistics(self) -> None:
+    async def async_import_statistics(self) -> None:
         """Push new balance history into long-term statistics (never raises)."""
         try:
             from .balance_statistics import async_import_balance_statistics
@@ -71,9 +71,9 @@ class FinanceDashboardCoordinator(DataUpdateCoordinator):
     async def async_load_cached(self) -> None:
         """Populate coordinator data from cache only — zero API calls.
 
-        Used on startup to feed entities with cached transactions/balances
-        without hitting the banking API. The user must click "Aktualisieren"
-        to trigger real API calls.
+        Runs in setup before the platforms are forwarded, so entities start
+        with their cached value. The statistics import is not part of it:
+        setup must not wait for the recorder.
 
         If the cache load fails, we still publish an empty snapshot so
         entities render ``unknown`` (cache miss) instead of ``unavailable``
@@ -91,7 +91,6 @@ class FinanceDashboardCoordinator(DataUpdateCoordinator):
                 }
             )
             _LOGGER.debug("Loaded cached data into coordinator (no API calls)")
-            await self._async_import_statistics()
         except Exception:
             _LOGGER.exception("Failed to load cached data into coordinator")
             # Publish an empty shell so entities have a valid (even if
@@ -112,10 +111,10 @@ class FinanceDashboardCoordinator(DataUpdateCoordinator):
                 _LOGGER.exception("Fallback empty-snapshot publish also failed")
 
     async def _async_update_data(self) -> dict:
-        """Called on demand via async_refresh() (manual refresh only).
+        """Called on demand via async_refresh() / async_request_refresh().
 
-        This method is ONLY reached when the user explicitly triggers
-        a refresh (UI button or service call). It never runs automatically.
+        After a fetch or an import, after a correction changed the figures,
+        and once after midnight. There is no polling interval.
 
         Cache-read only: balances and summary are read from the manager's
         in-memory cache — no live API calls. Live fetches happen inside
@@ -127,7 +126,7 @@ class FinanceDashboardCoordinator(DataUpdateCoordinator):
             summary = await self._manager.async_get_monthly_summary()
 
             rate_limited = self._manager.rate_limited_until
-            await self._async_import_statistics()
+            await self.async_import_statistics()
             return {
                 "balances": balances,
                 "summary": summary,

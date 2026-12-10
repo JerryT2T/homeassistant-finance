@@ -13,9 +13,10 @@ Old configs have no ``household_use`` and read as ``False``: no meaning change.
 
 The chain (:func:`resolve_owner_detail`, the one resolver every view uses):
 
-* every account: correction (this booking) 100 > merchant rule 95 > plan position 90;
-* ``{P, H}`` then: series decision 85 > category default 70 > AI tendency 60 >
-  the person, 50;
+* every account: correction (this booking) 100 > the owner set on the contract it
+  belongs to 97 > series decision 95 > merchant rule 95 > plan position 90;
+* ``{P, H}`` then: series decision from before it counted everywhere 85 >
+  category default 70 > AI tendency 60 > the person, 50;
 * ``{P}``: the person, 100; ``{H}``: household, 100; ``open``: open, 0.
 
 Pure functions; no I/O.
@@ -42,6 +43,7 @@ KIND_HOUSEHOLD = "household"
 KINDS = (KIND_OPEN, KIND_PERSON, KIND_PERSON_HOUSEHOLD, KIND_HOUSEHOLD)
 
 SOURCE_CORRECTION = "correction"
+SOURCE_CONTRACT = "contract"
 SOURCE_MERCHANT_RULE = "merchant_rule"
 SOURCE_PLAN = "plan"
 SOURCE_SERIES = "series"
@@ -52,13 +54,15 @@ SOURCE_CARD = "card"
 
 CONFIDENCE = {
     SOURCE_CORRECTION: 100,
+    SOURCE_CONTRACT: 97,
+    SOURCE_SERIES: 95,
     SOURCE_MERCHANT_RULE: 95,
     SOURCE_PLAN: 90,
-    SOURCE_SERIES: 85,
     SOURCE_CARD: 80,
     SOURCE_CATEGORY: 70,
     SOURCE_AI: 60,
 }
+CONFIDENCE_SERIES_OLD = 85  # see ``MerchantMemory.series_owner(old=True)``
 CONFIDENCE_PERSON_DEFAULT = 50  # a {P,H} booking nothing recognised: guessed as personal
 CONFIDENCE_AUTO = 85  # at or above: counts as done without asking
 
@@ -184,15 +188,21 @@ def resolve_owner_detail(  # noqa: PLR0911
     ``OWNER_SHARED`` or ``open``. See the module doc for the chain.
 
     Reads the stamps the derive step puts on the booking: ``_owner_override``
-    (+ ``_owner_scope``), ``_series_owner``, ``_ai_tendency``,
-    ``_household_categories``, ``_account_type|person|household_use``.
+    (+ ``_owner_scope``), ``_contract_owner``, ``_series_owner``, ``_series_owner_old``,
+    ``_ai_tendency``, ``_household_categories``, ``_account_type|person|household_use``.
     """
     if correction:
         return _norm(str(correction)), SOURCE_CORRECTION, CONFIDENCE[SOURCE_CORRECTION]
     override = str(tx.get("_owner_override") or "")
+    if override and tx.get("_owner_scope") == SCOPE_BOOKING:
+        return _norm(override), SOURCE_CORRECTION, CONFIDENCE[SOURCE_CORRECTION]
+    contract = str(tx.get("_contract_owner") or "")
+    if contract:
+        return _norm(contract), SOURCE_CONTRACT, CONFIDENCE[SOURCE_CONTRACT]
+    series = str(tx.get("_series_owner") or "")
+    if series:  # narrower than the merchant; a later merchant answer ends it
+        return _norm(series), SOURCE_SERIES, CONFIDENCE[SOURCE_SERIES]
     if override:
-        if tx.get("_owner_scope") == SCOPE_BOOKING:
-            return _norm(override), SOURCE_CORRECTION, CONFIDENCE[SOURCE_CORRECTION]
         return _norm(override), SOURCE_MERCHANT_RULE, CONFIDENCE[SOURCE_MERCHANT_RULE]
     if position is not None:
         return _norm(str(position.owner or OWNER_SHARED)), SOURCE_PLAN, CONFIDENCE[SOURCE_PLAN]
@@ -200,9 +210,9 @@ def resolve_owner_detail(  # noqa: PLR0911
     person = str(tx.get("_account_person") or "")
     if kind == KIND_HOUSEHOLD:
         # a household account used with a person's own card: that person pays
-        # personally -- unless a series owner speaks or it is a household category
+        # personally -- unless an old series owner speaks or it is a household category
         card = str(tx.get("_card_person") or "")
-        if card and not tx.get("_series_owner"):
+        if card and not tx.get("_series_owner_old"):
             cats = tx.get("_household_categories")
             cats = DEFAULT_HOUSEHOLD_CATEGORIES if cats is None else cats
             if tx.get("category") not in cats:
@@ -212,9 +222,9 @@ def resolve_owner_detail(  # noqa: PLR0911
         return person, SOURCE_ACCOUNT, 100
     if kind == KIND_OPEN:
         return OWNER_OPEN, SOURCE_ACCOUNT, 0
-    series = str(tx.get("_series_owner") or "")
-    if series:
-        return _norm(series), SOURCE_SERIES, CONFIDENCE[SOURCE_SERIES]
+    old_series = str(tx.get("_series_owner_old") or "")
+    if old_series:
+        return _norm(old_series), SOURCE_SERIES, CONFIDENCE_SERIES_OLD
     cats = tx.get("_household_categories")
     cats = DEFAULT_HOUSEHOLD_CATEGORIES if cats is None else cats
     if tx.get("category") in cats:

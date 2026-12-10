@@ -18,7 +18,7 @@ from ..labels import async_get_label_store, booking_key
 from ..refund_matcher import amount_of as _amount
 from ..refund_matcher import candidates_for, open_claims, ref_id, view_row as _row
 from ..refund_store import RefundError, async_get_refund_store
-from ._helpers import _get_manager, admin_denied
+from ._helpers import _get_manager, admin_denied, push_sensors
 
 
 async def load_refund_inputs(hass: HomeAssistant) -> None:
@@ -151,6 +151,7 @@ class FinanceDashboardRefundView(HomeAssistantView):
         except RefundError as err:
             return self.json({"error": err.code, "detail": err.detail}, status_code=400)
         await store.async_save()
+        await push_sensors(manager)  # a refund is netted into its expense's category
         return self.json(describe(manager, ledger_id, store.manual))
 
     async def delete(self, request: web.Request, ledger_id: str) -> web.Response:
@@ -159,6 +160,7 @@ class FinanceDashboardRefundView(HomeAssistantView):
             return denied
         store.clear(ledger_id)
         await store.async_save()
+        await push_sensors(manager)
         info = describe(manager, ledger_id, store.manual)
         if info is None:
             return self.json({"error": "unknown_booking"}, status_code=404)

@@ -211,9 +211,25 @@ PLAN_MODES = (
     PLAN_MODE_FIXED,
 )
 
+PATTERN_ALIVE_DAYS = 45  # see pattern_alive
+
 STATUS_ACTIVE = "active"
 STATUS_MISSING = "missing"  # overdue by more than the date tolerance
-STATUS_ENDED = "ended"  # overdue by more than two periods
+STATUS_ENDED = "ended"  # overdue for longer than ended_after_days
+
+
+def ended_after_days(nominal: int) -> int:
+    """Days overdue after which a rhythm of ``nominal`` days has ended: two
+    missed periods, but never more than half a year (a yearly contract that
+    nobody charged since is over, not two years late)."""
+    return min(2 * nominal, 182)
+
+
+def overdue_status(overdue: int, nominal: int, tolerance: int) -> str:
+    """Status of a series whose next payment is ``overdue`` days late."""
+    if overdue > ended_after_days(nominal):
+        return STATUS_ENDED
+    return STATUS_MISSING if overdue > tolerance else STATUS_ACTIVE
 
 
 def series_id(creditor: str, negative: bool) -> str:
@@ -283,28 +299,76 @@ def _names_first_seen(rows: list[tuple[date, float, dict[str, Any]]]) -> list[st
     return names
 
 
+PLAN_WINDOW = 12  # payments the automatic plan amount looks at (what the sheet shows)
+
+ANSWER_NEW_PRICE = "new_price"
+ANSWER_ONE_OFF = "one_off"
+
+
+def price_level(amounts: list[float]) -> list[float]:
+    """The latest payments that still show one price (absolute, oldest first)."""
+    level: list[float] = []
+    for amount in reversed(amounts):
+        mag = abs(amount)
+        if level and max(*level, mag) > min(*level, mag) * STEADY_PRICE_SPREAD:
+            break
+        level.append(mag)
+    return level[::-1]
+
+
+def is_catch_up(amounts: list[float]) -> bool:
+    """The last payment is a doubled or catch-up instalment, no new price: it
+    is at least ``CATCH_UP_RATIO`` times the steady price before it. A second
+    payment at the new amount clears it."""
+    before = amounts[:-1]
+    if not before or not before[-1]:
+        return False
+    level = price_level(before)
+    if len(level) < 2 and len(level) < len(before):
+        return False  # amounts that always vary have no price
+    return abs(amounts[-1]) / abs(before[-1]) >= CATCH_UP_RATIO
+
+
+def _answered_amounts(
+    dates: list[date], amounts: list[float], override: dict[str, Any]
+) -> list[float]:
+    """The payments the automatic plan amount reads after the user answered a
+    price question: a one-off payment is left out; a new price starts at its
+    payment, counted twice so it is the steady price a later doubled
+    instalment is measured against."""
+    day, answer = override.get("price_reviewed"), override.get("price_answer")
+    paid = [(d.isoformat(), a) for d, a in zip(dates, amounts, strict=True)]
+    if not day or answer not in (ANSWER_NEW_PRICE, ANSWER_ONE_OFF):
+        return amounts
+    if answer == ANSWER_ONE_OFF:
+        return [a for d, a in paid if d != day] or amounts
+    since = [a for d, a in paid if d >= day]
+    return [since[0], *since] if since else amounts
+
+
 def _auto_amount(mags: list[float]) -> float:
-    """New price after a price step, else the median.
+    """New price after a price step, else the median, over the last year of payments.
 
     A step is two or more payments at the new amount, or one latest payment
     after a steady price that is no catch-up or double charge (below 1.8x).
-    Any other odd payment never moves the plan: the median ignores it.
+    Any other odd payment never moves the plan: the median since the latest
+    price (two equal payments in a row) ignores it.
     """
-    last = round(mags[-1], 2)
-    tail = 0
-    for m in reversed(mags):
-        if round(m, 2) != last:
-            break
-        tail += 1
-    before = mags[: len(mags) - tail]
-    if before:
-        base = statistics.median(before)
-        if tail >= 2 and round(base, 2) != last:
-            return last
-        steady = max(before) <= min(before) * STEADY_PRICE_SPREAD
-        if tail == 1 and steady and base and 0.5 < last / base < CATCH_UP_RATIO:
-            return last
-    return round(statistics.median(mags), 2)
+    mags = mags[-PLAN_WINDOW:]
+    paid = [round(m, 2) for m in mags]
+    if len(paid) >= 2 and paid[-1] == paid[-2]:
+        return paid[-1]
+    start = next((i for i in range(len(paid) - 1, 0, -1) if paid[i] == paid[i - 1]), None)
+    if start is None:
+        return round(statistics.median(mags), 2)
+    while start > 0 and paid[start - 1] == paid[start]:
+        start -= 1
+    base = mags[start:-1]
+    usual = statistics.median(base)
+    steady = max(base) <= min(base) * STEADY_PRICE_SPREAD
+    if steady and usual and 0.5 < mags[-1] / usual < CATCH_UP_RATIO:
+        return paid[-1]
+    return round(statistics.median(mags[start:]), 2)
 
 
 def plan_amount(
@@ -382,8 +446,10 @@ def _pauses(dates: list[date], interval: str, date_tol: int) -> tuple[int, int, 
 
 
 def _amounts_consistent(amounts: list[float], tolerance: float) -> bool:
-    """Stable within ``tolerance`` between payments, allowing one price step
-    and, in a longer history, one single outlier (a doubled instalment)."""
+    """Stable within ``tolerance`` between payments, allowing price steps
+    (every price but the latest paid at least ``MIN_BAND_OCCURRENCES`` times
+    when there are several) and, in a longer history, one single outlier (a
+    doubled instalment)."""
     if _steady(amounts, tolerance):
         return True
     if len(amounts) < 4:
@@ -399,10 +465,12 @@ def _steady(amounts: list[float], tolerance: float) -> bool:
     jumps = [i for i in range(1, len(mags)) if abs(mags[i] - mags[i - 1]) / mags[i - 1] > tolerance]
     if not jumps:
         return True
-    if len(jumps) > 1:
+    bounds = [0, *jumps, len(mags)]
+    levels = [mags[bounds[i] : bounds[i + 1]] for i in range(len(bounds) - 1)]
+    # a staircase is a price history only when each price was kept for a while
+    if len(jumps) > 1 and any(len(lv) < MIN_BAND_OCCURRENCES for lv in levels[:-1]):
         return False
-    after = mags[jumps[0] :]
-    return all(abs(a - after[-1]) / after[-1] <= tolerance for a in after)
+    return all(abs(a - lv[-1]) / lv[-1] <= tolerance for lv in levels[1:] for a in lv)
 
 
 def detect_series(
@@ -418,6 +486,7 @@ def detect_series(
     splits: dict[str, str] | None = None,
     assignments: dict[str, str] | None = None,
     external_ids: set[str] | frozenset[str] = frozenset(),
+    confirmed_ids: frozenset[str] | set[str] = frozenset(),
     _retry: bool = False,
 ) -> list[dict[str, Any]]:
     """Detect recurring series of any interval in booked transactions.
@@ -435,7 +504,8 @@ def detect_series(
     alive (``pending_since``), so a debit still pending at month end does not
     read as a missing payment (#115).
 
-    ``overrides`` maps a series id to ``{"plan_mode", "plan_fixed_amount"}``.
+    ``overrides`` maps a series id to ``{"plan_mode", "plan_fixed_amount",
+    "price_reviewed", "price_answer", "interval", "settlements"}``.
     Amounts in the result are in the bank sign (expense negative).
 
     Payees are grouped by their spelling-independent name, so a bank that
@@ -444,6 +514,9 @@ def detect_series(
     (see :func:`resolve_series_id`); each result carries its ``alias_key``.
     ``known_ids`` are ids that hold user data (stored contracts): a payee
     group that contains one of their spellings keeps that id.
+    ``confirmed_ids`` are the contracts the user confirmed or edited: one of
+    them is still listed when its payments no longer pass the strict test
+    (:func:`_relaxed_part`).
     """
     today = today or date.today()
     overrides = overrides or {}
@@ -508,19 +581,25 @@ def detect_series(
         name = names[-1]
         payee = alias_key(key, negative)
         parts = _series_parts(rows, date_tolerance_days, amount_tolerance, splits.get(payee))
+        if not parts and negative:
+            sid = resolve_series_id(key, names, negative, aliases, known)
+            if sid in confirmed_ids:
+                body, settle = split_settlements(rows) if canon in usage else (rows, [])
+                parts = _relaxed_part(body, (overrides.get(sid) or {}).get("interval"))
+                if parts and settle:
+                    pool[canon] = sorted([*pool[canon], *settle], key=lambda r: r[0])
         if not parts:
             continue
         in_parts = {id(r) for p in parts for r in p.rows}
         loose = [r for r in rows if id(r) not in in_parts]
         # a payee split by spelling: each spelling keeps its own settlements (QA #116)
-        mine = (lambda r: True) if key == canon else (lambda r: _row_name(r) == key)
+        mine = (lambda r: True) if key == canon else (lambda r, key=key: _row_name(r) == key)
         if negative:
             loose += [r for r in groups.get((canon, False), []) if mine(r)]
         own_pool = [r for r in pool.get(canon, []) if mine(r)] if negative else []
-        settle_rows = _settlements_per_part(parts, own_pool)
+        base = _base_index(parts, key, negative, aliases)
+        settle_rows = _settlements_per_part(parts, own_pool, base)
         claimed = claimed_by[canon]
-        # earliest payment keeps the payee id; same day -> the tag decides, not input order
-        base = min(range(len(parts)), key=lambda i: (parts[i].rows[0][0], parts[i].tag))
         used: set[str] = set()
         part_pending = _assign_pending(parts, pending.get((key, negative), []))
         for i, part in enumerate(parts):
@@ -534,10 +613,20 @@ def detect_series(
                 known=known,
                 used=used,
             )
+            if confirmed_ids and sid not in confirmed_ids:
+                theirs = {
+                    aliases.get(alias_key(key + t, negative))
+                    for other in parts
+                    if other is not part
+                    for t in (other.tag, *other.aka)
+                }
+                sid = (
+                    _stored_level_id(part, key, negative, aliases, confirmed_ids - used - theirs)
+                    or sid
+                )
             used.add(sid)
             keys = [alias_key(key, negative)] if i == base else []
-            if part.tag:
-                keys.append(alias_key(key + part.tag, negative))
+            keys += [alias_key(key + t, negative) for t in (part.tag, *part.aka) if t]
             if part.ref:
                 keys.append(_ref_alias_key(part.ref, negative))
             staged.append(
@@ -574,6 +663,7 @@ def detect_series(
             splits=splits,
             assignments={k: v for k, v in assignments.items() if v not in missing},
             external_ids=external_ids,
+            confirmed_ids=confirmed_ids,
             _retry=True,
         )
     staged = _apply_merges(
@@ -596,6 +686,7 @@ def detect_series(
             overrides,
             st["pending"],
             amount_tolerance,
+            st.get("streams"),
         )
         keys = st["keys"]
         series["alias_key"] = keys[0]
@@ -679,13 +770,53 @@ def _apply_assignments(staged, assigned):
     return staged
 
 
+def _merged_side_by_side(a, b, interval: str, date_tol: int, amount_tol: float) -> bool:
+    """Two merged streams run in parallel, also when both are too young for
+    :func:`_parallel`: the earlier one is still paid after the later one began,
+    at least twice or with both paid up to the same period. One shared period
+    at the same price after a longer history stays a switch."""
+    tol = min(date_tol, 2) if interval == "weekly" else date_tol
+    if _parallel(a, b, tol):
+        return True
+    old, new = sorted((a, b), key=lambda s: s[0][0])
+    later = [r[0] for r in old if (r[0] - new[0][0]).days > tol]
+    if not later or (later[0] - new[-1][0]).days > tol:
+        return False  # it stopped, or came back only after the other one ended
+    if len(later) >= 2:
+        return True
+    if (new[-1][0] - later[0]).days > INTERVALS[interval][0] + tol + 2:
+        return False
+    low, high = sorted(statistics.median(abs(r[1]) for r in s) for s in (old, new))
+    return len(old) < MIN_BAND_OCCURRENCES or high > low * (1 + amount_tol)
+
+
+def _add_stream(streams, rows, interval: str, date_tol: int, amount_tol: float) -> None:
+    """Add a merged series' payments: to the stream they continue (the closest
+    in amount), else as a stream of their own."""
+    typical = statistics.median(abs(r[1]) for r in rows)
+    free = [
+        i
+        for i, s in enumerate(streams)
+        if not _merged_side_by_side(s, rows, interval, date_tol, amount_tol)
+    ]
+    if not free:
+        streams.append(list(rows))
+        return
+    best = min(free, key=lambda i: abs(statistics.median(abs(r[1]) for r in streams[i]) - typical))
+    streams[best] = sorted([*streams[best], *rows], key=lambda r: r[0])
+
+
 def _apply_merges(
     staged, merges: dict[str, list[str]], date_tol: int, amount_tol: float, overrides=None
 ):
     """Move the payments of every merge source into its target, with its
     settlements: keyword ones, its loose bookings and the keys assigned by
     hand (stored on the source or via an assignment). A merge whose target is
-    not detected right now changes nothing."""
+    not detected right now changes nothing.
+
+    A source that continues the target (a switch of bank or payment way)
+    becomes one stream with it; one that runs beside it stays a stream of its
+    own (``streams``), so the merged contract costs the sum of both."""
     overrides = overrides or {}
     if not merges:
         return staged
@@ -702,8 +833,11 @@ def _apply_merges(
             if src["negative"] != tgt["negative"]:  # the API refuses this (merge_sign_mismatch)
                 _LOGGER.warning("Skipping a stored merge of an expense and an income series")
                 continue
+            streams = tgt.setdefault("streams", [tgt["part"].rows])
+            _add_stream(streams, src["part"].rows, src["part"].interval, date_tol, amount_tol)
             rows = sorted([*tgt["part"].rows, *src["part"].rows], key=lambda r: r[0])
-            found = _as_series(rows, date_tol, amount_tol)
+            # parallel streams mix their dates: the target's rhythm stays
+            found = _as_series(rows, date_tol, amount_tol) if len(streams) == 1 else None
             interval = found[1] if found else tgt["part"].interval
             tgt["part"] = _Part(rows, interval, tgt["part"].tag, tgt["part"].ref)
             tgt["pending"] += src["pending"]
@@ -791,22 +925,39 @@ def _ref_alias_key(ref: str, negative: bool) -> str:
 class _Part:
     """One series inside a payee group."""
 
-    __slots__ = ("interval", "ref", "rows", "tag")
+    __slots__ = ("account", "aka", "interval", "newborn", "ref", "rows", "tag")
 
     def __init__(self, rows, interval: str, tag: str = "", ref: str = "") -> None:
         self.rows = rows
         self.interval = interval
-        self.tag = tag  # "" for the whole group, else "#<ref hash>" / "~<band hash>"
+        # "" for the whole group, else "#<ref hash>" / "~<band hash>" / "@<account hash>" / "=<n>"
+        self.tag = tag
         self.ref = ref
+        self.account = ""  # account key when the payee was split by account
+        # split off a series that stood alone before (see _adopt)
+        self.newborn = False  # the new stream: never takes the old series' id
+        self.aka: tuple[str, ...] = ()  # the old series: the tag the split would have given it
+
+
+def _one_per_day(rows):
+    """One row of each day, the closest in amount to the day before (the first
+    row on the first day): same-day duplicates carry no interval information,
+    and which of them comes first in the ledger is chance."""
+    dedup: list[tuple[date, float, dict[str, Any]]] = []
+    for row in rows:
+        if dedup and dedup[-1][0] == row[0]:
+            if len(dedup) > 1:
+                before = abs(dedup[-2][1])
+                if abs(abs(row[1]) - before) < abs(abs(dedup[-1][1]) - before):
+                    dedup[-1] = row
+            continue
+        dedup.append(row)
+    return dedup
 
 
 def _as_series(rows, date_tol: int, amount_tol: float):
     """``(deduplicated rows, interval)`` when ``rows`` form a series, else None."""
-    dedup: list[tuple[date, float, dict[str, Any]]] = []
-    for row in rows:  # same-day duplicates carry no interval information
-        if dedup and dedup[-1][0] == row[0]:
-            continue
-        dedup.append(row)
+    dedup = _one_per_day(rows)
     if len(dedup) < 2:
         return None
     amounts = [r[1] for r in dedup]
@@ -815,6 +966,83 @@ def _as_series(rows, date_tol: int, amount_tol: float):
     if interval is None or not _amounts_consistent(amounts, amount_tol):
         return None
     return dedup, interval
+
+
+BROKEN_MIN_PAYMENTS = 5  # regular payments a broken history must still show
+
+
+def _broken_series(rows, date_tol: int, amount_tol: float):
+    """Like :func:`_as_series` for a history with gaps of any length: a moved
+    debit day, a long break, an import that ends before the live data starts.
+
+    The last resort after the whole group and its amount bands. The rows are
+    cut wherever a gap is not one period; runs that keep the rhythm strictly
+    must hold two thirds of all payments and ``BROKEN_MIN_PAYMENTS``, which
+    randomly spaced purchases at one price do not. All rows belong to the series then, so the payment after
+    the gap keeps it alive at once.
+    """
+    dedup = _one_per_day(rows)
+    if len(dedup) < BROKEN_MIN_PAYMENTS or not _amounts_consistent(
+        [r[1] for r in dedup], amount_tol
+    ):
+        return None
+    gaps = [(dedup[i][0] - dedup[i - 1][0]).days for i in range(1, len(dedup))]
+    med = statistics.median(gaps)
+    for interval, (nominal, _per_year, _min_occ) in INTERVALS.items():
+        weekly = interval == "weekly"
+        tol = min(date_tol, 2) if weekly else date_tol + 2
+        if abs(med - nominal) > tol:
+            continue
+        runs = [[dedup[0]]]
+        for gap, row in zip(gaps, dedup[1:], strict=True):
+            if _gap_periods(gap, nominal, tol, False) == 1:
+                runs[-1].append(row)
+            else:
+                runs.append([row])
+        kept = 0
+        for run in runs:
+            found = _as_series(run, date_tol, amount_tol)
+            regular = _band_is_regular(run, interval, min(date_tol, 2) if weekly else date_tol)
+            if found and found[1] == interval and regular:
+                kept += len(run)
+        enough = kept >= BROKEN_MIN_PAYMENTS and kept * 3 >= len(dedup) * 2
+        return (dedup, interval) if enough else None
+    return None
+
+
+RELAXED_DATE_TOLERANCE_DAYS = 20
+RELAXED_AMOUNT_TOLERANCE = 1.0
+
+
+def _relaxed_part(rows, interval: str | None) -> list[_Part]:
+    """The series of a contract the user confirmed, though its payments no
+    longer pass the strict test: one late debit or an unusual amount must not
+    take a confirmed contract with its terms off the page.
+
+    Only when the rows still read as one stream: every amount near the median
+    and no more payments than the rhythm allows. ``interval`` is the rhythm
+    the user set, if any. Never the amount bands - a confirmed subscription
+    must not absorb the other purchases at the same shop.
+
+    Known limit: only a payee's own series is rescued, not one that is a
+    reference or amount part of a split payee.
+    """
+    dedup = _one_per_day(
+        [r for r in rows if not _FINITE_INSTALMENT.search(remittance_text(r[2]))]
+    )
+    if len(dedup) < 2:
+        return []
+    mid = statistics.median(abs(r[1]) for r in dedup)
+    if any(not mid / 2 <= abs(r[1]) <= mid * 2 for r in dedup):
+        return []
+    found = _as_series(dedup, RELAXED_DATE_TOLERANCE_DAYS, RELAXED_AMOUNT_TOLERANCE)
+    rhythm = found[1] if found else interval
+    if rhythm not in INTERVALS:
+        return []
+    span = (dedup[-1][0] - dedup[0][0]).days
+    if len(dedup) > span / INTERVALS[rhythm][0] + 2:
+        return []
+    return [_Part(dedup, rhythm)]
 
 
 def _amount_bands(rows, tolerance: float):
@@ -835,10 +1063,27 @@ def _amount_bands(rows, tolerance: float):
 
 
 def _whole_or_bands(rows, date_tol: int, amount_tol: float, tag: str = "", ref: str = ""):
+    """The series in ``rows``: all of them, else streams by account, amount
+    bands, or (last) one series with a broken rhythm."""
     whole = _as_series(rows, date_tol, amount_tol)
     if whole:
-        return [_Part(whole[0], whole[1], tag, ref)]
+        one = [_Part(whole[0], whole[1], tag, ref)]
+        if not _repeats_by_day(rows):
+            return one
+        return _adopt(one, _side_by_side(rows, whole[0], date_tol, amount_tol, tag)) or one
     plain = [r for r in rows if not _FINITE_INSTALMENT.search(remittance_text(r[2]))]
+    parts = _band_parts(plain, date_tol, amount_tol, tag)
+    by_account = _account_parts(rows, date_tol, amount_tol, tag)
+    if _covered(by_account) > _covered(parts):
+        return _adopt(parts, by_account)
+    if not parts:
+        broken = _broken_series(plain, date_tol, amount_tol)
+        if broken:
+            return [_Part(broken[0], broken[1], tag, ref)]
+    return parts
+
+
+def _band_parts(plain, date_tol: int, amount_tol: float, tag: str) -> list[_Part]:
     found = [
         _as_series(band, date_tol, amount_tol) for band in _amount_bands(plain, BAND_TOLERANCE)
     ]
@@ -848,10 +1093,138 @@ def _whole_or_bands(rows, date_tol: int, amount_tol: float, tag: str = "", ref: 
     )
     parts = []
     for rows_, interval in _join_successors(streams, date_tol, amount_tol):
-        mid = statistics.median(abs(r[1]) for r in rows_[:MIN_BAND_OCCURRENCES])
         # a band never claims the reference: two bands would fight over it
-        parts.append(_Part(rows_, interval, f"{tag}~{_digest(f'{mid:.2f}')}"))
+        parts.append(_Part(rows_, interval, _band_tag(rows_, tag)))
     return parts
+
+
+def _band_tag(rows, tag: str) -> str:
+    mid = statistics.median(abs(r[1]) for r in rows[:MIN_BAND_OCCURRENCES])
+    return f"{tag}~{_digest(f'{mid:.2f}')}"
+
+
+# Two contracts with one payee: :func:`_as_series` keeps one booking a day and
+# knows no accounts, so a second contract on the same day or a second person's
+# debit from another account would be lost or break the rhythm.
+
+
+def _repeats_by_day(rows) -> bool:
+    """From the first to the last day with two or more bookings most days carry
+    them - more than a stray double charge. The days before and after do not
+    count: the second contract may have started later or ended earlier."""
+    counts: dict[date, int] = defaultdict(int)
+    for row in rows:
+        counts[row[0]] += 1
+    days = sorted(counts)
+    repeated = [i for i, day in enumerate(days) if counts[day] > 1]
+    if len(repeated) < MIN_BAND_OCCURRENCES:
+        return False
+    return len(repeated) * 2 >= repeated[-1] - repeated[0] + 1
+
+
+def _side_by_side(rows, kept, date_tol: int, amount_tol: float, tag: str) -> list[_Part]:
+    """The parallel contracts behind same-day bookings: one per amount or per
+    account, whichever explains more payments, else (equal amounts on one
+    account) the first and the second booking of each day. ``kept`` are the
+    rows :func:`_as_series` read. Fewer than two -> []."""
+    plain = [r for r in rows if not _FINITE_INSTALMENT.search(remittance_text(r[2]))]
+    bands = _band_parts(plain, date_tol, amount_tol, tag)
+    if not _any_parallel([p.rows for p in bands]):
+        bands = []
+    by_account = _account_parts(rows, date_tol, amount_tol, tag)
+    if bands or by_account:
+        return by_account if _covered(by_account) > _covered(bands) else bands
+    amount_of = {r[0]: abs(r[1]) for r in kept}
+    by_day: dict[date, list[tuple[date, float, dict[str, Any]]]] = defaultdict(list)
+    for row in rows:
+        if abs(abs(row[1]) - amount_of[row[0]]) <= amount_of[row[0]] * BAND_TOLERANCE:
+            by_day[row[0]].append(row)
+    streams: dict[int, list[tuple[date, float, dict[str, Any]]]] = defaultdict(list)
+    for day in sorted(by_day):  # never by input order: the ids must not depend on it
+        same = sorted(by_day[day], key=lambda r: (abs(r[1]), str(r[2].get("_ledger_id") or "")))
+        for n, row in enumerate(same, 1):
+            streams[n].append(row)
+    parts = []
+    for n, rs in streams.items():
+        found = _as_series(rs, date_tol, amount_tol)
+        if found and _band_is_regular(found[0], found[1], date_tol):
+            parts.append(_Part(found[0], found[1], f"{tag}={n}"))
+    return parts if _any_parallel([p.rows for p in parts]) else []
+
+
+def _covered(parts: list[_Part]) -> int:
+    return sum(len(p.rows) for p in parts)
+
+
+def _account_parts(rows, date_tol: int, amount_tol: float, tag: str) -> list[_Part]:
+    """One payee paid from several accounts at the same time (two persons'
+    gym). A contract that moved to another account does not run in parallel
+    and stays one series -> []."""
+    by_account: dict[str, list[tuple[date, float, dict[str, Any]]]] = defaultdict(list)
+    for row in rows:
+        by_account[str(row[2].get("_account_key") or "")].append(row)
+    if len(by_account) < 2:
+        return []
+    parts: list[_Part] = []
+    for account in sorted(by_account):
+        own = _whole_or_bands(
+            by_account[account], date_tol, amount_tol, f"{tag}@{_digest(account)}"
+        )
+        for part in own:
+            if _band_is_regular(part.rows, part.interval, date_tol):
+                part.account = account
+                parts.append(part)
+    crosses = any(
+        a.account != b.account and _parallel(a.rows, b.rows) for a in parts for b in parts
+    )
+    if not crosses:
+        return []
+    # the same streams may come out as amount bands next time: remember those tags too
+    bands = [_band_tag(p.rows, tag) for p in parts]
+    own_bands = [_band_tag(p.rows, f"{tag}@{_digest(p.account)}") for p in parts]
+    for i, part in enumerate(parts):
+        more = [t[i] for t in (own_bands, bands) if t.count(t[i]) == 1]
+        part.aka = tuple(dict.fromkeys(t for t in (*part.aka, *more) if t != part.tag))
+    return parts
+
+
+def _adopt(old: list[_Part], new: list[_Part]) -> list[_Part]:
+    """Split ``old`` into ``new`` without moving the user's data: the new part
+    that holds an old part's first payment (else the earliest that shares any)
+    keeps its tag (so its id and the stored contract), every other one is a
+    newborn with an id of its own. Shared payments are not counted: on a day
+    with two bookings the old part held either one, by input order."""
+    if not old or not new:
+        return new
+    for part in new:
+        part.newborn = True
+    for was in old:
+        mine = {id(r) for r in was.rows}
+        first = id(was.rows[0])
+        heirs = [p for p in new if p.newborn and any(id(r) in mine for r in p.rows)]
+        if not heirs:
+            continue
+        order = [(all(id(r) != first for r in p.rows), p.rows[0][0], p.tag) for p in heirs]
+        heir = heirs[order.index(min(order))]
+        heir.newborn = False
+        if heir.tag != was.tag:
+            heir.aka = (*heir.aka, heir.tag)
+        heir.tag, heir.ref = was.tag, was.ref
+    return new
+
+
+def _base_index(parts: list[_Part], canonical: str, negative: bool, aliases: dict[str, str]) -> int:
+    """Which part keeps the payee's own id: the earliest one, never a newborn;
+    same day -> the tag decides, not input order. A payee split by account or
+    by same-day bookings keeps the part that was remembered for it."""
+    mine = aliases.get(alias_key(canonical, negative))
+    if mine and any(p.newborn or p.aka or p.account for p in parts):
+        for i, p in enumerate(parts):
+            tags = [t for t in (p.tag, *p.aka) if t]
+            if any(aliases.get(alias_key(canonical + t, negative)) == mine for t in tags):
+                return i
+    order = [(p.newborn, p.rows[0][0], p.tag) for p in parts]
+    return order.index(min(order))
 
 
 def _band_is_regular(rows, interval: str, date_tol: int) -> bool:
@@ -868,17 +1241,25 @@ def _band_is_regular(rows, interval: str, date_tol: int) -> bool:
 
 def _join_successors(streams, date_tol: int, amount_tol: float):
     """Join a band that continues where an earlier one stopped (a price step
-    beside a one-off purchase splits a series into two bands)."""
-    joined: list = []
-    for rows_, interval in streams:
-        if joined and joined[-1][1] == interval and rows_[0][0] > joined[-1][0][-1][0]:
-            gap = (rows_[0][0] - joined[-1][0][-1][0]).days
-            merged = _as_series(joined[-1][0] + rows_, date_tol, amount_tol)
-            if gap <= INTERVALS[interval][0] + date_tol + 2 and merged:
-                joined[-1] = merged
-                continue
-        joined.append((rows_, interval))
-    return joined
+    beside a one-off purchase splits a series into two bands). With several
+    contracts side by side the smallest price step goes first."""
+    joined = list(streams)
+    while True:
+        fits = []
+        for i, (earlier, rhythm) in enumerate(joined):
+            for j, (later, interval) in enumerate(joined):
+                gap = (later[0][0] - earlier[-1][0]).days
+                if rhythm != interval or not 0 < gap <= INTERVALS[interval][0] + date_tol + 2:
+                    continue
+                merged = _as_series(earlier + later, date_tol, amount_tol)
+                if merged:
+                    old, new = abs(earlier[-1][1]), abs(later[0][1])
+                    fits.append((max(old, new) / min(old, new), i, j, merged))
+        if not fits:
+            return joined
+        _step, i, j, merged = min(fits, key=lambda x: x[:3])
+        joined[i] = merged
+        del joined[j]
 
 
 SPLIT_REFERENCE = "reference"
@@ -906,8 +1287,7 @@ def _forced_parts(rows, by_ref, date_tol: int, amount_tol: float, force: str) ->
     for band in _amount_bands(plain, BAND_TOLERANCE):
         found = _as_series(band, date_tol, amount_tol)
         if found:
-            mid = statistics.median(abs(r[1]) for r in found[0][:MIN_BAND_OCCURRENCES])
-            parts.append(_Part(found[0], found[1], f"~{_digest(f'{mid:.2f}')}"))
+            parts.append(_Part(found[0], found[1], _band_tag(found[0], "")))
     return parts if len(parts) >= 2 else []
 
 
@@ -923,7 +1303,10 @@ def _series_parts(rows, date_tol: int, amount_tol: float, force: str | None = No
             return forced
     # only a reference whose payments are a series of their own is a contract
     recurring = {
-        ref: rs for ref, rs in by_ref.items() if ref and _as_series(rs, date_tol, amount_tol)
+        ref: rs
+        for ref, rs in by_ref.items()
+        if ref
+        and (_as_series(rs, date_tol, amount_tol) or _broken_series(rs, date_tol, amount_tol))
     }
     if len(recurring) >= 2 and _run_in_parallel(list(recurring.values())):
         parts: list[_Part] = []
@@ -938,12 +1321,11 @@ def _series_parts(rows, date_tol: int, amount_tol: float, force: str | None = No
     return _whole_or_bands(rows, date_tol, amount_tol, ref=single_ref)
 
 
-def _settlements_per_part(parts, pool):
+def _settlements_per_part(parts, pool, base: int):
     """Keyword settlements per part: by contract reference, the rest to the
-    earliest part (the payee's own series)."""
+    part ``base`` (the payee's own series)."""
     out: list[list[tuple[date, float, dict[str, Any]]]] = [[] for _ in parts]
     refs = {p.ref: i for i, p in enumerate(parts) if p.ref}
-    base = min(range(len(parts)), key=lambda i: (parts[i].rows[0][0], parts[i].tag))
     for row in pool:
         out[refs.get(contract_reference(remittance_text(row[2])), base)].append(row)
     return out
@@ -953,6 +1335,21 @@ def _run_in_parallel(streams) -> bool:
     """Two of the date-sorted ``streams`` overlap in time."""
     spans = sorted((s[0][0], s[-1][0]) for s in streams)
     return any(spans[i][0] <= spans[i - 1][1] for i in range(1, len(spans)))
+
+
+def _parallel(a, b, tol: int = 0) -> bool:
+    """Two date-sorted streams run side by side: at least two payments of each
+    fall into the time both cover (``tol`` days wider). One shared period is a
+    switch (a new bank account, PayPal to direct debit), not a second contract."""
+    slack = timedelta(days=tol)
+    lo, hi = max(a[0][0], b[0][0]) - slack, min(a[-1][0], b[-1][0]) + slack
+    return all(sum(1 for r in rows if lo <= r[0] <= hi) >= 2 for rows in (a, b))
+
+
+def _any_parallel(streams) -> bool:
+    return any(
+        _parallel(streams[i], streams[j]) for i in range(len(streams)) for j in range(i)
+    )
 
 
 def _part_id(
@@ -973,6 +1370,7 @@ def _part_id(
         candidates.append(aliases.get(_ref_alias_key(part.ref, negative)))
     if part.tag:
         candidates.append(aliases.get(alias_key(canonical + part.tag, negative)))
+    candidates += [aliases.get(alias_key(canonical + t, negative)) for t in part.aka]
     if is_base:
         candidates.append(resolve_series_id(canonical, names, negative, aliases, known))
     for sid in candidates:
@@ -984,6 +1382,31 @@ def _part_id(
         n += 1
         sid = series_id(f"{names[0]} {part.tag or part.ref} {n}", negative)
     return sid
+
+
+def _stored_level_id(
+    part: _Part,
+    canonical: str,
+    negative: bool,
+    aliases: dict[str, str],
+    stored: set[str] | frozenset[str],
+) -> str | None:
+    """The id a later price of this series had while it still counted as a
+    contract of its own, when the user stored something under it: a series
+    that is joined up now must not drop what the user knows about it."""
+    level: list[Any] = []
+    levels = [level]
+    for row in part.rows:
+        if level and abs(abs(row[1]) - abs(level[0][1])) > abs(level[0][1]) * BAND_TOLERANCE:
+            level = []
+            levels.append(level)
+        level.append(row)
+    for rows in reversed(levels[1:]):  # the latest price is the contract the user sees
+        for prefix in dict.fromkeys((part.tag.split("~")[0], "")):
+            sid = aliases.get(alias_key(canonical + _band_tag(rows, prefix), negative))
+            if sid in stored:
+                return sid
+    return None
 
 
 def _most_common_value(values: list[Any], default: Any) -> Any:
@@ -1005,37 +1428,70 @@ def _build_series(
     overrides: dict[str, dict[str, Any]],
     pending: Any = (),
     amount_tol: float = SERIES_AMOUNT_TOLERANCE,
+    streams: Any = None,
 ) -> dict[str, Any]:
+    """One series. ``streams`` (two or more) are the payment streams of a
+    merged contract that run in parallel: it costs the sum of those that have
+    not ended."""
     nominal, per_year, _ = INTERVALS[interval]
     dates = [r[0] for r in rows]
     amounts = [r[1] for r in rows]
     ov = overrides.get(sid, {})
     mode = ov.get("plan_mode") if ov.get("plan_mode") in PLAN_MODES else PLAN_MODE_AUTO
     fixed = ov.get("plan_fixed_amount")
-    plan = plan_amount(amounts, mode, fixed)
-
-    expected = _add_period(dates[-1], interval)
-    alive = _pending_alive(
-        dates[-1], expected, pending, plan, nominal, amount_tol, today, date_tol
-    )
-    last_day = alive or dates[-1]
-    next_expected = _add_period(last_day, interval)
-    pauses, pauses_recent, longest = _pauses(dates, interval, date_tol)
-    # A series that paused before may pause again as long as it did then.
-    slack = (longest - 1) * nominal if pauses_recent else 0
-    overdue = (today - next_expected).days - slack
-    if overdue > 2 * nominal:
-        status = STATUS_ENDED
-    elif overdue > date_tol:
-        status = STATUS_MISSING
+    if streams and len(streams) >= 2:
+        runs = [([r[0] for r in s], [r[1] for r in s]) for s in streams]
+        live = [
+            run
+            for run in runs
+            if _overdue_days(run[0][-1], _pauses(run[0], interval, date_tol), interval, today)
+            <= ended_after_days(nominal)
+        ] or runs
     else:
-        status = STATUS_ACTIVE
+        runs = live = [(dates, amounts)]
+
+    def planned(run) -> float:
+        paid = _answered_amounts(*run, ov) if mode == PLAN_MODE_AUTO else run[1]
+        return plan_amount(paid, mode, fixed if len(runs) == 1 else None)
+
+    plans = [planned(run) for run in live]
+    plan = round(sum(plans), 2)
+    if mode == PLAN_MODE_FIXED and fixed is not None:
+        plan = plan_amount(amounts, mode, fixed)  # the user's total for all streams
+
+    hits = [
+        _pending_alive(
+            run[0][-1],
+            _add_period(run[0][-1], interval),
+            pending,
+            amount,
+            nominal,
+            amount_tol,
+            today,
+            date_tol,
+        )
+        for run, amount in zip(live, plans, strict=True)
+    ]
+    alive = max((h for h in hits if h), default=None)
+    last_day = max(alive, dates[-1]) if alive else dates[-1]
+    next_expected = _add_period(last_day, interval)
+    by_run = [_pauses(run[0], interval, date_tol) for run in live]
+    pauses = sum(p[0] for p in by_run)
+    pauses_recent = max(p[1] for p in by_run)
+    longest = max(p[2] for p in by_run)
+    overdue = _overdue_days(last_day, (pauses, pauses_recent, longest), interval, today)
+    status = overdue_status(overdue, nominal, date_tol)
 
     sign = -1.0 if negative else 1.0
     price_change = None
-    step = _price_step(dates, amounts, today)
-    if step is not None:
-        prev, last, day = step
+    steps = []
+    for n, run in enumerate(live):
+        step = _price_step(*run, today)
+        if step is not None:  # one stream's step moves the price of the whole contract
+            rest = sum(round(abs(o[1][-1]), 2) for i, o in enumerate(live) if i != n)
+            steps.append((step[0] + rest, step[1] + rest, step[2]))
+    if steps:
+        prev, last, day = max(steps, key=lambda x: x[2])
         price_change = {
             "previous": round(sign * prev, 2),
             "last": round(sign * last, 2),
@@ -1063,6 +1519,16 @@ def _build_series(
         "previous_amount": round(amounts[-2], 2) if len(amounts) >= 2 else None,
         "amounts": [round(a, 2) for a in amounts[-12:]],
         "dates": [d.isoformat() for d in dates[-12:]],
+        # parallel streams of a merged contract, each priced on its own ([] = one stream)
+        "streams": [
+            {
+                "amounts": [round(a, 2) for a in run[1][-12:]],
+                "dates": [d.isoformat() for d in run[0][-12:]],
+            }
+            for run in live
+        ]
+        if len(runs) > 1
+        else [],
         "next_expected": next_expected.isoformat(),
         "expected_amount": round(sign * plan, 2),
         "plan_mode": mode,
@@ -1089,6 +1555,16 @@ def _build_series(
     }
 
 
+def _overdue_days(
+    last: date, pauses: tuple[int, int, int], interval: str, today: date
+) -> int:
+    """Days the next payment after ``last`` is late (negative: not due yet).
+    A series that paused before may pause again as long as it did then."""
+    _total, recent, longest = pauses
+    slack = (longest - 1) * INTERVALS[interval][0] if recent else 0
+    return (today - _add_period(last, interval)).days - slack
+
+
 PRICE_STEP_MAX_AGE_DAYS = 365
 
 
@@ -1106,13 +1582,17 @@ def _price_step(
     if len(mags) < 2:
         return None
     if mags[-1] != mags[-2]:
+        if len(mags) >= 3 and mags[-3] == mags[-1] and mags[-2] >= mags[-1] * CATCH_UP_RATIO:
+            return None  # back to the usual price after one doubled instalment
         return mags[-2], mags[-1], dates[-1]
     i = len(mags) - 1
     while i > 0 and mags[i - 1] == mags[-1]:
         i -= 1
     if i == 0 or (i >= 2 and mags[i - 2] != mags[i - 1]):
         return None
-    if (today - dates[i]).days > PRICE_STEP_MAX_AGE_DAYS:
+    # a doubled price only counts once it is paid again: for a yearly contract a year later
+    doubled = i == len(mags) - 2 and mags[-1] >= mags[i - 1] * CATCH_UP_RATIO
+    if (today - dates[-1 if doubled else i]).days > PRICE_STEP_MAX_AGE_DAYS:
         return None
     return mags[i - 1], mags[-1], dates[i]
 
@@ -1122,8 +1602,9 @@ PENDING_MAX_AGE_DAYS = 14  # a debit pending longer was most likely dropped by t
 
 def _assign_pending(parts, pending):
     """Pending debits per part of one payee (#115, QA): a debit carrying a
-    contract reference goes to the part with that reference; otherwise to the
-    part whose amounts it is closest to. A tie means the debit cannot tell the
+    contract reference goes to the part with that reference, one of a payee
+    split by account to a part of its account; otherwise to the part whose
+    amounts it is closest to. A tie means the debit cannot tell the
     parts apart and proves nothing."""
     out: list[list[tuple[date, float, dict[str, Any]]]] = [[] for _ in parts]
     if len(parts) == 1:
@@ -1132,6 +1613,8 @@ def _assign_pending(parts, pending):
     for row in pending:
         ref = contract_reference(remittance_text(row[2]))
         pool = [i for i, p in enumerate(parts) if ref and p.ref == ref] or list(range(len(parts)))
+        account = str(row[2].get("_account_key") or "")
+        pool = [i for i in pool if account and parts[i].account == account] or pool
         typical = {i: statistics.median(abs(r[1]) for r in parts[i].rows) for i in pool}
         dist = {i: abs(abs(row[1]) - typical[i]) for i in pool}
         best = min(dist.values())
@@ -1177,6 +1660,19 @@ def add_months(day: date, months: int) -> date:
     month = month0 + 1
     first_next = date(year + (month == 12), month % 12 + 1, 1)
     return date(year, month, min(day.day, (first_next - timedelta(days=1)).day))
+
+
+def pattern_alive(pattern: dict[str, Any], today: date) -> bool:
+    """Whether a monthly pattern of :func:`detect_recurring` still runs.
+
+    It keeps every payee that ever came monthly; one not seen for a month and
+    a half has stopped. A pattern without a date counts as running.
+    """
+    try:
+        last = date.fromisoformat(str(pattern.get("last_seen") or "")[:10])
+    except ValueError:
+        return True
+    return (today - last).days <= PATTERN_ALIVE_DAYS
 
 
 def add_period(start: date, interval: str) -> date:

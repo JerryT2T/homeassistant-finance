@@ -74,8 +74,45 @@ def test_drop_removes_week_carry_from_balance_and_week_status() -> None:
     assert dropped["carry_decision"] == "drop"
     ws = week_status([pot], [_b(2, 50.0)], CYCLE, today)
     assert ws["carry_over"] == pytest.approx(ws_base["carry_over"] - 70.0)
-    pot.carry_decisions = {"2026-04-06": "drop"}  # another week: no effect
-    assert pot_status(pot, [_b(2, 50.0)], CYCLE, today)["balance"] == base["balance"]
+
+
+def test_a_dropped_carry_stays_dropped_for_the_rest_of_the_cycle() -> None:
+    pot, today, spent = _pot(), date(2026, 4, 15), [_b(2, 20.0)]  # week starts 13th
+    base = pot_status(pot, spent, CYCLE, today)
+    ws_base = week_status([pot], spent, CYCLE, today)
+    assert base["carry_in_week"] == 100.0  # 12 days x 10 - 20
+    pot.carry_decisions = {"2026-04-06": "drop"}  # 5 days x 10 - 20 = 30 dropped
+    later = pot_status(pot, spent, CYCLE, today)
+    assert later["balance"] == pytest.approx(base["balance"] - 30.0)
+    assert later["carry_in_week"] == 70.0  # the dropped 30 are not offered again
+    assert later["carry_decision"] is None
+    ws = week_status([pot], spent, CYCLE, today)
+    assert ws["carry_over"] == pytest.approx(ws_base["carry_over"] - 30.0)
+
+    # Taking the next carry over does not bring the dropped one back.
+    pot.carry_decisions["2026-04-13"] = "accept"
+    assert pot_status(pot, spent, CYCLE, today)["balance"] == later["balance"]
+    # Dropping that one too: the amount shown excludes the first drop.
+    pot.carry_decisions["2026-04-13"] = "drop"
+    both = pot_status(pot, spent, CYCLE, today)
+    assert both["carry_in_week"] == 70.0
+    assert both["balance"] == pytest.approx(base["balance"] - 100.0)
+
+
+def test_a_dropped_overspend_is_no_debt_the_next_week() -> None:
+    pot, today, spent = _pot(), date(2026, 4, 15), [_b(2, 90.0)]
+    pot.carry_decisions = {"2026-04-06": "drop"}  # 50 - 90 = -40 dropped
+    out = pot_status(pot, spent, CYCLE, today)
+    assert out["carry_in_week"] == 70.0 and out["balance"] == 100.0  # 10 days x 10
+
+
+def test_a_drop_outside_the_elapsed_cycle_has_no_effect() -> None:
+    pot, today, spent = _pot(), date(2026, 4, 15), [_b(2, 20.0)]
+    base, ws_base = pot_status(pot, spent, CYCLE, today), week_status([pot], spent, CYCLE, today)
+    for monday in ("2026-03-30", "2026-04-20"):  # before the cycle, after this week
+        pot.carry_decisions = {monday: "drop"}
+        assert pot_status(pot, spent, CYCLE, today) == base
+        assert week_status([pot], spent, CYCLE, today) == ws_base
 
 
 def test_dropped_carry_reaches_the_home_row() -> None:

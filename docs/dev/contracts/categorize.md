@@ -7,10 +7,21 @@ ids, counters; never amounts, IBANs or dates).
 ## Categorisation chain (per booking, derived from the ledger)
 
 1. one-off booking answer (`reach: "booking"`) ->
-2. learned merchant (`reach: "merchant"`) ->
-3. keyword rules (`const.CATEGORIZATION_RULES` + `categorizer.EXTRA_RULES`) ->
-4. positive amount -> `income` ->
-5. `other`.
+2. learned merchant (`reach: "merchant"`); a learned *expense* category steps back for a
+   credit whose own words are income ("Gehalt", "Krankengeld"; its text, not the payee's
+   name), any other credit, a refund above all, nets in it ->
+3. own account (`own_accounts`) -> `transfers` ->
+4. for a credit: income words, then a refund (`income_refund`) ->
+5. keyword rules (`const.CATEGORIZATION_RULES` + `categorizer.EXTRA_RULES`) ->
+6. "Umbuchung" / "Übertrag" / "Transfer" in the text -> `transfers`
+   (`categorizer._says_transfer`; the word alone does not decide) ->
+7. positive amount -> an income area ->
+8. `other`.
+
+Rules read the text through `text_norm.fold` (lower case, umlauts as digraphs); a card
+payment's "Name/City" is read without the city and with and without its dots. Keywords match
+inside German compounds on purpose; the ones that hit unrelated words have a pattern in
+`categorizer._PATTERNS`.
 
 New category ids produced only by keyword rules / answers: `shopping`, `health`,
 `leisure` (not in `DEFAULT_CATEGORIES`, so no budget-limit entities exist for
@@ -50,6 +61,10 @@ Household-cycle view. Response:
 }
 ```
 
+A booking that names no merchant (a PayPal line with only a number) is a card of its own:
+`kind: "booking"`, `id: "booking:<account_key>|<ledger_id>"`, `merchant` its counterparty and
+text. It only takes `reach: "booking"`.
+
 `id` is the stable merchant key; `total` is the absolute euro sum of the open
 bookings; `dates` holds up to 3 newest booking dates; `suggested` is the top 3
 categories (most-taught first, padded with defaults).
@@ -74,4 +89,4 @@ Every 30th answered question sets `point_awarded: true` and fires the HA event
 
 ## AI pass (opt-in)
 
-After a reprocess/derive or a successful import, `QuestionsMixin.schedule_ai_categorization()` starts one background task (never from a GET). If `ai_opt_in` is set and a provider is usable (HA AI Task / configured conversation agent, or an own key), booked expenses still in `other` (outside transfer chains, not own-name) whose merchant is neither in the AI cache nor in merchant memory are sent highest euro impact first as merchant + remittance only (sanitised, never amount/IBAN/date), until the monthly cap (`ai_provider.spend_call`) is reached. A valid category is learned as a merchant-memory entry with `source: "ai"`; a user answer replaces it, the AI never replaces a user rule. A failed or unparseable answer is not retried in the same session. One re-derive follows.
+After a reprocess/derive or a successful import, `QuestionsMixin.schedule_ai_categorization()` starts one background task (never from a GET). If the `categorize` consent is granted (read again before every call) and a provider is usable (HA AI Task, a configured conversation agent without device control, or an own key), booked expenses still in `other` (outside transfer chains, not own-name) whose merchant is neither in the AI cache nor in merchant memory are sent highest euro impact first as merchant + remittance only (sanitised, never amount/IBAN/date), until the monthly cap (`ai_provider.spend_call`) is reached. A valid category is learned as a merchant-memory entry with `source: "ai"`; a user answer replaces it, the AI never replaces a user rule. A failed or unparseable answer is not retried in the same session; a request the provider rejects as invalid (HTTP 4xx) ends the pass, costs no budget and is tried again later. One re-derive follows.

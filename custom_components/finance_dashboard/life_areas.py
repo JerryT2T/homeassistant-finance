@@ -113,15 +113,36 @@ _MORTGAGE = _words(
 )
 _STATE = _words(
     r"kindergeld", r"elterngeld", r"wohngeld", r"bafög", r"bafoeg", r"rente\w*",
-    r"bundesagentur", r"agentur für arbeit", r"arbeitslosengeld", r"familienkasse",
-    r"finanzamt", r"steuererstattung", r"krankengeld", r"pflegegeld",
+    r"bundesagentur", r"agentur f(?:ü|ue)r arbeit", r"arbeitslosengeld", r"familienkasse",
+    r"finanzamt", r"\w*steuer\w*erstattung\w*", r"krankengeld", r"pflegegeld",
+    r"mutterschaftsgeld",
 )
-_CAPITAL = _words(r"zins\w*", r"dividende\w*", r"ausschüttung\w*", r"ertrag\w*", r"kupon")
+_CAPITAL = _words(
+    r"zins\w*", r"dividende\w*", r"aussch(?:ü|ue)ttung\w*", r"ertrag\w*", r"kupon"
+)
+# A "Warengutschrift" is a refund, an "Überweisungsgutschrift" only the bank's name
+# for any credit, and a "Gehaltsgutschrift" says what came in.
+_NO_REFUND_CREDIT = (
+    r"(?!\w*(?:(?:ü|ue)berweisungs?|dauerauftrags?|echtzeit|sepa|bank|konto|scheck"
+    r"|gehalts?|lohn|renten?|pensions?|bez(?:ü|ue)ge|zins(?:en)?|dividenden?|ertrags?)gutschrift)"
+)
+# A loan paid back is no refund of something bought; a card's balance may be.
+_NO_REFUND_LOAN = r"(?!\w*(?:darlehen|kredit(?!karte))\w*r(?:ü|ue)ckzahlung)"
 _REFUND = _words(
-    r"erstattung\w*", r"rückerstattung\w*", r"rueckerstattung\w*", r"gutschrift\w*", r"storno\w*",
-    r"retoure\w*", r"refund\w*", r"rückzahlung\w*", r"rueckzahlung\w*",
+    r"\w*erstattung\w*", _NO_REFUND_LOAN + r"\w*r(?:ü|ue)ckzahlung\w*",
+    _NO_REFUND_CREDIT + r"\w*gutschrift\w*", r"\w*storno\w*",
+    r"\w*retoure\w*", r"refund\w*", r"r(?:ü|ue)cklastschrift\w*",
+    r"lastschriftr(?:ü|ue)ckgabe\w*", r"r(?:ü|ue)ckbuchung\w*",
+    r"r(?:ü|ue)ck(?:ü|ue)berweisung\w*", r"reversal", r"chargeback",
 )
-_WORK = _words(r"gehalt\w*", r"lohn\w*", r"salary", r"bezüge", r"vergütung\w*", r"honorar\w*")
+# The tax office paying back is state income, not a refund of something bought.
+_TAX_REFUND = re.compile(r"steuer\w*erstattung", re.IGNORECASE)
+# "Entgelt" only where it can be a wage: "Entgeltabschluss" is a bank fee.
+_WORK = _words(
+    r"gehalt\w*", r"lohn\w*", r"salary", r"payroll", r"bez(?:ü|ue)ge", r"besoldung\w*",
+    r"verg(?:ü|ue)tung\w*", r"honorar\w*", r"entgelt(?!\w)", r"entgeltzahlung",
+    r"entgeltabrechnung",
+)
 
 
 # Insurers and health funds: under health they are a contract, not a doctor.
@@ -203,7 +224,12 @@ def migrate_targets(slug: str) -> tuple[str, ...]:
 
 def is_refund(text: str) -> bool:
     """A refund or credit note in the booking text."""
-    return bool(_REFUND.search(text))
+    return bool(_REFUND.search(text)) and not _TAX_REFUND.search(text)
+
+
+def earned_income_area(text: str) -> str | None:
+    """State or work income its own words name ("Krankengeld", "Bezüge"), else None."""
+    return _first(text, ((_STATE, INCOME_STATE), (_WORK, INCOME_WORK)))
 
 
 def income_area_for(text: str) -> str:

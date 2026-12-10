@@ -27,26 +27,7 @@
  * Touch: the popover is a bottom sheet below 520 px (the shared phone breakpoint).
  */
 const DOMAIN = "finance_dashboard";
-const KEY = {
-  "ownchip.shared": ["Haushalt", "Household"], "ownchip.open": ["Zuordnen", "Assign"],
-  "ownchip.auto": ["Automatisch", "Automatic"], "ownchip.title": ["Wem gehört die Buchung?", "Whose booking is this?"],
-  "ownchip.remember": ["Für alle von $merchant merken", "Remember for all of $merchant"],
-  "ownchip.saved": ["Zuordnung gespeichert", "Owner saved"], "ownchip.error": ["Zuordnung fehlgeschlagen", "Could not save the owner"],
-  "ownchip.close": ["Schließen", "Close"], "ownchip.guess": ["Vermutung", "Guess"],
-  "ownchip.src.correction": ["Korrektur", "Correction"], "ownchip.src.merchant_rule": ["Regel", "Rule"],
-  "ownchip.src.plan": ["Plan", "Plan"], "ownchip.src.series": ["Serie", "Series"],
-  "ownchip.src.category": ["Kategorie", "Category"], "ownchip.src.ai": ["KI-Vorschlag", "AI suggestion"],
-  "ownchip.src.account": ["Konto", "Account"],
-};
-function tr(key, vars = {}) {
-  let s = window._fd.tSync(key, vars);
-  if (s === key) {
-    const l = ((window._fd._hass && window._fd._hass.language) || navigator.language || "en").toLowerCase().startsWith("de") ? 0 : 1;
-    s = (KEY[key] || [key, key])[l];
-    for (const [k, v] of Object.entries(vars)) s = s.replace(new RegExp(`\\$${k}`, "g"), String(v));
-  }
-  return s;
-}
+const tr = (key, vars) => window._fd.tSync(key, vars);
 
 const CSS = `
 :host { display: inline-block; max-width: 100%; vertical-align: middle; }
@@ -81,6 +62,19 @@ button.chip:hover { border-color: var(--fd-a500); }
 }
 `;
 
+const styleText = () => `${window._fd.SHARED_CSS || ""}${CSS}`;
+let _sheet;
+/** The one stylesheet every chip adopts; null where constructable sheets are missing. */
+function sharedSheet() {
+  if (_sheet === undefined) {
+    try {
+      _sheet = new CSSStyleSheet();
+      _sheet.replaceSync(styleText());
+    } catch (_) { _sheet = null; }
+  }
+  return _sheet;
+}
+
 // One GET assignments for every chip on the page (a cache read, never a bank
 // call). The generation lets chips notice that the list was dropped.
 let _personsCache = null;
@@ -93,6 +87,10 @@ class FdOwnerChip extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
+    const sheet = sharedSheet();
+    if (sheet) this.shadowRoot.adoptedStyleSheets = [sheet];
+    this._style = sheet ? "" : `<style>${styleText()}</style>`;
+    this._queued = false;
     this._open = false; this._busy = false; this._msg = ""; this._remember = false;
     this._persons = null; this._hass = null; this._editable = null;
     this._ownPersons = false; this._personsGen = -1; this._personsLoading = null;
@@ -106,29 +104,41 @@ class FdOwnerChip extends HTMLElement {
   get confidence() { return this._o.confidence; } set confidence(v) { this._set("confidence", v == null || v === "" ? null : Number(v)); }
   get compact() { return this._o.compact; } set compact(v) { this._set("compact", !!v); }
   get persons() { return this._persons; }
-  set persons(v) { this._persons = Array.isArray(v) ? v : null; this._ownPersons = false; this._render(); }
+  set persons(v) { this._persons = Array.isArray(v) ? v : null; this._ownPersons = false; this._schedule(); }
   get hass() { return this._hass; }
   set hass(v) {
+    const seen = (h) => (h ? `${!!(h.user && h.user.is_admin)}|${h.language}` : "");
+    const changed = seen(v) !== seen(this._hass);
     this._hass = v;
-    this._render();
+    if (changed) this._schedule(); // Home Assistant hands over a new object on every state change
     // Colour and display name need the persons before the popover ever opens.
     if (this._needsPersons() && v && v.user && v.user.is_admin && !this._personsLoading) {
-      this._loadPersons().then(() => this._render());
+      this._loadPersons().then(() => this._schedule());
     }
   }
   /** No list yet, or a list this chip read itself before it was invalidated. */
   _needsPersons() { return !this._persons || (this._ownPersons && this._personsGen !== _personsGen); }
   get editable() { return this._editable !== null ? this._editable : !!(this._hass && this._hass.user && this._hass.user.is_admin); }
-  set editable(v) { this._editable = v === null || v === undefined ? null : !!v; this._render(); }
+  set editable(v) { this._editable = v === null || v === undefined ? null : !!v; this._schedule(); }
 
   attributeChangedCallback(name, _o, v) {
     const k = name === "ledger-id" ? "ledgerId" : name;
-    this._o[k] = k === "confidence" ? (v == null || v === "" ? null : Number(v)) : k === "compact" ? v !== null : (v || "");
-    this._render();
+    this._set(k, k === "confidence" ? (v == null || v === "" ? null : Number(v)) : k === "compact" ? v !== null : (v || ""));
   }
-  _set(k, v) { this._o[k] = v; this._render(); }
+  _set(k, v) {
+    if (Object.is(this._o[k], v)) return;
+    this._o[k] = v;
+    this._schedule();
+  }
 
-  connectedCallback() { this._render(); }
+  /** One render for all the properties a host sets in a row. */
+  _schedule() {
+    if (this._queued) return;
+    this._queued = true;
+    queueMicrotask(() => { if (this._queued) this._render(); });
+  }
+
+  connectedCallback() { this._schedule(); }
   disconnectedCallback() { this._open = false; }
 
   _name(p) { return typeof p === "string" ? p : p.name; }
@@ -155,7 +165,9 @@ class FdOwnerChip extends HTMLElement {
     return source === "category" && confidence != null && confidence < 85 ? `${tr("ownchip.guess")}: ${s}` : s;
   }
 
+  /** Renders at once (and takes a queued render with it): callers move the focus right after. */
   _render() {
+    this._queued = false;
     if (!this.isConnected) return;
     const e = window._fd.escHtml;
     const o = this._o.owner;
@@ -164,7 +176,7 @@ class FdOwnerChip extends HTMLElement {
     const inner = `<span class="dot" style="--c:${c}" aria-hidden="true"></span><span class="nm">${e(this._ownerLabel())}</span>${hint ? `<span class="src">· ${e(hint)}</span>` : ""}`;
     const edit = this.editable && this._o.ledgerId;
     const aria = `${this._ownerLabel()}${hint ? ", " + hint : ""}`;
-    this.shadowRoot.innerHTML = `<style>${window._fd.SHARED_CSS || ""}${CSS}</style>${edit
+    this.shadowRoot.innerHTML = `${this._style}${edit
       ? `<button type="button" class="chip${o ? "" : " open"}" aria-haspopup="dialog" aria-expanded="${this._open}" aria-label="${e(aria)}" data-tip="${e(tr("ownchip.title"))}">${inner}</button>`
       : `<span class="chip${o ? "" : " open"}">${inner}</span>`}${this._open ? this._popHtml() : ""}`;
     const b = this.shadowRoot.querySelector("button.chip");
@@ -268,7 +280,7 @@ ${this._msg ? `<div class="msg" role="alert">${e(this._msg)}</div>` : ""}</div>`
       this._render();
       const detail = { ledgerId: this._o.ledgerId, owner, reach, merchant: (res && res.merchant) || this._o.merchant };
       this.dispatchEvent(new CustomEvent("fd-owner-changed", { bubbles: true, composed: true, detail }));
-      this.dispatchEvent(new CustomEvent("fd-toast", { bubbles: true, composed: true, detail: { message: tr("ownchip.saved"), type: "success" } }));
+      window._fd.toast(this, tr("ownchip.saved"), "success");
       const b = this.shadowRoot.querySelector("button.chip"); if (b) b.focus();
     } catch (err) {
       this._busy = false;

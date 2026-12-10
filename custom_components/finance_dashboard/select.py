@@ -15,7 +15,7 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
+from .const import DEFAULT_SPLIT_MODEL, DOMAIN
 from .entity import AdminGatedEntityMixin, main_device_info
 
 _LOGGER = logging.getLogger(__name__)
@@ -120,7 +120,7 @@ class SplitModelSelect(_OptionsBackedSelect):
     _attr_has_entity_name = True
     _attr_translation_key = "split_model"
     _option_key = "split_model"
-    _default_key = "proportional"
+    _default_key = DEFAULT_SPLIT_MODEL  # what the engine calculates without an option
     _label_map = SPLIT_MODELS
 
     def __init__(self, entry: ConfigEntry) -> None:

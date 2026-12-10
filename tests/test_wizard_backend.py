@@ -5,7 +5,7 @@ All figures are invented.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -117,6 +117,62 @@ def test_goal_validation_per_kind() -> None:
             goals.validate_goal(bad, owners)
 
 
+class _GoalStore:
+    """HA Store stand-in: counts writes, may fail on demand."""
+
+    def __init__(self, data=None, *, load_fails=False, save_fails=False):
+        self.data, self.saves = data, 0
+        self.load_fails, self.save_fails = load_fails, save_fails
+
+    async def async_load(self):
+        if self.load_fails:
+            raise ValueError("broken file")
+        return self.data
+
+    async def async_save(self, data):
+        self.saves += 1
+        if self.save_fails:
+            raise OSError("disk full")
+        self.data = data
+
+
+def _goal_store(monkeypatch, store, month=1):
+    monkeypatch.setattr(goals, "_store", lambda hass: store)
+    monkeypatch.setattr(goals.dt_util, "now", lambda: datetime(2026, month, 10, 12, 0))
+
+
+async def test_a_dated_goal_starts_the_month_it_is_added(monkeypatch) -> None:
+    store = _GoalStore()
+    _goal_store(monkeypatch, store)
+    body = {"kind": "target_by_date", "name": "Trip", "target_amount": 1200,
+            "target_date": "2026-12-31", "start": "2020-01"}  # a client cannot set it
+    assert (await goals.async_add_goal(None, body, set()))["start"] == "2026-01"
+    other = {"kind": "savings_rate", "name": "Save", "rate_percent": 10}
+    assert "start" not in await goals.async_add_goal(None, other, set())
+
+
+async def test_an_old_dated_goal_gets_its_start_once(monkeypatch) -> None:
+    old = {"id": "t", "kind": "target_by_date", "target_amount": 1200,
+           "target_date": "2026-12-31"}
+    cap = {"id": "c", "kind": "category_cap"}
+    store = _GoalStore({"goals": [old, cap]})
+    _goal_store(monkeypatch, store, month=3)
+    assert [g.get("start") for g in await goals.async_get_goals(None)] == ["2026-03", None]
+    assert store.saves == 1
+    _goal_store(monkeypatch, store, month=6)
+    assert (await goals.async_get_goals(None))[0]["start"] == "2026-03"  # never moves later
+    assert store.saves == 1
+
+
+async def test_the_start_month_never_breaks_reading_the_goals(monkeypatch) -> None:
+    broken = _GoalStore(load_fails=True)
+    _goal_store(monkeypatch, broken)
+    assert await goals.async_get_goals(None) == [] and broken.saves == 0
+    full = _GoalStore({"goals": [{"id": "t", "kind": "target_by_date"}]}, save_fails=True)
+    _goal_store(monkeypatch, full)
+    assert [g["id"] for g in await goals.async_get_goals(None)] == ["t"]
+
+
 # --- points -------------------------------------------------------------------
 
 
@@ -223,8 +279,17 @@ def test_parse_category_matches_whole_slug() -> None:
 
 
 @pytest.mark.asyncio
-async def test_categorize_requires_opt_in_caches_and_counts(monkeypatch) -> None:
+async def test_categorize_requires_consent_caches_and_counts(monkeypatch) -> None:
+    from custom_components.finance_dashboard import ai_consent
+
     saved = {}
+    consent = {"granted": False}
+
+    async def granted(_h, purpose):
+        assert purpose == "categorize"
+        return consent["granted"]
+
+    monkeypatch.setattr(ai_consent, "async_granted", granted)
     store = MagicMock()
     store.async_load = AsyncMock(side_effect=lambda: saved.get("d"))
     store.async_save = AsyncMock(side_effect=lambda d: saved.__setitem__("d", d))
@@ -242,10 +307,11 @@ async def test_categorize_requires_opt_in_caches_and_counts(monkeypatch) -> None
     saved["d"] = cfg
     kw = dict(credentials=creds, merchant_id="shop a", merchant="Shop A",
               remittance="Order 1", categories=["food", "shopping"], today=TODAY)
-    assert await ai.async_categorize(hass, opt_in=False, **kw) is None
+    assert await ai.async_categorize(hass, **kw) is None
     assert calls == []
-    assert await ai.async_categorize(hass, opt_in=True, **kw) == "shopping"
-    assert await ai.async_categorize(hass, opt_in=True, **kw) == "shopping"  # cache hit
+    consent["granted"] = True
+    assert await ai.async_categorize(hass, **kw) == "shopping"
+    assert await ai.async_categorize(hass, **kw) == "shopping"  # cache hit
     assert len(calls) == 1
     assert ai.usage_view(saved["d"], TODAY)["calls"] == 1
     assert calls[0][2] == "k-1"

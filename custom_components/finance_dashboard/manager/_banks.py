@@ -43,6 +43,16 @@ class BankMixin:
         subs = getattr(self._entry, "subentries", None) or {}
         return [s for s in subs.values() if getattr(s, "subentry_type", None) == SUBENTRY_TYPE_BANK]
 
+    def _linked_records(self) -> list[dict[str, Any]]:
+        """The real account records: in demo mode ``_accounts`` holds invented ones.
+
+        Those must never reach a bank's targets: the entities are built from
+        them and would record demo figures for good.
+        """
+        if getattr(self, "_demo_mode", False) is True:
+            return list(self._entry.data.get("accounts") or [])
+        return self._accounts
+
     def _accounts_for(self, listed: list[dict[str, Any]], title: str) -> list[dict[str, Any]]:
         """The bank's account records, one per subentry ref.
 
@@ -53,8 +63,9 @@ class BankMixin:
         """
         from ..account_identity import account_key
 
-        by_uid = {a.get("id"): a for a in self._accounts if a.get("id")}
-        by_key = {account_key(a): a for a in self._accounts}
+        records = self._linked_records()
+        by_uid = {a.get("id"): a for a in records if a.get("id")}
+        by_key = {account_key(a): a for a in records}
         result: list[dict[str, Any]] = []
         for ref in listed:
             record = by_uid.get(ref.get("uid")) or by_key.get(ref.get("identity_key"))
@@ -115,13 +126,14 @@ class BankMixin:
                     "valid_until": valid_until,
                 }
             )
-        if not subs and self._accounts:
+        records = self._linked_records()
+        if not subs and records:
             legacy = await self._credential_manager.async_get_session(include_expired=True)
             targets.append(
                 {
                     "bank_id": LEGACY_BANK_ID,
-                    "title": (self._accounts[0].get("institution") or "Bank"),
-                    "accounts": list(self._accounts),
+                    "title": (records[0].get("institution") or "Bank"),
+                    "accounts": list(records),
                     "valid_until": (legacy or {}).get("valid_until"),
                 }
             )
@@ -197,7 +209,8 @@ class BankMixin:
     async def async_update_consent_issues(self) -> None:
         """Create/delete ``consent_expiring_<id>`` / ``consent_expired_<id>`` issues.
 
-        Called with the daily refresh, after every refresh and on setup.
+        Called with the daily refresh, after every refresh, after midnight
+        and on setup.
         Issues are fixable (the subentry reconfigure flow renews the session)
         and disappear on their own once the session is renewed. Issues of a
         bank that no longer exists are removed first, also in demo mode:
@@ -382,7 +395,11 @@ class BankMixin:
         if getattr(self, "_demo_mode", False) is True:
             return list(self._transactions)
         from ..account_identity import account_key
-        from ..labels import apply_contract_categories
+        from ..labels import (
+            apply_contract_categories,
+            apply_contract_owners,
+            apply_contract_positions,
+        )
 
         # Data version: whatever is derived from the ledger changed (cache keys).
         self._derive_version = getattr(self, "_derive_version", 0) + 1
@@ -398,7 +415,9 @@ class BankMixin:
         categorizer = self._categorizer
         memory = getattr(self, "_memory", None)
         if categorizer and hasattr(categorizer, "set_own_accounts"):
-            categorizer.set_own_accounts(OwnAccounts.of(self._accounts))
+            categorizer.set_own_accounts(
+                OwnAccounts.of(self._accounts), getattr(self, "persons", None) or ()
+            )
 
         hh_categories = memory.household_categories() if memory else None
         # An owner the memory still names after that person was removed is
@@ -408,6 +427,9 @@ class BankMixin:
 
         def _known(owner: Any) -> str | None:
             return owner if owner and str(owner) in valid_owners else None
+
+        # booking -> the series the contract detection last found it in
+        series_of = getattr(self, "_contract_series", None) or {}
 
         tx_by_account: dict[str, list[dict[str, Any]]] = {}
         for akey in self._ledger.account_keys():
@@ -435,7 +457,11 @@ class BankMixin:
                 b_owner = _known(brule.get("owner"))
                 tx["_owner_override"] = b_owner or _known(mrule.get("owner"))
                 tx["_owner_scope"] = "booking" if b_owner else "merchant"
-                tx["_series_owner"] = _known(memory.series_owner(tx)) if memory else None
+                sid = series_of.get(f"{akey}|{tx.get('_ledger_id')}", "")
+                tx["_series_owner"] = _known(memory.series_owner(tx, sid)) if memory else None
+                tx["_series_owner_old"] = (
+                    _known(memory.series_owner(tx, sid, old=True)) if memory else None
+                )
                 tx["_ai_tendency"] = memory.tendency(tx) if memory else None
                 tx["_household_categories"] = hh_categories
                 if memory and memory.paypal_link_rejected(tx):
@@ -453,6 +479,9 @@ class BankMixin:
 
         # A contract's category is what its bookings count under (#177).
         apply_contract_categories(flat, getattr(self, "_contract_categories", None))
+        owners = getattr(self, "_contract_owners", None) or {}
+        apply_contract_owners(flat, {k: o for k, o in owners.items() if _known(o)})
+        apply_contract_positions(flat, getattr(self, "_contract_positions", None))
         self._contract_cat_applied_to = flat  # remember_contract_categories skips a no-op
 
         self._tx_by_account = tx_by_account

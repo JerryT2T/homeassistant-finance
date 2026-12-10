@@ -17,7 +17,7 @@ the total never adds two currencies.
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, ClassVar
 
 from homeassistant.components.sensor import (
@@ -30,6 +30,7 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .account_identity import (
     AVAILABLE_BALANCE_UNIQUE_ID_SUFFIX,
@@ -158,6 +159,20 @@ def _raw_balances(
     return (coordinator.data.get("balances", {}).get(account_uid) or {}).get("balances", [])
 
 
+def _shows_demo(coordinator: FinanceDashboardCoordinator) -> bool:
+    """Whether the figures are demo mode's inventions.
+
+    A main-device sensor is the real entity: a demo figure as its state would
+    stay in the recorder history and the long-term statistics for good. The
+    snapshot counts too: right after switching off, the manager is real again
+    while the snapshot still holds demo figures.
+    """
+    if getattr(coordinator.manager, "demo_mode", False) is True:
+        return True
+    status = (coordinator.data or {}).get("refresh_status") or {}
+    return status.get("demo_mode") is True
+
+
 def _provides_available(coordinator: FinanceDashboardCoordinator, account: dict[str, Any]) -> bool:
     return pick_available(_raw_balances(coordinator, account["id"])) is not None
 
@@ -195,6 +210,8 @@ class _AccountEntity(CoordinatorEntity[FinanceDashboardCoordinator], SensorEntit
 class AccountBalanceSensor(_AccountEntity):
     """Booked balance of one account (ISO currency, TOTAL state class)."""
 
+    # Names and user ids: readable as attributes, but not for the database.
+    _unrecorded_attributes = frozenset({"person", "ha_users"})
     _attr_device_class = SensorDeviceClass.MONETARY
     _attr_state_class = SensorStateClass.TOTAL
     _attr_translation_key = "balance"
@@ -418,9 +435,11 @@ class TotalBalanceSensor(FinanceMainEntity, SensorEntity):
     If every account reports in the same currency, that is the unit. With
     mixed currencies only the accounts in the Home Assistant currency are
     added up; the others are listed in ``excluded_accounts``. Two currencies
-    are never added together.
+    are never added together. In demo mode it is unavailable.
     """
 
+    # The balances per account stay out of the database.
+    _unrecorded_attributes = frozenset({"accounts", "excluded_accounts"})
     _attr_device_class = SensorDeviceClass.MONETARY
     _attr_state_class = SensorStateClass.TOTAL
     _attr_translation_key = "total_balance"
@@ -444,6 +463,8 @@ class TotalBalanceSensor(FinanceMainEntity, SensorEntity):
         all but one of them silently dropped out of the total.
         """
         out: list[tuple[str, float, str | None]] = []
+        if _shows_demo(self.coordinator):
+            return out
         for account in self._accounts:
             balance = pick_balance(_raw_balances(self.coordinator, account["id"]))
             amount = amount_of(balance)
@@ -547,15 +568,37 @@ class MonthlySummarySensor(FinanceMainEntity, SensorEntity):
 
     @property
     def native_value(self) -> float | None:
-        """Current-month balance (income - expenses); unknown without a summary.
+        """Balance of the income cycle (income - expenses); unknown without a summary.
 
         ``None``, never an invented 0: with state class TOTAL a 0 would enter
-        the long-term statistics as a real value.
+        the long-term statistics as a real value. Unknown in demo mode.
         """
-        if not self.coordinator.data:
+        if not self.coordinator.data or _shows_demo(self.coordinator):
             return None
         summary = self.coordinator.data.get("summary") or {}
         return summary.get("balance")
+
+    @property
+    def last_reset(self) -> datetime | None:
+        """Local midnight of the cycle's first day: the balance starts at 0 there.
+
+        Without it the recorder books the jump at every salary as money saved
+        or spent. Never made up from today or the month: cycles start on
+        payday. A start that moves back afterwards (a partner's salary some
+        days before the main one, a correction) counts the overlapping days in
+        both cycles, and the statistic takes one step when this attribute
+        first appears.
+        """
+        if not self.coordinator.data or _shows_demo(self.coordinator):
+            return None
+        summary = self.coordinator.data.get("summary") or {}
+        if "balance" not in summary:
+            return None
+        try:
+            start = date.fromisoformat((summary.get("period") or {}).get("start"))
+        except (TypeError, ValueError):
+            return None
+        return dt_util.start_of_local_day(start)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -569,16 +612,17 @@ class MonthlySummarySensor(FinanceMainEntity, SensorEntity):
             return {}
         summary = self.coordinator.data.get("summary") or {}
         status = self.coordinator.data.get("refresh_status", {}) or {}
+        demo = _shows_demo(self.coordinator)
+        # No cache age here: the snapshot freezes it at the moment of the refresh
+        # (``GET /refresh_status`` computes it live).
         refresh = {
             "last_refresh_stats": public_refresh_stats(status.get("stats")),
-            "is_refreshing": status.get("is_refreshing", False),
-            "cache_age_seconds": status.get("cache_age_seconds"),
-            "cache_is_stale": status.get("cache_is_stale", False),
-            "demo_mode": status.get("demo_mode", False),
+            "demo_mode": demo,
             "rate_limited_until": summary.get("rate_limited_until"),
         }
-        if "balance" not in summary:
-            # No summary yet: refresh status only, no aggregates made up as 0.
+        if demo or "balance" not in summary:
+            # No summary yet, or invented figures: refresh status only, no
+            # aggregates made up as 0.
             return refresh
         return {
             "total_income": summary.get("total_income", 0),

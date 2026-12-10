@@ -29,303 +29,7 @@ const FOCUS_ATTRS = ["data-confirm", "data-change", "data-toggle", "data-set-own
   "data-jump+data-ids", "data-complete", "data-close"];
 const TABS = ["hh_year", "hh_cycle", "p_year", "p_cycle", "settle", "diff"];
 
-const FB = {
-  de: {
-    "review.title": "Abgleich",
-    "review.loading": "Lade Abgleich…",
-    "review.error": "Der Abgleich konnte nicht geladen werden.",
-    "review.retry": "Erneut versuchen",
-    "review.denied": "Der Abgleich ist nur für Administratoren sichtbar.",
-    "review.stepper": "Schritte des Abgleichs",
-    "review.step_of": "Schritt $n von $total",
-    "review.step.acc": "Konten",
-    "review.step.links": "Verknüpfungen",
-    "review.ok": "Passt so",
-    "review.step.fixed": "Fixkosten & Verträge",
-    "review.step.owner": "Haushalt oder Person",
-    "review.step.cat": "Kategorien",
-    "review.step.check": "Abschluss-Check",
-    "review.hint.acc": "Wem gehört welches Konto? Ein Konto gehört einer Person, einer Person und dem Haushalt oder nur dem Haushalt.",
-    "review.hint.links": "Umbuchungen zwischen eigenen Konten, PayPal und Erstattungen: bestätigen, was zusammengehört, damit nichts doppelt zählt.",
-    "review.hint.fixed": "Wiederkehrende Posten gegen den Haushaltsplan: stimmen Zuordnung und Plan-Position?",
-    "review.hint.owner": "Gehört die Ausgabe dem Haushalt oder einer Person? Alles, was nicht Haushalt ist, gehört der Person.",
-    "review.hint.cat": "Die Kategorien der größten offenen Posten.",
-    "review.recognized": "von Finance erkannt: $n Gruppen, $m automatisch (≥ 85 %)",
-    "review.recognized_one": "von Finance erkannt: 1 Gruppe, $m automatisch (≥ 85 %)",
-    "review.open_n": "$n offen · $amount",
-    "review.open_none": "Nichts mehr offen",
-    "review.open": "Offen",
-    "review.auto": "Automatisch erkannt ($n)",
-    "review.empty": "In diesem Schritt gibt es nichts zu prüfen.",
-    "review.skip": "Schritt überspringen",
-    "review.next": "Weiter",
-    "review.prev": "Zurück",
-    "review.bookings": "$n Buchungen",
-    "review.bookings_one": "1 Buchung",
-    "review.no_booking": "ohne Buchung",
-    "review.bookings_more": "Zeigt die neuesten $n Buchungen.",
-    "review.confirm": "Bestätigen",
-    "review.confirm_as": "Bestätigen: $what",
-    "review.change": "Ändern",
-    "review.confirm_all": "Alle $n bestätigen",
-    "review.confirmed": "Bestätigt",
-    "review.saving": "Speichert…",
-    "review.saved": "Gespeichert",
-    "review.save_error": "Das konnte nicht gespeichert werden.",
-    "review.pick_owner": "Wem gehört das?",
-    "review.pick_cat": "Welche Kategorie?",
-    "review.owner.shared": "Haushalt",
-    "review.owner.open": "Offen",
-    "review.transfer_yes": "Ja, Umbuchung",
-    "review.transfer_no": "Nein, zählt normal",
-    "review.transfer_is": "Als Umbuchung bestätigt",
-    "review.transfer_isnt": "Als normale Buchung bestätigt",
-    "review.pair_is": "PayPal und Konto verknüpft: zählt einmal",
-    "review.pair_isnt": "Getrennt: beide Buchungen zählen",
-    "review.pair_reject": "Trennen",
-    "review.pair_restore": "Wieder verknüpfen",
-    "review.suspend": "Ausgesetzt",
-    "review.unsuspend": "Wieder aktiv",
-    "review.suspended": "Ausgesetzt",
-    "review.plan_pos": "Plan: $name",
-    "review.conf": "$pct % sicher",
-    "review.reason.confirmed": "Von dir bestätigt",
-    "review.reason.correction": "Deine Korrektur",
-    "review.reason.merchant_rule": "Regel für diesen Händler",
-    "review.reason.plan": "Vermutung: passt zu einer Plan-Position",
-    "review.reason.series": "Vermutung: wiederkehrende Serie",
-    "review.reason.category": "Vermutung: Kategorie $cat",
-    "review.reason.ai": "KI-Vorschlag",
-    "review.reason.account": "Vermutung: Standard des Kontos",
-    "review.reason.paypal_pair": "Automatisch erkannt: gleicher Betrag, nahes Datum",
-    "review.reason.other": "Vermutung",
-    "review.suggest_cat": "Vorschlag: $cat",
-    "review.ai": "KI fragen",
-    "review.ai_sub": "Die KI schlägt für die $n unklaren Gruppen Haushalt/Person und Kategorie vor.",
-    "review.ai_busy": "KI prüft…",
-    "review.ai_done": "KI hat $n Gruppen bewertet. Die Vorschläge sind Vermutungen, du bestätigst sie.",
-    "review.ai_done_one": "KI hat 1 Gruppe bewertet. Die Vorschläge sind Vermutungen, du bestätigst sie.",
-    "review.ai_budget": "$n Gruppen blieben wegen des Monatsbudgets offen.",
-    "review.ai_budget_one": "1 Gruppe blieb wegen des Monatsbudgets offen.",
-    "review.ai_nothing": "Die KI hatte keinen Vorschlag.",
-    "review.ai_none_open": "Keine unklaren Gruppen für die KI.",
-    "review.ai_no_consent": "Die KI darf noch nicht fragen: Für Kategorien fehlt deine Zustimmung.",
-    "review.ai_provider_unusable": "Der KI-Anbieter ist nicht nutzbar (Schlüssel oder Verbindung prüfen).",
-    "review.ai_unavailable": "Die KI ist gerade nicht erreichbar.",
-    "review.ai_settings": "KI-Einstellungen öffnen",
-    "review.check_title": "Stimmt alles zusammen?",
-    "review.check_ok": "Alle fünf Kriterien erfüllt",
-    "review.check_open": "Noch nicht alles erfüllt",
-    "review.crit_ok": "erfüllt",
-    "review.crit_fail": "offen",
-    "review.crit.accounts": "Jedes Konto hat seine Besitzer",
-    "review.crit.accounts_fail": "Ohne Besitzer: $names",
-    "review.crit.open_ownership": "Keine offene Zuordnung über $limit",
-    "review.crit.open_ownership_fail": "Offen sind $amount (Grenze $limit)",
-    "review.crit.transfers": "Umbuchungen zählen nirgends als Ausgabe",
-    "review.crit.transfers_fail": "$n Umbuchungen zählen noch als Ausgabe",
-    "review.crit.reconcile": "Haushalt + Personen = Ausgaben aller Konten, auf den Cent",
-    "review.crit.reconcile_fail": "Abweichung $diff",
-    "review.crit.plan": "Jede Plan-Position hat eine Buchung oder ist ausgesetzt",
-    "review.crit.plan_fail": "Ohne Buchung: $names",
-    "review.jump": "Zu den Gruppen",
-    "review.complete": "Abschließen",
-    "review.complete_hint": "Du kannst jederzeit erneut abgleichen. Offene Punkte bleiben sichtbar.",
-    "review.completed": "Abgleich abgeschlossen. Stand geprüft am $date.",
-    "review.close": "Zurück zum Jahr",
-    "review.report": "Ergebnis",
-    "review.tab.hh_year": "Haushalt · Jahr",
-    "review.tab.hh_cycle": "Haushalt · Zyklus",
-    "review.tab.p_year": "Person · Jahr",
-    "review.tab.p_cycle": "Person · Zyklus",
-    "review.tab.settle": "Ausgleich",
-    "review.tab.diff": "Vorher / Nachher",
-    "review.rep.income": "Einnahmen",
-    "review.rep.expenses": "Ausgaben",
-    "review.rep.saved": "Gespart",
-    "review.rep.rate": "Sparquote",
-    "review.rep.fixed": "Fix",
-    "review.rep.variable": "Variabel",
-    "review.rep.shared": "Davon Haushalt",
-    "review.rep.persons": "Personen",
-    "review.rep.open": "Ohne Zuordnung",
-    "review.rep.cats": "Größte Kategorien",
-    "review.rep.positions": "Plan gegen Ist",
-    "review.rep.planned": "Plan",
-    "review.rep.actual": "Ist",
-    "review.rep.no_booking": "keine Buchung",
-    "review.rep.restricted": "Nur Summen, die Details sieht die Person selbst.",
-    "review.rep.cycle": "Zyklus $start – $end",
-    "review.rep.empty": "Dazu gibt es noch keine Zahlen.",
-    "review.settle.cycle": "Dieser Zyklus",
-    "review.settle.year": "Dieses Jahr",
-    "review.settle.owes": "$name schuldet dem Haushalt $amount",
-    "review.settle.owed": "Der Haushalt schuldet $name $amount",
-    "review.settle.even": "$name: ausgeglichen",
-    "review.settle.none": "Kein Ausgleich nötig.",
-    "review.diff.none": "Der Vorher-Stand wird festgehalten, sobald der Abgleich gestartet ist.",
-    "review.diff.owners": "Ausgaben nach Besitzer (Jahr)",
-    "review.diff.open_groups": "Offene Gruppen",
-    "review.diff.open_amount": "Offener Betrag",
-    "review.diff.settle": "Ausgleich",
-    "review.diff.before": "Vorher",
-    "review.diff.after": "Nachher",
-    "review.diff.delta": "Änderung",
-    "review.bk_none": "Keine Buchungen"
-  },
-  en: {
-    "review.title": "Reconciliation",
-    "review.loading": "Loading reconciliation…",
-    "review.error": "The reconciliation could not be loaded.",
-    "review.retry": "Try again",
-    "review.denied": "The reconciliation is only visible to administrators.",
-    "review.stepper": "Reconciliation steps",
-    "review.step_of": "Step $n of $total",
-    "review.step.acc": "Accounts",
-    "review.step.links": "Links",
-    "review.ok": "Looks right",
-    "review.step.fixed": "Fixed costs & contracts",
-    "review.step.owner": "Household or person",
-    "review.step.cat": "Categories",
-    "review.step.check": "Final check",
-    "review.hint.acc": "Whose account is it? An account belongs to one person, to a person and the household, or to the household only.",
-    "review.hint.links": "Transfers between your own accounts, PayPal and refunds: confirm what belongs together so nothing counts twice.",
-    "review.hint.fixed": "Recurring items against the household plan: do owner and plan position fit?",
-    "review.hint.owner": "Does the expense belong to the household or to a person? Anything that is not household belongs to the person.",
-    "review.hint.cat": "The categories of the biggest open items.",
-    "review.recognized": "recognised by Finance: $n groups, $m automatic (≥ 85 %)",
-    "review.recognized_one": "recognised by Finance: 1 group, $m automatic (≥ 85 %)",
-    "review.open_n": "$n open · $amount",
-    "review.open_none": "Nothing left open",
-    "review.open": "Open",
-    "review.auto": "Recognised automatically ($n)",
-    "review.empty": "There is nothing to check in this step.",
-    "review.skip": "Skip step",
-    "review.next": "Next",
-    "review.prev": "Back",
-    "review.bookings": "$n bookings",
-    "review.bookings_one": "1 booking",
-    "review.no_booking": "no booking",
-    "review.bookings_more": "Showing the newest $n bookings.",
-    "review.confirm": "Confirm",
-    "review.confirm_as": "Confirm: $what",
-    "review.change": "Change",
-    "review.confirm_all": "Confirm all $n",
-    "review.confirmed": "Confirmed",
-    "review.saving": "Saving…",
-    "review.saved": "Saved",
-    "review.save_error": "Could not save that.",
-    "review.pick_owner": "Whose is this?",
-    "review.pick_cat": "Which category?",
-    "review.owner.shared": "Household",
-    "review.owner.open": "Open",
-    "review.transfer_yes": "Yes, a transfer",
-    "review.transfer_no": "No, counts normally",
-    "review.transfer_is": "Confirmed as a transfer",
-    "review.transfer_isnt": "Confirmed as a normal booking",
-    "review.pair_is": "PayPal and account linked: counts once",
-    "review.pair_isnt": "Separated: both bookings count",
-    "review.pair_reject": "Separate",
-    "review.pair_restore": "Link again",
-    "review.suspend": "Suspended",
-    "review.unsuspend": "Active again",
-    "review.suspended": "Suspended",
-    "review.plan_pos": "Plan: $name",
-    "review.conf": "$pct % sure",
-    "review.reason.confirmed": "Confirmed by you",
-    "review.reason.correction": "Your correction",
-    "review.reason.merchant_rule": "Rule for this merchant",
-    "review.reason.plan": "Guess: matches a plan position",
-    "review.reason.series": "Guess: recurring series",
-    "review.reason.category": "Guess: category $cat",
-    "review.reason.ai": "AI suggestion",
-    "review.reason.account": "Guess: account default",
-    "review.reason.paypal_pair": "Found automatically: same amount, close date",
-    "review.reason.other": "Guess",
-    "review.suggest_cat": "Suggestion: $cat",
-    "review.ai": "Ask AI",
-    "review.ai_sub": "The AI suggests household/person and category for the $n unclear groups.",
-    "review.ai_busy": "AI is checking…",
-    "review.ai_done": "The AI rated $n groups. Its suggestions are guesses, you confirm them.",
-    "review.ai_done_one": "The AI rated 1 group. Its suggestions are guesses, you confirm them.",
-    "review.ai_budget": "$n groups stayed open because of the monthly budget.",
-    "review.ai_budget_one": "1 group stayed open because of the monthly budget.",
-    "review.ai_nothing": "The AI had no suggestion.",
-    "review.ai_none_open": "No unclear groups for the AI.",
-    "review.ai_no_consent": "The AI may not ask yet: your consent for categories is missing.",
-    "review.ai_provider_unusable": "The AI provider is not usable (check key or connection).",
-    "review.ai_unavailable": "The AI is not reachable right now.",
-    "review.ai_settings": "Open AI settings",
-    "review.check_title": "Does everything add up?",
-    "review.check_ok": "All five criteria met",
-    "review.check_open": "Not everything is met yet",
-    "review.crit_ok": "met",
-    "review.crit_fail": "open",
-    "review.crit.accounts": "Every account has its owners",
-    "review.crit.accounts_fail": "Without owner: $names",
-    "review.crit.open_ownership": "No open assignment above $limit",
-    "review.crit.open_ownership_fail": "$amount is open (limit $limit)",
-    "review.crit.transfers": "Transfers count nowhere as spending",
-    "review.crit.transfers_fail": "$n transfers still count as spending",
-    "review.crit.reconcile": "Household + persons = expenses of all accounts, to the cent",
-    "review.crit.reconcile_fail": "Difference $diff",
-    "review.crit.plan": "Every plan position has a booking or is suspended",
-    "review.crit.plan_fail": "Without booking: $names",
-    "review.jump": "Go to the groups",
-    "review.complete": "Finish",
-    "review.complete_hint": "You can reconcile again at any time. Open points stay visible.",
-    "review.completed": "Reconciliation finished. Checked on $date.",
-    "review.close": "Back to the year",
-    "review.report": "Result",
-    "review.tab.hh_year": "Household · year",
-    "review.tab.hh_cycle": "Household · cycle",
-    "review.tab.p_year": "Person · year",
-    "review.tab.p_cycle": "Person · cycle",
-    "review.tab.settle": "Settlement",
-    "review.tab.diff": "Before / after",
-    "review.rep.income": "Income",
-    "review.rep.expenses": "Expenses",
-    "review.rep.saved": "Saved",
-    "review.rep.rate": "Savings rate",
-    "review.rep.fixed": "Fixed",
-    "review.rep.variable": "Variable",
-    "review.rep.shared": "Of which household",
-    "review.rep.persons": "Persons",
-    "review.rep.open": "Unassigned",
-    "review.rep.cats": "Biggest categories",
-    "review.rep.positions": "Plan vs. actual",
-    "review.rep.planned": "Plan",
-    "review.rep.actual": "Actual",
-    "review.rep.no_booking": "no booking",
-    "review.rep.restricted": "Totals only; the person sees the details.",
-    "review.rep.cycle": "Cycle $start – $end",
-    "review.rep.empty": "There are no figures for this yet.",
-    "review.settle.cycle": "This cycle",
-    "review.settle.year": "This year",
-    "review.settle.owes": "$name owes the household $amount",
-    "review.settle.owed": "The household owes $name $amount",
-    "review.settle.even": "$name: settled",
-    "review.settle.none": "No settlement needed.",
-    "review.diff.none": "The before state is recorded once the reconciliation has started.",
-    "review.diff.owners": "Expenses by owner (year)",
-    "review.diff.open_groups": "Open groups",
-    "review.diff.open_amount": "Open amount",
-    "review.diff.settle": "Settlement",
-    "review.diff.before": "Before",
-    "review.diff.after": "After",
-    "review.diff.delta": "Change",
-    "review.bk_none": "No bookings"
-  }
-};
-
-function tr(key, vars = {}) {
-  let s = window._fd.tSync(key, vars);
-  if (s !== key) return s;
-  const raw = ((window._fd._hass && window._fd._hass.language) || navigator.language || "en").toLowerCase();
-  s = (FB[raw.startsWith("de") ? "de" : "en"][key]) || key;
-  for (const [k, v] of Object.entries(vars)) s = s.replace(new RegExp(`\\$${k}`, "g"), String(v));
-  return s;
-}
+const tr = (key, vars) => window._fd.tSync(key, vars);
 
 const CSS = `
 :host { display: block; }
@@ -534,7 +238,7 @@ class FdReview extends HTMLElement {
   }
 
   // ---- helpers ---------------------------------------------------------------
-  _lang() { return (this._hass && this._hass.language) || navigator.language || "de"; }
+  _lang() { return window._fd.lang(this._hass); }
   _eur(v) { return window._fd.eur(v); }
   _stepData(id) { return ((this._data && this._data.steps) || []).find((s) => s.id === id) || { id, groups: [], open_count: 0, auto_count: 0, open_amount: 0 }; }
   _catLabel(c) { return (window._fd.CAT_LABELS && window._fd.CAT_LABELS[c]) || c || ""; }
@@ -727,9 +431,12 @@ class FdReview extends HTMLElement {
       <button type="button" class="btn" data-ai="${id}" ${n ? "" : "disabled"} ${this._aiBusy ? 'aria-busy="true"' : ""}>${this._aiBusy ? e(tr("review.ai_busy")) : "✦ " + e(tr("review.ai"))}</button></div>`;
   }
 
+  /** The category to confirm: "other" is no answer, it has to be picked. */
+  _cat(g) { const c = g.suggested_category || g.category; return c && c !== "other" ? c : null; }
+
   /** Whether the group already carries a value to confirm in one tap. */
   _hasValue(id, g) {
-    if (id === "cat") return !!(g.suggested_category || g.category);
+    if (id === "cat") return !!this._cat(g);
     if (id === "links") return false;
     return !!g.owner && g.owner !== "open";
   }
@@ -775,17 +482,21 @@ class FdReview extends HTMLElement {
     }
     if (id === "links") {
       if (g.confirmed) {
-        return `<div class="act"><span class="muted">${e(tr(g.is_transfer === false ? "review.transfer_isnt" : "review.transfer_is"))}</span>
-          <button type="button" class="btn ghost sm" data-link="${gid}" data-v="${g.is_transfer === false ? "1" : "0"}" ${dis}>${e(tr("review.change"))}</button></div>`;
+        return `<div class="act"><span class="muted">${e(tr(g.rejected ? "review.transfer_isnt" : "review.transfer_is"))}</span>
+          <button type="button" class="btn ghost sm" data-link="${gid}" data-v="${g.rejected ? "1" : "0"}" ${dis}>${e(tr("review.change"))}</button></div>`;
       }
       return `<div class="act"><button type="button" class="btn sm" data-link="${gid}" data-v="1" ${dis}>${e(tr("review.transfer_yes"))}</button>
         <button type="button" class="btn ghost sm" data-link="${gid}" data-v="0" ${dis}>${e(tr("review.transfer_no"))}</button></div>`;
     }
-    const what = id === "cat" ? this._catLabel(g.suggested_category || g.category) : this._ownerLabel(g.owner);
-    const susp = id === "fixed" && g.plan_position
+    const what = id === "cat" ? this._catLabel(this._cat(g)) : this._ownerLabel(g.owner);
+    // only a plan position without a booking can be suspended
+    const susp = g.kind === "position"
       ? `<button type="button" class="btn ghost sm" data-susp="${gid}" data-v="${g.suspended ? "0" : "1"}" ${dis}>${e(tr(g.suspended ? "review.unsuspend" : "review.suspend"))}</button>` : "";
     if (g.confirmed) {
       return `<div class="act"><span class="muted">✓ ${e(tr("review.confirmed"))}</span><button type="button" class="btn ghost sm" data-change="${gid}">${e(tr("review.change"))}</button>${susp}</div>`;
+    }
+    if (!this._hasValue(id, g)) {
+      return `<div class="act"><button type="button" class="btn sm" data-change="${gid}" ${dis}>${e(tr(id === "cat" ? "review.choose_cat" : "review.choose_owner"))}</button>${susp}</div>`;
     }
     return `<div class="act"><button type="button" class="btn sm" data-confirm="${gid}" ${dis}>${e(busy ? tr("review.saving") : tr("review.confirm_as", { what }))}</button>
       <button type="button" class="btn ghost sm" data-change="${gid}" ${dis}>${e(tr("review.change"))}</button>${susp}</div>`;
@@ -795,7 +506,7 @@ class FdReview extends HTMLElement {
     const e = window._fd.escHtml;
     const gid = e(g.group_id);
     if (id === "cat") {
-      const cats = Object.keys(window._fd.CAT_COLORS || {}).filter((c) => !c.startsWith("income_") && c !== "transfers");
+      const cats = Object.keys(window._fd.CAT_COLORS || {}).filter((c) => !c.startsWith("income_") && c !== "transfers" && c !== "other");
       return `<div class="q">${e(tr("review.pick_cat"))}</div><div class="opts">${cats.map((c) =>
         `<button type="button" class="btn ghost sm" data-set-cat="${gid}" data-v="${e(c)}">${e(this._catLabel(c))}</button>`).join("")}</div>`;
     }
@@ -987,7 +698,7 @@ class FdReview extends HTMLElement {
   }
 
   _nav(detail) { this.dispatchEvent(new CustomEvent("fd-navigate", { bubbles: true, composed: true, detail })); }
-  _toast(message, type = "info") { this.dispatchEvent(new CustomEvent("fd-toast", { bubbles: true, composed: true, detail: { message, type } })); }
+  _toast(message, type = "info") { window._fd.toast(this, message, type); }
 
   _goto(k) {
     if (k < 0 || k >= STEPS.length) return;
@@ -1033,7 +744,10 @@ class FdReview extends HTMLElement {
     let g = this._findGroup(gid, stepId);
     if (!g || this._busy.has(gid)) return false;
     const body = { group_id: g.group_id, kind: g.kind };
-    if (stepId === "cat") body.category = extra.category || g.suggested_category || g.category;
+    if (stepId === "cat") {
+      body.category = extra.category || this._cat(g);
+      if (!body.category) return false;
+    }
     else if (stepId === "links") body.confirmed = extra.confirmed !== undefined ? extra.confirmed : true;
     else body.owner = extra.owner || g.owner;
     if (extra.suspended !== undefined) body.suspended = extra.suspended;
@@ -1059,8 +773,8 @@ class FdReview extends HTMLElement {
         for (const b of g.bookings || []) { b.owner = g.owner; b.owner_source = "confirmed"; b.owner_confidence = g.confidence; }
       }
       if (body.category) { g.category = body.category; g.suggested_category = body.category; }
-      if (body.confirmed !== undefined) g.is_transfer = body.confirmed;
-      if (body.suspended !== undefined) g.suspended = body.suspended;
+      if (g.kind === "chain") g.rejected = !body.confirmed;
+      if (body.suspended !== undefined) g.suspended = g.confirmed = body.suspended;
       if (this._pick === gid) this._pick = null;
       ok = true;
     } catch (e) {
@@ -1070,6 +784,7 @@ class FdReview extends HTMLElement {
     this._busy.delete(gid);
     this._paintGroup(gid);
     if (!quiet) this._paintCounts();
+    if (ok && body.suspended === false) await this._refresh(); // open again: its count and reason too
     return ok;
   }
 
@@ -1121,6 +836,8 @@ class FdReview extends HTMLElement {
     try {
       const res = await this._hass.callApi("POST", this._q("review/ai"), { group_ids: ids });
       if (res.reason) {
+        // A pass that stopped half way (consent revoked, provider refused) keeps its first answers.
+        if (res.categorized || res.tendencies) await this._refresh();
         const k = `review.ai_${res.reason}`;
         const t = tr(k);
         this._ai = { step: stepId, warn: true, text: t === k ? tr("review.ai_unavailable") : t, consent: res.reason === "no_consent" };

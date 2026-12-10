@@ -95,6 +95,12 @@ class FinanceDashboardHomeView(HomeAssistantView):
                 )
             except Exception:  # noqa: BLE001 - the home renders without the hint
                 _LOGGER.debug("Home hint inputs unavailable", exc_info=True)
+        contracts = None
+        if not (want_demo or getattr(manager, "demo_mode", False) is True):
+            try:
+                contracts = await manager.async_contracts(persist=False)
+            except Exception:  # noqa: BLE001 - the home falls back to the monthly patterns
+                _LOGGER.debug("Contracts unavailable", exc_info=True)
         payload = manager.get_home(
             person=person,
             view=view,
@@ -104,6 +110,7 @@ class FinanceDashboardHomeView(HomeAssistantView):
             year_inputs=year_inputs,
             goals=goals,
             insight_inputs=insight_inputs,
+            contracts=contracts,
         )
         if is_admin(request) and not (want_demo or getattr(manager, "demo_mode", False) is True):
             await _count_question_queue(request, manager, payload)

@@ -14,7 +14,12 @@ Four modes for cost distribution:
   individual costs, and a person with negative net income is carried by the pool.
 - **Equal**: shared costs split evenly, each person keeps their own income.
 - **Proportional**: shared costs split by net income ratio.
-- **Custom**: user sets percentages per person.
+- **Custom**: user sets percentages per person (entry option `custom_ratios` `{person: pct}`, Settings →
+  "Aufteilung je Bereich", `PUT /setup/split`: every person, together 100 %). Without a share for every
+  person the split pays (none set, or a person renamed since) the model splits equally.
+
+The default and any unknown stored value read as `pooled_equal` (`household.configured_split_model`).
+The transfer plan asks each person for their share under the configured model, capped by what they have.
 
 `remainder_mode` is ignored in pooled mode: the remainder is already split equally there, and
 applying it again would flatten exactly the individual-cost differences the model preserves.
@@ -27,6 +32,10 @@ the month's shared positions as cost items (`model_from_plan`), so a shared cred
 Only the persons the split pays may be named (the plan's persons, or without a plan the configured and
 account persons); a stored row whose members' shares miss 100 % (it names a renamed person) is not
 applied, the model's ratios decide that area, so no part of its cost goes to no one.
+
+One helper reads the plan's split for every view: `household.split_model` / `plan_split` (pocket money:
+Start's person budget, the plan wizard's result, the year bar) and `shared_share` (a person's part of
+the shared spending: year view, review, a person's savings-rate goal).
 
 ## Account owner sets and who owns an expense (`ownership.py`)
 
@@ -42,8 +51,8 @@ corrections and rules live in the merchant memory and stay.
 account may carry `card_owners` (`{last 4 digits: person}`, user-owned like `household_use`, survives re-link).
 The derive step stamps `_card_person` when a booking's card fields or remittance text carry a mapped suffix
 (`ownership.card_suffixes`, needs a marker such as `*`, `xxxx`, `Karte`; parsed locally, never sent anywhere).
-Resolution on `{H}`: correction > merchant rule > plan > series > card (person, source `card`, confidence 80,
-only outside the household categories) > household. Other owner sets ignore the mapping.
+Resolution on `{H}`: correction > contract > series > merchant rule > plan > card (person, source `card`,
+confidence 80, only outside the household categories) > household. Other owner sets ignore the mapping.
 
 One resolver, `ownership.resolve_owner_detail(tx, position, correction) -> (owner, source, confidence)`;
 `plan_match.resolve_owner` returns its first element and `Classifier.classify_detail` adds it to the
@@ -52,20 +61,46 @@ classification, so `figures` and `home.py` can never disagree. The chain:
 | source | confidence | applies on |
 |---|---|---|
 | `correction` (this booking) | 100 | every account |
+| `contract` (owner the user set on the contract it belongs to, stamped as `_contract_owner`) | 97 | every account |
+| `series` (a recurring series decided once: the user's correction of the whole series) | 95 | every account |
 | `merchant_rule` ("für alle von X merken") | 95 | every account |
 | `plan` (matched plan position's owner) | 90 | every account |
-| `series` (a recurring series decided once) | 85 | `{P,H}` only |
+| `series` (an old decision, see below) | 85 | `{P,H}` only |
 | `category` (household categories; default housing_cold, housing_warm, groceries; configurable) | 70 | `{P,H}` only |
 | `ai` (shared/personal tendency of the merchant) | 60 | `{P,H}` only |
 | `account` default | 100 on `{P}`/`{H}`, 50 = the person on `{P,H}`, 0 = open | - |
 
 A confidence of 85 or more counts as done without asking. The derive step stamps the inputs on each
 booking (`_account_household_use`, `_owner_override` + `_owner_scope` booking|merchant,
-`_series_owner`, `_ai_tendency`, `_household_categories`); the plan position is matched at read time.
+`_series_owner`, `_series_owner_old`, `_ai_tendency`, `_household_categories`); the plan position is matched at read time.
+
+A series decision covers the bookings it was made for plus those the contract detection puts in that
+series (`remember_contract_categories` keeps the booking -> series map); another purchase at the same payee
+is not part of it. It is narrower than a merchant rule and outranks it, so a merchant owner answered later
+("für alle von X merken", a question, the review's merchant group) drops the decisions covering the
+bookings it was given for (`forget_series_decisions`). Confirming a series in the review with the owner that
+the plan, the account, a card or a rule already gives stores no decision (`_review_owner_settled`): it
+would otherwise stand in the way of a later change there. The review used to store one for every series it
+confirmed; a stored decision without the `explicit` mark may be one of those and keeps the rank it had
+(`_series_owner_old`). The review's merchant group speaks for the bookings it shows, not for a recurring
+series listed on its own: that series' contract keeps its owner, and an owner confirmed for it is stored as a
+decision before the merchant rule is set (`_review_pin_series`).
+
+A contract's owner is the one set in its sheet, else the chain's owner of its newest payment
+(`contracts._owner_of`). The sheet's owner goes back to every booking of the contract
+(`labels.contract_owners`, applied like the contract's category). The later explicit answer wins: a
+merchant rule or series decision saved afterwards (owner chip, questions, review) also sets, or with
+"Automatisch" clears, the owner of the contracts it reaches (`contracts.answer_contract_owner`); a
+contract without an owner of its own stays automatic. A contract on a `{P,H}` account that
+only the AI calls shared shows as shared to that person and admins (`owner_private`, `contracts.visible_to`).
 
 Settlement (`household_settle.settlement_balances`): from the counted, netted bookings, personal spend
 paid from a `{H}` account is owed to the household by that person; household spend paid from a `{P}` or
 `{P,H}` account is owed by the household to the payer. `net` > 0: the person owes the household.
+A refund that lands on another account than the bill it repays is settled by cash position
+(`counted.refund_flows`): the bill counts in full where it was paid and the refund is taken off where it
+arrived, for the bill's owner and on the bill's day; on one account the two cancel out. Passing such a
+refund on by own-account transfer is not counted, as for any other repayment.
 
 ## Year, review and settlement
 
@@ -112,7 +147,12 @@ month (`window_of_month` over `windows_of_year`); the payload's `period` says wh
   then that earlier salary is the start and that person is the "anchor". The rule and "ab Gehalt X"
   are shown only behind the info button of the cycle card.
 - Pots (`pots.py`) accrue `cycle_budget / days_in_cycle` per day inside this cycle; unspent days
-  carry forward, nothing crosses the cycle boundary. Status uses the +-10 % rule.
+  carry forward, nothing crosses the cycle boundary. Status uses the +-10 % rule. A carry-over the user
+  drops ("Verwerfen") stays dropped for the rest of the cycle.
+- The automatic "Taschengeld" pot (`auto: "remainder"`, no categories of its own) takes its owner's
+  spending that nothing else covers: no other pot of theirs (reserves included) takes the booking, it
+  pays none of their own plan positions and its category is none of those positions' ("other" aside).
+  `home.mark_remainder` decides it once per booking; the pot row keeps `category_keys: []`.
 
 ## Bonus detection (planned)
 

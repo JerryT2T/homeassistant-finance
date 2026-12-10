@@ -51,7 +51,8 @@ MigrateFunc = Callable[[int, int, Any], Awaitable[Any]]
 # Keys that are derived (from rules / user settings), never ledger data.
 _DERIVED_PREFIXES = ("_account_", "_transfer", "_refund_")
 _DERIVED_KEYS = ("category", "_own_category", "_owner_override", "_owner_scope", "_series_owner",
-                 "_ai_tendency", "_household_categories", "_net_expense", "_paypal_link_rejected")
+                 "_series_owner_old", "_contract_owner", "_plan_position_id", "_ai_tendency",
+                 "_household_categories", "_net_expense", "_paypal_link_rejected")
 PENDING_MATCH_DAYS = 3
 SHORT_ANSWER_DAYS = 31
 _STRING_FIELDS = (
@@ -607,11 +608,19 @@ class Ledger:
                 taken.add(new)
                 renames.setdefault(key, {})[lid] = new
                 tx["_ledger_id"] = new
+        self.rename_covers(renames)
+        return renames
+
+    def rename_covers(self, renames: dict[str, dict[str, str]]) -> None:
+        """The bank rows a batch's duplicates use up follow their new ledger ids.
+
+        ``{account key: {old id: new id}}``; before :meth:`reconcile_imports`,
+        or a re-identified bank row would cover an imported row it must not.
+        """
         for b in self.meta.get("import_batches") or []:
             moved = renames.get(str(b.get("account_key") or ""))
             if moved and b.get("covers"):
                 b["covers"] = [moved.get(lid, lid) for lid in b["covers"]]
-        return renames
 
     def first_booked_date(self, key: str) -> str | None:
         """Earliest booked date the bank delivered (imported history does not count)."""

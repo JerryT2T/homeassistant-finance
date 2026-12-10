@@ -8,12 +8,14 @@ right, monthly reserve) is derived on every read.
 
 Notice deadline model
 ---------------------
-``term_end`` = ``start`` + ``min_term_months``, rolled forward by
-``renewal_months`` until it lies ahead. With reference ``end_of_month`` the
-contract can only end at the last day of the month containing ``term_end``.
-``deadline`` = effective end - notice period. If that deadline has passed, the
-next renewal period is taken, so the result is always the next *actionable*
-deadline.
+``term_end`` = the last day of the term: the day before ``start`` +
+``min_term_months`` (a term from 1 January 2025 over 24 months ends on
+31 December 2026), rolled forward by ``renewal_months`` until it lies ahead.
+With reference ``end_of_month`` the contract can only end at the last day of
+the month containing ``term_end``. ``deadline`` = the last day on which the
+notice still leaves the whole notice period before the effective end. If that
+deadline has passed, the next renewal period is taken, so the result is always
+the next *actionable* deadline.
 
 SECURITY: contracts hold payee names and amounts. They live only in HA's
 ``.storage/`` and must never be committed. The notice event carries no amount.
@@ -24,6 +26,7 @@ from __future__ import annotations
 import calendar
 import logging
 import re
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
@@ -35,6 +38,7 @@ from .account_identity import account_key
 from .const import DOMAIN, STORAGE_VERSION
 from .labels import LabelError, booking_key, clean_ids
 from .own_accounts import is_own_name, own_account_names  # noqa: F401 - re-exported
+from .ownership import SOURCE_AI
 from .tx_dates import effective_date_str
 from .contract_kind import CATEGORY_DEFAULTS as KIND_CATEGORY_DEFAULTS
 from .contract_kind import (
@@ -48,18 +52,23 @@ from .contract_kind import (
     kind_defaults,
 )
 from .recurring import (
+    ANSWER_NEW_PRICE,
+    ANSWER_ONE_OFF,
     INTERVALS,
     IRREGULAR_INTERVALS,
     PLAN_MODE_FIXED,
+    PLAN_MODE_LAST,
+    PLAN_MODE_MEDIAN,
     PLAN_MODES,
     SERIES_DATE_TOLERANCE_DAYS,
     SPLIT_MODES,
     STATUS_ACTIVE,
     STATUS_ENDED,
-    STATUS_MISSING,
     add_months,
     add_period,
     detect_series,
+    is_catch_up,
+    overdue_status,
 )
 from .series_confidence import REASON_OWN_NAME, own_name_contract
 from .settlement import MAX_MANUAL as MAX_MANUAL_SETTLEMENTS
@@ -89,7 +98,7 @@ _FALLBACK_DEFAULTS = SUBSCRIPTION_DEFAULTS
 
 
 # Fields a bad stored value of must never cost the contract terms (QA #113, Codex #116).
-_ADD_ONS = ("labels", "settlements", "usage_based", "cancelled_to")
+_ADD_ONS = ("labels", "settlements", "usage_based", "cancelled_to", "price_answer")
 
 REVIEW_CONTRACT = "contract"
 REVIEW_NOT_CONTRACT = "not_contract"
@@ -148,6 +157,7 @@ class Contract:
     display_name: str | None = None  # the user's name for it (#117 A)
     interval: str | None = None  # None = the detected rhythm (#117 A)
     price_reviewed: str | None = None  # date of the price step the user answered (#117 G)
+    price_answer: str | None = None  # what he answered: ANSWER_NEW_PRICE / ANSWER_ONE_OFF
     cancelled_to: str | None = None  # "gekündigt zum": the contract's last day (#157)
 
     _FIELDS = (
@@ -171,6 +181,7 @@ class Contract:
         "display_name",
         "interval",
         "price_reviewed",
+        "price_answer",
         "cancelled_to",
     )
 
@@ -238,7 +249,8 @@ def _validate(d: dict[str, Any]) -> None:
     for name in ("owner", "category", "plan_position_id", "display_name"):
         v = d[name]
         if v is not None:
-            if not isinstance(v, str) or len(v) > 80:
+            # a position id is its name plus its owner, so longer than either
+            if not isinstance(v, str) or len(v) > (200 if name == "plan_position_id" else 80):
                 raise ContractError("invalid_" + name, f"{name} must be a short string")
             d[name] = v.strip() or None
     if d["special_termination"] is not None and not isinstance(d["special_termination"], bool):
@@ -279,6 +291,8 @@ def _validate(d: dict[str, Any]) -> None:
         except ValueError as err:
             raise ContractError("invalid_price_reviewed", "Must be YYYY-MM-DD") from err
         d["price_reviewed"] = str(d["price_reviewed"])
+    if d["price_answer"] is not None and d["price_answer"] not in PRICE_ANSWERS:
+        raise ContractError("invalid_price_answer", "Unknown price answer")
     if d["cancelled_to"] is not None:
         try:
             date.fromisoformat(str(d["cancelled_to"]))
@@ -290,8 +304,9 @@ def _validate(d: dict[str, Any]) -> None:
 
 
 ANSWER_COINCIDENCE = "coincidence"
-ANSWER_NEW_PRICE = "new_price"
-ANSWER_ONE_OFF = "one_off"
+PRICE_ANSWERS = (ANSWER_NEW_PRICE, ANSWER_ONE_OFF)
+# plan modes earlier versions stored with a price answer, freezing the plan
+_ANSWERED_MODES = (PLAN_MODE_LAST, PLAN_MODE_MEDIAN)
 
 
 def answer_fields(qtype: str, answer: str, item: dict[str, Any]) -> dict[str, Any]:
@@ -300,8 +315,11 @@ def answer_fields(qtype: str, answer: str, item: dict[str, Any]) -> dict[str, An
 
     ``contract``: a kind confirms the candidate (the suggested kind is kept
     as ``null`` so a better suggestion still applies), ``coincidence`` is
-    "Kein Vertrag". ``price``: a new price follows the last payment, a one-off
-    amount is ignored by the median; either way the step is marked answered.
+    "Kein Vertrag". ``price``: the answer is stored with the date of the step
+    and read by the automatic plan amount (a new price counts from that
+    payment on, a one-off payment is left out); the plan mode stays automatic,
+    so later price steps still count. ``last`` / ``median``, which such an
+    answer used to store, go back to automatic.
     """
     if qtype == "contract":
         if answer == ANSWER_COINCIDENCE:
@@ -319,11 +337,10 @@ def answer_fields(qtype: str, answer: str, item: dict[str, Any]) -> dict[str, An
         stored = (item.get("contract") or {}).get("stored") or {}
         if stored.get("plan_mode") == PLAN_MODE_FIXED:  # the user's fixed amount stays
             return {"price_reviewed": pc["date"]}
-        return {
-            "plan_mode": "last" if answer == ANSWER_NEW_PRICE else "median",
-            "plan_fixed_amount": None,
-            "price_reviewed": pc["date"],
-        }
+        fields = {"price_reviewed": pc["date"], "price_answer": answer}
+        if stored.get("plan_mode") in _ANSWERED_MODES:
+            fields["plan_mode"] = None
+        return fields
     raise ContractError("invalid_answer", "Unknown question type")
 
 
@@ -500,9 +517,12 @@ class ContractStore:
                 "plan_mode": c.plan_mode,
                 "plan_fixed_amount": c.plan_fixed_amount,
                 "settlements": list(c.settlements or ()),
+                "interval": c.interval,
+                "price_reviewed": c.price_reviewed,
+                "price_answer": c.price_answer,
             }
             for sid, c in self.contracts.items()
-            if c.plan_mode or c.settlements
+            if c.plan_mode or c.settlements or c.interval or c.price_answer
         }
 
 
@@ -704,17 +724,57 @@ def next_notice_deadline(
     start: date, term_months: int, renewal_months: int, notice_value: int, notice_unit: str,
     reference: str, today: date,
 ) -> tuple[date, date]:
-    """Return ``(deadline, effective_end)`` of the next actionable notice."""
+    """Return ``(deadline, effective_end)`` of the next actionable notice.
+
+    ``effective_end`` is the contract's last day, ``deadline`` the last day a
+    notice still counts.
+    """
     renewal = max(1, renewal_months)
     first = max(term_months, 0) if term_months else renewal
     for k in range(1200):
         # Every term end counts from the start, never from the previous end:
         # a clamped Feb 28 must not pull a contract from the 31st onto the 28th.
-        end = add_months(start, first + k * renewal)
-        effective = _end_of_month(end) if reference == REF_END_OF_MONTH else end
-        deadline = _notice_delta_apply(effective, notice_value, notice_unit)
+        deadline, effective = _notice_for_term(
+            start, first + k * renewal, notice_value, notice_unit, reference
+        )
         if deadline >= today:
             return deadline, effective
+    return deadline, effective
+
+
+# notice of at most a month, whatever unit it is counted in
+_MONTH_OF_NOTICE = {"months": 1, "weeks": 4, "days": 31}
+
+
+def cancelable_any_time(
+    start: date, term_months: int, renewal_months: int, notice_value: int, notice_unit: str,
+    reference: str, today: date,
+) -> bool:
+    """Whether the contract can be ended every month by now.
+
+    It renews by the month with at most a month's notice, and a longer first
+    term can no longer be stopped: there is no deadline left to miss.
+    """
+    if renewal_months > 1 or notice_value > _MONTH_OF_NOTICE[notice_unit]:
+        return False
+    if term_months <= 1:
+        return True
+    return _notice_for_term(start, term_months, notice_value, notice_unit, reference)[0] < today
+
+
+def _notice_for_term(
+    start: date, months: int, notice_value: int, notice_unit: str, reference: str
+) -> tuple[date, date]:
+    """``(deadline, last day)`` of a contract that ends ``months`` after ``start``."""
+    after = add_months(start, months)
+    # The term ends the day before (BGB 188 II). In a month too short for the
+    # start's day it ends on that month's last day, which is ``after`` (188 III).
+    end = after - timedelta(days=1) if after.day == start.day else after
+    effective = _end_of_month(end) if reference == REF_END_OF_MONTH else end
+    # The period counts back from the first day without the contract: three
+    # months before 1 January is 1 October, so the notice is due 30 September.
+    day_after = effective + timedelta(days=1)
+    deadline = _notice_delta_apply(day_after, notice_value, notice_unit) - timedelta(days=1)
     return deadline, effective
 
 
@@ -742,12 +802,85 @@ def special_termination_default(series: dict[str, Any]) -> bool:
     return differing < 2
 
 
-def _owner_of(series: dict[str, Any], contract: Contract) -> str:
-    if contract.owner:
-        return contract.owner
-    if series.get("account_type") == "shared":
-        return "shared"
-    return str(series.get("account_person") or "")
+# tx -> ``household_summary.owner_fields`` (the one owner chain)
+OwnerLookup = Callable[[dict[str, Any]], dict[str, Any]]
+
+
+def _chain_without_plan() -> OwnerLookup:
+    from .household_summary import owner_lookup
+
+    return owner_lookup(None)
+
+
+def _owner_of(
+    series: dict[str, Any],
+    contract: Contract,
+    bookings: dict[str, dict[str, Any]],
+    owner_of: OwnerLookup,
+    valid_owners: Collection[str] | None = None,
+) -> tuple[str, str]:
+    """``(owner, private)`` of a contract; owner is "shared", a person or "" (open).
+
+    What the user set on the contract, else the owner of its newest payment
+    from the one chain: a correction, rule or plan position counts here as in
+    every total. An owner outside ``valid_owners`` (a person removed since) is
+    ignored, as it is for the bookings. ``private`` names the account's person while nothing but an
+    AI guess calls a contract on a personal account shared: until somebody
+    confirms it, only that person (and an admin) sees it.
+    """
+    if contract.owner and (valid_owners is None or contract.owner in valid_owners):
+        return contract.owner, ""
+    own = [bookings[k] for k in series.get("ledger_ids") or () if k in bookings]
+    if not own:  # added by hand and nothing booked yet
+        return ("shared" if series.get("source") == SOURCE_MANUAL else ""), ""
+    newest = max(own, key=lambda t: (_amount_of(t) < 0, effective_date_str(t)))
+    # its stamps are this contract's own owner and plan position, set on an earlier read
+    newest = {**newest, "_contract_owner": None, "_plan_position_id": contract.plan_position_id}
+    found = owner_of(newest)
+    if found["owner"] == "shared" and found["owner_source"] == SOURCE_AI:
+        return "shared", str(owner_of({**newest, "_ai_tendency": None})["owner"])
+    return str(found["owner"]), ""
+
+
+def answer_contract_owner(
+    store: ContractStore,
+    contracts: list[dict[str, Any]],
+    keys: set[str],
+    owner: str | None,
+    *,
+    series_id: str = "",
+) -> bool:
+    """Carry a later owner answer over to the contracts it speaks about.
+
+    A contract's own owner outranks a merchant rule and a series decision, so
+    without this an answer given after it would be stored and change nothing.
+    Reaches the contract ``series_id`` and every contract with a booking in
+    ``keys`` (a booking moved there by hand does not count); only a contract
+    that has an owner set changes. ``owner=None`` sets it back to automatic.
+    Returns whether anything changed; the caller saves.
+    """
+    moved = getattr(getattr(store, "structure", None), "assignments", None) or {}
+    changed = False
+    for item in contracts:
+        sid = str(item.get("id") or "")
+        contract = store.contracts.get(sid)
+        if contract is None or not contract.owner or item.get("source") == SOURCE_MANUAL:
+            continue
+        own = {k for k in item.get("ledger_ids") or () if k not in moved}
+        if contract.owner == owner or (sid != series_id and not own & keys):
+            continue
+        contract.apply({"owner": owner})
+        if contract.is_empty():  # as in the sheet: nothing left of the user's answers
+            store.contracts.pop(sid)
+        changed = True
+    return changed
+
+
+def _amount_of(txn: dict[str, Any]) -> float:
+    try:
+        return float((txn.get("transactionAmount") or {}).get("amount") or 0)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _live_merges(store: ContractStore, structure: Any) -> dict[str, list[str]] | None:
@@ -762,6 +895,17 @@ def _live_merges(store: ContractStore, structure: Any) -> dict[str, list[str]] |
     }
 
 
+def _confirmed_ids(store: ContractStore) -> set[str]:
+    """Detected contracts the user confirmed or edited: these stay listed when
+    a late or unusual payment breaks their series."""
+    manual = getattr(store, "manual", {})
+    return {
+        sid
+        for sid, c in store.contracts.items()
+        if sid not in manual and not c.is_empty() and c.review != REVIEW_NOT_CONTRACT
+    }
+
+
 def build_contracts(
     transactions: list[dict[str, Any]],
     store: ContractStore,
@@ -769,6 +913,8 @@ def build_contracts(
     today: date | None = None,
     own_names: set[str] | frozenset[str] = frozenset(),
     dismissed: list[dict[str, Any]] | None = None,
+    owner_of: OwnerLookup | None = None,
+    valid_owners: Collection[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Expense series with contract fields and derived deadlines.
 
@@ -777,9 +923,18 @@ def build_contracts(
     names (normalised): a payment to one of them is an own transfer the
     chain detector missed, never a contract. A list passed as ``dismissed``
     collects the series answered "Kein Vertrag" (see ``dismissed_view``),
-    so they can be listed and restored (#158).
+    so they can be listed and restored (#158). ``owner_of`` resolves a
+    booking's owner (``household_summary.owner_lookup``); without it the chain
+    runs without the household plan. ``valid_owners`` are the owners a contract
+    may name (``manager._valid_owners``); without it every stored one counts.
     """
     today = today or date.today()
+    owner_of = owner_of or _chain_without_plan()
+    bookings = {key: t for t in transactions if (key := booking_key(t))}
+
+    def view(s: dict[str, Any], c: Contract) -> dict[str, Any]:
+        return _contract_view(s, c, today, _owner_of(s, c, bookings, owner_of, valid_owners))
+
     structure = getattr(store, "structure", None)
     series_list = detect_series(
         transactions,
@@ -791,6 +946,7 @@ def build_contracts(
         splits=structure.splits if structure else None,
         assignments=structure.assignments if structure else None,
         external_ids=set(getattr(store, "manual", {})),
+        confirmed_ids=_confirmed_ids(store),
     )
     out: list[dict[str, Any]] = []
     for s in series_list:
@@ -818,7 +974,7 @@ def build_contracts(
             # confirmed, or edited by the user: a contract, whatever the score says.
             # An empty record (an answer taken back, #158) stays a candidate.
             s = {**s, "candidate": False}
-        out.append(_contract_view({**s, "source": SOURCE_DETECTED}, store.get(s["id"]), today))
+        out.append(view({**s, "source": SOURCE_DETECTED}, store.get(s["id"])))
     manual = getattr(store, "manual", {})
     by_manual: dict[str, list[dict[str, Any]]] = {}
     if manual and structure and structure.assignments:
@@ -829,7 +985,7 @@ def build_contracts(
                 by_manual.setdefault(mid, []).append(txn)
     for mid, rec in manual.items():
         s = _manual_series(mid, rec, store.get(mid), today, by_manual.get(mid) or [])
-        out.append(_contract_view(s, store.get(mid), today))
+        out.append(view(s, store.get(mid)))
     out.sort(key=lambda c: (c["next_deadline"] is None, c["next_deadline"] or ""))
     return out
 
@@ -895,6 +1051,7 @@ def _manual_series(
         "previous_amount": None,
         "amounts": [],
         "dates": [],
+        "streams": [],
         "next_expected": due.isoformat() if due else None,
         "expected_amount": -amount,
         "plan_mode": PLAN_MODE_FIXED,
@@ -947,24 +1104,19 @@ def _with_interval(s: dict[str, Any], interval: str | None, today: date) -> dict
     nominal, per_year, _ = INTERVALS[interval]
     plan = abs(s["plan_amount"])
     nxt = add_period(date.fromisoformat(s["last_seen"]), interval)
-    overdue = (today - nxt).days
-    if overdue > 2 * nominal:
-        status = STATUS_ENDED
-    elif overdue > SERIES_DATE_TOLERANCE_DAYS:
-        status = STATUS_MISSING
-    else:
-        status = STATUS_ACTIVE
     out.update(
         interval=interval,
         period_days=nominal,
         next_expected=nxt.isoformat(),
         annual_cost=round(plan * per_year, 2),
-        status=status,
+        status=overdue_status((today - nxt).days, nominal, SERIES_DATE_TOLERANCE_DAYS),
     )
     return out
 
 
-def _contract_view(s: dict[str, Any], c: Contract, today: date) -> dict[str, Any]:
+def _contract_view(
+    s: dict[str, Any], c: Contract, today: date, owner: tuple[str, str]
+) -> dict[str, Any]:
     s = _with_interval(s, c.interval, today)
     category = c.category or s["category"]
     suggested = s.get("kind_suggested") or KIND_CONTRACT
@@ -972,7 +1124,9 @@ def _contract_view(s: dict[str, Any], c: Contract, today: date) -> dict[str, Any
     trait = s.get("kind_trait") or ""
     has_notice = kind not in NO_NOTICE_KINDS
     # Kinds without notice keep the contract terms only for a later switch back.
-    defaults = kind_defaults(kind, category, trait) or kind_defaults(KIND_CONTRACT, category, trait)
+    defaults = kind_defaults(kind, category, trait, s["interval"]) or kind_defaults(
+        KIND_CONTRACT, category, trait
+    )
 
     def eff(name: str) -> Any:
         v = getattr(c, name)
@@ -996,19 +1150,27 @@ def _contract_view(s: dict[str, Any], c: Contract, today: date) -> dict[str, Any
     special_checked = special_default if c.special_termination is None else c.special_termination
     deadline = effective = None
     days_left = None
+    any_time = False
     begin = c.start or s["first_seen"]  # a manual contract without a start has none
     if has_notice and begin:  # no notice deadline for regular or irregular spending
         start = date.fromisoformat(begin)
-        deadline, effective = next_notice_deadline(
-            start,
+        terms = (
             eff("min_term_months"),
             eff("renewal_months"),
             eff("notice_value"),
             eff("notice_unit"),
             eff("notice_reference"),
-            today,
         )
-        days_left = (deadline - today).days
+        deadline, effective = next_notice_deadline(start, *terms, today)
+        if cancelable_any_time(start, *terms, today):
+            any_time, deadline = True, None  # a deadline every month is no reminder
+        else:
+            days_left = (deadline - today).days
+    # one doubled instalment is no price increase, unless the user said it is one
+    confirmed_price = bool(pc) and c.price_reviewed == pc["date"] and (
+        c.price_answer == ANSWER_NEW_PRICE or c.plan_mode == PLAN_MODE_LAST
+    )
+    catch_up = is_catch_up(s["amounts"]) and not confirmed_price
     status = s["status"]
     next_expected = s.get("next_expected")
     cancelled = None
@@ -1020,6 +1182,7 @@ def _contract_view(s: dict[str, Any], c: Contract, today: date) -> dict[str, Any
         cancelled = {"end": end, "paid_after": paid_after}
         deadline = effective = None
         days_left = None
+        any_time = False
         if next_expected and next_expected > end:
             next_expected = None
         if today.isoformat() > end and not paid_after:
@@ -1035,7 +1198,8 @@ def _contract_view(s: dict[str, Any], c: Contract, today: date) -> dict[str, Any
         "kind": kind,
         "kind_suggested": suggested,
         "kind_trait": trait,
-        "owner": _owner_of(s, c),
+        "owner": owner[0],
+        "owner_private": owner[1],  # see _owner_of; never sent to a member
         "contract": {
             "start": c.start,
             "min_term_months": eff("min_term_months"),
@@ -1047,7 +1211,9 @@ def _contract_view(s: dict[str, Any], c: Contract, today: date) -> dict[str, Any
             "special_termination": special_checked,
             "special_termination_prefilled": c.special_termination is None,
             "defaults": defaults,
-            "defaults_by_kind": {k: kind_defaults(k, category, trait) for k in KINDS},
+            "defaults_by_kind": {
+                k: kind_defaults(k, category, trait, s["interval"]) for k in KINDS
+            },
             "has_notice": has_notice,
             "stored": c.to_dict(),
         },
@@ -1061,11 +1227,17 @@ def _contract_view(s: dict[str, Any], c: Contract, today: date) -> dict[str, Any
         },
         "annual_total": annual_total,
         "next_deadline": deadline.isoformat() if deadline else None,
+        "cancel_any_time": any_time,
         "effective_end": effective.isoformat() if effective else None,
         "days_until_deadline": days_left,
         "notice_due_soon": days_left is not None and 0 <= days_left <= NOTICE_EVENT_WINDOW_DAYS,
         "special_termination_available": bool(
-            has_notice and pc and pc["increase"] and special_checked and not cancelled
+            has_notice
+            and pc
+            and pc["increase"]
+            and special_checked
+            and not cancelled
+            and not catch_up
         ),
         "monthly_total": round(annual_total / 12, 2),
         "monthly_equivalent": round(s["annual_cost"] / 12, 2),  # the advance plan alone
@@ -1131,12 +1303,18 @@ def aggregate_view(item: dict[str, Any]) -> dict[str, Any]:
         **{k: item[k] for k in keep},
         "candidate": bool(item.get("candidate")),
         "confidence": item.get("confidence"),
+        "cancel_any_time": bool(item.get("cancel_any_time")),
         "cancelled": item.get("cancelled"),  # #157: members see the end too
     }
 
 
 def visible_to(item: dict[str, Any], person: str | None) -> bool:
-    return item["owner"] == "shared" or (bool(person) and item["owner"] == person)
+    """Whether a member sees the contract: shared, or their own.
+
+    One that only an AI guess calls shared stays with its person.
+    """
+    owner = item.get("owner_private") or item.get("owner")
+    return owner == "shared" or (bool(person) and owner == person)
 
 
 # ---------------------------------------------------------------------------
@@ -1172,6 +1350,14 @@ def build_reserves(contracts: list[dict[str, Any]]) -> dict[str, Any]:
             by_owner[c["owner"]] = round(by_owner.get(c["owner"], 0.0) + exp["monthly_reserve"], 2)
         if c["interval"] not in IRREGULAR_INTERVALS:
             continue
+        cancelled = c.get("cancelled")
+        if (
+            cancelled
+            and not cancelled["paid_after"]
+            and c["next_expected"] is None
+            and c.get("last_seen")  # else only its start date is missing
+        ):
+            continue  # its last payment is behind it: nothing left to save for
         monthly = round(c["annual_cost"] / 12, 2)
         items.append(
             {
@@ -1207,6 +1393,8 @@ async def async_fire_contract_events(
     *,
     today: date | None = None,
     own_names: set[str] | frozenset[str] = frozenset(),
+    owner_of: OwnerLookup | None = None,
+    valid_owners: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Notice-due and recurring-detected events from one contract pass.
 
@@ -1216,7 +1404,14 @@ async def async_fire_contract_events(
     read them (price increases) without a second pass.
     """
     store = await async_get_store(hass)
-    contracts = build_contracts(transactions, store, today=today, own_names=own_names)
+    contracts = build_contracts(
+        transactions,
+        store,
+        today=today,
+        own_names=own_names,
+        owner_of=owner_of,
+        valid_owners=valid_owners,
+    )
     before = set(store.notified)
     notice = _fire_notice_due(hass, store, contracts)
     recurring = _fire_recurring_detected(hass, store, contracts)
@@ -1241,7 +1436,8 @@ def _fire_notice_due(hass: HomeAssistant, store: Any, contracts: list[dict[str, 
                 "deadline": c["next_deadline"],
                 "effective_end": c["effective_end"],
                 "days_left": c["days_until_deadline"],
-                "owner": c["owner"],
+                # not "shared" while only an AI guess says so (see visible_to)
+                "owner": c.get("owner_private") or c["owner"],
             },
         )
         store.notified.add(marker)

@@ -12,7 +12,8 @@ Unit = group by euro impact: a recurring **series**, else a **merchant**, else
 a **category**. A group with confidence >= ``CONFIDENCE_AUTO`` (85) is done
 automatically; a lower one is a guess ("Vermutung") with its reason. A group
 the user confirmed is done at 95 whatever the chain says (the confirmation
-also wrote a rule where the chain can use one).
+also wrote a rule where the chain can use one). The owner and the category of
+a group are confirmed apart from each other (:func:`is_confirmed`).
 
 Steps, in order: ``acc`` accounts, ``links`` transfers / PayPal / refunds,
 ``fixed`` series against the plan, ``owner`` household or person, ``cat``
@@ -58,6 +59,9 @@ KIND_SERIES, KIND_MERCHANT, KIND_CATEGORY = "series", "merchant", "category"
 KIND_ACCOUNT, KIND_CHAIN, KIND_POSITION, KIND_LINK = "account", "chain", "position", "link"
 KIND_PAYPAL = "paypal"
 
+# what was confirmed about a series or a merchant group
+ASPECT_OWNER, ASPECT_CATEGORY = "owner", "category"
+
 
 def ref_of(tx: dict[str, Any]) -> str:
     return f"{tx.get('_account_key') or ''}|{tx.get('_ledger_id') or ''}"
@@ -65,6 +69,23 @@ def ref_of(tx: dict[str, Any]) -> str:
 
 def group_id(kind: str, key: str) -> str:
     return f"{kind}:{key}"
+
+
+def is_confirmed(confirmed: dict[str, Any], gid: str, aspect: str) -> bool:
+    """Whether the user confirmed ``aspect`` of a series or merchant group.
+
+    Stored as ``{aspect: timestamp}``. A bare timestamp is from before the two
+    were told apart and stands for the owner: a category that was really saved
+    takes its group out of the category step by itself. A category group is a
+    catch-all and never confirmed as such: its answer goes to each booking it
+    showed, and a later booking is asked about again.
+    """
+    entry = confirmed.get(gid)
+    if gid.partition(":")[0] == KIND_CATEGORY:
+        return False
+    if isinstance(entry, dict):
+        return aspect in entry
+    return bool(entry) and aspect == ASPECT_OWNER
 
 
 def series_index(series: list[dict[str, Any]] | None) -> dict[str, dict[str, Any]]:
@@ -155,7 +176,7 @@ def expense_groups(
     for g in acc.values():
         owner = max(g["owners"].items(), key=lambda kv: kv[1])[0]
         category = max(g["cats"].items(), key=lambda kv: kv[1])[0]
-        done = g["group_id"] in confirmed
+        done = owner != OWNER_OPEN and is_confirmed(confirmed, g["group_id"], ASPECT_OWNER)
         confidence = CONFIRMED_CONFIDENCE if done else g["confidence"]
         bookings = [b for _d, b in sorted(g.pop("bookings"), key=lambda p: p[0], reverse=True)]
         out.append(
@@ -167,6 +188,7 @@ def expense_groups(
                 "confidence": confidence, "reason": "confirmed" if done else g["source"],
                 "reason_category": category, "category": category,
                 "auto": confidence >= CONFIDENCE_AUTO, "confirmed": done,
+                "category_confirmed": is_confirmed(confirmed, g["group_id"], ASPECT_CATEGORY),
                 "bookings": bookings[:MAX_BOOKINGS],
                 "ledger_refs": g["ledger_ids"],
             }
@@ -347,7 +369,7 @@ def fixed_groups(
         pos = best_position(latest, active, persons) if active else None
         owner, _f, source, conf = clf.classify_detail(latest, day)
         gid = group_id(KIND_SERIES, str(s["id"]))
-        done = gid in confirmed
+        done = is_confirmed(confirmed, gid, ASPECT_OWNER)
         if pos is not None:
             matched_positions.add(pos.id)
         matched = pos is not None
@@ -418,11 +440,14 @@ def build_review(  # noqa: PLR0913, PLR0914
     for g in egroups:
         if g["category"] == "other" or (g["kind"] == KIND_MERCHANT and g["key"] in ai_merchants):
             suggestion = ai_merchants.get(g["key"]) if g["kind"] == KIND_MERCHANT else None
-            done = g["confirmed"]
+            done = g["category_confirmed"]
+            reason = "confirmed" if done else ("ai" if suggestion else "no_category")
             cat_groups.append(
                 {
-                    **g,
-                    "reason": "confirmed" if done else ("ai" if suggestion else "no_category"),
+                    **g,  # its owner's state stays out: this step asks for the category
+                    "confirmed": done,
+                    "source": reason,
+                    "reason": reason,
                     "suggested_category": suggestion,
                     "confidence": CONFIRMED_CONFIDENCE if done else (60 if suggestion else 0),
                     "auto": done,
@@ -543,16 +568,23 @@ def hint(review: dict[str, Any], state: dict[str, Any], year_expenses: float) ->
 
 
 def snapshot(
-    txs: list[dict[str, Any]], clf: Classifier, window: tuple[date, date], review: dict[str, Any]
+    txs: list[dict[str, Any]],
+    clf: Classifier,
+    window: tuple[date, date],
+    review: dict[str, Any],
+    flows: list[tuple[dict[str, Any], dict[str, Any], float]] | tuple[()] = (),
 ) -> dict[str, Any]:
-    """Key figures at one moment, to show what the review moved."""
+    """Key figures at one moment, to show what the review moved.
+
+    ``flows``: ``counted.refund_flows``, for the settlement.
+    """
     owners: dict[str, float] = defaultdict(float)
     for tx in txs:
         day = effective_day(tx)
         if day and window[0] <= day <= window[1] and not is_income_line(tx):
             owners[clf.classify_detail(tx, day)[0]] += -amount_of(tx)
     open_groups = [g for s in review["steps"] for g in s["groups"] if not g["auto"] and s["id"] != "check"]
-    settle = settlement_balances(txs, clf, window)
+    settle = settlement_balances(txs, clf, window, flows)
     return {
         "owners": {k: round(v, 2) for k, v in owners.items()},
         "open_groups": sum(s["open_count"] for s in review["steps"] if s["id"] != "check"),
@@ -594,9 +626,11 @@ def _plan_vs_actual(  # noqa: PLR0913
     from .household_summary import scale_plan_to_span
 
     month, year = _month_of(txs, window, today)
-    active = [p for p in plan.active_positions(month, year) if owner is None or p.owner == owner]
+    everyone = plan.active_positions(month, year)
+    active = [p for p in everyone if owner is None or p.owner == owner]
     booked = [t for t in txs if (d := effective_day(t)) and window[0] <= d <= window[1] and not is_income_line(t)]
-    got = assign_positions(booked, active, persons)
+    # against the whole plan: a booking of another owner's position is no booking of these
+    got = assign_positions(booked, everyone, persons)
     rows = []
     for p in active:
         matched = got.get(p.id, [])
@@ -636,14 +670,16 @@ def build_report(  # noqa: PLR0913, PLR0914
     state: dict[str, Any],
     ledger_earliest: dict[str, str | None] | None = None,
     split_options: tuple | None = None,
+    flows: list[tuple[dict[str, Any], dict[str, Any], float]] | tuple[()] = (),
 ) -> dict[str, Any]:
     """G6: ``hh_year``, ``hh_cycle``, ``p_year``, ``p_cycle``, ``settle``, ``diff``.
 
     Other persons appear as totals only (income, expenses, saved); the viewer's
     own person carries the full detail.
     """
+    from .household import shared_share
     from .household_summary import cycle_windows, figures
-    from .year_view import build_year, shared_share, year_basis
+    from .year_view import build_year, year_basis
 
     booked = [t for t in txs if t.get("_status", "booked") == "booked"]
     cycle = cycle_windows(booked, today, persons_cfg)[0][0]
@@ -695,7 +731,7 @@ def build_report(  # noqa: PLR0913, PLR0914
             )
             p_year[name].update(categories=yr["categories"], split=yr["split"], cycles=yr["cycles"])
     year_window = review_window(booked, persons_cfg, today, ledger_earliest)
-    after = snapshot(booked, clf, year_window, review)
+    after = snapshot(booked, clf, year_window, review, flows)
     return {
         "hh_year": hh_year,
         "hh_cycle": hh_cycle,
@@ -703,8 +739,8 @@ def build_report(  # noqa: PLR0913, PLR0914
         "p_cycle": p_cycle,
         "settle": {
             "cycle": {"start": cycle[0].isoformat(), "end": cycle[1].isoformat(),
-                      "balances": settlement_balances(booked, clf, cycle)},
-            "year": settlement_balances(booked, clf, year_window),
+                      "balances": settlement_balances(booked, clf, cycle, flows)},
+            "year": settlement_balances(booked, clf, year_window, flows),
         },
         "diff": diff(state.get("started_snapshot") or state.get("last_before"), after),
         "reviewed_at": state.get("reviewed_at"),

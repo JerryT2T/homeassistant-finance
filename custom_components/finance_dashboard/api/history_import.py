@@ -69,7 +69,7 @@ async def _ai_status(hass, manager) -> dict:
         cfg,
         has_key=bool(ai_provider.read_key(cfg, creds)),
         has_ai_task=services.has_service("ai_task", "generate_data"),
-        has_conversation=services.has_service("conversation", "process"),
+        has_conversation=ai_provider.conversation_agent_safe(hass, cfg["ha_agent"]),
     )
     usage = ai_provider.usage_view(cfg, dt_util.now().date())
     consent = await ai_consent.async_granted(hass, "history_import")

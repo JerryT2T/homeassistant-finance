@@ -28,19 +28,7 @@
  * Contract: docs/dev/ui-concept-gap.md § 1.2 / § 1.7, decision 2.
  */
 
-/*FB-START*/
-const FB = {
-  de: { "sph.back": "Zurück" },
-  en: { "sph.back": "Back" },
-};
-/*FB-END*/
-
-function tr(key) {
-  let s = window._fd.tSync(key);
-  if (s !== key) return s;
-  const raw = ((window._fd._hass && window._fd._hass.language) || navigator.language || "en").toLowerCase();
-  return (FB[raw.startsWith("de") ? "de" : "en"][key]) || key;
-}
+const tr = (key, vars) => window._fd.tSync(key, vars);
 
 const CSS = `
 :host { display: block; position: sticky; top: 0; z-index: 5; background: var(--fd-page); }

@@ -54,7 +54,7 @@ _FITNESS = re.compile(r"\b(fitness\w*|mcfit|gym|urban sports|sportverein|verein)
 _CONTRACT_CATEGORIES = {"housing_cold", "housing_warm", "finance"}
 _HABIT_CATEGORIES = {"groceries"}
 _IRREGULAR_CATEGORIES = {"health"}
-_YEAR_BASED = ("quarterly", "half_yearly", "yearly")
+_YEAR_BASED = {"quarterly": 3, "half_yearly": 6, "yearly": 12}  # months paid ahead
 
 # category or trait -> (min_term_months, renewal_months, notice_value, notice_unit)
 CATEGORY_DEFAULTS: dict[str, tuple[int, int, int, str]] = {
@@ -117,12 +117,18 @@ def suggest_kind(
     return KIND_REGULAR
 
 
-def kind_defaults(kind: str, category: str, trait: str = "") -> dict[str, Any] | None:
-    """Prefilled contract terms for ``kind``; ``None`` for kinds without notice."""
+def kind_defaults(
+    kind: str, category: str, trait: str = "", interval: str = ""
+) -> dict[str, Any] | None:
+    """Prefilled contract terms for ``kind``; ``None`` for kinds without notice.
+
+    A subscription paid for several months ahead runs that long.
+    """
     if kind in NO_NOTICE_KINDS:
         return None
     if kind == KIND_SUBSCRIPTION:
         term, renewal, notice, unit = SUBSCRIPTION_DEFAULTS
+        term = renewal = _YEAR_BASED.get(interval, term)
     else:
         key = TRAIT_TELECOM if trait == TRAIT_TELECOM else category
         term, renewal, notice, unit = CATEGORY_DEFAULTS.get(key, CONTRACT_FALLBACK)

@@ -42,7 +42,7 @@ const CONTRACT_CATS = new Set(["housing_cold", "housing_warm", "media", "finance
 const FOCUS_ATTRS = ["data-act+data-id+data-do", "data-act+data-id", "data-act+data-k", "data-act+data-target",
   "data-act+data-section", "data-act+data-i", "data-act+data-kind", "data-act", "data-v", "data-h"];
 // Person colours come from the shared palette (identity only, #180).
-const PERSON_COLORS = (window._fd && window._fd.MEMBER_COLORS) || ["var(--fd-person-a)", "var(--fd-person-b)"];
+const PERSON_COLORS = window._fd.MEMBER_COLORS;
 
 const CSS = `
 :host { display: block; }
@@ -148,16 +148,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .tag { padding: 0 7px; border: 1px dashed var(--fd-t3); border-radius: var(--fd-r-pill); font-size: var(--fd-fs-cap); color: var(--fd-t2); white-space: nowrap; }
 .more { display: flex; align-items: center; width: 100%; min-height: var(--fd-touch); margin-top: 2px; padding: 0; border: 0; border-top: 1px solid var(--fd-line); background: transparent; color: var(--fd-a-tx); text-align: left; }
 .link { min-height: var(--fd-touch); padding: 0 4px; border: 0; background: transparent; color: var(--fd-a-tx); font-weight: 500; text-decoration: underline; text-underline-offset: 2px; }
-.tank { position: relative; height: 96px; margin-top: 10px; border-radius: 12px; background: var(--fd-a50); overflow: hidden; }
-.tank > i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--c); opacity: .85; }
-.tank > b { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px dashed var(--fd-a900); }
-.tank > .ta { position: absolute; right: 14px; bottom: 10px; max-width: calc(100% - 28px); text-align: right; font-size: 28px; font-weight: 500; line-height: 1.05; color: var(--fd-t1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tank > .ta small { display: block; font-size: var(--fd-fs-cap); font-weight: 400; color: var(--fd-t2); }
-.flip { animation: flipin var(--fd-dur-slow) var(--fd-ease); }
-@keyframes flipin { from { opacity: 0; transform: rotateY(60deg); } }
 .info { flex: none; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: var(--fd-touch); height: var(--fd-touch); margin: -10px 0 -10px -6px; border: 0; border-radius: 50%; background: transparent; color: var(--fd-a-tx); font-size: var(--fd-fs-sub); vertical-align: middle; }
-.verdict { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
-.verdict .chip { padding: 3px 12px; font-size: var(--fd-fs-sub); }
 .know { display: flex; gap: 10px; align-items: flex-start; border-left: 4px solid var(--fd-a500); }
 .know b { display: block; margin-bottom: 2px; font-size: var(--fd-fs-cap); letter-spacing: .06em; text-transform: uppercase; color: var(--fd-a-tx); }
 .cmp { height: 8px; margin: 4px 0; border-radius: 4px; background: var(--fd-sunk); overflow: hidden; }
@@ -446,9 +437,7 @@ class FdHome extends HTMLElement {
       this._renderShell();
       this._load();
       if (this._isAdmin) {
-        const gp = window._fd._planGate && Date.now() - window._fd._planGate.at < 60000 ? window._fd._planGate.p
-          : (window._fd._planGate = { at: Date.now(), p: h.callApi("GET", `${DOMAIN}/plan_wizard/gate`).catch(() => null) }).p;
-        gp.then((g) => { this._gate = g; if (this._data) this._paint(); });
+        window._fd.planGate(h).then((g) => { this._gate = g; if (this._data) this._paint(); });
       }
     }
   }
@@ -514,7 +503,7 @@ class FdHome extends HTMLElement {
 
   _needsSummary(d) {
     if (this._budgetTotals(d).budget > 0) return false;
-    if (d.view === "person" && d.person_budget && d.person_budget.budget > 0) return false;
+    if (this._ownBudget(d)) return false;
     return this._sumGen[d.view] !== this._gen && this._sumPend[d.view] !== this._gen;
   }
 
@@ -585,7 +574,7 @@ class FdHome extends HTMLElement {
   _m(v, dec) {
     return window._fd.money(v, { dec: dec ? 2 : 0 });
   }
-  _lang() { return (this._hass && this._hass.language) || navigator.language || "de"; }
+  _lang() { return window._fd.lang(this._hass); }
   _date(iso) { return new Date(`${iso}T12:00:00`); }
   _day(iso) {
     const d = this._date(iso);
@@ -938,9 +927,10 @@ class FdHome extends HTMLElement {
     return this._strip(d, true);
   }
 
-  /** Verdict pill next to a big number, the words of the Zyklus hero; none without a budget to judge by. */
+  /** Verdict pill next to a big number, the words of the Zyklus hero; none without a budget to judge by.
+   *  A plan that leaves nothing is a budget of 0: anything spent is then over. */
   _vpill(status, budget, free, noIncome) {
-    if (!(budget > 0) || noIncome) return "";
+    if (noIncome || !(budget > 0 || free < 0)) return "";
     const k = status === "over" || free < 0 ? "over" : status === "knapp" ? "knapp" : "good";
     return `<span class="vpill">${this._t("home.cycle.verdict." + k)}</span>`;
   }
@@ -1010,6 +1000,12 @@ class FdHome extends HTMLElement {
     return Math.max(1, (cy.days || 1) - (cy.day || 1) + 1);
   }
 
+  /** The person's own budget (/home person_budget); a plan counts even when it leaves nothing. */
+  _ownBudget(d) {
+    const pb = d.view === "person" ? d.person_budget : null;
+    return pb && (pb.budget > 0 || pb.source === "plan") ? pb : null;
+  }
+
   /**
    * The free money of this view: pots when there are any; else the person's
    * own budget (/home person_budget) or the cycle's income − spend from
@@ -1023,8 +1019,8 @@ class FdHome extends HTMLElement {
       const remaining = budget - spent;
       return { kind: "own", budget, spent, remaining, status: this._statusOf(spent, budget * soll), ...(extra || {}) };
     };
-    const pb = d.view === "person" ? d.person_budget : null;
-    if (pb && pb.budget > 0) return mk(pb.budget, pb.spent || 0, { source: pb.source, prevIncome: pb.income_window === "previous" });
+    const pb = this._ownBudget(d);
+    if (pb) return mk(pb.budget, pb.spent || 0, { source: pb.source, prevIncome: pb.income_window === "previous" });
     const s = this._sum[d.view];
     if (s === undefined || s === null) return { kind: "loading" };
     if (s === false) return { kind: "none" };
@@ -1102,10 +1098,11 @@ class FdHome extends HTMLElement {
       ${persons.length ? `<div class="h" style="margin-top:10px"><span class="muted">${this._t("home.persons.title")}</span></div>${personRows}` : ""}</section>`;
   }
 
+  /** A row with a count stands for that many pending bookings (no admin: the server names none). */
   _nextRows(items) {
-    return (items || []).map((i) => `<div class="nx"><span class="lb">${this._e(i.label)}</span>
+    return (items || []).map((i) => `<div class="nx"><span class="lb">${i.count ? this._plural("home.upcoming.pending", i.count) : this._e(i.label)}</span>
       <span class="amt">${this._m(i.amount, true)}</span>
-      <span class="mt"><small class="muted">${this._day(i.date)}</small>${i.pending ? `<span class="tag">${this._t("home.pending")}</span>` : ""}</span></div>`).join("");
+      <span class="mt"><small class="muted">${i.count ? "" : this._day(i.date)}</small>${i.pending && !i.count ? `<span class="tag">${this._t("home.pending")}</span>` : ""}</span></div>`).join("");
   }
 
   _upcoming(items, title, sum, tail) {
@@ -1176,34 +1173,6 @@ class FdHome extends HTMLElement {
       ${this._srNote(sr)}
       <div class="tiles two"><div class="tile"><span>${this._t("home.week.per_day")}</span><b>${this._m(perDay, false)}</b></div>
       <div class="tile"><span>${this._srCaption(sr, d)}</span><b>${this._m(sr.remaining, false)}</b></div></div></section>`;
-  }
-
-  _cycleBlock(d) {
-    const cy = d.cycle || {};
-    const range = `${this._day(cy.start)} – ${this._day(cy.end)}`;
-    const infoLbl = this._flipped ? this._t("home.cycle.back") : this._t("home.cycle.info");
-    const head = (extra) => `<div class="h"><span>${this._t("home.cycle.title")} ${this._e(range)}<button class="info" data-act="flip" data-tip="${this._e(infoLbl)}" aria-label="${this._e(infoLbl)}" aria-pressed="${this._flipped}">${this._flipped ? "×" : "ⓘ"}</button></span><span class="sub">${extra}</span></div>`;
-    const dayTxt = this._t("home.cycle.day", { n: cy.day, total: cy.days });
-    if (this._flipped) {
-      const rule = this._t(`home.cycle.rule.${cy.rule || "calendar_fallback"}`, { name: this._e(cy.anchor || "") });
-      return `<section class="card flip">${head(dayTxt)}<p style="margin:6px 0 0">${rule}</p></section>`;
-    }
-    const sr = this._spielraum(d);
-    if (sr.kind === "loading" || sr.kind === "none") return `<section class="card">${head(dayTxt)}</section>${this._srEmpty(sr)}`;
-    const frac = sr.budget > 0 ? Math.min(1, Math.max(0, sr.spent / sr.budget)) : 0;
-    const soll = this._soll(d);
-    const delta = sr.budget * soll - sr.spent;
-    const verdictKey = sr.status === "over" ? "over" : sr.status === "knapp" ? "knapp" : "good";
-    return `<section class="card ${this._cls(sr.status)} flip">${head(dayTxt)}
-      <div class="verdict"><span class="chip">${this._t("home.cycle.verdict." + verdictKey)}</span>
-        ${sr.budget > 0 ? `<span class="muted">${this._t(delta >= 0 ? "home.cycle.ahead" : "home.cycle.behind", { amount: this._m(Math.abs(delta), false) })}</span>` : ""}</div>
-      <div class="tank" role="img" aria-label="${this._e(this._srCaption(sr, d))}: ${this._m(sr.remaining, false)}">
-        <i style="width:${(frac * 100).toFixed(1)}%"></i><b style="left:${(soll * 100).toFixed(1)}%" aria-hidden="true"></b>
-        <div class="ta">${this._m(sr.remaining, false)}<small>${this._srCaption(sr, d)}</small></div></div>
-      ${this._srNote(sr)}
-      <div class="tiles"><div class="tile"><span>${this._t(sr.kind === "pots" ? "home.cycle.budget" : "home.cycle.income")}</span><b>${this._m(sr.budget, false)}</b></div>
-        <div class="tile"><span>${this._t("home.cycle.spent")}</span><b>${this._m(sr.spent, false)}</b></div>
-        <div class="tile"><span>${this._t("home.cycle.per_day")}</span><b>${this._m(Math.max(0, sr.remaining) / this._daysLeft(d), false)}</b></div></div></section>`;
   }
 
   /** Household, phones: money on accounts nobody owns yet. Desktop names it in fd-cycle-detail. */

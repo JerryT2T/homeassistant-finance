@@ -12,9 +12,11 @@ import pytest
 from custom_components.finance_dashboard import benchmark as bm
 from custom_components.finance_dashboard import demo
 from custom_components.finance_dashboard import review as rv
-from custom_components.finance_dashboard.budget_plan import CostPosition
-from custom_components.finance_dashboard.household_summary import figures, owner_fields
-from custom_components.finance_dashboard.year_view import build_year, month_windows
+from custom_components.finance_dashboard.budget_plan import BudgetPlan, CostPosition, IncomeEntry
+from custom_components.finance_dashboard.const import OWNER_SHARED
+from custom_components.finance_dashboard.household_summary import Classifier, figures, owner_fields
+from custom_components.finance_dashboard.pots import status_for
+from custom_components.finance_dashboard.year_view import _month_budget, build_year, month_windows
 
 NOW = datetime(2026, 11, 8, 12, 0).astimezone()
 TODAY = NOW.date()
@@ -98,6 +100,23 @@ def test_person_saved_carries_shared_part_and_budget_includes_free_money(world):
     assert cyc["budget"] > plan.cost_total("Anna", cyc["month"], cyc["year"])
 
 
+def test_household_year_budget_pays_one_persons_minus_from_the_others_plus():
+    """Income 3000, costs 2400: 3000 may be spent, although Anna alone is 300 short."""
+    plan = BudgetPlan(persons=["Anna", "Bert"])
+    plan.set_income(IncomeEntry(person="Anna", deposit=1500.0))
+    plan.set_income(IncomeEntry(person="Bert", deposit=1500.0))
+    for pid, owner, amount in (("rent", OWNER_SHARED, 1000.0), ("car", "Anna", 1300.0),
+                               ("phone", "Bert", 100.0)):
+        plan.upsert_position(CostPosition(id=pid, name=pid, owner=owner, amount=amount))
+    assert _month_budget(plan, 11, 2026, "household", None) == 3000.0
+    assert _month_budget(plan, 11, 2026, "person", "Anna") == 1300.0  # nothing free
+    assert _month_budget(plan, 11, 2026, "person", "Bert") == 1000.0
+    assert status_for(3200.0, 3000.0) == "knapp"  # not "good" as against 3300
+
+    plan.upsert_position(CostPosition(id="debt", name="debt", owner=OWNER_SHARED, amount=5000.0))
+    assert _month_budget(plan, 11, 2026, "household", None) == plan.cost_grand_total(11, 2026)
+
+
 def test_outliers_admin_only_with_owner_fields(world):
     admin = _year(world)["outliers"]
     assert admin["items"] and admin["count"] == len(admin["items"])
@@ -175,10 +194,48 @@ def test_confirmed_group_is_done_at_95(world):
     target = next(g for g in cat_step({})["groups"] if g["label"] == "Kino")
     assert not target["auto"] and target["reason"] == "no_category"
     done = next(
-        g for g in cat_step({"confirmed": {target["group_id"]: "x"}})["groups"]
+        g for g in cat_step({"confirmed": {target["group_id"]: {"category": "x"}}})["groups"]
         if g["group_id"] == target["group_id"]
     )
     assert done["auto"] and done["confidence"] == 95
+
+
+@pytest.mark.parametrize(
+    ("entry", "owner_done", "cat_done"),
+    [
+        ({"owner": "x"}, True, False),
+        ("x", True, False),  # stored before the two were told apart
+        ({"category": "x"}, False, True),
+        ({"owner": "x", "category": "x"}, True, True),
+    ],
+)
+def test_owner_and_category_are_confirmed_apart(entry, owner_done, cat_done) -> None:
+    # an account used for the household too: the owner is a guess, the category unknown
+    row = {"_ledger_id": "L1", "_account_key": "k", "creditorName": "Thalia", "category": "other",
+           "bookingDate": "2026-05-02", "transactionAmount": {"amount": "-20"}, "_status": "booked",
+           "_account_type": "personal", "_account_person": "Anna", "_account_household_use": True}
+
+    def groups(state):
+        r = rv.build_review(raw=[row], txs=[row], accounts=[], plan=None,
+                            clf=Classifier(None, None), persons=["Anna"], series_list=[],
+                            state=state, today=date(2026, 5, 20))
+        return {s["id"]: s["groups"][0] for s in r["steps"] if s["id"] in ("owner", "cat")}
+
+    before = groups({})
+    assert [g["confidence"] for g in before.values()] == [50, 0]
+    after = groups({"confirmed": {"merchant:thalia": entry}})
+    assert after["owner"]["confirmed"] is owner_done
+    assert after["owner"]["confidence"] == (95 if owner_done else 50)
+    assert (after["cat"]["confirmed"], after["cat"]["auto"]) == (cat_done, cat_done)
+    assert (after["cat"]["source"] == "confirmed") is cat_done
+
+
+def test_a_group_without_an_owner_is_never_confirmed() -> None:
+    row = {"_ledger_id": "L1", "_account_key": "k", "creditorName": "Thalia", "category": "other",
+           "bookingDate": "2026-05-02", "transactionAmount": {"amount": "-20"}, "_status": "booked"}
+    (g,) = rv.expense_groups([row], Classifier(None, None), (date(2026, 1, 1), TODAY), {},
+                             {"confirmed": {"merchant:thalia": {"owner": "x"}}})
+    assert g["owner"] == rv.OWNER_OPEN and not g["confirmed"] and not g["auto"]
 
 
 def test_final_check_criteria(world):
@@ -310,6 +367,135 @@ def test_confirm_writes_rule_marks_done_and_validates(monkeypatch):
     # the list's composite "<account_key>|<id>" works for the owner correction too
     res = aio.run(mgr.async_correct_owner(ledger_id="k|L1", owner="Anna", reach="booking"))
     assert res["ledger_id"] == "L1"
+
+
+@pytest.fixture
+def confirm(monkeypatch):
+    """``(manager, confirm(group id, **answer))`` over the manager of these tests."""
+    from custom_components.finance_dashboard.manager import _review
+
+    monkeypatch.setattr(_review, "_refund_allocations_of", lambda _m: {})
+    mgr, aio = _review_manager()
+
+    def run(gid, **answer):
+        return aio.run(mgr.async_review_confirm(
+            group_id=gid, kind=gid.partition(":")[0], **answer))
+
+    return mgr, run
+
+
+def _refused(run, gid, **answer):
+    from custom_components.finance_dashboard.manager._questions import QuestionError
+
+    with pytest.raises(QuestionError) as err:
+        run(gid, **answer)
+    return err.value.code
+
+
+def test_confirm_other_is_no_category_answer(confirm) -> None:
+    mgr, run = confirm
+    assert _refused(run, "merchant:rewe", category="other") == "invalid_category"
+    assert mgr._memory.known_merchants() == {}
+    assert not mgr._memory.review_state().get("confirmed")
+
+
+def test_confirm_stores_owner_and_category_of_a_merchant_apart(confirm) -> None:
+    mgr, run = confirm
+    mem = mgr._memory  # noqa: SLF001
+    run("merchant:rewe", category="food")
+    assert mem.known_merchants()["rewe"] == {"category": "food"}
+    assert set(mem.review_state()["confirmed"]["merchant:rewe"]) == {"category"}
+    run("merchant:rewe", owner="shared")
+    assert mem.known_merchants()["rewe"] == {"category": "food", "owner": "shared"}
+    assert set(mem.review_state()["confirmed"]["merchant:rewe"]) == {"owner", "category"}
+    # an entry from before the split keeps its owner
+    mem.review_state()["confirmed"]["merchant:rewe"] = "2026-01-01"
+    run("merchant:rewe", category="food")
+    entry = mem.review_state()["confirmed"]["merchant:rewe"]
+    assert entry["owner"] == "2026-01-01" and "category" in entry
+
+
+def test_confirm_of_bookings_without_a_merchant_answers_only_these(confirm) -> None:
+    mgr, run = confirm
+    mem = mgr._memory  # noqa: SLF001
+    row = {**mgr._transactions[0], "creditorName": "", "category": "other"}
+    mgr._transactions[:] = [row, {**row, "_ledger_id": "L2", "category": "leisure"}]
+    mem.set_booking_owner("k|L1", "Anna")
+    run("category:other", category="food")
+    assert mem._data["bookings"] == {"k|L1": {"category": "food", "owner": "Anna"}}
+    run("category:other", owner="shared")
+    assert mem.booking_rule(row) == {"category": "food", "owner": "shared"}
+    # the catch-all itself is never done: a later booking is asked about again
+    assert not mem.review_state().get("confirmed")
+    (g,) = rv.expense_groups(
+        [{**row, "_ledger_id": "L3"}], mgr._classifier(), (date(2026, 1, 1), TODAY), {},
+        {"confirmed": {"category:other": "x"}},
+    )
+    assert not g["confirmed"] and not g["category_confirmed"]
+
+
+def test_an_answer_the_group_cannot_keep_is_refused(confirm) -> None:
+    mgr, run = confirm
+    assert _refused(run, "merchant:rewe", suspended=True) == "invalid_body"
+    assert _refused(run, "merchant:rewe", owner="Anna", confirmed=True) == "invalid_body"
+    assert _refused(run, "merchant:rewe") == "invalid_body"
+    assert _refused(run, "link:refunds", category="food") == "invalid_body"
+    assert not mgr._memory.review_state().get("confirmed") and mgr.derived == 0
+
+
+def test_confirm_position_writes_its_owner_and_suspension(confirm) -> None:
+    mgr, run = confirm
+    paper = CostPosition(id="p", name="Zeitung", owner=OWNER_SHARED, amount=9.0)
+    plan = BudgetPlan(positions=[paper])
+    saved = []
+
+    class Store:
+        async def async_load(self):
+            return plan
+
+        async def async_save(self, p):
+            saved.append(p.positions[0].owner)
+
+    mgr._plan_store = Store()
+    confirmed = mgr._memory.review_state
+    run("position:p", owner="shared")  # as planned: nothing to write
+    assert saved == [] and "position:p" in confirmed()["confirmed"]
+    run("position:p", owner="Anna")
+    assert saved == ["Anna"]
+    run("position:p", suspended=True)
+    assert plan.positions[0].suspended and "position:p" in confirmed()["confirmed"]
+    run("position:p", suspended=False)
+    assert not plan.positions[0].suspended and "position:p" not in confirmed()["confirmed"]
+
+
+def test_confirming_a_planned_series_leaves_a_later_plan_change_alone(confirm, monkeypatch) -> None:
+    mgr, run = confirm
+    mem = mgr._memory  # noqa: SLF001
+    position = CostPosition(id="p", name="REWE", owner=OWNER_SHARED, amount=20.0)
+    plan = BudgetPlan(persons=["Anna"], positions=[position])
+    clf = Classifier(plan, [], None, ["Anna"])
+    monkeypatch.setattr(mgr, "_classifier", lambda: clf)
+    series = [{"id": "s1", "ledger_ids": ["k|L1"], "display_name": "REWE"}]
+
+    async def contracts():
+        return series
+
+    async def nothing(*_a, **_k):
+        return None
+
+    from custom_components.finance_dashboard.manager import _review
+
+    monkeypatch.setattr(mgr, "_contracts_list", contracts)
+    monkeypatch.setattr(_review, "async_answer_contract_owner", nothing)
+    row = mgr._transactions[0]
+    assert owner_fields(clf, row)["owner_source"] == "plan"
+    run("series:s1", owner="shared")
+    assert mem.series_decisions() == {} and "series:s1" in mem.review_state()["confirmed"]
+    position.owner = "Anna"
+    assert owner_fields(clf, row)["owner"] == "Anna"
+    # another owner than the plan's is an answer
+    run("series:s1", owner="shared")
+    assert mem.series_decisions()["s1"]["owner"] == "shared"
 
 
 def _account_review_manager():

@@ -391,6 +391,18 @@
         "finance": "Finanzen & Verpflichtungen",
         "other": "Sonstiges"
       }
+    },
+    "exception_kind": {
+      "options": {
+        "large_debit": "Ungewöhnlich hohe Abbuchung",
+        "double_charge": "Mögliche Doppelbuchung",
+        "missing_salary": "Erwartetes Gehalt fehlt",
+        "consent_expiring": "Bankzugang läuft bald ab",
+        "consent_expired": "Bankzugang abgelaufen",
+        "pot_shortfall": "Rücklagen auf dem Konto nicht gedeckt",
+        "price_increase": "Preiserhöhung bei einem Vertrag",
+        "projected_shortfall": "Budget reicht nicht bis zum Zyklusende"
+      }
     }
   },
   "exceptions": {
@@ -429,6 +441,21 @@
     },
     "update_failed": {
       "message": "Die Finanzdaten konnten nicht aktualisiert werden ({error})."
+    }
+  },
+  "device_automation": {
+    "trigger_type": {
+      "transaction_new": "Neue Buchung importiert",
+      "balance_changed": "Kontostand geändert",
+      "budget_exceeded": "Budget einer Kategorie überschritten",
+      "recurring_detected": "Neue wiederkehrende Zahlung erkannt",
+      "notice_due": "Kündigungsfrist eines Vertrags läuft bald ab",
+      "exception": "Auffälligkeit erkannt",
+      "weekly_digest": "Wochenübersicht ist da"
+    },
+    "extra_fields": {
+      "category": "Kategorie",
+      "kind": "Art"
     }
   }
 }
