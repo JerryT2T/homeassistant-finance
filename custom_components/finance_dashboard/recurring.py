@@ -754,11 +754,35 @@ def _apply_assignments(staged, assigned):
     return staged
 
 
-def _add_stream(streams, rows) -> None:
+def _merged_side_by_side(a, b, interval: str, date_tol: int, amount_tol: float) -> bool:
+    """Two merged streams run in parallel, also when both are too young for
+    :func:`_parallel`: the earlier one is still paid after the later one began,
+    at least twice or with both paid up to the same period. One shared period
+    at the same price after a longer history stays a switch."""
+    tol = min(date_tol, 2) if interval == "weekly" else date_tol
+    if _parallel(a, b, tol):
+        return True
+    old, new = sorted((a, b), key=lambda s: s[0][0])
+    later = [r[0] for r in old if (r[0] - new[0][0]).days > tol]
+    if not later or (later[0] - new[-1][0]).days > tol:
+        return False  # it stopped, or came back only after the other one ended
+    if len(later) >= 2:
+        return True
+    if (new[-1][0] - later[0]).days > INTERVALS[interval][0] + tol + 2:
+        return False
+    low, high = sorted(statistics.median(abs(r[1]) for r in s) for s in (old, new))
+    return len(old) < MIN_BAND_OCCURRENCES or high > low * (1 + amount_tol)
+
+
+def _add_stream(streams, rows, interval: str, date_tol: int, amount_tol: float) -> None:
     """Add a merged series' payments: to the stream they continue (the closest
     in amount), else as a stream of their own."""
     typical = statistics.median(abs(r[1]) for r in rows)
-    free = [i for i, s in enumerate(streams) if not _parallel(s, rows)]
+    free = [
+        i
+        for i, s in enumerate(streams)
+        if not _merged_side_by_side(s, rows, interval, date_tol, amount_tol)
+    ]
     if not free:
         streams.append(list(rows))
         return
@@ -794,7 +818,7 @@ def _apply_merges(
                 _LOGGER.warning("Skipping a stored merge of an expense and an income series")
                 continue
             streams = tgt.setdefault("streams", [tgt["part"].rows])
-            _add_stream(streams, src["part"].rows)
+            _add_stream(streams, src["part"].rows, src["part"].interval, date_tol, amount_tol)
             rows = sorted([*tgt["part"].rows, *src["part"].rows], key=lambda r: r[0])
             # parallel streams mix their dates: the target's rhythm stays
             found = _as_series(rows, date_tol, amount_tol) if len(streams) == 1 else None
@@ -900,10 +924,16 @@ class _Part:
 
 
 def _one_per_day(rows):
-    """The first row of each day: same-day duplicates carry no interval information."""
+    """One row of each day, the closest in amount to the day before (the first
+    row on the first day): same-day duplicates carry no interval information,
+    and which of them comes first in the ledger is chance."""
     dedup: list[tuple[date, float, dict[str, Any]]] = []
     for row in rows:
         if dedup and dedup[-1][0] == row[0]:
+            if len(dedup) > 1:
+                before = abs(dedup[-2][1])
+                if abs(abs(row[1]) - before) < abs(abs(dedup[-1][1]) - before):
+                    dedup[-1] = row
             continue
         dedup.append(row)
     return dedup
@@ -1063,12 +1093,17 @@ def _band_tag(rows, tag: str) -> str:
 
 
 def _repeats_by_day(rows) -> bool:
-    """Most days carry two or more bookings - more than a stray double charge."""
+    """From the first to the last day with two or more bookings most days carry
+    them - more than a stray double charge. The days before and after do not
+    count: the second contract may have started later or ended earlier."""
     counts: dict[date, int] = defaultdict(int)
     for row in rows:
         counts[row[0]] += 1
-    repeated = sum(1 for n in counts.values() if n > 1)
-    return repeated >= MIN_BAND_OCCURRENCES and repeated * 2 >= len(counts)
+    days = sorted(counts)
+    repeated = [i for i, day in enumerate(days) if counts[day] > 1]
+    if len(repeated) < MIN_BAND_OCCURRENCES:
+        return False
+    return len(repeated) * 2 >= repeated[-1] - repeated[0] + 1
 
 
 def _side_by_side(rows, kept, date_tol: int, amount_tol: float, tag: str) -> list[_Part]:
@@ -1286,11 +1321,12 @@ def _run_in_parallel(streams) -> bool:
     return any(spans[i][0] <= spans[i - 1][1] for i in range(1, len(spans)))
 
 
-def _parallel(a, b) -> bool:
+def _parallel(a, b, tol: int = 0) -> bool:
     """Two date-sorted streams run side by side: at least two payments of each
-    fall into the time both cover. One shared period is a switch (a new bank
-    account, PayPal to direct debit), not a second contract."""
-    lo, hi = max(a[0][0], b[0][0]), min(a[-1][0], b[-1][0])
+    fall into the time both cover (``tol`` days wider). One shared period is a
+    switch (a new bank account, PayPal to direct debit), not a second contract."""
+    slack = timedelta(days=tol)
+    lo, hi = max(a[0][0], b[0][0]) - slack, min(a[-1][0], b[-1][0]) + slack
     return all(sum(1 for r in rows if lo <= r[0] <= hi) >= 2 for rows in (a, b))
 
 
@@ -1543,7 +1579,9 @@ def _price_step(
         i -= 1
     if i == 0 or (i >= 2 and mags[i - 2] != mags[i - 1]):
         return None
-    if (today - dates[i]).days > PRICE_STEP_MAX_AGE_DAYS:
+    # a doubled price only counts once it is paid again: for a yearly contract a year later
+    doubled = i == len(mags) - 2 and mags[-1] >= mags[i - 1] * CATCH_UP_RATIO
+    if (today - dates[-1 if doubled else i]).days > PRICE_STEP_MAX_AGE_DAYS:
         return None
     return mags[i - 1], mags[-1], dates[i]
 

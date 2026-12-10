@@ -383,14 +383,13 @@ def detect_price_increases(
 
     ``contracts`` are :func:`contracts.build_contracts` items. A price step
     counts only when the contracts page would ask about it too
-    (``questions._price_open``: the last payment differs after a steady price,
-    nobody answered it yet, the amount is not fixed by the user), so amounts
-    that always vary never raise it; nor does one doubled or catch-up
-    instalment (``recurring.is_catch_up``). The id holds the series and the
-    new price: a second increase is news again.
+    (``questions.price_rise_open``: the last payment differs after a steady
+    price, nobody answered it yet, the amount is not fixed by the user), so
+    amounts that always vary never raise it; nor does one doubled or catch-up
+    instalment (``recurring.is_catch_up``) until that price is paid again.
+    The id holds the series and the new price: a second increase is news again.
     """
-    from .questions import _price_open
-    from .recurring import is_catch_up
+    from .questions import price_rise_open
 
     out = []
     for c in contracts:
@@ -399,16 +398,11 @@ def detect_price_increases(
             c.get("candidate")
             or c.get("status") == "ended"
             or c.get("direction", "out") != "out"
-            or not pc.get("increase")
-            or not pc.get("date")
-            or is_catch_up(c.get("amounts") or [])
+            or not price_rise_open(c, today)
         ):
             continue
-        try:
-            day = date.fromisoformat(str(pc["date"]))
-        except ValueError:
-            continue
-        if not 0 <= (today - day).days <= PRICE_NOTICE_DAYS or not _price_open(c, today):
+        day = date.fromisoformat(c["dates"][-1])  # the payment that made it news
+        if not 0 <= (today - day).days <= PRICE_NOTICE_DAYS:
             continue
         last = round(abs(float(pc.get("last") or 0)), 2)
         exc = _exc(

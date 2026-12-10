@@ -242,6 +242,46 @@ def test_a_contract_split_off_later_keeps_the_first_ones_id_and_data():
     assert {c["plan_amount"]: c["id"] for c in again} == ids
 
 
+def _one_day_apart_in_length(n_a, n_b, start_b, flip):
+    """-45 for ``n_a`` months and, on the same days, -120 for ``n_b`` from ``start_b`` on."""
+    first = date(2025, 1, 1)
+    a = monthly([-45] * n_a, name="Versicherer Muster", start=first)
+    b = monthly([-120] * n_b, name="Versicherer Muster", start=add_months(first, start_b))
+    rows = _keyed(a, "a") + _keyed(b, "b")
+    return rows[::-1] if flip else rows
+
+
+@pytest.mark.parametrize("flip", [False, True])
+@pytest.mark.parametrize("n_b", [3, 5])
+def test_a_second_contract_that_started_later_is_found(n_b, flip):
+    rows = _one_day_apart_in_length(17, n_b, 17 - n_b, flip)
+    alone = [r for r in rows if r["_ledger_id"].startswith("a")]
+    store = blank_store()
+    (first,) = build_contracts(alone, store, today=_soon(alone))
+    store.contracts[first["id"]] = Contract(first["id"], display_name="Hausrat", owner="Alex")
+    out = {c["plan_amount"]: c for c in build_contracts(rows, store, today=_soon(rows))}
+    assert set(out) == {-45.0, -120.0}
+    assert out[-45.0]["id"] == first["id"] and out[-45.0]["display_name"] == "Hausrat"
+    assert out[-45.0]["price_change"] is None and out[-120.0]["price_change"] is None
+    assert sum(c["annual_cost"] for c in out.values()) == 1980.0
+
+
+@pytest.mark.parametrize("flip", [False, True])
+def test_a_second_contract_that_ended_earlier_is_no_price_cut(flip):
+    rows = _one_day_apart_in_length(14, 6, 0, flip)
+    out = {s["plan_amount"]: s for s in detect_series(rows, today=_soon(rows))}
+    assert set(out) == {-45.0, -120.0}
+    assert out[-45.0]["status"] == "active" and out[-45.0]["price_change"] is None
+    assert out[-120.0]["status"] == "ended"
+
+
+@pytest.mark.parametrize("flip", [False, True])
+def test_the_first_shared_days_never_pass_as_a_price_rise(flip):
+    rows = _one_day_apart_in_length(17, 2, 15, flip)  # too young for a contract of its own
+    (s,) = detect_series(rows, today=_soon(rows))
+    assert s["plan_amount"] == -45.0 and s["price_change"] is None
+
+
 def _two_accounts(day_a, day_b, amount, n=11):
     rows = []
     for account, day in (("a", day_a), ("b", day_b)):
@@ -289,7 +329,7 @@ def test_a_contract_that_moves_to_another_account_stays_one():
         assert s["id"] == series_id("gym", True) and s["status"] == "active"
 
 
-@pytest.mark.parametrize("doubled", [(3,), (3, 7)])
+@pytest.mark.parametrize("doubled", [(3,), (3, 7), (1, 4, 7)])
 def test_a_stray_double_charge_is_no_second_contract(doubled):
     rows = monthly([-20] * 10, name="Gym", start=date(2025, 7, 3))
     rows += [dict(rows[i]) for i in doubled]
@@ -518,6 +558,43 @@ def test_a_real_price_rise_is_still_announced():
     assert c["special_termination_available"] is True
 
 
+@pytest.mark.parametrize("rise", [-18, -20, -35])
+def test_a_doubled_price_is_announced_once_it_is_paid_twice(rise):
+    steady = [-10, -10, -10, -10]
+    c, today = _priced([*steady, rise])
+    assert detect_price_increases([c], today) == [] and _price_insight([c], today) == []
+    c, today = _priced([*steady, rise, rise])
+    (notice,) = detect_price_increases([c], today)
+    assert (notice["previous"], notice["amount"]) == (10.0, -rise)
+    (hint,) = _price_insight([c], today)
+    assert hint["euro_impact"] == (-rise - 10) * 12
+    assert contract_questions([c], today=today)[1] == 0  # asked on the first payment only
+    later = today + timedelta(days=70)
+    assert detect_price_increases([c], later) == [] and _price_insight([c], later) == []
+    c, today = _priced([*steady, rise, rise], price_reviewed="2026-05-10", price_answer="new_price")
+    assert detect_price_increases([c], today) == [] and _price_insight([c], today) == []
+    c, today = _priced([*steady, rise, rise, rise])
+    assert detect_price_increases([c], today) == []  # no longer news
+
+
+def test_two_equal_payments_after_a_small_rise_are_no_second_notice():
+    c, today = _priced([-10, -10, -10, -10, -15, -15])
+    assert detect_price_increases([c], today) == [] and _price_insight([c], today) == []
+
+
+def test_a_doubled_yearly_price_is_announced_a_year_later():
+    days = ("2023-01-10", "2024-01-10", "2025-01-10", "2026-01-12")
+    rows = _yearly(days, (-200, -200, -400, -400))
+    store = blank_store()
+    sid = series_id("versicherung muster", True)
+    store.contracts[sid] = Contract(sid, kind="contract", owner="shared")
+    (c,) = build_contracts(rows[:3], store, today=_soon(rows[:3]))
+    assert detect_price_increases([c], _soon(rows[:3])) == []
+    (c,) = build_contracts(rows, store, today=_soon(rows))
+    assert len(detect_price_increases([c], _soon(rows))) == 1
+    assert len(_price_insight([c], _soon(rows))) == 1
+
+
 def test_the_payment_after_a_catch_up_is_no_price_cut():
     c, _ = _priced([-10, -10, -10, -20, -10])
     assert c["price_change"] is None
@@ -583,6 +660,24 @@ def test_merged_equal_amounts_on_one_day_cost_the_sum():
     assert _merged(rows, _soon(rows))["annual_cost"] == 1080.0
 
 
+@pytest.mark.parametrize("b", [-120, -45])
+def test_two_yearly_contracts_with_two_payments_each_cost_the_sum(b):
+    one = _yearly(("2025-01-10", "2026-01-10"), (-45, -45), "Versicherer Nord")
+    two = _yearly(("2025-06-10", "2026-06-10"), (b, b), "Versicherer Sued")
+    rows = _keyed(one, "n") + _keyed(two, "s")
+    c = _merged(rows, _soon(rows))
+    assert (c["plan_amount"], c["annual_cost"]) == (b - 45.0, 45.0 - b)
+    assert len(c["streams"]) == 2 and c["price_change"] is None
+
+
+@pytest.mark.parametrize("day_b", [3, 15])
+@pytest.mark.parametrize(("n_a", "n_b"), [(2, 2), (3, 2)])
+def test_young_monthly_contracts_cost_the_sum(n_a, n_b, day_b):
+    rows = _pair(n_a=n_a, n_b=n_b, day_b=day_b)
+    c = _merged(rows, _soon(rows))
+    assert c["annual_cost"] == 1980.0 and len(c["streams"]) == 2
+
+
 def test_a_parallel_contract_that_ended_no_longer_counts():
     rows = _pair(n_b=3)
     c = _merged(rows, _soon(rows))
@@ -618,3 +713,19 @@ def test_merged_successors_stay_one_stream():
         two = _keyed(monthly([-45] * 4, name="Versicherer Sued", start=start), "s")
         c = _merged(one + two, _soon(two))
         assert c["plan_amount"] == -45.0 and c["streams"] == []
+
+
+@pytest.mark.parametrize("n_b", [2, 3, 6])
+def test_a_switch_with_one_month_paid_twice_stays_one_stream(n_b):
+    one = _keyed(monthly([-45] * 8, name="Versicherer Nord", start=date(2026, 1, 20)), "n")
+    two = _keyed(monthly([-45] * n_b, name="Versicherer Sued", start=date(2026, 8, 5)), "s")
+    c = _merged(one + two, _soon(two))
+    assert c["plan_amount"] == -45.0 and c["streams"] == []
+
+
+def test_a_switch_and_back_stays_one_stream():
+    one = monthly([-45] * 5, name="Versicherer Nord", start=date(2026, 1, 1))
+    one += monthly([-45] * 4, name="Versicherer Nord", start=date(2026, 9, 1))
+    two = _keyed(monthly([-45] * 3, name="Versicherer Sued", start=date(2026, 6, 1)), "s")
+    c = _merged(_keyed(one, "n") + two, _soon(one))
+    assert c["plan_amount"] == -45.0 and c["streams"] == []

@@ -16,7 +16,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from .recurring import ANSWER_NEW_PRICE, ANSWER_ONE_OFF, price_level
+from .recurring import ANSWER_NEW_PRICE, ANSWER_ONE_OFF, is_catch_up, price_level
 
 WEEKLY_QUESTIONS = 10
 SAMPLE_DATES = 3
@@ -134,20 +134,33 @@ def _steady_price(
     return level[-1]
 
 
-def _price_open(c: dict[str, Any], today: date) -> bool:
-    """The last payment differs from the one before and nobody answered it yet."""
+def _price_open(c: dict[str, Any], today: date, paid: int = 1) -> bool:
+    """The price stepped ``paid`` payments ago, after a steady price, and
+    nobody answered it yet."""
     pc = c.get("price_change")
-    dates = c.get("dates") or []
+    dates = (c.get("dates") or [])[: 1 - paid or None]  # up to the step's payment
+    amounts = [abs(a) for a in (c.get("amounts") or [])[: 1 - paid or None]]
     if not pc or not dates or pc.get("date") != dates[-1] or c.get("status") == "ended":
         return False
     stored = (c.get("contract") or {}).get("stored") or {}
     if stored.get("price_reviewed") == pc["date"] or stored.get("plan_mode") == "fixed":
         return False  # answered, or the user fixed the amount himself
-    amounts = [abs(a) for a in c.get("amounts") or []]
     steady = _steady_price(dates, amounts, stored)
     if steady is None or round(steady, 2) == round(amounts[-1], 2):
         return False
-    return (today - date.fromisoformat(pc["date"])).days <= PRICE_QUESTION_DAYS
+    return (today - date.fromisoformat(c["dates"][-1])).days <= PRICE_QUESTION_DAYS
+
+
+def price_rise_open(c: dict[str, Any], today: date) -> bool:
+    """A price rise the user is told about: on its first payment, or on the
+    second when the first alone could have been a doubled instalment."""
+    amounts = c.get("amounts") or []
+    if not (c.get("price_change") or {}).get("increase") or is_catch_up(amounts):
+        return False
+    if _price_open(c, today):
+        return True
+    paid_twice = len(amounts) >= 2 and round(amounts[-1], 2) == round(amounts[-2], 2)
+    return paid_twice and is_catch_up(amounts[:-1]) and _price_open(c, today, paid=2)
 
 
 def open_contract_questions(contracts: list[dict[str, Any]], today: date) -> list[dict[str, Any]]:

@@ -42,7 +42,8 @@ the closest amount (a tie proves nothing) -
 it moves `last_seen`, `next_expected` and the status, never the amounts; callers add `household_summary.pending_debits`
 to the counted transactions), `status` (`active` / `missing` > date tolerance overdue / `ended` > 2 periods overdue),
 `price_change {previous,last,change_pct,increase,date}` (a single payment >= 1.8x the steady price, `is_catch_up`, raises no
-price notice, no Start hint and no special termination until it is paid twice or answered "neuer Preis"), `streams`, `category`, `account_key`, `account_type`, `account_person`.
+price notice and no Start hint until it is paid twice (`questions.price_rise_open`), and no special termination until it is
+paid twice or answered "neuer Preis"), `streams`, `category`, `account_key`, `account_type`, `account_person`.
 Confidence (#129, `series_confidence.score_series`): every series carries `confidence {score 0-100, reasons[]}` and
 `candidate` (score < 50). Signals: contract reference / direct-debit marker (+), card-payment marker (-), contract keywords
 (Abo, Beitrag, Miete, Abschlag ...) (+), stable amount or one price step (+) vs varying (-), >= 4 payments (+) vs only 2 for
@@ -95,7 +96,8 @@ interval, the view keeps `display_name_detected` / `interval_detected`), `price_
   `_series_parts` (by contract reference or amount band; fewer than two parts = no split); an assigned booking leaves its
   payee group and joins the target (same sign = payment, opposite sign = hand-assigned settlement; to a manual contract
   it is only linked via `ledger_ids`); merge sources' payments move into the target (`merged_from: [{id, name}]`); a source that
-  continues the target is one stream with it, one that runs in parallel is priced on its own and the contract costs the
+  continues the target is one stream with it, one that runs in parallel (the earlier one is still paid after the later one
+  began; one shared period at the same price after a longer history is a switch) is priced on its own and the contract costs the
   sum of the streams that have not ended (`streams: [{amounts, dates}]`, empty for one stream).
   A booking assigned to an id that is neither detected nor manual returns to its payee. Merges stay flat (a merge into
   a merged series goes to its final target; cycles are rejected), need one direction and interval
