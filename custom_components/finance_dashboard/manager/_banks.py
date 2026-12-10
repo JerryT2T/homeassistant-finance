@@ -440,6 +440,9 @@ class BankMixin:
                 tx["_owner_scope"] = "booking" if b_owner else "merchant"
                 sid = series_of.get(f"{akey}|{tx.get('_ledger_id')}", "")
                 tx["_series_owner"] = _known(memory.series_owner(tx, sid)) if memory else None
+                tx["_series_owner_old"] = (
+                    _known(memory.series_owner(tx, sid, old=True)) if memory else None
+                )
                 tx["_ai_tendency"] = memory.tendency(tx) if memory else None
                 tx["_household_categories"] = hh_categories
                 if memory and memory.paypal_link_rejected(tx):

@@ -871,8 +871,10 @@ class FinanceDashboardManager(
             return  # none decided: the derive already left every stamp empty
         valid = self._valid_owners() | {OWNER_SHARED}
         for tx in txs:
-            owner = memory.series_owner(tx, self._contract_series.get(booking_key(tx) or "", ""))
-            tx["_series_owner"] = owner if owner in valid else None
+            sid = self._contract_series.get(booking_key(tx) or "", "")
+            for stamp, old in (("_series_owner", False), ("_series_owner_old", True)):
+                owner = memory.series_owner(tx, sid, old=old)
+                tx[stamp] = owner if owner in valid else None
 
     async def _async_refresh_contract_categories(self) -> None:
         """Rebuild the booking -> contract category map (cache only, #177)."""

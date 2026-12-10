@@ -145,6 +145,19 @@ def test_a_series_decision_counts_on_every_account(kind) -> None:
     assert resolve_owner_detail({**tx, "_series_owner": "shared"})[0] == OWNER_SHARED
 
 
+def test_an_old_series_decision_keeps_the_rank_it_had() -> None:
+    old = {"_series_owner_old": "Max", "category": "groceries"}
+    assert resolve_owner_detail(_tx(**old)) == ("Max", "series", 85)
+    assert resolve_owner_detail(_tx(**old, _owner_override="Anna"))[:2] == ("Anna", "merchant_rule")
+    assert resolve_owner_detail(_tx(**old), SimpleNamespace(owner="Anna"))[:2] == ("Anna", "plan")
+    assert resolve_owner_detail(_tx(**old, _series_owner="Anna"))[0] == "Anna"
+    for kind, owner in (("person", "Anna"), ("household", OWNER_SHARED), ("open", "open")):
+        assert resolve_owner_detail(_tx(kind, **old))[:2] == (owner, "account")
+    # as then: on the joint account it only keeps the card out
+    carded = _tx("household", **{**old, "category": "leisure"}, _card_person="Max")
+    assert resolve_owner_detail(carded)[:2] == (OWNER_SHARED, "account")
+
+
 def test_a_series_picked_for_a_person_is_settled_out_of_the_joint_account() -> None:
     clf = Classifier(None, [], None, ["Anna", "Max"])
     gym = _booking(-30, "household", _series_owner="Anna")
@@ -190,6 +203,17 @@ def test_series_decision_covers_its_members_not_the_payee() -> None:
     assert mem.series_owner(other, sid) == "Max"
     assert mem.forget_series_owner("s_abc")
     assert mem.series_owner(tx) is None
+
+
+def test_a_series_decision_stored_before_the_mark_is_told_apart() -> None:
+    mem = _memory()
+    mem._data["series"]["s_a"] = {"owner": "Anna", "ledger_ids": ["k|1"]}
+    tx = {"_account_key": "k", "_ledger_id": "1"}
+    for sid in ("", "s_a"):
+        assert mem.series_owner(tx, sid) is None
+        assert mem.series_owner(tx, sid, old=True) == "Anna"
+    mem.learn_series_owner("s_a", "Max", ["k|1"])  # decided again: now it is an answer
+    assert mem.series_owner(tx) == "Max" and mem.series_owner(tx, old=True) is None
 
 
 def test_a_later_answer_ends_the_series_decisions_it_covers() -> None:

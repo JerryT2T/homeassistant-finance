@@ -60,13 +60,14 @@ classification, so `figures` and `home.py` can never disagree. The chain:
 | `series` (a recurring series decided once: the user's correction of the whole series) | 95 | every account |
 | `merchant_rule` ("für alle von X merken") | 95 | every account |
 | `plan` (matched plan position's owner) | 90 | every account |
+| `series` (an old decision, see below) | 85 | `{P,H}` only |
 | `category` (household categories; default housing_cold, housing_warm, groceries; configurable) | 70 | `{P,H}` only |
 | `ai` (shared/personal tendency of the merchant) | 60 | `{P,H}` only |
 | `account` default | 100 on `{P}`/`{H}`, 50 = the person on `{P,H}`, 0 = open | - |
 
 A confidence of 85 or more counts as done without asking. The derive step stamps the inputs on each
 booking (`_account_household_use`, `_owner_override` + `_owner_scope` booking|merchant,
-`_series_owner`, `_ai_tendency`, `_household_categories`); the plan position is matched at read time.
+`_series_owner`, `_series_owner_old`, `_ai_tendency`, `_household_categories`); the plan position is matched at read time.
 
 A series decision covers the bookings it was made for plus those the contract detection puts in that
 series (`remember_contract_categories` keeps the booking -> series map); another purchase at the same payee
@@ -74,7 +75,11 @@ is not part of it. It is narrower than a merchant rule and outranks it, so a mer
 ("für alle von X merken", a question, the review's merchant group) drops the decisions covering the
 bookings it was given for (`forget_series_decisions`). Confirming a series in the review with the owner that
 the plan, the account, a card or a rule already gives stores no decision (`_review_owner_settled`): it
-would otherwise stand in the way of a later change there.
+would otherwise stand in the way of a later change there. The review used to store one for every series it
+confirmed; a stored decision without the `explicit` mark may be one of those and keeps the rank it had
+(`_series_owner_old`). The review's merchant group speaks for the bookings it shows, not for a recurring
+series listed on its own: that series' contract keeps its owner, and an owner confirmed for it is stored as a
+decision before the merchant rule is set (`_review_pin_series`).
 
 A contract's owner is the one set in its sheet, else the chain's owner of its newest payment
 (`contracts._owner_of`). The sheet's owner goes back to every booking of the contract

@@ -416,6 +416,64 @@ async def test_confirming_the_owner_the_account_gives_stores_no_series_rule(revi
     assert "owner" in mgr._memory.review_state()["confirmed"][f"series:{sid}"]
 
 
+async def test_a_merchant_rule_still_beats_a_series_decision_of_the_old_review(review) -> None:
+    mgr, _store, sid = review
+    refs = [f"{t['_account_key']}|{t['_ledger_id']}" for t in mgr._transactions]
+    mgr._memory._data["series"][sid] = {"owner": "Max", "ledger_ids": refs}
+    await mgr.async_apply_owner_change()
+    assert await _owners_everywhere(mgr) == {"Anna"}  # it never counted on her own account
+    mgr._memory.set_merchant_owner("streamly", "shared")
+    await mgr.async_apply_owner_change()
+    assert await _owners_everywhere(mgr) == {"shared"}
+    await mgr.async_review_confirm(group_id=f"series:{sid}", kind="series", owner="Max")
+    assert await _owners_everywhere(mgr) == {"Max"}  # picked now: it counts
+
+
+async def _with_a_one_off(mgr, sid: str) -> str:
+    """Add a one-off purchase at the series' payee; its ledger id."""
+    once = tx("a1", -80, 1, "Streamly", bookingDate=(date.today() - timedelta(days=13)).isoformat())
+    (rows,) = [a["transactions"] for a in mgr._ledger.data["accounts"].values()]
+    rows.append(once)
+    await mgr.async_apply_owner_change()
+    (item,) = [c for c in await mgr.async_contracts() if c["id"] == sid]
+    assert not any(ref.endswith(once["_ledger_id"]) for ref in item["ledger_ids"])
+    return once["_ledger_id"]
+
+
+async def test_a_series_confirmed_as_it_was_keeps_that_owner_from_its_merchant(review) -> None:
+    mgr, _store, sid = review
+    once = await _with_a_one_off(mgr, sid)
+    await mgr.async_review_confirm(group_id=f"series:{sid}", kind="series", owner="Anna")
+    await mgr.async_review_confirm(group_id="merchant:streamly", kind="merchant", owner="Anna")
+    assert mgr._memory.series_decisions() == {}  # the same owner: nothing to keep apart
+    await mgr.async_review_confirm(group_id="merchant:streamly", kind="merchant", owner="shared")
+    assert mgr._memory.series_decisions()[sid]["owner"] == "Anna"
+    clf = Classifier(None, None)
+    owners = {t["_ledger_id"]: owner_fields(clf, t)["owner"] for t in mgr._transactions}
+    assert owners.pop(once) == "shared" and set(owners.values()) == {"Anna"}
+
+
+async def test_a_series_nobody_confirmed_follows_its_merchant(review) -> None:
+    mgr, _store, sid = review
+    await _with_a_one_off(mgr, sid)
+    await mgr.async_review_confirm(group_id="merchant:streamly", kind="merchant", owner="shared")
+    assert mgr._memory.series_decisions() == {}
+    clf = Classifier(None, None)
+    assert {owner_fields(clf, t)["owner"] for t in mgr._transactions} == {"shared"}
+
+
+async def test_the_merchant_group_leaves_the_series_contract_its_owner(review) -> None:
+    mgr, store, sid = review
+    once = await _with_a_one_off(mgr, sid)
+    store.contracts[sid] = Contract(sid, owner="Max")
+    await mgr.async_apply_owner_change()
+    await mgr.async_review_confirm(group_id="merchant:streamly", kind="merchant", owner="shared")
+    assert store.contracts[sid].owner == "Max"
+    clf = Classifier(None, None)
+    owners = {t["_ledger_id"]: owner_fields(clf, t)["owner"] for t in mgr._transactions}
+    assert owners.pop(once) == "shared" and set(owners.values()) == {"Max"}
+
+
 async def test_a_merchant_answer_given_later_ends_the_series_decision(review) -> None:
     mgr, _store, sid = review
     await mgr.async_review_confirm(group_id=f"series:{sid}", kind="series", owner="Max")

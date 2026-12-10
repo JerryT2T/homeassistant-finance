@@ -44,6 +44,7 @@ from ._questions import (
     QuestionError,
     async_answer_contract_owner,
     forget_series_decisions,
+    merchant_refs,
     require_writable,
 )
 
@@ -296,9 +297,12 @@ class ReviewMixin:
                         mem.learn_series_owner(key, owner, members)
             elif kind == rv.KIND_MERCHANT:
                 if owner:
-                    await async_answer_contract_owner(self, owner, merchant=key)
                     # a series shown as a group of its own keeps its own answer
-                    forget_series_decisions(self, mem, set(refs))
+                    own_groups = rv.series_index(series_list)
+                    reach = set(refs) | (merchant_refs(self, key) - own_groups.keys())
+                    await async_answer_contract_owner(self, owner, ledger_ids=list(reach))
+                    forget_series_decisions(self, mem, reach)
+                    self._review_pin_series(mem, key, owner, groups, own_groups)
                     mem.set_merchant_owner(key, owner)
                 if category:
                     known = mem.known_merchants().get(key, {})
@@ -363,6 +367,30 @@ class ReviewMixin:
             if got != wanted or not (by_account or source in _SETTLED_SOURCES):
                 return False
         return True
+
+    def _review_pin_series(
+        self,
+        mem: Any,
+        merchant: str,
+        owner: str,
+        groups: list[dict[str, Any]],
+        own_groups: dict[str, dict[str, Any]],
+    ) -> None:
+        """Store the owner the user confirmed for the merchant's recurring series.
+
+        Confirming what was settled anyway stores no decision, so the merchant
+        rule about to be set for ``owner`` would take these bookings along.
+        """
+        own = {s["id"]: s for r in merchant_refs(self, merchant) if (s := own_groups.get(r))}
+        decisions = mem.series_decisions()
+        for sid, series in own.items():
+            gid = rv.group_id(rv.KIND_SERIES, str(sid))
+            group = next((g for g in groups if g["group_id"] == gid), {})
+            if not group.get("confirmed") or decisions.get(str(sid), {}).get("explicit"):
+                continue
+            current = "shared" if group["owner"] == OWNER_SHARED else group["owner"]
+            if current != owner:
+                mem.learn_series_owner(str(sid), current, list(series.get("ledger_ids") or ()))
 
     async def _review_set_contract_category(self, series_id: str, category: str) -> None:
         """The category of a recurring series, stored as its contract's (as in its sheet)."""

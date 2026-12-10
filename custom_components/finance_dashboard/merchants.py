@@ -129,7 +129,8 @@ class MerchantMemory:
                 # answered questions per answerer (person name, "user:<id>" or "");
                 # a point is earned by one answerer's own 7th answer
                 "answered_by": {},
-                # owner decided once for a recurring series: id -> {owner, ledger_ids}
+                # owner decided once for a recurring series:
+                # id -> {owner, ledger_ids, explicit}; see series_owner
                 "series": {},
                 # AI tendency per merchant key: "shared" | "personal"
                 "tendencies": {},
@@ -433,6 +434,7 @@ class MerchantMemory:
         self._data["series"][series_id] = {
             "owner": owner,
             "ledger_ids": sorted({str(i) for i in ledger_ids or []})[:2000],
+            "explicit": True,
         }
 
     def forget_series_owner(self, series_id: str) -> bool:
@@ -457,13 +459,21 @@ class MerchantMemory:
             changed = True
         return changed
 
-    def series_owner(self, tx: dict[str, Any], sid: str = "") -> str | None:
+    def series_owner(
+        self, tx: dict[str, Any], sid: str = "", *, old: bool = False
+    ) -> str | None:
         """Decided owner of the series ``tx`` belongs to (by id or by member booking).
 
         ``sid``: the series the detector finds the booking in. The payee alone
         is no member: a one-off purchase at the same payee is not the series.
+
+        ``old``: the decisions without the ``explicit`` mark instead. The review
+        used to store one for every series confirmed, also for an owner nobody
+        picked, so they keep the rank they had then (``_series_owner_old``).
         """
-        series = self._data["series"]
+        series = {
+            s: rule for s, rule in self._data["series"].items() if bool(rule.get("explicit")) != old
+        }
         if not series:
             return None
         if sid and sid in series:
