@@ -218,15 +218,27 @@ class RefreshMixin:
     def _announce_from(self, account_key_: str) -> str | None:
         """Oldest date whose new bookings are news, as the account stands before a fetch.
 
-        A fetch may open years of history. None means nothing is news yet: the
-        bank has not delivered a booking of this account before.
+        A fetch may open years of history. None means nothing is news yet: this
+        is the account's first fetch. One that was fetched and had no booking
+        yet (a new savings account) counts from its last fetch instead.
         """
-        last = self._ledger.last_booked_date(account_key_)
+        last = self._ledger.last_booked_date(account_key_) or self._last_fetch_date(account_key_)
         if not last:
             return None
         start = datetime.fromisoformat(last) - timedelta(days=INCREMENTAL_OVERLAP_DAYS)
         floor = self._bank_now() - timedelta(days=DEFAULT_FETCH_DAYS)
         return max(start.date(), floor.date()).isoformat()
+
+    def _last_fetch_date(self, account_key_: str) -> str | None:
+        """UTC day of the last fetch the bank answered for this account, None before the first.
+
+        Read from what such a fetch leaves behind: a balance point, or the
+        stamp of the full-history fetch at a bank that states no balance.
+        """
+        history = (self._ledger.meta.get("history") or {}).get(account_key_) or {}
+        stamps = [p.get("at") for p in self._ledger.balance_series(account_key_)]
+        days = [at.date() for s in (*stamps, history.get("at")) if (at := parse_utc(s))]
+        return max(days).isoformat() if days else None
 
     def _note_window(self, account_key_: str, date_from: str, *, complete: bool) -> None:
         """Remember where an incomplete window began; forget it once covered."""

@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import aiohttp
 import pytest
 
 from custom_components.finance_dashboard.balances import amount_of, pick_balance
@@ -66,6 +67,53 @@ async def test_the_first_fetch_of_an_account_is_silent():
     await mgr.async_refresh_transactions(psu_ip=PSU)
     assert _fired(mgr, EVENT_TRANSACTION_NEW) == []
     assert mgr.last_refresh_stats["new"] == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "balances",
+    [
+        [{"balance_type": "CLBD", "balance_amount": {"amount": "0", "currency": "EUR"}}],
+        [],  # a bank that states none: the full-history stamp tells
+    ],
+)
+async def test_the_first_booking_of_an_account_fetched_empty_is_news(balances):
+    """A new savings account: the import brought nothing, the first deposit comes later."""
+    rows = []
+    mgr = _manager(
+        _client(
+            [
+                (lambda p: "/transactions" in p, {"transactions": rows}),
+                (lambda p: "/balances" in p, {"balances": balances}),
+            ]
+        )
+    )
+    await mgr.async_refresh_transactions(psu_ip=PSU)
+    rows += [eb_tx("deposit", _day(0)), eb_tx("old", _day(60))]
+    await mgr.async_refresh_transactions(scheduled=True)
+    assert mgr.last_refresh_stats["new"] == 2
+    assert [e["date"] for e in _fired(mgr, EVENT_TRANSACTION_NEW)] == [_day(0)]
+
+
+@pytest.mark.asyncio
+async def test_a_quiet_account_counts_from_its_last_fetch():
+    mgr = _manager(_bank(eb_tx("a", _day(4)), eb_tx("b", _day(40))))
+    for days_ago in (90, 5):
+        mgr._ledger.add_balances(KEY, [_balance("CLBD", "0")], f"{_day(days_ago)}T06:30:00+00:00")
+    await mgr.async_refresh_transactions(scheduled=True)
+    assert [e["date"] for e in _fired(mgr, EVENT_TRANSACTION_NEW)] == [_day(4)]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_first_fetch_is_no_fetch():
+    """Nothing came through yet, so the history the next one opens stays silent."""
+    down = _client([(lambda p: True, aiohttp.ClientConnectionError())])
+    mgr = _manager(down)
+    await mgr.async_refresh_transactions(psu_ip=PSU)
+    mgr._banking_client = _bank(eb_tx("a", _day(0)))
+    await mgr.async_refresh_transactions(scheduled=True)
+    assert mgr.last_refresh_stats["new"] == 1
+    assert _fired(mgr, EVENT_TRANSACTION_NEW) == []
 
 
 @pytest.mark.asyncio

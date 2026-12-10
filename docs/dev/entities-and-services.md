@@ -92,7 +92,7 @@ split, refresh errors as a count; `categories` and `last_refresh_stats` are not 
 
 | Event type | Fires | Payload |
 |---|---|---|
-| `finance_dashboard_transaction_new` | per booking a live fetch adds (scheduled refresh, user import, `refresh_transactions`, refresh button); not for history: an account's first fetch and bookings older than its last known one (minus the 7-day overlap, at most 90 days back) stay silent | `amount` (bank sign), `creditor` (the counterparty: the payee, or the payer of incoming money), `category`, `account_name`, `account_key`, `date` (`YYYY-MM-DD`) |
+| `finance_dashboard_transaction_new` | per booking a live fetch adds (scheduled refresh, user import, `refresh_transactions`, refresh button); not for history: an account's first fetch and bookings older than its last known one (or, while it has none, its last fetch; minus the 7-day overlap, at most 90 days back) stay silent | `amount` (bank sign), `creditor` (the counterparty: the payee, or the payer of incoming money), `category`, `account_name`, `account_key`, `date` (`YYYY-MM-DD`) |
 | `finance_dashboard_balance_changed` | a live fetch moves an account's balance, the one its sensor shows, by at least 1 EUR against the last fetch | `account_name`, `account_key`, `old_balance`, `new_balance`, `change` |
 | `finance_dashboard_budget_exceeded` | a category's spending in the current income cycle passes its limit; once per category and cycle | `category`, `limit`, `actual`, `overshoot`, `overshoot_pct` |
 | `finance_dashboard_recurring_detected` | a newly confirmed detected series; once per series | `creditor` (display name), `amount` (plan or last amount, positive), `frequency` |
