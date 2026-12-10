@@ -409,6 +409,9 @@ class BankMixin:
         def _known(owner: Any) -> str | None:
             return owner if owner and str(owner) in valid_owners else None
 
+        # booking -> the series the contract detection last found it in
+        series_of = getattr(self, "_contract_series", None) or {}
+
         tx_by_account: dict[str, list[dict[str, Any]]] = {}
         for akey in self._ledger.account_keys():
             uid = uid_for_key.get(akey, akey)
@@ -435,7 +438,8 @@ class BankMixin:
                 b_owner = _known(brule.get("owner"))
                 tx["_owner_override"] = b_owner or _known(mrule.get("owner"))
                 tx["_owner_scope"] = "booking" if b_owner else "merchant"
-                tx["_series_owner"] = _known(memory.series_owner(tx)) if memory else None
+                sid = series_of.get(f"{akey}|{tx.get('_ledger_id')}", "")
+                tx["_series_owner"] = _known(memory.series_owner(tx, sid)) if memory else None
                 tx["_ai_tendency"] = memory.tendency(tx) if memory else None
                 tx["_household_categories"] = hh_categories
                 if memory and memory.paypal_link_rejected(tx):

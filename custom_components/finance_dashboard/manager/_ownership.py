@@ -20,6 +20,8 @@ from ._questions import (
     REACH_MERCHANT,
     QuestionError,
     async_answer_contract_owner,
+    forget_series_decisions,
+    merchant_refs,
     require_writable,
 )
 
@@ -86,6 +88,7 @@ class OwnershipMixin:
             if not key:
                 raise QuestionError("no_merchant")
             await async_answer_contract_owner(self, owner, merchant=key)
+            forget_series_decisions(self, mem, merchant_refs(self, key))
             mem.set_merchant_owner(key, owner)
         else:
             mem.set_booking_owner(mem.booking_ref(tx), owner)

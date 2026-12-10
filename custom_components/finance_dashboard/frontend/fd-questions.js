@@ -2,7 +2,7 @@
  * fd-questions — open questions as flash cards (admin only).
  *
  *   GET  finance_dashboard/questions
- *     {questions:[{id,merchant,count,total,dates:[iso],booking_ids,suggested:[cat],
+ *     {questions:[{id,merchant,count,total,dates:[iso],booking_ids,booking_refs,suggested:[cat],
  *        bookings:[{date,amount,account,counterparty,iban_last4,text}],
  *        history:{count,first,last,months}|null}],
  *      questions_open, questions_total, answered_total (the viewer's own),
@@ -11,7 +11,7 @@
  *       "contract" {series_id, merchant, interval, count, monthly, dates, reasons, suggested_kind}
  *       "price"    {series_id, merchant, interval, previous, last, change_pct, date}
  *   POST finance_dashboard/questions/answer
- *     {id, category, reach:"merchant"|"booking", owner?}
+ *     {id, category, reach:"merchant"|"booking", owner?, bookings? (the card's booking_refs, with reach "booking")}
  *     {id, type:"contract", answer:"contract"|"subscription"|"regular"|"coincidence"}
  *     {id, type:"price", answer:"new_price"|"one_off"}
  *     -> {answered_total (the answerer's own), answered_household, week_answered, point_awarded}
@@ -610,8 +610,8 @@ class FdQuestions extends HTMLElement {
     const cats = this._cats(c);
     const people = this._persons;
     const owners = [...people, "shared"]; // anything else shows as "like the account"
-    const credit = Number(c.total) > 0;
-    const rest = Object.keys(CAT_LABELS).filter((k) => (k !== "other" && k !== "transfers") && String(k).startsWith("income") === credit);
+    // a merchant card always stands for expenses (its total is the amount spent)
+    const rest = Object.keys(CAT_LABELS).filter((k) => k !== "other" && k !== "transfers" && !k.startsWith("income"));
     return `<div class="card enter" id="card">
   <div class="cnt">${tr("questions.card_of", { n: this._i + 1, m: this._q.length })}</div>
   <h3 class="merchant">${escHtml(c.merchant)}</h3>
@@ -858,6 +858,8 @@ class FdQuestions extends HTMLElement {
       // correction (booking and merchant reach alike); a click on "like the
       // account" sends "" and clears it.
       if (this._ownerTouched) body.owner = this._owner;
+      // "only these bookings": exactly the ones the card counts
+      if (this._reach === "booking") body.bookings = c.booking_refs;
     }
     try {
       const r = await this._hass.callApi("POST", `${DOMAIN}/questions/answer`, body);

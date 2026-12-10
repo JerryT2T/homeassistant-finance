@@ -473,7 +473,10 @@ def test_review_saves_the_group_of_the_shown_step() -> None:
         _block(src, r"^const STEPS = .*?;$"),
         "const tr = (k, v) => (v ? `${k}:${v.n}` : k);",
         "class R {",
-        *(_block(src, rf"^  {m}\(.*?\) \{{.*?\}}$") for m in ("_stepData", "_openGroups")),
+        *(
+            _block(src, rf"^  {m}\(.*?\) \{{.*?\}}$")
+            for m in ("_stepData", "_openGroups", "_cat")
+        ),
         *(
             _block(src, rf"^  {m}\(.*?\) \{{.*?^  \}}$")
             for m in (
@@ -491,7 +494,7 @@ const other = () => grp(M, { owner: "__shared__", category: "other" });
 const data = () => ({ steps: [
   { id: "fixed", groups: [grp(S, { owner: "Ben" })] },
   { id: "owner", groups: [other(), grp(S, { owner: "Anna" })] },
-  { id: "cat", groups: [other()] },
+  { id: "cat", groups: [other(), grp(S, { category: "other", suggested_category: "media" })] },
 ] });
 const make = (step, answers = {}) => {
   const r = Object.assign(new R(), {
@@ -515,6 +518,9 @@ const out = {};
   await r._confirm(M, { category: "housing" });
   out.cat = [r.sent[0], marked(r)];
   r = make("cat");
+  // "other" is no answer: nothing is sent for it, nothing shows as saved
+  out.other = [await r._confirm(M), r.sent.length, marked(r)];
+  r._data.steps[2].groups.shift();
   await r._confirmAll("cat");
   out.all = [r.sent[0].category, r.sent[0].owner, marked(r)];
   r = make("owner");
@@ -545,11 +551,80 @@ const out = {};
         "cat": [
             {"group_id": "merchant:hornbach", "kind": "merchant", "category": "housing"}, "cat",
         ],
-        "all": ["other", None, "cat"],
+        "other": [False, 0, ""],
+        "all": ["media", None, "cat"],
         "owner": ["Anna", "owner"],
         "moved": [["__shared__", "Anna"], "owner"],
         "ai": [True, False, "housing", False, "review.ai_done_one:1"],
     }
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
+def test_review_offers_only_answers_that_can_be_saved() -> None:
+    src = _src("fd-review.js")
+    methods = ("_hasValue", "_actions", "_picker", "_bulk", "async _confirm", "_findGroup")
+    out = _run_node(
+        _block(src, r"^const STEPS = .*?;$"),
+        'const SHARED = "__shared__";',
+        "const tr = (k, v) => (v && v.what ? `${k}:${v.what}` : k);",
+        "const CAT_COLORS = { food: 1, other: 1, income_work: 1 };",
+        "const window = { _fd: { escHtml: String, CAT_COLORS } };",
+        "class R {",
+        *(
+            _block(src, rf"^  {m}\(.*?\) \{{.*?\}}$")
+            for m in ("_stepData", "_openGroups", "_cat")
+        ),
+        *(_block(src, rf"^  {m}\(.*?\) \{{.*?^  \}}$") for m in methods),
+        "}",
+        """
+const r = Object.assign(new R(), {
+  _persons: [], _busy: new Set(), _i: STEPS.indexOf("links"), _q: (p) => p, _li: () => null,
+  _paintGroup() {}, _paintCounts() {},
+  _ownerLabel: (o) => o, _ownerColor: () => "", _catLabel: (c) => c,
+  _hass: { callApi: async () => ({}) },
+});
+const has = (html, ...words) => words.map((w) => html.includes(w));
+const other = { group_id: "merchant:x", kind: "merchant", category: "other" };
+const food = { ...other, suggested_category: "food" };
+const chain = { group_id: "chain:c", kind: "chain", confirmed: true, rejected: true };
+const out = {
+  other: has(r._actions("cat", other), "data-confirm", "data-change", "choose_cat"),
+  food: has(r._actions("cat", food), "data-confirm", "data-change", "confirm_as:food"),
+  bulk: [[other, food], [food, food]].map((g) => r._bulk("cat", { groups: g }).includes("data-all")),
+  pick: has(r._picker("cat", other), 'data-v="food"', 'data-v="other"', "income_work"),
+  open: has(r._actions("owner", { ...other, owner: "open" }), "data-confirm", "choose_owner"),
+  susp: ["series", "position"].map((kind) =>
+    r._actions("fixed", { group_id: `${kind}:1`, kind, owner: "Anna", plan_position: {} })
+      .includes("data-susp")),
+  rejected: has(r._actions("links", chain), "review.transfer_isnt", 'data-v="1"'),
+};
+(async () => {
+  r._data = { steps: [{ id: "links", groups: [chain] }] };
+  await r._confirm("chain:c", { confirmed: true });
+  out.restored = has(r._actions("links", chain), "transfer_isnt", 'data-v="0"');
+  console.log(JSON.stringify(out));
+})();
+""",
+    )
+    assert out == {
+        "other": [False, True, True],
+        "food": [True, True, True],
+        "bulk": [False, True],
+        "pick": [True, False, False],
+        "open": [False, True],
+        "susp": [False, True],
+        "rejected": [True, True],
+        "restored": [False, True],
+    }
+
+
+def test_question_card_offers_expense_categories_and_sends_its_bookings() -> None:
+    src = _src("fd-questions.js")
+    card = _block(src, r"^  _cardHtml\(\) \{.*?^  \}$")
+    assert 'k !== "other" && k !== "transfers" && !k.startsWith("income")' in card
+    assert "credit" not in card  # the total is an amount spent, never a credit
+    answer = _block(src, r"^  async _answer\(.*?^  \}$")
+    assert 'if (this._reach === "booking") body.bookings = c.booking_refs;' in answer
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")

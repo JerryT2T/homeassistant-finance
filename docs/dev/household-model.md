@@ -46,8 +46,8 @@ corrections and rules live in the merchant memory and stay.
 account may carry `card_owners` (`{last 4 digits: person}`, user-owned like `household_use`, survives re-link).
 The derive step stamps `_card_person` when a booking's card fields or remittance text carry a mapped suffix
 (`ownership.card_suffixes`, needs a marker such as `*`, `xxxx`, `Karte`; parsed locally, never sent anywhere).
-Resolution on `{H}`: correction > merchant rule > plan > series > card (person, source `card`, confidence 80,
-only outside the household categories) > household. Other owner sets ignore the mapping.
+Resolution on `{H}`: correction > contract > series > merchant rule > plan > card (person, source `card`,
+confidence 80, only outside the household categories) > household. Other owner sets ignore the mapping.
 
 One resolver, `ownership.resolve_owner_detail(tx, position, correction) -> (owner, source, confidence)`;
 `plan_match.resolve_owner` returns its first element and `Classifier.classify_detail` adds it to the
@@ -57,9 +57,9 @@ classification, so `figures` and `home.py` can never disagree. The chain:
 |---|---|---|
 | `correction` (this booking) | 100 | every account |
 | `contract` (owner the user set on the contract it belongs to, stamped as `_contract_owner`) | 97 | every account |
+| `series` (a recurring series decided once: the user's correction of the whole series) | 95 | every account |
 | `merchant_rule` ("für alle von X merken") | 95 | every account |
 | `plan` (matched plan position's owner) | 90 | every account |
-| `series` (a recurring series decided once) | 85 | `{P,H}` only |
 | `category` (household categories; default housing_cold, housing_warm, groceries; configurable) | 70 | `{P,H}` only |
 | `ai` (shared/personal tendency of the merchant) | 60 | `{P,H}` only |
 | `account` default | 100 on `{P}`/`{H}`, 50 = the person on `{P,H}`, 0 = open | - |
@@ -67,6 +67,14 @@ classification, so `figures` and `home.py` can never disagree. The chain:
 A confidence of 85 or more counts as done without asking. The derive step stamps the inputs on each
 booking (`_account_household_use`, `_owner_override` + `_owner_scope` booking|merchant,
 `_series_owner`, `_ai_tendency`, `_household_categories`); the plan position is matched at read time.
+
+A series decision covers the bookings it was made for plus those the contract detection puts in that
+series (`remember_contract_categories` keeps the booking -> series map); another purchase at the same payee
+is not part of it. It is narrower than a merchant rule and outranks it, so a merchant owner answered later
+("für alle von X merken", a question, the review's merchant group) drops the decisions covering the
+bookings it was given for (`forget_series_decisions`). Confirming a series in the review with the owner that
+the plan, the account, a card or a rule already gives stores no decision (`_review_owner_settled`): it
+would otherwise stand in the way of a later change there.
 
 A contract's owner is the one set in its sheet, else the chain's owner of its newest payment
 (`contracts._owner_of`). The sheet's owner goes back to every booking of the contract

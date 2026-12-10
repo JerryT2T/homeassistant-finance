@@ -64,6 +64,8 @@ class _QMgr(QuestionsMixin):
 def _answer(m, reach="booking", **kw):
     with patch("custom_components.finance_dashboard.manager._questions.dt_util") as du:
         du.now.return_value = NOW
+        if reach == "booking":
+            kw.setdefault("bookings", [m._memory.booking_ref(t) for t in m._transactions])
         return asyncio.run(m.async_answer_question(
             question_id="unknown kiosk", category="food", reach=reach, user_id="u1", **kw))
 

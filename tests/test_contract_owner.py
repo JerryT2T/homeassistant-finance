@@ -366,13 +366,94 @@ async def test_a_series_decision_beats_the_sheets_owner(sheet) -> None:
 async def test_the_review_beats_the_sheets_owner(sheet, monkeypatch) -> None:
     mgr, _store, sid = sheet
     monkeypatch.setattr(_review, "_refund_allocations_of", lambda _m: {})
-    monkeypatch.setattr(mgr, "_classifier", lambda: None)
+    monkeypatch.setattr(mgr, "_classifier", lambda: Classifier(None, None))
+    refs = [f"{t['_account_key']}|{t['_ledger_id']}" for t in mgr._transactions]
     monkeypatch.setattr(mgr, "_review_window", lambda *_a: None)
     for kind, key, owner in (("series", sid, "shared"), ("merchant", "streamly", "Anna")):
-        group = {"group_id": f"{kind}:{key}", "ledger_refs": []}
+        group = {"group_id": f"{kind}:{key}", "ledger_refs": refs}
         monkeypatch.setattr(_review.rv, "expense_groups", lambda *_a, g=group: [g])
         await mgr.async_review_confirm(group_id=group["group_id"], kind=kind, owner=owner)
         assert await _owners_everywhere(mgr) == {owner}
+
+
+@pytest.fixture
+async def review(sheet, monkeypatch):
+    """``sheet`` with nothing set on the contract, and the real review groups."""
+    mgr, store, sid = sheet
+    store.contracts.pop(sid)
+    await mgr.async_apply_owner_change()
+    assert await _owners_everywhere(mgr) == {"Anna"}
+    monkeypatch.setattr(_review, "_refund_allocations_of", lambda _m: {})
+    window = (date.today() - timedelta(days=365), date.today())
+    monkeypatch.setattr(mgr, "_review_window", lambda *_a: window)
+    return mgr, store, sid
+
+
+async def test_a_series_owner_picked_in_the_review_counts_and_reaches_new_payments(review) -> None:
+    mgr, _store, sid = review
+    await mgr.async_review_confirm(group_id=f"series:{sid}", kind="series", owner="Max")
+    assert mgr._memory.series_decisions()[sid]["owner"] == "Max"
+    assert await _owners_everywhere(mgr) == {"Max"}
+
+    new = tx("a1", -12.99, 1, "Streamly", bookingDate=date.today().isoformat())
+    once = tx("a1", -80, 1, "Streamly", bookingDate=(date.today() - timedelta(days=13)).isoformat())
+    (rows,) = [a["transactions"] for a in mgr._ledger.data["accounts"].values()]
+    rows += [new, once]
+    await mgr.async_apply_owner_change()
+    by_id = {t["_ledger_id"]: t for t in mgr._transactions}
+    assert by_id[new["_ledger_id"]]["_series_owner"] == "Max"
+    (item,) = [c for c in await mgr.async_contracts() if c["id"] == sid]
+    for t in mgr._transactions:  # a booking outside the series is not decided with it
+        inside = f"{t['_account_key']}|{t['_ledger_id']}" in item["ledger_ids"]
+        assert bool(t["_series_owner"]) is inside
+
+
+async def test_confirming_the_owner_the_account_gives_stores_no_series_rule(review) -> None:
+    mgr, _store, sid = review
+    out = await mgr.async_review_confirm(group_id=f"series:{sid}", kind="series", owner="Anna")
+    assert out["confidence"] == 95
+    assert mgr._memory.series_decisions() == {}
+    assert "owner" in mgr._memory.review_state()["confirmed"][f"series:{sid}"]
+
+
+async def test_a_merchant_answer_given_later_ends_the_series_decision(review) -> None:
+    mgr, _store, sid = review
+    await mgr.async_review_confirm(group_id=f"series:{sid}", kind="series", owner="Max")
+    booking = mgr._transactions[0]["_ledger_id"]
+    await mgr.async_correct_owner(ledger_id=booking, owner="shared", reach="merchant")
+    assert mgr._memory.series_decisions() == {}
+    assert await _owners_everywhere(mgr) == {"shared"}
+    # and one corrected booking beats the series
+    await mgr.async_review_confirm(group_id=f"series:{sid}", kind="series", owner="Max")
+    await mgr.async_correct_owner(ledger_id=booking, owner="Anna", reach="booking")
+    owners = {t["_ledger_id"]: owner_fields(Classifier(None, None), t)["owner"]
+              for t in mgr._transactions}
+    assert owners.pop(booking) == "Anna" and set(owners.values()) == {"Max"}
+
+
+async def test_the_category_picked_for_a_series_is_the_contracts(review) -> None:
+    mgr, store, sid = review
+    assert {t["category"] for t in mgr._transactions} == {"other"}
+    await mgr.async_review_confirm(group_id=f"series:{sid}", kind="series", category="media")
+    assert store.contracts[sid].category == "media"
+    store.async_save.assert_awaited()
+    assert {t["category"] for t in mgr._transactions} == {"media"}
+    assert mgr._memory.series_decisions() == {}  # the owner was not answered
+    assert set(mgr._memory.review_state()["confirmed"][f"series:{sid}"]) == {"category"}
+
+
+async def test_a_read_only_contract_file_refuses_the_category_before_any_change(review) -> None:
+    from custom_components.finance_dashboard.manager._questions import QuestionError
+
+    mgr, store, sid = review
+    store.writable = False
+    with pytest.raises(QuestionError) as err:
+        await mgr.async_review_confirm(
+            group_id=f"series:{sid}", kind="series", category="media", owner="Max"
+        )
+    assert err.value.code == "storage_read_only"
+    assert store.contracts == {} and mgr._memory.series_decisions() == {}
+    assert not mgr._memory.review_state().get("confirmed")
 
 
 async def test_only_an_owner_the_question_answers_beats_the_sheets_owner(sheet) -> None:

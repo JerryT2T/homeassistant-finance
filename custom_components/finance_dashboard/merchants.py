@@ -160,6 +160,7 @@ class MerchantMemory:
                 # a file from before: its one-off answers carry bare ledger ids
                 self._data["bookings_scoped"] = not self._data["bookings"]
         self._migrate_owner_only_bookings()
+        self._migrate_other_merchants()
 
     def _migrate_owner_only_bookings(self) -> None:
         """Booking rules that only set an owner used to pin the category.
@@ -182,6 +183,25 @@ class MerchantMemory:
                 rule["category"] = None
                 if not rule.get("owner"):
                     bookings.pop(lid)
+
+    def _migrate_other_merchants(self) -> None:
+        """Merchant rules with the category "other" block keywords and the AI.
+
+        The review stored one when an uncategorised group was confirmed. A rule
+        keeps its owner; one left with nothing is dropped, and with it the
+        "confirmed" mark of its group: nothing was answered there.
+        """
+        merchants = self._data["merchants"]
+        confirmed = self._data["review"].get("confirmed")
+        for key, rule in list(merchants.items()):
+            if rule.get("category") != CATEGORY_OTHER:
+                continue
+            rule["category"] = None
+            rule.pop("source", None)
+            if not rule.get("owner"):
+                merchants.pop(key)
+                if isinstance(confirmed, dict):
+                    confirmed.pop(f"merchant:{key}", None)
 
     async def async_save(self) -> None:
         if not self.writable:
@@ -418,8 +438,31 @@ class MerchantMemory:
     def forget_series_owner(self, series_id: str) -> bool:
         return self._data["series"].pop(series_id, None) is not None
 
+    def forget_series_owners(self, refs: set[str], sids: set[str]) -> bool:
+        """A later owner answer for the bookings ``refs`` ends what was decided for them.
+
+        The series ``sids`` (those the detector finds the bookings in) lose their
+        decision; any other decision only loses these member bookings.
+        """
+        changed = False
+        for sid, rule in list(self._data["series"].items()):
+            members = rule.get("ledger_ids") or []
+            kept = [m for m in members if m not in refs]
+            if sid in sids or (members and not kept):
+                del self._data["series"][sid]
+            elif len(kept) < len(members):
+                rule["ledger_ids"] = kept
+            else:
+                continue
+            changed = True
+        return changed
+
     def series_owner(self, tx: dict[str, Any], sid: str = "") -> str | None:
-        """Decided owner of the series ``tx`` belongs to (by id or by member booking)."""
+        """Decided owner of the series ``tx`` belongs to (by id or by member booking).
+
+        ``sid``: the series the detector finds the booking in. The payee alone
+        is no member: a one-off purchase at the same payee is not the series.
+        """
         series = self._data["series"]
         if not series:
             return None
@@ -431,16 +474,7 @@ class MerchantMemory:
             for rule in series.values():
                 if ref in rule.get("ledger_ids", ()):
                     return rule.get("owner") or None
-        # a booking not yet in any stored member list: the series of its payee
-        from .recurring import series_id
-
-        name = str(tx.get("creditorName") or tx.get("debtorName") or "")
-        try:
-            negative = float((tx.get("transactionAmount") or {}).get("amount", 0) or 0) < 0
-        except (TypeError, ValueError):
-            return None
-        rule = series.get(series_id(name, negative)) if name else None
-        return (rule or {}).get("owner") or None
+        return None
 
     def series_decisions(self) -> dict[str, dict[str, Any]]:
         return dict(self._data["series"])

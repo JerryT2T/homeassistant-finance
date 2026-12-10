@@ -58,7 +58,7 @@ def test_higher_signals_win() -> None:
     assert resolve_owner_detail(_card_tx(), correction="Max")[1] == "correction"
     assert resolve_owner_detail(_card_tx(_owner_override="Max"))[1] == "merchant_rule"
     assert resolve_owner_detail(_card_tx(), position=POS)[1] == "plan"
-    assert resolve_owner_detail(_card_tx(_series_owner="Max"))[1] == "account"
+    assert resolve_owner_detail(_card_tx(_series_owner="Max"))[:2] == ("Max", "series")
 
 
 def _set_cards(mgr, owner, cards):

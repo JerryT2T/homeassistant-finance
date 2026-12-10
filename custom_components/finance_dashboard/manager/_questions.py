@@ -88,6 +88,25 @@ def require_writable(store: Any) -> None:
         raise QuestionError("storage_read_only", err.api_detail()) from err
 
 
+def merchant_refs(manager: Any, merchant: str) -> set[str]:
+    """The booking keys of every booking of a merchant."""
+    return {
+        key
+        for tx in manager._transactions
+        if (key := booking_key(tx)) and merchant_key(tx) == merchant
+    }
+
+
+def forget_series_decisions(manager: Any, mem: Any, refs: set[str]) -> None:
+    """A later owner answer for these bookings beats what was decided for their series.
+
+    A series decision outranks a merchant rule, so without this the answer would
+    be stored and change nothing. The caller saves and re-derives.
+    """
+    series_of = getattr(manager, "_contract_series", None) or {}
+    mem.forget_series_owners(refs, {series_of[r] for r in refs if r in series_of})
+
+
 async def async_answer_contract_owner(
     manager: Any,
     owner: str | None,
@@ -110,11 +129,7 @@ async def async_answer_contract_owner(
         return
     keys = set(ledger_ids or ())
     if merchant:
-        keys |= {
-            key
-            for tx in manager._transactions
-            if (key := booking_key(tx)) and merchant_key(tx) == merchant
-        }
+        keys |= merchant_refs(manager, merchant)
     contracts = await contracts_of(persist=False)
     if answer_contract_owner(store, contracts, keys, owner, series_id=series_id):
         await store.async_save()
@@ -340,8 +355,13 @@ class QuestionsMixin:
         user_id: str | None = None,
         choice: str | None = None,
         expenses: list[str] | None = None,
+        bookings: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Apply an answer; returns counters. Raises :class:`QuestionError`."""
+        """Apply an answer; returns counters. Raises :class:`QuestionError`.
+
+        ``bookings``: for ``reach="booking"`` the card's ``booking_refs``, the
+        only bookings that answer may change.
+        """
         mem = getattr(self, "_memory", None)
         if mem is None or getattr(self, "_demo_mode", False):
             raise QuestionError("unavailable")
@@ -364,14 +384,24 @@ class QuestionsMixin:
             # earlier owner correction ("für alle von X merken"); "" clears it.
             if owner is not None:
                 await async_answer_contract_owner(self, owner or None, merchant=question_id)
+                forget_series_decisions(self, mem, merchant_refs(self, question_id))
             else:
                 owner = (mem.known_merchants().get(question_id) or {}).get("owner")
             mem.learn_merchant(question_id, category, owner or None)
         else:
+            if (
+                not isinstance(bookings, list)
+                or not bookings
+                or not all(isinstance(ref, str) for ref in bookings)
+            ):
+                raise QuestionError("invalid_bookings")
+            # only what the card showed: the merchant's older bookings stay as they
+            # are, one answered elsewhere meanwhile is skipped
+            asked = set(bookings)
             refs = [
-                mem.booking_ref(tx)
+                ref
                 for tx in self._transactions
-                if tx.get("_ledger_id")
+                if (ref := mem.booking_ref(tx)) in asked
                 and tx.get("category") == CATEGORY_OTHER
                 and not tx.get("_transfer_chain_id")
                 and merchant_key(tx) == question_id

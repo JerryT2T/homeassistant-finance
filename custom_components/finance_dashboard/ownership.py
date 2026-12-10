@@ -14,9 +14,8 @@ Old configs have no ``household_use`` and read as ``False``: no meaning change.
 The chain (:func:`resolve_owner_detail`, the one resolver every view uses):
 
 * every account: correction (this booking) 100 > the owner set on the contract it
-  belongs to 97 > merchant rule 95 > plan position 90;
-* ``{P, H}`` then: series decision 85 > category default 70 > AI tendency 60 >
-  the person, 50;
+  belongs to 97 > series decision 95 > merchant rule 95 > plan position 90;
+* ``{P, H}`` then: category default 70 > AI tendency 60 > the person, 50;
 * ``{P}``: the person, 100; ``{H}``: household, 100; ``open``: open, 0.
 
 Pure functions; no I/O.
@@ -55,9 +54,9 @@ SOURCE_CARD = "card"
 CONFIDENCE = {
     SOURCE_CORRECTION: 100,
     SOURCE_CONTRACT: 97,
+    SOURCE_SERIES: 95,
     SOURCE_MERCHANT_RULE: 95,
     SOURCE_PLAN: 90,
-    SOURCE_SERIES: 85,
     SOURCE_CARD: 80,
     SOURCE_CATEGORY: 70,
     SOURCE_AI: 60,
@@ -198,6 +197,9 @@ def resolve_owner_detail(  # noqa: PLR0911
     contract = str(tx.get("_contract_owner") or "")
     if contract:
         return _norm(contract), SOURCE_CONTRACT, CONFIDENCE[SOURCE_CONTRACT]
+    series = str(tx.get("_series_owner") or "")
+    if series:  # narrower than the merchant; a later merchant answer ends it
+        return _norm(series), SOURCE_SERIES, CONFIDENCE[SOURCE_SERIES]
     if override:
         return _norm(override), SOURCE_MERCHANT_RULE, CONFIDENCE[SOURCE_MERCHANT_RULE]
     if position is not None:
@@ -206,9 +208,9 @@ def resolve_owner_detail(  # noqa: PLR0911
     person = str(tx.get("_account_person") or "")
     if kind == KIND_HOUSEHOLD:
         # a household account used with a person's own card: that person pays
-        # personally -- unless a series owner speaks or it is a household category
+        # personally -- unless it is a household category
         card = str(tx.get("_card_person") or "")
-        if card and not tx.get("_series_owner"):
+        if card:
             cats = tx.get("_household_categories")
             cats = DEFAULT_HOUSEHOLD_CATEGORIES if cats is None else cats
             if tx.get("category") not in cats:
@@ -218,9 +220,6 @@ def resolve_owner_detail(  # noqa: PLR0911
         return person, SOURCE_ACCOUNT, 100
     if kind == KIND_OPEN:
         return OWNER_OPEN, SOURCE_ACCOUNT, 0
-    series = str(tx.get("_series_owner") or "")
-    if series:
-        return _norm(series), SOURCE_SERIES, CONFIDENCE[SOURCE_SERIES]
     cats = tx.get("_household_categories")
     cats = DEFAULT_HOUSEHOLD_CATEGORIES if cats is None else cats
     if tx.get("category") in cats:

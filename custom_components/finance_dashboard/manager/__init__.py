@@ -76,6 +76,7 @@ from ..household_summary import (
 from ..labels import (
     apply_contract_categories,
     apply_contract_owners,
+    booking_key,
     contract_categories,
     contract_owners,
 )
@@ -196,6 +197,8 @@ class FinanceDashboardManager(
         self._contract_categories: dict[str, str] = {}
         # booking -> owner the user set on its contract, same lifecycle
         self._contract_owners: dict[str, str] = {}
+        # booking -> id of the contract (series) it belongs to, same lifecycle
+        self._contract_series: dict[str, str] = {}
         self._memory = None  # MerchantMemory, created in async_initialize
         self._recurring_patterns: list[dict[str, Any]] = []
         self._previous_balances: dict[str, float] = {}
@@ -828,7 +831,8 @@ class FinanceDashboardManager(
     def remember_contract_categories(self, contracts: list[dict[str, Any]]) -> None:
         """Contract views changed: what their bookings count under follows.
 
-        Their category, and the owner the user set on the contract. Both are
+        Their category, the owner the user set on the contract and the owner
+        decided for the whole series (a new payment joins it here). All are
         written onto the bookings in place, so a change bumps
         ``_contract_cat_rev`` (part of the data-version cache key). The same
         maps on the same ledger list change nothing and are skipped.
@@ -838,19 +842,37 @@ class FinanceDashboardManager(
         if owners:  # a removed person owns nothing
             valid = self._valid_owners()
             owners = {key: owner for key, owner in owners.items() if owner in valid}
+        series = {
+            key: str(item.get("id") or "")
+            for item in contracts
+            for key in item.get("ledger_ids") or ()
+        }
         txs = self._transactions
         if (
             categories == getattr(self, "_contract_categories", None)
+            and series == (getattr(self, "_contract_series", None) or {})
             and owners == (getattr(self, "_contract_owners", None) or {})
             and getattr(self, "_contract_cat_applied_to", None) is txs
         ):
             return
         self._contract_categories = categories
         self._contract_owners = owners
+        self._contract_series = series
         self._contract_cat_applied_to = txs
         apply_contract_categories(txs, categories)
         apply_contract_owners(txs, owners)
+        self._apply_series_owners(txs)
         self._contract_cat_rev = getattr(self, "_contract_cat_rev", 0) + 1
+
+    def _apply_series_owners(self, txs: list[dict[str, Any]]) -> None:
+        """Stamp the owner decided for a whole series on its bookings, in place."""
+        memory = getattr(self, "_memory", None)
+        if memory is None or not memory.series_decisions():
+            return  # none decided: the derive already left every stamp empty
+        valid = self._valid_owners() | {OWNER_SHARED}
+        for tx in txs:
+            owner = memory.series_owner(tx, self._contract_series.get(booking_key(tx) or "", ""))
+            tx["_series_owner"] = owner if owner in valid else None
 
     async def _async_refresh_contract_categories(self) -> None:
         """Rebuild the booking -> contract category map (cache only, #177)."""

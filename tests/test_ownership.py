@@ -13,7 +13,7 @@ from custom_components.finance_dashboard import ai_provider as ai
 from custom_components.finance_dashboard.const import OWNER_SHARED
 from custom_components.finance_dashboard.counted import net_counted, refund_flows
 from custom_components.finance_dashboard.household_settle import settlement_balances
-from custom_components.finance_dashboard.household_summary import Classifier
+from custom_components.finance_dashboard.household_summary import Classifier, figures
 from custom_components.finance_dashboard.manager import AssignmentError, FinanceDashboardManager
 from custom_components.finance_dashboard.manager._ownership import OwnershipMixin
 from custom_components.finance_dashboard.manager._questions import QuestionError
@@ -111,10 +111,14 @@ def test_chain_on_person_household_account() -> None:
         OWNER_SHARED
     )
     series = {**tx, "category": "groceries", "_series_owner": "Max"}
-    assert resolve_owner_detail(series) == ("Max", "series", 85)
-    assert resolve_owner_detail(series, POS) == ("Max", "plan", 90)
-    ruled = {**series, "_owner_override": "shared"}
+    assert resolve_owner_detail(series) == ("Max", "series", 95)
+    assert resolve_owner_detail(series, SimpleNamespace(owner="Anna")) == ("Max", "series", 95)
+    assert resolve_owner_detail(tx, POS) == ("Max", "plan", 90)
+    ruled = {**tx, "_owner_override": "shared"}
     assert resolve_owner_detail(ruled, POS) == (OWNER_SHARED, "merchant_rule", 95)
+    # the series is narrower than its merchant, one corrected booking narrower still
+    assert resolve_owner_detail({**ruled, "_series_owner": "Max"}) == ("Max", "series", 95)
+    ruled["_series_owner"] = "Max"
     booked = {**ruled, "_owner_scope": "booking"}
     assert resolve_owner_detail(booked, POS) == (OWNER_SHARED, "correction", 100)
     assert resolve_owner_detail(ruled, POS, correction="Anna") == ("Anna", "correction", 100)
@@ -127,11 +131,26 @@ def test_household_categories_are_configurable_through_the_stamp() -> None:
 
 
 def test_person_and_household_accounts_ignore_the_household_signals() -> None:
-    noisy = {"category": "groceries", "_series_owner": "Max", "_ai_tendency": "shared"}
+    noisy = {"category": "groceries", "_ai_tendency": "shared"}
     assert resolve_owner_detail(_tx("person", **noisy)) == ("Anna", "account", 100)
     assert resolve_owner_detail(_tx("household", **noisy)) == (OWNER_SHARED, "account", 100)
     assert resolve_owner_detail(_tx("open", **noisy)) == ("open", "account", 0)
     assert resolve_owner_detail(_tx("person"), POS) == ("Max", "plan", 90)
+
+
+@pytest.mark.parametrize("kind", ["person", "household", "open", "person_household"])
+def test_a_series_decision_counts_on_every_account(kind) -> None:
+    tx = _tx(kind, category="groceries", _series_owner="Max")
+    assert resolve_owner_detail(tx) == ("Max", "series", 95)
+    assert resolve_owner_detail({**tx, "_series_owner": "shared"})[0] == OWNER_SHARED
+
+
+def test_a_series_picked_for_a_person_is_settled_out_of_the_joint_account() -> None:
+    clf = Classifier(None, [], None, ["Anna", "Max"])
+    gym = _booking(-30, "household", _series_owner="Anna")
+    assert settlement_balances([gym], clf)["Anna"]["owes_household"] == 30.0
+    figs = figures([gym], (date(2026, 5, 1), date(2026, 5, 31)), clf)
+    assert figs["owners"]["Anna"]["expenses"] == 30.0 and OWNER_SHARED not in figs["owners"]
 
 
 def test_resolve_owner_is_the_same_chain() -> None:
@@ -154,7 +173,7 @@ def _memory():
     return MerchantMemory(store=MagicMock())
 
 
-def test_series_decision_covers_members_and_the_payee() -> None:
+def test_series_decision_covers_its_members_not_the_payee() -> None:
     mem = _memory()
     mem.learn_series_owner("s_abc", "shared", ["k1|L1"])
     tx = {"_account_key": "k1", "_ledger_id": "L1", "creditorName": "Other Name"}
@@ -162,11 +181,28 @@ def test_series_decision_covers_members_and_the_payee() -> None:
     assert mem.series_owner({"_account_key": "k1", "_ledger_id": "L9", "creditorName": "x"}) is None
     from custom_components.finance_dashboard.recurring import series_id
 
-    future = {"_ledger_id": "L2", "creditorName": "Netflix  ", "transactionAmount": {"amount": "-9"}}
-    mem.learn_series_owner(series_id("Netflix", True), "Max")
-    assert mem.series_owner(future) == "Max"
+    # a one-off purchase at the payee is no payment of the series; one the
+    # detector finds in it is
+    other = {"_ledger_id": "L2", "creditorName": "Netflix  ", "transactionAmount": {"amount": "-9"}}
+    sid = series_id("Netflix", True)
+    mem.learn_series_owner(sid, "Max")
+    assert mem.series_owner(other) is None
+    assert mem.series_owner(other, sid) == "Max"
     assert mem.forget_series_owner("s_abc")
     assert mem.series_owner(tx) is None
+
+
+def test_a_later_answer_ends_the_series_decisions_it_covers() -> None:
+    mem = _memory()
+    mem.learn_series_owner("s_a", "Anna", ["k|1", "k|2"])
+    mem.learn_series_owner("s_b", "Anna", ["k|3", "k|4"])
+    mem.learn_series_owner("s_c", "Anna")
+    assert not mem.forget_series_owners({"k|9"}, set())
+    assert mem.forget_series_owners({"k|1", "k|2", "k|3"}, set())
+    assert {s: r["ledger_ids"] for s, r in mem.series_decisions().items()} == {
+        "s_b": ["k|4"], "s_c": [],
+    }
+    assert mem.forget_series_owners(set(), {"s_b", "s_c"}) and mem.series_decisions() == {}
 
 
 def test_merchant_owner_keeps_category_and_ai_fills_owner_only_rules() -> None:

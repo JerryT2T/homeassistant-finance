@@ -1168,6 +1168,7 @@ def build_home(  # noqa: PLR0912, PLR0915
         {"merchant": b["merchant"], "display": b["display"], "owner_rule": b["owner_rule"],
          "amount": b["bank_amount"],
          "date": b["date"], "lid": b["lid"], "account": b["account"],
+         "ref": f"{b['account_key']}|{b['lid']}" if b["lid"] else "",
          "counterparty": b["counterparty"], "counter_iban": b["counter_iban"], "text": b["text"]}
         for b in scope
         if _expense(b) and b["bank_amount"] < 0 and not b["pending"] and b["category"] == "other"

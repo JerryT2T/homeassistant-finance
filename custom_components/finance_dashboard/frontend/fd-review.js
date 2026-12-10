@@ -74,6 +74,8 @@ const FB = {
     "review.save_error": "Das konnte nicht gespeichert werden.",
     "review.pick_owner": "Wem gehört das?",
     "review.pick_cat": "Welche Kategorie?",
+    "review.choose_owner": "Person oder Haushalt wählen",
+    "review.choose_cat": "Kategorie wählen",
     "review.owner.shared": "Haushalt",
     "review.owner.open": "Offen",
     "review.transfer_yes": "Ja, Umbuchung",
@@ -93,7 +95,7 @@ const FB = {
     "review.reason.correction": "Deine Korrektur",
     "review.reason.merchant_rule": "Regel für diesen Händler",
     "review.reason.plan": "Vermutung: passt zu einer Plan-Position",
-    "review.reason.series": "Vermutung: wiederkehrende Serie",
+    "review.reason.series": "Von dir für diese Reihe festgelegt",
     "review.reason.category": "Vermutung: Kategorie $cat",
     "review.reason.ai": "KI-Vorschlag",
     "review.reason.account": "Vermutung: Standard des Kontos",
@@ -218,6 +220,8 @@ const FB = {
     "review.save_error": "Could not save that.",
     "review.pick_owner": "Whose is this?",
     "review.pick_cat": "Which category?",
+    "review.choose_owner": "Choose a person or the household",
+    "review.choose_cat": "Choose a category",
     "review.owner.shared": "Household",
     "review.owner.open": "Open",
     "review.transfer_yes": "Yes, a transfer",
@@ -237,7 +241,7 @@ const FB = {
     "review.reason.correction": "Your correction",
     "review.reason.merchant_rule": "Rule for this merchant",
     "review.reason.plan": "Guess: matches a plan position",
-    "review.reason.series": "Guess: recurring series",
+    "review.reason.series": "Set by you for this series",
     "review.reason.category": "Guess: category $cat",
     "review.reason.ai": "AI suggestion",
     "review.reason.account": "Guess: account default",
@@ -729,9 +733,12 @@ class FdReview extends HTMLElement {
       <button type="button" class="btn" data-ai="${id}" ${n ? "" : "disabled"} ${this._aiBusy ? 'aria-busy="true"' : ""}>${this._aiBusy ? e(tr("review.ai_busy")) : "✦ " + e(tr("review.ai"))}</button></div>`;
   }
 
+  /** The category to confirm: "other" is no answer, it has to be picked. */
+  _cat(g) { const c = g.suggested_category || g.category; return c && c !== "other" ? c : null; }
+
   /** Whether the group already carries a value to confirm in one tap. */
   _hasValue(id, g) {
-    if (id === "cat") return !!(g.suggested_category || g.category);
+    if (id === "cat") return !!this._cat(g);
     if (id === "links") return false;
     return !!g.owner && g.owner !== "open";
   }
@@ -777,17 +784,21 @@ class FdReview extends HTMLElement {
     }
     if (id === "links") {
       if (g.confirmed) {
-        return `<div class="act"><span class="muted">${e(tr(g.is_transfer === false ? "review.transfer_isnt" : "review.transfer_is"))}</span>
-          <button type="button" class="btn ghost sm" data-link="${gid}" data-v="${g.is_transfer === false ? "1" : "0"}" ${dis}>${e(tr("review.change"))}</button></div>`;
+        return `<div class="act"><span class="muted">${e(tr(g.rejected ? "review.transfer_isnt" : "review.transfer_is"))}</span>
+          <button type="button" class="btn ghost sm" data-link="${gid}" data-v="${g.rejected ? "1" : "0"}" ${dis}>${e(tr("review.change"))}</button></div>`;
       }
       return `<div class="act"><button type="button" class="btn sm" data-link="${gid}" data-v="1" ${dis}>${e(tr("review.transfer_yes"))}</button>
         <button type="button" class="btn ghost sm" data-link="${gid}" data-v="0" ${dis}>${e(tr("review.transfer_no"))}</button></div>`;
     }
-    const what = id === "cat" ? this._catLabel(g.suggested_category || g.category) : this._ownerLabel(g.owner);
-    const susp = id === "fixed" && g.plan_position
+    const what = id === "cat" ? this._catLabel(this._cat(g)) : this._ownerLabel(g.owner);
+    // only a plan position without a booking can be suspended
+    const susp = g.kind === "position"
       ? `<button type="button" class="btn ghost sm" data-susp="${gid}" data-v="${g.suspended ? "0" : "1"}" ${dis}>${e(tr(g.suspended ? "review.unsuspend" : "review.suspend"))}</button>` : "";
     if (g.confirmed) {
       return `<div class="act"><span class="muted">✓ ${e(tr("review.confirmed"))}</span><button type="button" class="btn ghost sm" data-change="${gid}">${e(tr("review.change"))}</button>${susp}</div>`;
+    }
+    if (!this._hasValue(id, g)) {
+      return `<div class="act"><button type="button" class="btn sm" data-change="${gid}" ${dis}>${e(tr(id === "cat" ? "review.choose_cat" : "review.choose_owner"))}</button>${susp}</div>`;
     }
     return `<div class="act"><button type="button" class="btn sm" data-confirm="${gid}" ${dis}>${e(busy ? tr("review.saving") : tr("review.confirm_as", { what }))}</button>
       <button type="button" class="btn ghost sm" data-change="${gid}" ${dis}>${e(tr("review.change"))}</button>${susp}</div>`;
@@ -797,7 +808,7 @@ class FdReview extends HTMLElement {
     const e = window._fd.escHtml;
     const gid = e(g.group_id);
     if (id === "cat") {
-      const cats = Object.keys(window._fd.CAT_COLORS || {}).filter((c) => !c.startsWith("income_") && c !== "transfers");
+      const cats = Object.keys(window._fd.CAT_COLORS || {}).filter((c) => !c.startsWith("income_") && c !== "transfers" && c !== "other");
       return `<div class="q">${e(tr("review.pick_cat"))}</div><div class="opts">${cats.map((c) =>
         `<button type="button" class="btn ghost sm" data-set-cat="${gid}" data-v="${e(c)}">${e(this._catLabel(c))}</button>`).join("")}</div>`;
     }
@@ -1035,7 +1046,10 @@ class FdReview extends HTMLElement {
     let g = this._findGroup(gid, stepId);
     if (!g || this._busy.has(gid)) return false;
     const body = { group_id: g.group_id, kind: g.kind };
-    if (stepId === "cat") body.category = extra.category || g.suggested_category || g.category;
+    if (stepId === "cat") {
+      body.category = extra.category || this._cat(g);
+      if (!body.category) return false;
+    }
     else if (stepId === "links") body.confirmed = extra.confirmed !== undefined ? extra.confirmed : true;
     else body.owner = extra.owner || g.owner;
     if (extra.suspended !== undefined) body.suspended = extra.suspended;
@@ -1061,8 +1075,8 @@ class FdReview extends HTMLElement {
         for (const b of g.bookings || []) { b.owner = g.owner; b.owner_source = "confirmed"; b.owner_confidence = g.confidence; }
       }
       if (body.category) { g.category = body.category; g.suggested_category = body.category; }
-      if (body.confirmed !== undefined) g.is_transfer = body.confirmed;
-      if (body.suspended !== undefined) g.suspended = body.suspended;
+      if (g.kind === "chain") g.rejected = !body.confirmed;
+      if (body.suspended !== undefined) g.suspended = g.confirmed = body.suspended;
       if (this._pick === gid) this._pick = null;
       ok = true;
     } catch (e) {
@@ -1072,6 +1086,7 @@ class FdReview extends HTMLElement {
     this._busy.delete(gid);
     this._paintGroup(gid);
     if (!quiet) this._paintCounts();
+    if (ok && body.suspended === false) await this._refresh(); // open again: its count and reason too
     return ok;
   }
 

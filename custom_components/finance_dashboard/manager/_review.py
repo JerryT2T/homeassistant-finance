@@ -1,9 +1,10 @@
 """ReviewMixin -- the reconciliation review (Abgleich) and the year view's extras.
 
 Cache only: the groups, the check and the report are pure functions
-(:mod:`review`) over the stored bookings; the only writes are merchant rules /
-series decisions (Wave 1 methods), transfer-chain confirmations, the plan's
-``suspended`` flag and the review state kept in the merchant memory. Never a
+(:mod:`review`) over the stored bookings; the only writes are merchant and
+booking rules, series decisions, a contract's category, transfer-chain
+confirmations, a plan position's owner and ``suspended`` flag and the review
+state kept in the merchant memory. Never a
 bank call. The AI pass reuses ``async_ai_review_pass`` (consent + budget).
 """
 
@@ -18,6 +19,7 @@ from homeassistant.util import dt as dt_util
 
 from .. import review as rv
 from ..account_identity import account_key
+from ..const import CATEGORY_OTHER, OWNER_SHARED
 from ..counted import (
     MOVEMENT_PAYPAL,
     counted_transactions,
@@ -28,8 +30,22 @@ from ..counted import (
 from ..household_summary import counted_transactions as _ct  # noqa: F401  (rule re-export)
 from ..labels import booking_key
 from ..merchants import merchant_key
-from ..ownership import account_kind, apply_owner_set
-from ._questions import QuestionError, async_answer_contract_owner, require_writable
+from ..ownership import (
+    SOURCE_ACCOUNT,
+    SOURCE_CARD,
+    SOURCE_CONTRACT,
+    SOURCE_MERCHANT_RULE,
+    SOURCE_PLAN,
+    account_kind,
+    apply_owner_set,
+)
+from ..tx_dates import effective_day
+from ._questions import (
+    QuestionError,
+    async_answer_contract_owner,
+    forget_series_decisions,
+    require_writable,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,6 +55,17 @@ _KINDS = (
     rv.KIND_SERIES, rv.KIND_MERCHANT, rv.KIND_CATEGORY, rv.KIND_CHAIN,
     rv.KIND_POSITION, rv.KIND_ACCOUNT, rv.KIND_LINK,
 )
+_GROUP_KINDS = (rv.KIND_SERIES, rv.KIND_MERCHANT, rv.KIND_CATEGORY)
+# The answers a group can keep; any other is refused, never shown as saved.
+_ANSWERS = {
+    **dict.fromkeys(_GROUP_KINDS, ("owner", "category")),
+    rv.KIND_ACCOUNT: ("owner",),
+    rv.KIND_POSITION: ("owner", "suspended"),
+    rv.KIND_CHAIN: ("confirmed",),
+    rv.KIND_LINK: ("confirmed",),
+}
+# What already decides a series' owner, also for its next payment.
+_SETTLED_SOURCES = (SOURCE_CONTRACT, SOURCE_MERCHANT_RULE, SOURCE_PLAN, SOURCE_CARD)
 
 
 def _refund_allocations_of(manager: Any) -> dict[str, dict[str, float]]:
@@ -222,11 +249,27 @@ class ReviewMixin:
         if kind != gkind or kind not in _KINDS or not key:
             raise QuestionError("invalid_group")
         owner = self._check_owner(owner)
-        if category is not None and (not isinstance(category, str) or not _SLUG.match(category)):
+        if category is not None and (
+            not isinstance(category, str)
+            or not _SLUG.match(category)
+            or category == CATEGORY_OTHER  # no answer: as a rule it would block keywords and AI
+        ):
             raise QuestionError("invalid_category")
+        given = {
+            name
+            for name, value in (
+                ("owner", owner), ("category", category),
+                ("confirmed", confirmed), ("suspended", suspended),
+            )
+            if value is not None
+        }
+        if given - set(_ANSWERS[kind]):
+            raise QuestionError("invalid_body", "this group takes no such answer")
         series_list = await self._contracts_list()
         today = dt_util.now().date()
-        if kind in (rv.KIND_SERIES, rv.KIND_MERCHANT, rv.KIND_CATEGORY):
+        if kind in _GROUP_KINDS:
+            if not given:
+                raise QuestionError("invalid_body", "owner or category is required")
             txs = net_counted(
                 counted_transactions(self._transactions, self._accounts),
                 _refund_allocations_of(self),
@@ -238,25 +281,34 @@ class ReviewMixin:
             group = next((g for g in groups if g["group_id"] == group_id), None)
             if group is None:
                 raise QuestionError("unknown_group")
+            refs = group["ledger_refs"]  # "<account_key>|<ledger_id>", what the group shows
             if kind == rv.KIND_SERIES:
-                full = next((s for s in series_list if str(s["id"]) == key), None)
-                refs = list((full or {}).get("ledger_ids") or group["ledger_refs"])
+                if category:
+                    await self._review_set_contract_category(key, category)
                 if owner:
+                    full = next((s for s in series_list if str(s["id"]) == key), None)
+                    members = list((full or {}).get("ledger_ids") or refs)
+                    settled = self._review_owner_settled(txs, set(refs), owner)
                     await async_answer_contract_owner(
-                        self, owner, series_id=key, ledger_ids=refs
+                        self, owner, series_id=key, ledger_ids=members
                     )
-                    mem.learn_series_owner(key, owner, refs)
+                    if not settled:
+                        mem.learn_series_owner(key, owner, members)
             elif kind == rv.KIND_MERCHANT:
                 if owner:
                     await async_answer_contract_owner(self, owner, merchant=key)
+                    # a series shown as a group of its own keeps its own answer
+                    forget_series_decisions(self, mem, set(refs))
                     mem.set_merchant_owner(key, owner)
-            elif owner:
-                for ref in group["ledger_refs"]:  # "<account_key>|<ledger_id>"
-                    mem.set_booking_owner(ref, owner)
-            if category and kind != rv.KIND_CATEGORY:
-                known = mem.known_merchants().get(key if kind == rv.KIND_MERCHANT else "", {})
-                if kind == rv.KIND_MERCHANT:
+                if category:
+                    known = mem.known_merchants().get(key, {})
                     mem.learn_merchant(key, category, owner=known.get("owner"))
+            else:
+                for ref in refs:
+                    if owner:
+                        mem.set_booking_owner(ref, owner)
+                    if category:
+                        mem.learn_booking(ref, category)
         elif kind == rv.KIND_ACCOUNT:
             if owner:
                 self._review_set_account_owner(key, owner)
@@ -269,18 +321,80 @@ class ReviewMixin:
             if not isinstance(confirmed, bool):
                 raise QuestionError("invalid_body", "confirmed (bool) is required for a chain")
             await self.async_confirm_transfer_chain(key, confirmed)
-        elif kind == rv.KIND_POSITION and isinstance(suspended, bool):
-            require_writable(self._plan_store)
-            plan = await self._plan_store.async_load()
-            pos = next((p for p in plan.positions if p.id == key), None)
-            if pos is None:
-                raise QuestionError("unknown_group")
-            pos.suspended = suspended
-            await self._plan_store.async_save(plan)
-        state = mem.review_state()
-        state.setdefault("confirmed", {})[group_id] = dt_util.now().isoformat()
+        elif kind == rv.KIND_POSITION:
+            if suspended is not None and not isinstance(suspended, bool):
+                raise QuestionError("invalid_body", "suspended must be a bool")
+            await self._review_set_position(key, owner, suspended)
+        self._review_mark_confirmed(mem, group_id, kind, given)
+        if suspended is False:  # expected again: its missing booking is open again
+            mem.review_state()["confirmed"].pop(group_id, None)
         await self._after_ownership_change(mem)
         return {"group_id": group_id, "kind": kind, "owner": owner, "confidence": rv.CONFIRMED_CONFIDENCE}
+
+    @staticmethod
+    def _review_mark_confirmed(mem: Any, group_id: str, kind: str, given: set[str]) -> None:
+        """Remember what was answered; see :func:`review.is_confirmed`."""
+        confirmed = mem.review_state().setdefault("confirmed", {})
+        now = dt_util.now().isoformat()
+        if kind not in _GROUP_KINDS:
+            confirmed[group_id] = now
+        elif kind != rv.KIND_CATEGORY:
+            old = confirmed.get(group_id)
+            entry = dict(old) if isinstance(old, dict) else ({rv.ASPECT_OWNER: old} if old else {})
+            confirmed[group_id] = {**entry, **dict.fromkeys(sorted(given), now)}
+
+    def _review_owner_settled(
+        self, txs: list[dict[str, Any]], refs: set[str], owner: str
+    ) -> bool:
+        """Whether a confirmed series owner is only what already decides it.
+
+        Then no rule is stored: a series decision outranks the plan and the
+        account, and one nobody meant would stand in the way of a later change
+        there. A guess, a mixed group or another owner is an answer.
+        """
+        wanted = OWNER_SHARED if owner == "shared" else owner
+        members = [t for t in txs if rv.ref_of(t) in refs and effective_day(t)]
+        if not members:
+            return False
+        clf = self._classifier()
+        for tx in members:
+            got, _fixed, source, confidence = clf.classify_detail(tx, effective_day(tx))
+            by_account = source == SOURCE_ACCOUNT and confidence == 100
+            if got != wanted or not (by_account or source in _SETTLED_SOURCES):
+                return False
+        return True
+
+    async def _review_set_contract_category(self, series_id: str, category: str) -> None:
+        """The category of a recurring series, stored as its contract's (as in its sheet)."""
+        from ..contracts import Contract, ContractError, async_get_store
+
+        store = await async_get_store(self._hass)
+        require_writable(store)
+        contract = Contract.from_dict(series_id, store.get(series_id).to_dict())  # a copy
+        try:
+            contract.apply({"category": category})
+        except ContractError as err:
+            raise QuestionError(err.code, err.detail) from err
+        store.contracts[series_id] = contract
+        await store.async_save()
+
+    async def _review_set_position(
+        self, position_id: str, owner: str | None, suspended: bool | None
+    ) -> None:
+        """Write a plan position's owner and whether a booking is expected for it."""
+        require_writable(self._plan_store)
+        plan = await self._plan_store.async_load()
+        pos = next((p for p in plan.positions if p.id == position_id), None)
+        if pos is None:
+            raise QuestionError("unknown_group")
+        wanted = (
+            pos.owner if owner is None else (OWNER_SHARED if owner == "shared" else owner),
+            pos.suspended if suspended is None else suspended,
+        )
+        if wanted == (pos.owner, pos.suspended):
+            return
+        pos.owner, pos.suspended = wanted
+        await self._plan_store.async_save(plan)
 
     async def async_review_link(self, *, booking: Any, action: Any) -> dict[str, Any]:
         """Undo (``reject``) or bring back (``restore``) the PayPal pair of one bank debit.

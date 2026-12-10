@@ -64,7 +64,8 @@ def select_questions(
     """Group candidates per merchant; return ``(visible, total_backlog)``.
 
     ``candidates``: dicts with ``merchant`` (key), ``display``, ``amount``
-    (bank amount, expense negative), ``date`` and optional ``lid``,
+    (bank amount, expense negative), ``date`` and optional ``lid``, ``ref``
+    (booking key; the card's ``booking_refs`` are what a one-off answer may change),
     ``account``, ``counterparty``, ``counter_iban`` (last four digits only)
     and ``text``; ``owner_rule`` is the merchant's saved owner rule ("" without
     one, also when the booking has a one-off owner).  The question's ``owner`` is
@@ -80,7 +81,7 @@ def select_questions(
         g = groups.setdefault(
             key,
             {"id": key, "merchant": c.get("display") or key, "count": 0, "total": 0.0,
-             "owner": "", "dates": [], "booking_ids": [], "bookings": []},
+             "owner": "", "dates": [], "booking_ids": [], "booking_refs": [], "bookings": []},
         )
         g["owner"] = g["owner"] or c.get("owner_rule") or ""
         g["count"] += 1
@@ -88,6 +89,8 @@ def select_questions(
         g["dates"].append(c["date"])
         if c.get("lid"):
             g["booking_ids"].append(c["lid"])
+        if c.get("ref"):
+            g["booking_refs"].append(c["ref"])
         g["bookings"].append(c)
     ordered = sorted(groups.values(), key=lambda g: (-g["total"], g["id"]))
     quota = max(0, WEEKLY_QUESTIONS - max(0, week_answered))

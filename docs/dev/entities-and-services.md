@@ -336,7 +336,9 @@ first, `choice: confirm|no`). Answering `category: "transfers"` for a merchant m
 counterparty as an own account; it applies retroactively on every derive.
 `GET /questions` puts contract and price-change cards (#117 B/G)
 in front of the merchant cards (shared weekly quota); `POST /questions/answer` takes
-`{id, type: "contract"|"price", answer}` besides the merchant answer.
+`{id, type: "contract"|"price", answer}` besides the merchant answer. A merchant answer with
+`reach: "booking"` also needs `bookings` (the card's `booking_refs`): only those still in "other" change
+(`invalid_bookings` without them).
 
 Ownership (`api/ownership.py`, all admin only, 403 `admin_required`; cache and merchant memory, never a
 bank call; errors are 400 `{error, detail}`):
@@ -345,7 +347,7 @@ bank call; errors are 400 `{error, detail}`):
   von X merken"). Works for a booking of any category. Answers `{ledger_id, reach, owner, merchant}`.
   Errors `invalid_id`, `invalid_reach`, `invalid_owner`, `unknown_booking`, `no_merchant`.
 - `POST /ownership/series` `{series_id, owner, ledger_ids?}` - decides a recurring series once
-  (`ledger_ids` as `"<account_key>|<ledger_id>"`); `owner: null` forgets it.
+  (`ledger_ids` as `"<account_key>|<ledger_id>"`), on every account; `owner: null` forgets it.
 - `GET|PUT /ownership/household-categories` - `{categories, defaults, available}`; PUT `{categories}`
   (`null` = defaults) sets the categories treated as household on a `{P,H}` account.
 - `POST /ownership/ai-review` `{merchants: [merchant keys]}` - category + shared/personal tendency for
@@ -385,7 +387,9 @@ household and stores nothing):
   transfers, reconcile (difference to the cent + group ids), plan (shortfalls)` and `ok`.
 - `POST /review/start` stores the before-snapshot (idempotent); `POST /review/confirm` `{group_id, kind, owner?,
   category?, confirmed? (chain), suspended? (position)}` writes the rule (merchant rule / series decision /
-  booking owners) and marks the group done at 95; `POST /review/ai` `{group_ids}` runs the AI review pass for
+  contract category / booking rules / account or plan position owner) and marks the group done at 95, owner and
+  category each for itself; a `category:` group is never marked (its answer goes to the bookings shown). An
+  answer the group cannot keep is 400 `invalid_body`, category `other` is `invalid_category`; `POST /review/ai` `{group_ids}` runs the AI review pass for
   those groups' merchants (consent + monthly budget; `reason` when refused) and returns `{..., groups}`;
   `POST /review/complete` stores `reviewed_at` and the seen groups.
 - `POST /review/link` `{booking "<account_key>|<ledger_id>" of the bank debit, action reject|restore}` undoes one
