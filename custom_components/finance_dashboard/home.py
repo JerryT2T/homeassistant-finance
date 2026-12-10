@@ -70,6 +70,7 @@ from .cycle import (
     person_cycle,
     salary_starts,
 )
+from .labels import booking_key
 from .merchants import display_name, merchant_key
 from .ownership import SCOPE_BOOKING
 from .plan_match import ActivePositions, best_position, resolve_owner
@@ -246,6 +247,7 @@ def _booking(
         owner = POT_OWNER_SHARED
     return {
         "lid": str(tx.get("_ledger_id") or ""),
+        "key": booking_key(tx) or "",
         "merchant": merchant_key(tx),
         "display": display_name(tx),
         "is_income": income,
@@ -882,13 +884,44 @@ def _display_name(person: str, persons: list[dict[str, Any]] | None) -> str:
     return person
 
 
-def _person_budget(
+def _plan_has_costs(plan: BudgetPlan | None, plan_month: tuple[int, int]) -> bool:
+    """Whether the plan names a cost for that month: income alone plans no spending."""
+    return plan is not None and any(p.effective_amount(*plan_month) for p in plan.positions)
+
+
+def _fixed_contracts(contracts: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """The running contracts and subscriptions (what ``contract_totals`` calls fixed)."""
+    return [
+        c for c in contracts or []
+        if not c.get("candidate") and c.get("status") != "ended"
+        and c.get("kind", "contract") in ("contract", "subscription")
+    ]
+
+
+def _contract_costs(
+    contracts: list[dict[str, Any]] | None, person: str | None, shared_part: float = 0.0
+) -> float:
+    """Monthly cost of the running contracts: the household's, or one person's own
+    plus their part of the shared ones."""
+    total = 0.0
+    for c in _fixed_contracts(contracts):
+        monthly = float(c.get("annual_total", c.get("annual_cost")) or 0) / 12
+        if person is None or c.get("owner") == person:
+            total += monthly
+        elif c.get("owner") == POT_OWNER_SHARED:
+            total += monthly * shared_part
+    return total
+
+
+def _person_budget(  # noqa: PLR0913
     person: str,
-    scope: list[dict[str, Any]],
+    bookings: list[dict[str, Any]],
     plan: BudgetPlan | None,
     cycle: tuple[date, date],
     plan_month: tuple[int, int],
     split_options: tuple | None = None,
+    contracts: list[dict[str, Any]] | None = None,
+    plan_people: list[str] | None = None,
 ) -> dict[str, Any]:
     """The person's own Spielraum for the cycle (own items only, plan sign).
 
@@ -900,6 +933,11 @@ def _person_budget(
     skips bookings in categories an own fixed position already covers (they
     are inside the fixed costs, counting them again would eat the Spielraum
     twice).
+    ``contracts`` (the plan has an income but no costs yet): its free money
+    would be the whole income, so the known ``contracts`` stand in for the
+    fixed costs. ``budget`` is that income less the person's own contracts and
+    their part of the shared ones (``fixed``); ``spent`` is everything else of
+    their own plus their part of the household's other spending.
     ``history`` (the person is in no plan, it has no income, or its split does
     not work out): own income received in the cycle (previous cycle when none yet)
     against all own spending; ``income_window`` says which of the two.
@@ -909,7 +947,7 @@ def _person_budget(
     def _own_spent(skip: set[str]) -> float:
         return sum(
             b["amount"]
-            for b in scope
+            for b in bookings
             if b["owner"] == person and _expense(b) and not b["pending"]
             and b["category"] not in skip and start <= b["date"] <= end
         )
@@ -936,6 +974,23 @@ def _person_budget(
             split = plan_split(plan, *plan_month, split_options).get(person)
         except Exception:  # noqa: BLE001 - a broken split must not break Start
             _LOGGER.debug("Split of the plan failed", exc_info=True)
+    if split is not None and contracts is not None and not _plan_has_costs(plan, plan_month):
+        from .household import shared_share
+
+        seen = list(dict.fromkeys([*(plan_people or []), person]))
+        part = shared_share(plan, person, seen, split_options, *plan_month)
+        fixed_costs = _contract_costs(contracts, person, part)
+        paid = {k for c in _fixed_contracts(contracts) for k in c.get("ledger_ids") or ()}
+        spent = sum(
+            b["amount"] * (1.0 if b["owner"] == person else part)
+            for b in bookings
+            if b["owner"] in (person, POT_OWNER_SHARED) and _expense(b) and not b["pending"]
+            and b["key"] not in paid and start <= b["date"] <= end
+        )
+        return _result(
+            max(0.0, split.spielgeld - fixed_costs), spent, "contracts",
+            fixed=round(fixed_costs, 2), income=round(split.spielgeld, 2),
+        )
     if split is not None:
         fixed = {
             p.category
@@ -947,7 +1002,7 @@ def _person_budget(
 
     span = (end - start).days + 1
     prev = (start - timedelta(days=span), start - timedelta(days=1))
-    own_income = _incomes(scope, person)
+    own_income = _incomes([b for b in bookings if b["owner"] == person], person)
     budget = sum(a for d, a in own_income if start <= d <= end)
     income_window = "current"
     if budget <= 0:
@@ -1228,7 +1283,9 @@ def build_home(  # noqa: PLR0912, PLR0915
 
     if view == "person" and person:
         out["person_budget"] = _person_budget(
-            person, scope, plan, cycle, plan_month, split_options
+            person, all_bookings, plan, cycle, plan_month, split_options,
+            contracts=None if contracts is None else seen_contracts(contracts),
+            plan_people=plan_people,
         )
 
     out["setup"] = setup_block(accounts, persons_cfg, len(pots), user_mapped=user_mapped)
@@ -1357,11 +1414,24 @@ def build_home(  # noqa: PLR0912, PLR0915
         out["reserves"] = reserves
         covered: bool | None = None
         if plan is not None and not plan.is_empty():
-            fixed = plan.fixed_total(*plan_month, owner=person)
+            fixed: float | None = plan.fixed_total(*plan_month, owner=person)
+            out["plan_costs"] = _plan_has_costs(plan, plan_month)
+            if not out["plan_costs"]:
+                # An income alone "covered" everything: ask the known contracts instead.
+                part = 0.0
+                if person:
+                    from .household import shared_share
+
+                    people = list(dict.fromkeys([*plan_people, person]))
+                    part = shared_share(plan, person, people, split_options, *plan_month)
+                # The household's answer is the same for everyone, from every
+                # contract: like the plan's total it is one yes or no, no amount.
+                known = seen_contracts(contracts) if person else contracts
+                fixed = _contract_costs(known, person, part) or None
             income = sum(a for d, a in _incomes(scope, None) if cycle[0] <= d <= cycle[1])
             if income <= 0:
                 income = plan.income_net(person) if person else plan.income_net_total()
-            covered = income >= fixed
+            covered = None if fixed is None else income >= fixed
         out["fixed_costs_covered"] = covered
 
     if horizon == "cycle":

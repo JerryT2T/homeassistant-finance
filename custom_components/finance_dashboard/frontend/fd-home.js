@@ -981,7 +981,7 @@ class FdHome extends HTMLElement {
   /** The person's own budget (/home person_budget); a plan counts even when it leaves nothing. */
   _ownBudget(d) {
     const pb = d.view === "person" ? d.person_budget : null;
-    return pb && (pb.budget > 0 || pb.source === "plan") ? pb : null;
+    return pb && (pb.budget > 0 || pb.source !== "history") ? pb : null;
   }
 
   /**
@@ -998,7 +998,7 @@ class FdHome extends HTMLElement {
       return { kind: "own", budget, spent, remaining, status: this._statusOf(spent, budget * soll), ...(extra || {}) };
     };
     const pb = this._ownBudget(d);
-    if (pb) return mk(pb.budget, pb.spent || 0, { source: pb.source, prevIncome: pb.income_window === "previous" });
+    if (pb) return mk(pb.budget, pb.spent || 0, { source: pb.source, fixed: pb.fixed, income: pb.income, prevIncome: pb.income_window === "previous" });
     const s = this._sum[d.view];
     if (s === undefined || s === null) return { kind: "loading" };
     if (s === false) return { kind: "none" };
@@ -1020,7 +1020,10 @@ class FdHome extends HTMLElement {
     if (sr.noIncome) {
       return `<div class="muted" style="margin-top:6px">${sr.pending && sr.expected ? this._t("home.sr.income_expected", { date: this._e(this._day(sr.expected)) }) : this._t("home.sr.no_income")}</div>`;
     }
-    return `<div class="muted" style="margin-top:6px">${this._t(sr.source === "plan" ? "home.sr.from_plan" : "home.sr.from_history", { income: this._m(sr.budget, false), spent: this._m(sr.spent, false) })}</div>`;
+    if (sr.source === "contracts" && sr.fixed > 0) {
+      return `<div class="muted" style="margin-top:6px">${this._t("home.sr.from_contracts", { income: this._m(sr.income || 0, false), fixed: this._m(sr.fixed || 0, false), spent: this._m(sr.spent, false) })}</div>`;
+    }
+    return `<div class="muted" style="margin-top:6px">${this._t(sr.source !== "history" ? "home.sr.from_plan" : "home.sr.from_history", { income: this._m(sr.budget, false), spent: this._m(sr.spent, false) })}</div>`;
   }
 
   _srEmpty(sr) {
@@ -1345,7 +1348,7 @@ class FdHome extends HTMLElement {
   _heroScope(d, sr) {
     const hh = d.view === "household";
     if (sr.kind === "pots") return this._t(hh ? "home.hero.scope_pots_hh" : "home.hero.scope_pots");
-    if (sr.source === "plan") return this._t("home.hero.scope_plan");
+    if (sr.source === "plan" || sr.source === "contracts") return this._t("home.hero.scope_plan");
     return this._t(hh ? "home.hero.scope_accounts_hh" : "home.hero.scope_accounts");
   }
 
@@ -1411,15 +1414,17 @@ class FdHome extends HTMLElement {
       add("assign", 'data-act="settings" data-section="accounts"', "home.setup.assign_cta");
     }
     if (this._mayAddPot(d) && !this._allPots(d).length) add("pot", 'data-act="addpot"', "home.pots.add");
-    // Only the Zyklus payload says whether there is a plan: null = none. Its wizard is admin-only.
-    if (admin && d.fixed_costs_covered === null) {
+    // Only the Zyklus payload says whether there is a plan (null = none) and whether it
+    // names any costs. Its wizard is admin-only.
+    const noCosts = d.plan_costs === false;
+    if (admin && (noCosts || d.fixed_costs_covered === null)) {
       const g = this._gate;
       if (g && !g.ready) {
         // Older bookings open the gate sooner than waiting: the history import.
         const when = g.ready_from ? window._fd.fmtDate(g.ready_from) : "";
         add("history", 'data-act="settings" data-section="history"', "home.plan.history",
           when ? this._t("home.plan.gate", { date: when }) : this._t("home.plan.gate_nodata", { required: g.required || 3 }));
-      } else add("plan", 'data-act="planwizard"', "home.cycle.plan_create");
+      } else add("plan", 'data-act="planwizard"', noCosts ? "home.cycle.plan_costs" : "home.cycle.plan_create");
     }
     return out.filter((x) => !this._stripOff.includes(x.id));
   }

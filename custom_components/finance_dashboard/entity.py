@@ -68,16 +68,17 @@ def bank_device_info(bank_id: str, title: str) -> DeviceInfo:
 def account_device_info(account: dict[str, Any], bank_id: str | None, title: str) -> DeviceInfo:
     name = account.get("custom_name") or account.get("name") or "Account"
     institution = account.get("institution") or title
-    info = DeviceInfo(
+    # Built in one call: newer Home Assistant versions make ``DeviceInfo`` a
+    # dataclass, where setting an item afterwards is deprecated.
+    via = {"via_device": bank_device_identifier(bank_id)} if bank_id else {}
+    return DeviceInfo(
         identifiers={account_device_identifier(account_key(account))},
         name=f"{institution} {name}".strip(),
         manufacturer=institution or None,
         model=str(account.get("type") or "account"),
         entry_type=DeviceEntryType.SERVICE,
+        **via,
     )
-    if bank_id:
-        info["via_device"] = bank_device_identifier(bank_id)
-    return info
 
 
 @dataclass

@@ -234,6 +234,74 @@ def test_refund_payer_is_read_sign_aware():
     assert result["proposals"][0]["confidence"] <= NAME_ONLY_CAP
 
 
+def _noted(day: date, amount: float, cited: str) -> dict:
+    """A refund as one insurer really writes it: the cited day is its own settlement."""
+    return row(day, amount, "Kranken AG", f"4711 KV-LSTG. {cited}")
+
+
+def test_a_cited_day_proves_nothing_when_the_amounts_do_not_fit():
+    """240 EUR are no refund of the 5 EUR spent on the cited day."""
+    small = row(date(2026, 9, 10), -5, "Lara Beispiel", category="health")
+    assert analyse([small, _noted(date(2026, 9, 17), 240.50, "10.09.2026")])["proposals"] == []
+    # a small part of a big bill of that day (a deductible?) is asked, never applied
+    huge = row(date(2026, 9, 10), -3000, "Privatklinik Dr. Beispiel")
+    out = analyse([huge, _noted(date(2026, 9, 17), 12, "10.09.2026")])
+    assert out["allocations"] == {} and len(out["proposals"]) == 1
+    # the amount still decides when the date does not
+    bill = row(date(2026, 9, 2), -240.50, "Praxis Dr. Muster")
+    refund = _noted(date(2026, 9, 17), 240.50, "10.09.2026")
+    assert match_refunds([small, bill, refund]) == {
+        refund["transactionId"]: {bill["transactionId"]: 240.50}
+    }
+
+
+@pytest.mark.parametrize("payee", [
+    "DM.DROGERIE.MUSTERSTADT", "dm-drogerie markt", "ROSSMANN 4711", "ALLIANZ VERSICHERUNGS",
+    "AXA Versicherung Akt", "Barmer Krankenkas", "Barmer Zahnzusatzversicherung",
+])
+def test_premiums_and_drugstores_are_no_bills(payee):
+    spent = row(date(2026, 9, 10), -80, payee, category="health", _ledger_id="L1", _account_key="k")
+    refund = _noted(date(2026, 9, 17), 80, "10.09.2026")
+    out = analyse([spent, refund])
+    assert (out["allocations"], out["proposals"]) == ({}, [])
+    # the user's own label wins
+    assert match_refunds([spent, refund], labels={"k|L1": ["refundable"]})
+
+
+@pytest.mark.parametrize("payee", ["Krankenhaus Nord", "Rosen-Apotheke", "Dr. Dm Muster"])
+def test_medical_payees_stay_bills(payee):
+    bill = row(date(2026, 9, 10), -80, payee)
+    assert match_refunds([bill, _noted(date(2026, 9, 17), 80, "10.09.2026")])
+
+
+def test_a_partial_refund_with_several_possible_bills_asks_nothing():
+    a = row(date(2026, 9, 1), -90, "Praxis A")
+    b = row(date(2026, 9, 2), -110, "Praxis B")
+    refund = _noted(date(2026, 9, 17), 60, "10.09.2026")
+    assert analyse([a, b, refund])["proposals"] == []
+    (prop,) = analyse([a, refund])["proposals"]
+    assert prop["allocation"] == {a["transactionId"]: 60.0}
+
+
+def test_the_same_bill_every_month_is_matched_once_per_refund():
+    bills = [row(date(2026, m, 27), -120.35, "Physio Muster") for m in (10, 11)]
+    refunds = [_noted(date(2026, 12, 7), 120.35, f"{d}.11.2026") for d in (20, 26)]
+    out = analyse([*bills, *refunds])
+    assert out["proposals"] == []
+    assert sorted(e for a in out["allocations"].values() for e in a) == sorted(
+        b["transactionId"] for b in bills
+    )
+    # one refund for two such bills: which month it belongs to is a question
+    out = analyse([*bills, refunds[0]])
+    assert out["allocations"] == {} and len(out["proposals"]) == 1
+
+
+def test_two_questions_never_propose_the_same_bill():
+    bill = row(date(2026, 9, 1), -100, "Praxis Dr. Muster")
+    refunds = [row(date(2026, 9, d), 100, "AOK Krankenkasse") for d in (10, 12)]
+    assert len(analyse([bill, *refunds])["proposals"]) == 1
+
+
 def test_krankengeld_is_no_refund():
     bill = row(date(2026, 8, 3), -450, "Praxis Dr. Muster")
     pay = row(date(2026, 8, 28), 450, "Techniker Krankenkasse", "Krankengeld 08/2026")

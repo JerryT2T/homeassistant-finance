@@ -438,6 +438,84 @@ def test_person_budget_is_never_below_zero_and_needs_planned_income() -> None:
     assert _budget_of(_split_plan(2000.0, incomes=(0.0, 0.0)))["source"] == "history"
 
 
+def _income_only(contracts, view="person", transactions=None) -> dict:
+    """A plan with two incomes and no costs at all."""
+    plan = _split_plan(0.0)
+    return build_home(
+        accounts=ACCOUNTS, transactions=TXS if transactions is None else transactions, plan=plan,
+        pots=[], recurring=[], banks=[], as_of=NOW, now=NOW, person="Anna", view=view,
+        horizon="cycle", contracts=contracts, include_recent=True,
+    )
+
+
+def _contract(cid: str, owner: str, yearly: float, **extra) -> dict:
+    return {"id": cid, "owner": owner, "kind": "contract", "status": "active", "candidate": False,
+            "annual_total": yearly, "annual_cost": yearly, "interval": "monthly",
+            "creditor": cid, "display_name": cid, "next_expected": None, **extra}
+
+
+def test_a_plan_without_costs_takes_the_known_contracts_as_fixed_costs() -> None:
+    """The plan holds the incomes only: 3000 EUR are not all free to spend."""
+    contracts = [
+        _contract("phone", "Anna", 1200.0), _contract("rent", "shared", 24000.0),
+        _contract("car", "Max", 6000.0), _contract("old", "Anna", 9600.0, status="ended"),
+        _contract("maybe", "Anna", 9600.0, candidate=True),
+        _contract("food", "Anna", 9600.0, kind="regular"),
+    ]
+    out = _income_only(contracts)
+    pb = out["person_budget"]
+    assert (pb["source"], pb["income"], pb["fixed"]) == ("contracts", 3000.0, 1100.0)
+    assert pb["budget"] == 1900.0  # 3000 - 100 own - half of the shared 2000
+    assert pb["remaining"] == round(pb["budget"] - pb["spent"], 2)
+    assert out["plan_costs"] is False and out["fixed_costs_covered"] is True
+    # an income that does not pay them is not "covered"
+    assert _income_only([_contract("rent", "shared", 240000.0)])["fixed_costs_covered"] is False
+    # no plan costs and no contracts: nothing is known, so nothing is claimed
+    assert _income_only([])["fixed_costs_covered"] is None
+    # an ended contract's last bookings are spent money again, not a fixed cost
+    ended = [{**c, "status": "ended"} for c in contracts]
+    assert _income_only(ended)["person_budget"]["fixed"] == 0.0
+    household = _income_only(contracts, view="household")
+    assert household["fixed_costs_covered"] is True and household["plan_costs"] is False
+
+
+def test_a_member_reads_the_same_household_answer_and_no_foreign_contract() -> None:
+    """Max's 5500 EUR a month are no figure of Anna's, but the household's yes or no."""
+    contracts = [_contract("rent", "shared", 12000.0), _contract("car", "Max", 66000.0)]
+
+    def home(view: str, admin: bool) -> dict:
+        return build_home(
+            accounts=ACCOUNTS, transactions=TXS, plan=_split_plan(0.0), pots=[], recurring=[],
+            banks=[], as_of=NOW, now=NOW, person="Anna", view=view, horizon="cycle",
+            contracts=contracts, include_recent=admin,
+        )
+
+    assert home("person", False)["person_budget"] == home("person", True)["person_budget"]
+    assert home("person", False)["person_budget"]["fixed"] == 500.0
+    for admin in (True, False):
+        assert home("household", admin)["fixed_costs_covered"] is False
+
+
+def test_a_contract_booking_is_not_spent_twice_without_plan_costs() -> None:
+    rows = [{**t, "_ledger_id": f"L{i}", "_account_key": "k"} for i, t in enumerate(TXS)]
+    hobby = next(t for t in rows if t["creditorName"] == "Secret Hobby Shop")
+    before = _income_only([], transactions=rows)["person_budget"]["spent"]
+    contract = _contract("gym", "Anna", 720.0, ledger_ids=[f"k|{hobby['_ledger_id']}"])
+    after = _income_only([contract], transactions=rows)["person_budget"]["spent"]
+    # own 60 and half of the shared 80; the contract's 60 are in its monthly cost already
+    assert (before, after) == (100.0, 40.0)
+
+
+def test_plan_costs_keep_the_plan_budget() -> None:
+    plan = _split_plan(2000.0)
+    out = build_home(
+        accounts=ACCOUNTS, transactions=TXS, plan=plan, pots=[], recurring=[], banks=[],
+        as_of=NOW, now=NOW, person="Anna", view="person", horizon="cycle",
+        contracts=[_contract("rent", "shared", 24000.0)],
+    )
+    assert out["person_budget"]["source"] == "plan" and out["plan_costs"] is True
+
+
 def test_person_budget_absent_in_household_view() -> None:
     assert "person_budget" not in _home("household", None)
     assert "person_budget" not in _home("household", "Anna")
