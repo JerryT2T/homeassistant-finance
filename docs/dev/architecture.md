@@ -138,7 +138,8 @@ Fernet encryption, decryption and parsing run in the executor. The on-disk envel
   e.g. one whose snapshot was lost, is carried over. Stats report `carried`, `dropped` and
   `renamed`. A dropped row matched to its re-identified successor (also one dropped inside an
   untruncated window, matched against what the carried rows left) takes its one-off answers,
-  series membership, labels, manual refunds and contract assignments along: the old→new ids go
+  series membership, labels, manual refunds, contract assignments, hand-assigned settlements and
+  transfer decisions (a chain's id is recomputed from the new ids) along: the old→new ids go
   to ledger meta `lid_renames` with the rebuilt ledger and are cleared once every store has
   followed, so a crash halfway is retried at the next start. Imported rows are never renamed.
   Service `reprocess_data` forces it.

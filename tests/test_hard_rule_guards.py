@@ -208,6 +208,7 @@ COUNT_SITES: dict[str, set[Site]] = {
         ("transfer_detector.py", "apply_overrides"),
         ("transfer_detector.py", "detect_transfer_chains"),
         ("transfer_detector.py", "enrich_transactions"),
+        ("transfer_detector.py", "renamed_decisions"),
         ("transfer_detector.py", "transfer_questions"),
         ("refund_matcher.py", "analyse"),
         ("refund_matcher.py", "candidates_for"),
