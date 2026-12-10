@@ -378,7 +378,7 @@ def detect_price_increases(
     ``contracts`` are :func:`contracts.build_contracts` items. A price step
     counts only when the contracts page would ask about it too
     (``questions.price_rise_open``: the last payment differs after a steady
-    price, nobody answered it yet, the amount is not fixed by the user), so
+    price, or rises again on a contract paid by the quarter or year, nobody answered it yet, the amount is not fixed by the user), so
     amounts that always vary never raise it; nor does one doubled or catch-up
     instalment (``recurring.is_catch_up``) until that price is paid again.
     The id holds the series and the new price: a second increase is news again.

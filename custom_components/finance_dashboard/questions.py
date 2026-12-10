@@ -14,9 +14,17 @@ no I/O.
 from __future__ import annotations
 
 from datetime import date
+from itertools import pairwise
 from typing import Any
 
-from .recurring import ANSWER_NEW_PRICE, ANSWER_ONE_OFF, is_catch_up, price_level
+from .recurring import (
+    ANSWER_NEW_PRICE,
+    ANSWER_ONE_OFF,
+    CATCH_UP_RATIO,
+    STEADY_PRICE_SPREAD,
+    is_catch_up,
+    price_level,
+)
 
 WEEKLY_QUESTIONS = 10
 SAMPLE_DATES = 3
@@ -109,7 +117,33 @@ QUESTION_CONTRACT = "contract"
 QUESTION_PRICE = "price"
 MAX_CONTRACT_QUESTIONS = 5  # per week, before the merchant questions
 PRICE_QUESTION_DAYS = 60  # a price jump older than this is no longer news
+# interval -> earlier payments a rise of a price set anew each time is measured by
+_RISING_PAYMENTS = {"quarterly": 2, "half_yearly": 2, "yearly": 1}
 STEADY_PAYMENTS = 3  # a price among others needs this many payments to be one
+
+
+def _paid_before(
+    dates: list[str], amounts: list[float], stored: dict[str, Any]
+) -> list[tuple[str, float]]:
+    """The payments before the last one, without one the user called one-off."""
+    paid = list(zip(dates, amounts, strict=False))[:-1]
+    day = stored.get("price_reviewed")
+    if day and stored.get("price_answer") == ANSWER_ONE_OFF:
+        paid = [(d, a) for d, a in paid if d != day]
+    return paid
+
+
+def _rose_again(c: dict[str, Any], before: list[float], last: float) -> bool:
+    """A contract paid by the quarter or year got dearer once more.
+
+    An insurance premium is new every year, so it never stays the same long
+    enough to be "steady"; a price that has only gone up so far is one too.
+    """
+    needed = _RISING_PAYMENTS.get(str(c.get("interval") or ""))
+    level = before[-3:]
+    if needed is None or len(level) < needed or not level[-1] < last < level[-1] * CATCH_UP_RATIO:
+        return False
+    return all(b * STEADY_PRICE_SPREAD >= a for a, b in pairwise(level))
 
 
 def _steady_price(
@@ -119,10 +153,8 @@ def _steady_price(
     that always vary have no "price". Only the latest price level counts, so
     a second step is asked about too. A price the user confirmed is one from
     its first payment on; a payment he called one-off is left out."""
-    paid = list(zip(dates, amounts, strict=False))[:-1]
+    paid = _paid_before(dates, amounts, stored)
     day, answer = stored.get("price_reviewed"), stored.get("price_answer")
-    if day and answer == ANSWER_ONE_OFF:
-        paid = [(d, a) for d, a in paid if d != day]
     before = [a for _d, a in paid]
     level = price_level(before)
     if day and answer == ANSWER_NEW_PRICE:
@@ -135,8 +167,8 @@ def _steady_price(
 
 
 def _price_open(c: dict[str, Any], today: date, paid: int = 1) -> bool:
-    """The price stepped ``paid`` payments ago, after a steady price, and
-    nobody answered it yet."""
+    """The price stepped ``paid`` payments ago, after a steady price (or one
+    paid by the quarter or year that only rises), and nobody answered it yet."""
     pc = c.get("price_change")
     dates = (c.get("dates") or [])[: 1 - paid or None]  # up to the step's payment
     amounts = [abs(a) for a in (c.get("amounts") or [])[: 1 - paid or None]]
@@ -146,7 +178,11 @@ def _price_open(c: dict[str, Any], today: date, paid: int = 1) -> bool:
     if stored.get("price_reviewed") == pc["date"] or stored.get("plan_mode") == "fixed":
         return False  # answered, or the user fixed the amount himself
     steady = _steady_price(dates, amounts, stored)
-    if steady is None or round(steady, 2) == round(amounts[-1], 2):
+    if steady is None:
+        before = [a for _d, a in _paid_before(dates, amounts, stored)]
+        if not _rose_again(c, before, amounts[-1]):
+            return False
+    elif round(steady, 2) == round(amounts[-1], 2):
         return False
     return (today - date.fromisoformat(c["dates"][-1])).days <= PRICE_QUESTION_DAYS
 

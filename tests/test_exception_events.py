@@ -340,6 +340,53 @@ def test_price_increase_after_a_steady_price() -> None:
     assert higher[0]["id"] != exc["id"]
 
 
+def test_a_second_price_increase_is_news_again() -> None:
+    first = _priced([-10.0] * 4 + [-12.0], date(2026, 7, 20))
+    (one,) = notify.detect_price_increases(first, date(2026, 7, 20))
+    second = _priced([-10.0] * 4 + [-12.0] * 4 + [-14.0], date(2026, 11, 20))
+    (two,) = notify.detect_price_increases(second, date(2026, 11, 20))
+    assert (one["amount"], two["amount"]) == (12.0, 14.0) and one["id"] != two["id"]
+
+
+def _every(months: int, amounts: list[float]) -> list[dict]:
+    """The contract paid every ``months`` months, last on 2026-06-10."""
+    from custom_components.finance_dashboard.contracts import build_contracts
+
+    store = _store()
+    sid = series_id("musterschutz", True)
+    store.contracts[sid] = Contract(sid, start="2022-06-10")
+    rows = [
+        {
+            **_txn(add_months(date(2026, 6, 10), -months * i), -a, "Musterschutz"),
+            "category": "insurance",
+        }
+        for i, a in enumerate(reversed(amounts))
+    ]
+    return build_contracts(rows, store, today=TODAY)
+
+
+@pytest.mark.parametrize(
+    ("months", "amounts", "news"),
+    [
+        (12, [400.0, 420.0], True),
+        (12, [400.0, 420.0, 450.0], True),
+        (12, [400.0, 350.0, 450.0], False),  # up and down: no price to speak of
+        (12, [450.0, 420.0], False),
+        (12, [400.0, 800.0], False),  # two payments in one, not a new price
+        (3, [50.0, 52.0, 55.0], True),
+        (3, [50.0, 46.0, 55.0], False),
+    ],
+)
+def test_a_price_set_anew_each_year_is_news_when_it_rises(months, amounts, news) -> None:
+    from custom_components.finance_dashboard.questions import contract_questions
+
+    contracts = _every(months, amounts)
+    assert [c["interval"] for c in contracts] == ["yearly" if months == 12 else "quarterly"]
+    assert bool(notify.detect_price_increases(contracts, TODAY)) is news
+    cards = contract_questions(contracts, today=TODAY)[0]
+    assert [c["type"] for c in cards] == (["price"] if news else [])
+
+
 def test_price_decrease_varying_amounts_and_old_steps_stay_quiet() -> None:
     assert notify.detect_price_increases(_priced([-12.0, -12.0, -12.0, -10.0]), TODAY) == []
     assert notify.detect_price_increases(_priced([-10.0, -11.5, -9.0, -12.0]), TODAY) == []

@@ -75,7 +75,7 @@ interval, the view keeps `display_name_detected` / `interval_detected`), `price_
   detected name/interval are sent as `null` so a better detection still applies.
 - **Questions** (`questions.contract_questions`, `api/questions.py`): every non-ended candidate becomes a card
   `{type: "contract", id: "contract:<sid>"}` ("Vertrag, Abo, regelmäßige Ausgabe oder Zufall?"), every series whose last
-  payment jumped after a steady price (<= 60 days ago, not yet answered) a card `{type: "price", id: "price:<sid>"}`
+  payment jumped after a steady price, or rose again on a quarterly to yearly contract that only ever got dearer (<= 60 days ago, not yet answered) a card `{type: "price", id: "price:<sid>"}`
   ("neuer Preis oder einmaliger Betrag?"). At most 5 per week, in front of the merchant cards, same weekly quota and points
   (`manager.async_count_contract_answer`). `contracts.answer_fields` maps answers onto the sheet's fields: a kind ->
   `review: contract` + `kind` (null when it is the suggestion), `coincidence` -> `review: not_contract`; `new_price` /
