@@ -332,17 +332,32 @@ class QuestionsMixin:
             await self._push_coordinator()
         return learned
 
-    async def _push_coordinator(self) -> None:
-        from ..const import DOMAIN
-
+    def _coordinator(self) -> Any:
         data = self._hass.data.get(DOMAIN, {})
         entry = data.get("entry")
-        coordinator = data.get(f"{entry.entry_id}_coordinator") if entry else None
-        if coordinator is not None:
-            try:
+        return data.get(f"{entry.entry_id}_coordinator") if entry else None
+
+    async def _push_coordinator(self) -> None:
+        """Re-read the cache into the sensors now (never a bank call)."""
+        try:
+            coordinator = self._coordinator()
+            if coordinator is not None:
                 await coordinator.async_refresh()
-            except Exception:  # noqa: BLE001
-                _LOGGER.debug("Coordinator push after AI pass failed", exc_info=True)
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Coordinator push failed", exc_info=True)
+
+    async def _request_push(self) -> None:
+        """Like :meth:`_push_coordinator`, but a burst of corrections is one re-read.
+
+        The coordinator's own debouncer: the first call runs at once, the
+        next ones together once its cooldown is over.
+        """
+        try:
+            coordinator = self._coordinator()
+            if coordinator is not None:
+                await coordinator.async_request_refresh()
+        except Exception:  # the correction itself is saved
+            _LOGGER.debug("Coordinator push after a correction failed", exc_info=True)
 
     def _valid_owners(self) -> set[str]:
         owners = {"shared"}
@@ -577,6 +592,7 @@ class QuestionsMixin:
                 person=person_of_user(self.persons, user_id),
                 answered=mem.answered_of(who),
             )
+        await self._request_push()
         return {
             "answered_total": mem.answered_of(who),
             "answered_household": mem.answered,

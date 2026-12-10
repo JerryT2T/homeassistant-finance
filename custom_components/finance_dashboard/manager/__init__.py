@@ -907,6 +907,7 @@ class FinanceDashboardManager(
         self._derive_from_ledger(self._transfer_overrides)
         await self._async_refresh_contract_categories()
         _LOGGER.info("Re-categorized %d transactions", len(self._transactions))
+        await self._request_push()
 
     async def async_set_budget_limit(self, category: str, limit: float) -> None:
         """Set a category's budget limit through its Number entity.

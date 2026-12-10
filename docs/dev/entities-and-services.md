@@ -21,13 +21,22 @@ Read this before adding or changing entities, services, events or HTTP endpoints
   Account sensors use the account's currency; the aggregates and the budget numbers use the Home
   Assistant currency. `total_balance` never adds two currencies: with mixed currencies it sums the
   accounts in the HA currency and lists the others in `excluded_accounts`.
+  `monthly_summary` carries `last_reset` = the first day of the income cycle (local midnight), so its
+  long-term statistics add up per cycle. In demo mode `monthly_summary` is unknown and `total_balance`
+  unavailable: invented figures never reach the real history or statistics.
+- The cached snapshot is loaded before the platforms are set up, so after a restart the entities
+  start with their cached value. Shortly after midnight the coordinator re-reads the cache once
+  (consent state, fetch budget, current cycle), and corrections (answered questions, transfers,
+  refunds, contract edits, `categorize_transactions`) trigger a debounced re-read. Neither calls the
+  bank.
 - Number per category: budget limit, translation key `budget_limit_<category>` (name and icon in
   `icons.json`). Selects: `split_model` and `remainder_mode` (`select.py`). All three are
   `EntityCategory.CONFIG`; the numbers stay enabled because `budget_limits.py` reads their state.
 - Unique ids go through `account_identity.py` (IBAN-based), never the raw uid. Registry
   reconciliation only touches per-account ids (`account_suffix_of`); `total_balance` also ends in
   `_balance` and must never be a removal candidate.
-- Balance history is imported as long-term statistics (`balance_statistics.py`).
+- Balance history is imported as long-term statistics (`balance_statistics.py`): arithmetic mean, no
+  sum. About one point per day, so chart it in a statistics-graph card with period `day` or longer.
 
 ## Services (see `services.yaml`)
 
@@ -71,7 +80,11 @@ Errors are translated (`strings.json` `exceptions`): input errors raise `Service
 `HomeAssistantError` (`demo_active`, `refresh_failed`, `import_failed`).
 
 Responses: `get_balance` and `get_monthly_summary` (`OPTIONAL`) return the cached data;
-`get_balance` carries `iban_masked` only, never the IBAN. `get_monthly_summary` for a non-admin
+`get_balance` carries `iban_masked` only, never the IBAN; its rows are keyed by the stable account key
+(`account_identity.account_key`, the `account_key` of the events), the same across re-links, and carry
+`balance` and `currency` of the balance the sensor shows next to the raw `balances`. **Breaking**: the key
+used to be the bank's account uid, which changes with every re-link; a template using one must be updated
+once. `get_monthly_summary` for a non-admin
 user is aggregates only (no `recurring`, no `household`, refresh errors as `error_count`), like
 `GET /summary`. `export_csv` (`OPTIONAL`) returns `{path}`: a plain-text file under
 `<config>/finance_dashboard_exports/` that a timer deletes after one hour; setup removes leftovers a
@@ -80,7 +93,13 @@ account with IBAN last 4, `counted` = `yes` or why not, labels; formula-like tex
 leading `'`).
 
 The `monthly_summary` sensor's attributes are aggregates only: no recurring list, no per-person
-split, refresh errors as a count; `categories` and `last_refresh_stats` are not recorded.
+split, refresh errors as a count. **Breaking**: the attributes `is_refreshing`, `cache_age_seconds` and
+`cache_is_stale` are gone, they were frozen at the moment of the last refresh; use a template on
+`last_refresh` instead.
+
+Not recorded (readable, but not written to the database): `categories` and `last_refresh_stats` on
+`monthly_summary`, `person` and `ha_users` on an account's balance, `accounts` and
+`excluded_accounts` on `total_balance`.
 
 ## Events
 
@@ -104,6 +123,11 @@ split, refresh errors as a count; `categories` and `last_refresh_stats` are not 
 No event carries an IBAN or account number. `account_key` is the account's stable id, a hash
 (`account_identity.account_key`): unlike `account_name` it is unique and survives renaming and
 re-linking. The recorder exclusion below already covers both events that carry it.
+
+Device triggers (`device_trigger.py`): the main device offers every event above except
+`points_awarded` in the automation editor, as HA's event trigger on the same event
+(`trigger.event.data` is the payload); `budget_exceeded` can be narrowed to a `category`, `exception`
+to a `kind`.
 
 The notification pass (`notify.async_after_refresh`) runs after the scheduled daily refresh and
 after every user-triggered import (`POST /refresh`, the refresh button, `refresh_transactions`). It

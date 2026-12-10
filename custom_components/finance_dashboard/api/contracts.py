@@ -35,7 +35,7 @@ from ..pots import pot_coverage
 from ..household_summary import counted_transactions, owner_lookup, pending_debits
 from ..manager._derived import DerivedMixin
 from ..storage_guard import StorageReadOnlyError, check_writable
-from ._helpers import _get_manager, is_admin, read_only_response
+from ._helpers import _get_manager, is_admin, push_sensors, read_only_response
 
 
 def _viewer(manager, request: web.Request) -> dict:
@@ -328,6 +328,7 @@ class FinanceDashboardContractView(HomeAssistantView):
         if contract.review == REVIEW_NOT_CONTRACT and store.structure.merges.pop(series_id, None):
             await store.structure.async_save()  # its merged sources come back on their own
         _store, contracts = await _contracts_for(request, manager)
+        await push_sensors(manager)  # its bookings count under the contract's category
         item = next((c for c in contracts if c["id"] == series_id), None)
         if item is None:  # answered "Kein Vertrag": the series is gone for good
             return self.json({"id": series_id, "dismissed": True})
@@ -352,6 +353,7 @@ class FinanceDashboardContractView(HomeAssistantView):
         refresh = getattr(manager, "_async_refresh_contract_categories", None)
         if refresh is not None:
             await refresh()
+        await push_sensors(manager)
         return self.json({"id": series_id, "deleted": True})
 
 
@@ -434,6 +436,7 @@ class FinanceDashboardContractOverridesView(HomeAssistantView):
             return self.json({"error": err.code, "detail": err.detail}, status_code=400)
         await st.async_save()
         _store, contracts = await _contracts_for(request, manager)
+        await push_sensors(manager)
         return self.json({"contracts": contracts, "totals": contract_totals(contracts)})
 
 

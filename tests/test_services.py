@@ -201,6 +201,42 @@ async def test_balance_response_never_carries_the_full_iban() -> None:
 
 
 @pytest.mark.asyncio
+async def test_balance_response_keeps_its_key_across_a_relink() -> None:
+    """The bank's account uid is new in every session; a template must not break."""
+    from custom_components.finance_dashboard.account_identity import account_key
+
+    handlers, manager = await _registered()
+    handler, _mode = handlers["get_balance"]
+    row = (await manager.async_get_balance())["uid-1"]
+    keys = []
+    for uid in ("uid-1", "uid-2"):
+        account = {"id": uid, "iban": IBAN, "institution_id": "testbank"}
+        manager._accounts = [account]
+
+        async def balances(uid=uid):
+            return {uid: row}
+
+        manager.async_get_balance = balances
+        out = await handler(_call("kid"))
+        ((key, entry),) = out.items()
+        assert key == account_key(account) and IBAN not in repr(out)
+        assert entry["balance"] == 10.0 and len(entry["balances"]) == 1
+        keys.append(key)
+    assert keys[0] == keys[1]
+
+
+def test_balance_response_loses_no_row() -> None:
+    """An unmapped uid, or two uids of one account, keep their uid as the key."""
+    from custom_components.finance_dashboard import _balance_response
+
+    accounts = [{"id": "old", "key": "k"}, {"id": "new", "key": "k"}, "junk", {}]
+    out = _balance_response({"old": {}, "new": {}, "other": {}}, accounts)
+    assert set(out) == {"k", "new", "other"}
+    assert out["other"]["balance"] is None and out["other"]["currency"] is None
+    assert set(_balance_response({"u": {}})) == {"u"}
+
+
+@pytest.mark.asyncio
 async def test_summary_response_is_aggregate_only_for_non_admins() -> None:
     handlers, _manager = await _registered()
     handler, _mode = handlers["get_monthly_summary"]

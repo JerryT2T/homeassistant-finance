@@ -197,7 +197,8 @@ class BankMixin:
     async def async_update_consent_issues(self) -> None:
         """Create/delete ``consent_expiring_<id>`` / ``consent_expired_<id>`` issues.
 
-        Called with the daily refresh, after every refresh and on setup.
+        Called with the daily refresh, after every refresh, after midnight
+        and on setup.
         Issues are fixable (the subentry reconfigure flow renews the session)
         and disappear on their own once the session is renewed. Issues of a
         bank that no longer exists are removed first, also in demo mode:

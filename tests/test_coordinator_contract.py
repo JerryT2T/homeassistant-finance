@@ -185,3 +185,24 @@ async def test_coordinator_update_interval_is_none(hass) -> None:
         "Setting a polling interval would cause automatic background API calls "
         "and exhaust the 4/day/ASPSP Enable Banking rate limit."
     )
+
+
+@pytest.mark.asyncio
+async def test_load_cached_publishes_the_snapshot_without_the_statistics_import(hass) -> None:
+    """Setup awaits it before the platforms: it must not wait for the recorder."""
+    from custom_components.finance_dashboard.coordinator import (
+        FinanceDashboardCoordinator,
+    )
+
+    manager = _build_mock_manager()
+    manager.async_get_monthly_summary = AsyncMock(return_value={"balance": 1.0})
+    coordinator = FinanceDashboardCoordinator(hass, manager, _make_entry(hass))
+    coordinator.async_import_statistics = AsyncMock()
+
+    await coordinator.async_load_cached()
+    assert coordinator.data["summary"] == {"balance": 1.0}
+    assert coordinator.last_update_success is True
+    coordinator.async_import_statistics.assert_not_awaited()
+
+    await coordinator._async_update_data()
+    coordinator.async_import_statistics.assert_awaited_once()

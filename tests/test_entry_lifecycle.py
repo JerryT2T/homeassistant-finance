@@ -226,6 +226,174 @@ def test_daily_refresh_disabled_registers_nothing() -> None:
     assert entry.unloaders == []
 
 
+# -- midnight re-read (cache only) -----------------------------------------------------
+
+
+def _midnight(options=None):
+    from custom_components import finance_dashboard as integ
+
+    captured: dict = {}
+    unsub = MagicMock()
+
+    def _track(hass, callback, **kwargs):
+        captured["callback"] = callback
+        captured["kwargs"] = kwargs
+        return unsub
+
+    entry, manager = _Entry(options), _manager()
+    coordinator = MagicMock()
+    coordinator.async_refresh = AsyncMock()
+    with patch.object(integ, "async_track_time_change", side_effect=_track):
+        integ._register_midnight_reread(MagicMock(), entry, manager, coordinator)
+    return captured, entry, manager, coordinator, unsub
+
+
+def test_midnight_reread_is_registered_with_the_daily_refresh_off() -> None:
+    captured, entry, _m, _c, unsub = _midnight({"daily_refresh_enabled": False})
+    assert captured["kwargs"] == {"hour": 0, "minute": 0, "second": 30}
+    assert entry.unloaders == [unsub]
+
+
+@pytest.mark.asyncio
+async def test_midnight_reread_reads_the_cache_and_never_the_bank() -> None:
+    captured, _entry, manager, coordinator, _unsub = _midnight()
+    with patch(
+        "custom_components.finance_dashboard.notify.async_after_refresh", new=AsyncMock()
+    ) as after:
+        await captured["callback"](None)
+    coordinator.async_refresh.assert_awaited_once()
+    manager.async_update_consent_issues.assert_awaited_once()
+    manager.async_refresh_transactions.assert_not_awaited()
+    after.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_midnight_reread_swallows_a_failed_consent_check() -> None:
+    captured, _entry, manager, coordinator, _unsub = _midnight()
+    manager.async_update_consent_issues.side_effect = RuntimeError("registry")
+    await captured["callback"](None)  # must not raise into the scheduler
+    coordinator.async_refresh.assert_awaited_once()
+
+
+# -- setup: cached snapshot first, statistics later ------------------------------------
+
+
+class _SetupEntry(_Entry):
+    entry_id = "e1"
+    version = 1
+    data: dict = {}  # noqa: RUF012
+    subentries: dict = {}  # noqa: RUF012
+
+    def __init__(self) -> None:
+        super().__init__({})
+        self.tasks: list = []
+
+    def add_update_listener(self, _fn):
+        return lambda: None
+
+    def async_create_background_task(self, _hass, coro, name) -> None:
+        self.tasks.append((name, coro))
+
+
+async def _run_setup(state):
+    """``async_setup_entry`` with everything around it faked."""
+    from custom_components import finance_dashboard as integ
+
+    pkg = "custom_components.finance_dashboard"
+    manager = _manager()
+    for name in (
+        "async_initialize",
+        "async_migrate_legacy_session",
+        "async_prune_orphan_sessions",
+        "async_refresh_accounts",
+    ):
+        setattr(manager, name, AsyncMock())
+    coordinator = SimpleNamespace(data=None, async_import_statistics=AsyncMock())
+
+    async def _load() -> None:
+        coordinator.data = {"summary": {}}
+
+    coordinator.async_load_cached = _load
+    seen: dict = {}
+
+    async def _forward(_entry, _platforms) -> None:
+        seen["data_at_forward"] = coordinator.data
+
+    entry = _SetupEntry()
+    hass = SimpleNamespace(
+        data={"finance_dashboard": {}},
+        state=state,
+        bus=MagicMock(),
+        config_entries=SimpleNamespace(async_forward_entry_setups=_forward),
+        async_run_hass_job=lambda job, *args: job.target(*args),
+    )
+    with (
+        patch.object(integ, "_async_credentials_problem", AsyncMock(return_value=None)),
+        patch.object(integ, "async_track_time_change", MagicMock()),
+        patch(f"{pkg}.repairs.clear_credentials_issues"),
+        patch(f"{pkg}.taxonomy_migration.async_migrate_taxonomy", AsyncMock()),
+        patch(f"{pkg}.manager.FinanceDashboardManager", return_value=manager),
+        patch(f"{pkg}.coordinator.FinanceDashboardCoordinator", return_value=coordinator),
+        patch(f"{pkg}.export.async_cleanup_exports", AsyncMock()),
+        patch(f"{pkg}.panel.async_register_panel", AsyncMock()),
+        patch(f"{pkg}.api.async_register_api", AsyncMock()),
+        patch(
+            f"{pkg}.account_identity.async_reconcile_account_entities",
+            AsyncMock(return_value={"migrated": 0, "removed": 0}),
+        ),
+        patch(f"{pkg}.entity.async_prune_stale_devices", AsyncMock(return_value=0)),
+    ):
+        assert await integ.async_setup_entry(hass, entry) is True
+    return seen, entry, hass, manager, coordinator
+
+
+@pytest.mark.asyncio
+async def test_setup_loads_the_cache_before_the_platforms_at_boot() -> None:
+    """A restart must not show automations unavailable -> value."""
+    from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+    from homeassistant.core import CoreState
+
+    seen, entry, hass, manager, coordinator = await _run_setup(CoreState.not_running)
+    assert seen["data_at_forward"] is not None
+    manager.async_refresh_transactions.assert_not_awaited()
+    manager.async_refresh_accounts.assert_not_awaited()
+
+    # the statistics wait for STARTED ...
+    assert entry.tasks == []
+    event, on_started = hass.bus.async_listen_once.call_args.args
+    assert event == EVENT_HOMEASSISTANT_STARTED
+    on_started(None)
+    ((_name, coro),) = entry.tasks
+    await coro
+    coordinator.async_import_statistics.assert_awaited_once()
+    for unload in entry.unloaders:  # ... and an unload afterwards is harmless
+        unload()
+    hass.bus.async_listen_once.return_value.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_setup_on_a_running_system_imports_the_statistics_in_the_background() -> None:
+    from homeassistant.core import CoreState
+
+    seen, entry, hass, _m, coordinator = await _run_setup(CoreState.running)
+    assert seen["data_at_forward"] is not None
+    hass.bus.async_listen_once.assert_not_called()
+    coordinator.async_import_statistics.assert_not_awaited()  # setup did not wait for it
+    ((_name, coro),) = entry.tasks
+    await coro
+    coordinator.async_import_statistics.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_unload_before_started_drops_the_statistics_listener() -> None:
+    from homeassistant.core import CoreState
+
+    _seen, entry, hass, *_rest = await _run_setup(CoreState.not_running)
+    for unload in entry.unloaders:
+        unload()
+    hass.bus.async_listen_once.return_value.assert_called_once()
+
+
 # -- reauth when no application key is stored ----------------------------------------
 
 
