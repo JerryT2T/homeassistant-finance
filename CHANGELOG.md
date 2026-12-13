@@ -2,6 +2,11 @@
 
 All notable changes to the Finance will be documented in this file.
 
+## [0.50.3] — 2026-12-13
+
+### Added
+- `brand/icon.png` and `brand/promo.jpg`: app icon and store-style promo image, shown on the jerry-tools hub.
+
 ## [0.50.2] — 2026-12-10
 
 ### Fixed
