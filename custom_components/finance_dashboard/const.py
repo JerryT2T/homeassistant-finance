@@ -6,7 +6,7 @@ DOMAIN = "finance_dashboard"
 PLATFORMS = ["sensor", "number", "select"]
 
 # Version — must match manifest.json and companion config.yaml
-VERSION = "0.50.2"
+VERSION = "0.50.3"
 
 # Panel
 PANEL_URL_PATH = "finance-dashboard"
