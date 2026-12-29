@@ -2,6 +2,9 @@ pytest>=8.0
 pytest-asyncio>=0.24
 pytest-cov
 pytest-homeassistant-custom-component>=0.13.375
+# The plugin above patches habluetooth.util.recover_adapter, which habluetooth 10 removed.
+# Drop this cap once a plugin release supports habluetooth 10.
+habluetooth<10
 ruff==0.17.3
 mypy==2.4.0
 # Direct test dependencies (imported by tests or the integration code under test)
