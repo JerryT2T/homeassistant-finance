@@ -1,12 +1,14 @@
 """Entity layer: unique_id stability, device tree, availability, button, setup.
 
 Runs against fakes (no hass, no config subentries) so it works on HA 2025.1.
-Real registry behaviour (config_subentry_id grouping, removal cascade) needs
-HA >= 2026.3 and is listed in the hand-off notes.
+The real device registry (the bank -> account link, config_subentry_id grouping)
+needs a Home Assistant with config subentries and is in
+test_device_registry_links.py; the removal cascade is Home Assistant's own.
 """
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
@@ -115,6 +117,16 @@ def _coord(**kw):
     return FakeCoordinator(FakeManager(), **kw)
 
 
+def _field(device_info, name):
+    """One ``DeviceInfo`` field: an attribute of the dataclass, a key of the old dict.
+
+    Reading the dataclass by key is deprecated and stops working in 2027.12.
+    """
+    if dataclasses.is_dataclass(device_info):
+        return getattr(device_info, name)
+    return device_info.get(name)
+
+
 # -- unique ids -------------------------------------------------------------
 
 
@@ -156,15 +168,39 @@ def test_unique_id_survives_relink():
 
 def test_account_device_hangs_under_bank_device():
     c = _coord()
-    acct = sensor_mod.AccountBalanceSensor(c, FakeEntry(c.manager, c), ACCOUNT, BANK_ID, "Testbank")
+    acct = sensor_mod.AccountBalanceSensor(
+        c, FakeEntry(c.manager, c), ACCOUNT, BANK_ID, "Testbank", "dev-bank"
+    )
     bank = sensor_mod.BankConsentStateSensor(c, BANK_ID, "Testbank")
-    assert (DOMAIN, f"account_{account_key(ACCOUNT)}") in acct.device_info["identifiers"]
-    assert acct.device_info["via_device"] == (DOMAIN, f"bank_{BANK_ID}")
-    linked = sensor_mod.AccountLastUpdateSensor(c, ACCOUNT, BANK_ID, "Testbank", "dev-bank")
-    assert linked.device_info["via_device_id"] == "dev-bank"
-    assert bank.device_info["identifiers"] == {(DOMAIN, f"bank_{BANK_ID}")}
-    assert bank.device_info["manufacturer"] == "Testbank"
-    assert str(bank.device_info["entry_type"]) .endswith("service")
+    assert (DOMAIN, f"account_{account_key(ACCOUNT)}") in _field(acct.device_info, "identifiers")
+    assert _field(acct.device_info, "via_device_id") == "dev-bank"
+    assert _field(bank.device_info, "identifiers") == {(DOMAIN, f"bank_{BANK_ID}")}
+    assert _field(bank.device_info, "manufacturer") == "Testbank"
+    assert str(_field(bank.device_info, "entry_type")).endswith("service")
+
+
+@pytest.mark.parametrize(
+    ("by_id", "bank_device_id", "expected"),
+    [
+        (True, "dev-bank", {"via_device_id": "dev-bank"}),
+        (True, None, {}),
+        (False, None, {"via_device": (DOMAIN, f"bank_{BANK_ID}")}),
+    ],
+)
+def test_the_bank_link_follows_what_home_assistant_supports(
+    monkeypatch, by_id, bank_device_id, expected
+):
+    """``via_device`` only where Home Assistant cannot link by device id.
+
+    Independent of the installed version: 2027.8 removes the field, so a version
+    that links by id must never get it, not even without a bank device id.
+    """
+    from custom_components.finance_dashboard import entity as entity_mod
+
+    monkeypatch.setattr(entity_mod, "DeviceInfo", lambda **fields: fields)
+    monkeypatch.setattr(entity_mod, "links_by_device_id", lambda: by_id)
+    info = entity_mod.account_device_info(ACCOUNT, BANK_ID, "Testbank", bank_device_id)
+    assert {k: v for k, v in info.items() if k.startswith("via_device")} == expected
 
 
 def test_aggregates_live_on_main_device():
@@ -172,7 +208,7 @@ def test_aggregates_live_on_main_device():
     entry = FakeEntry(c.manager, c)
     total = sensor_mod.TotalBalanceSensor(c, entry, [ACCOUNT])
     summary = sensor_mod.MonthlySummarySensor(c, entry)
-    assert total.device_info["identifiers"] == {(DOMAIN, "main_entry1")}
+    assert _field(total.device_info, "identifiers") == {(DOMAIN, "main_entry1")}
     assert summary.device_info == total.device_info
 
 
@@ -331,7 +367,7 @@ async def test_sensor_setup_groups_under_bank_subentry(monkeypatch):
     assert BANK_ID in registered
     accounts = [e for e in bank_calls[0][0] if type(e).__name__.startswith("Account")]
     assert accounts
-    assert all(e.device_info["via_device_id"] == "dev-bank" for e in accounts)
+    assert all(_field(e.device_info, "via_device_id") == "dev-bank" for e in accounts)
     # banks first, so their entities are listed above the accounts
     assert type(bank_calls[0][0][0]).__name__.startswith("Bank")
     main_calls = [c for c in calls if c[1] is None]
@@ -475,7 +511,7 @@ def test_number_has_translation_and_main_device():
     assert num.unique_id == f"{DOMAIN}_budget_housing_cold"
     assert num.translation_key == "budget_limit_housing_cold"
     assert num.entity_category is EntityCategory.CONFIG
-    assert num.device_info["identifiers"] == {(DOMAIN, "main_entry1")}
+    assert _field(num.device_info, "identifiers") == {(DOMAIN, "main_entry1")}
 
 
 def test_config_entities_are_translated_with_icons_from_icons_json():

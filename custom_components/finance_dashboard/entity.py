@@ -67,16 +67,28 @@ def bank_device_info(bank_id: str, title: str) -> DeviceInfo:
     )
 
 
-def register_bank_device(hass: Any, entry: ConfigEntry, bank: BankLayout) -> str | None:
-    """Register the bank's device and return its id, which account devices link to.
+def links_by_device_id() -> bool:
+    """Whether this Home Assistant links a device to its parent by device id.
 
-    Home Assistant 2026.8 replaced ``via_device`` (removed in 2027.8) with
-    ``via_device_id``, the id of a device that must already exist.  None on older
-    versions, where the account devices name the bank by its identifier.
+    Read off the registry itself, so no version number has to be right.
     """
     from homeassistant.helpers import device_registry as dr
 
-    if "via_device_id" not in inspect.signature(dr.DeviceRegistry.async_get_or_create).parameters:
+    return "via_device_id" in inspect.signature(dr.DeviceRegistry.async_get_or_create).parameters
+
+
+def register_bank_device(hass: Any, entry: ConfigEntry, bank: BankLayout) -> str | None:
+    """Register the bank's device and return its id, which account devices link to.
+
+    Current Home Assistant links a device to its parent with ``via_device_id``,
+    the registry id of a device that must already exist.  ``via_device``, the
+    parent's identifier, logs a deprecation warning there and is removed in
+    2027.8.  None on older versions, where the account devices name the bank by
+    its identifier.
+    """
+    from homeassistant.helpers import device_registry as dr
+
+    if not links_by_device_id():
         return None
     device = dr.async_get(hass).async_get_or_create(
         config_entry_id=entry.entry_id,
@@ -103,7 +115,9 @@ def account_device_info(
     via: dict[str, Any] = {}
     if bank_device_id:
         via = {"via_device_id": bank_device_id}
-    elif bank_id:
+    elif bank_id and not links_by_device_id():
+        # Only a Home Assistant that cannot link by id still takes the identifier;
+        # one that can gets no link rather than the deprecated field.
         via = {"via_device": bank_device_identifier(bank_id)}
     return DeviceInfo(
         identifiers={account_device_identifier(account_key(account))},
