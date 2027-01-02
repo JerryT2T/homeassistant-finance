@@ -169,7 +169,7 @@ def test_deviation_bands():
 
 
 def test_benchmark_actual_ordered_and_flags():
-    out = demo.generate_demo_benchmark()
+    out = demo.generate_demo_benchmark(NOW)  # early January has no finished cycle
     comps = out["comparisons"]
     assert comps and out["basis"]["has_actual"]
     devs = [abs(c["deviation_pct"]) for c in comps]
@@ -368,6 +368,8 @@ def test_confirm_writes_rule_marks_done_and_validates(monkeypatch):
     from custom_components.finance_dashboard.manager._questions import QuestionError
 
     monkeypatch.setattr(_review, "_refund_allocations_of", lambda _m: {})
+    # the review covers the current year: the booking of 2026 must lie in it
+    monkeypatch.setattr(_review.dt_util, "now", lambda *_a: NOW)
     mgr, aio = _review_manager()
     out = aio.run(mgr.async_review_confirm(group_id="merchant:rewe", kind="merchant", owner="shared"))
     assert out["confidence"] == 95
@@ -389,6 +391,8 @@ def confirm(monkeypatch):
     from custom_components.finance_dashboard.manager import _review
 
     monkeypatch.setattr(_review, "_refund_allocations_of", lambda _m: {})
+    # the review covers the current year: the booking of 2026 must lie in it
+    monkeypatch.setattr(_review.dt_util, "now", lambda *_a: NOW)
     mgr, aio = _review_manager()
 
     def run(gid, **answer):
@@ -566,6 +570,8 @@ def test_confirm_link_info_group_cannot_be_answered_no(monkeypatch):
     from custom_components.finance_dashboard.manager._questions import QuestionError
 
     monkeypatch.setattr(_review, "_refund_allocations_of", lambda _m: {})
+    # the review covers the current year: the booking of 2026 must lie in it
+    monkeypatch.setattr(_review.dt_util, "now", lambda *_a: NOW)
     mgr, aio = _review_manager()
     with pytest.raises(QuestionError):
         aio.run(mgr.async_review_confirm(group_id="link:refunds", kind="link", confirmed=False))
