@@ -2,6 +2,18 @@
 
 All notable changes to the Finance will be documented in this file.
 
+## [0.51.0] — 2027-01-02
+
+### Added
+- Accounts can be given a name of your own under Settings › Accounts; it is used wherever the account is shown
+
+### Changed
+- Question cards say which account is meant and whose it is (yours, another person's or the shared one), with bank and last digits, instead of the holder name the bank delivers
+- The transfer question shows where the money was debited and where it was credited, and what each answer does to your figures
+
+### Fixed
+- Two bookings with merely similar amounts, such as a bank fee and a deposit refund, are no longer offered as a transfer
+
 ## [0.50.4] — 2027-01-02
 
 ### Fixed
