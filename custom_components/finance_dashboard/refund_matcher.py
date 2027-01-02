@@ -261,8 +261,9 @@ def _pick_equal(
 ) -> dict[str, Any]:
     """Which of several bills of the refund's very amount it repays (``bills`` newest first).
 
-    The newest one already booked around the cited day; without a date the
-    newest, or the oldest when every bill has a refund of its own.
+    The newest one already booked around the cited day, else the nearest after
+    it (the day is no proof, the amount is); without a date the newest, or the
+    oldest when every bill has a refund of its own.
     """
     if wanted:
         latest = max(wanted) + timedelta(days=CITED_LAG_DAYS)

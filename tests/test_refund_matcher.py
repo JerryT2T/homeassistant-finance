@@ -314,6 +314,14 @@ def test_more_equal_bills_than_refunds_take_the_ones_around_the_cited_days():
     }
 
 
+def test_equal_bills_all_after_the_cited_day_take_the_nearest():
+    bills = [row(date(2026, 11, d), -95.10, "Praxis Dr. Muster") for d in (12, 20)]
+    refund = _noted(date(2026, 12, 7), 95.10, "01.11.2026")
+    out = analyse([*bills, refund])
+    assert out["proposals"] == []
+    assert out["allocations"] == {refund["transactionId"]: {bills[0]["transactionId"]: 95.10}}
+
+
 def test_a_confirmed_payer_and_payee_are_not_asked_about_again():
     first = row(date(2026, 3, 2), -100, "Praxis Dr. Muster")
     paid = row(date(2026, 3, 20), 70, "Allianz Versicherung")
