@@ -2,6 +2,12 @@
 
 All notable changes to the Finance will be documented in this file.
 
+## [0.50.4] — 2027-01-02
+
+### Fixed
+- A refund from a health insurer that matches a medical bill to the cent is assigned without a question, also when several bills have the same amount: the date in the text picks the bill
+- Once you confirmed that an insurer pays back a payee, further plausible refunds between the two are assigned without asking again
+
 ## [0.50.3] — 2026-12-13
 
 ### Added
