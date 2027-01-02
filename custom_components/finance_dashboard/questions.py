@@ -81,7 +81,7 @@ def select_questions(
     ``candidates``: dicts with ``merchant`` (key), ``display``, ``amount``
     (bank amount, expense negative), ``date`` and optional ``lid``, ``ref``
     (booking key; the card's ``booking_refs`` are what a one-off answer may change),
-    ``account``, ``counterparty``, ``counter_iban`` (last four digits only)
+    ``account``, ``account_key``, ``counterparty``, ``counter_iban`` (last four digits only)
     and ``text``; ``owner_rule`` is the merchant's saved owner rule ("" without
     one, also when the booking has a one-off owner).  The question's ``owner`` is
     that rule, so the card shows it as the active choice.
@@ -120,7 +120,8 @@ def select_questions(
         rows = sorted(g.pop("bookings"), key=lambda c: c["date"], reverse=True)[:MAX_BOOKINGS]
         g["bookings"] = [
             {"date": c["date"].isoformat(), "amount": round(float(c["amount"]), 2),
-             "account": c.get("account") or "", "counterparty": c.get("counterparty") or "",
+             "account": c.get("account") or "", "account_key": c.get("account_key") or "",
+             "counterparty": c.get("counterparty") or "",
              "iban_last4": c.get("counter_iban") or "", "text": c.get("text") or ""}
             for c in rows
         ]

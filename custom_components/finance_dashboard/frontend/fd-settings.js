@@ -13,7 +13,7 @@
  *
  *   GET/PUT finance_dashboard/assignments
  *     {persons:[{name, display_name, ha_users:[id]}], ha_users:[...],
- *      accounts:[{key,name,institution,iban_last4,owner,account_type,earliest_booked}]}   PUT: {persons:[{name,display_name,ha_users}], accounts:[{key,owner}]}
+ *      accounts:[{key,name,institution,iban_last4,owner,account_type,earliest_booked}]}   PUT: {persons:[{name,display_name,ha_users}], accounts:[{key,owner,custom_name}]}
  *   GET/PUT finance_dashboard/setup            payday, region, notifications
  *   GET/PUT finance_dashboard/setup/ai         provider, model, api key (write-only), monthly budget
  *   GET/PUT finance_dashboard/setup/ai/consents  per-purpose consent {consents:{p:{granted,mode,granted_at,used_at}}, purposes:{p:{mode,pros,risks}}}
@@ -104,6 +104,7 @@ summary { min-height: var(--fd-touch); display: flex; align-items: center; color
 .pill[aria-pressed="true"] .dflt { color: inherit; }
 .reask { margin: 8px 0; padding: 8px 12px; border-radius: var(--fd-r-md); border-left: 3px solid var(--fd-attn); background: var(--fd-sunk); font-size: var(--fd-fs-cap); display: flex; flex-direction: column; gap: 4px; }
 .acc .nm b { font-weight: 500; }
+.acc .f { max-width: 320px; margin-bottom: 8px; }
 .acc .nm span { display: block; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
 .owners { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; min-width: 0; }
 .owners .chip-btn { flex: none; padding: 0 12px 0 6px; }
@@ -392,6 +393,7 @@ class FdSettings extends HTMLElement {
       })),
       owners: Object.fromEntries((d.accounts || []).map((a) => [a.key, a.owner || ""])),
       households: Object.fromEntries((d.accounts || []).map((a) => [a.key, !!a.household && !!a.owner && a.owner !== "shared"])),
+      names: Object.fromEntries((d.accounts || []).map((a) => [a.key, a.custom_name || ""])),
       cards: Object.fromEntries((d.accounts || []).map((a) => [a.key, Object.entries(a.card_owners || {}).map(([suffix, person]) => ({ suffix, person }))])),
     };
   }
@@ -581,6 +583,7 @@ class FdSettings extends HTMLElement {
       const hhOn = isPerson && !!this._draft.households[a.key];
       const hh = isPerson ? `<div class="hhrow"><div class="who"><b>${escHtml(tr("settings.owner_household_too"))}</b>${hhOn ? `<span>${escHtml(tr("settings.owner_household_hint"))}</span>` : ""}</div><button type="button" class="sw" role="switch" aria-checked="${hhOn}" data-hh="${escHtml(a.key)}" aria-label="${escHtml(tr("settings.owner_household_too") + ": " + a.name)}"></button></div>` : "";
       return `<div class="acc"><div class="nm"><b>${escHtml(a.name)}</b><span>${escHtml(meta)}${a.iban_last4 ? ` · ••${escHtml(a.iban_last4)}` : ""}</span></div>
+  <div class="f"><label>${escHtml(tr("settings.acc.name"))}<input type="text" data-an="${escHtml(a.key)}" value="${escHtml(this._draft.names[a.key] || "")}" maxlength="40" autocomplete="off" placeholder="${escHtml(tr("settings.acc.name_ph"))}"></label></div>
   <div class="owners" role="radiogroup" aria-label="${escHtml(a.name)}">${opts.join("")}</div>${hh}${cur === "shared" ? this._cardsHtml(a) : ""}</div>`;
     }).join("");
     return `${head}<p class="muted">${escHtml(tr("settings.owner_rule"))}</p>${note}${rows}${this._bar("assign")}${this._hhcatHtml()}`;
@@ -1087,6 +1090,7 @@ class FdSettings extends HTMLElement {
         if (sum) sum.textContent = this._splitSumText(cat);
         return;
       }
+      if (d.an !== undefined) { this._draft.names[d.an] = el.value; return; }
       const cardAt = (v) => { const j = v.lastIndexOf(":"); return this._draft.cards[v.slice(0, j)]?.[Number(v.slice(j + 1))]; };
       if (d.cs !== undefined) { const c = cardAt(d.cs); if (c) { c.suffix = el.value.replace(/\D/g, "").slice(0, 4); if (el.value !== c.suffix) el.value = c.suffix; } return; }
       if (d.cp !== undefined) { const c = cardAt(d.cp); if (c) c.person = el.value; return; }
@@ -1275,6 +1279,7 @@ class FdSettings extends HTMLElement {
         owner: (this._draft.owners[a.key] || "").trim(),
         household: !!this._draft.households[a.key] && !!this._draft.owners[a.key] && this._draft.owners[a.key] !== "shared",
         card_owners: cardMap(a),
+        custom_name: (this._draft.names[a.key] || "").trim(),
       })),
     };
     if (cardErr) return this._fail(tr("settings.cards.err"), "accounts"), false;
@@ -1285,7 +1290,7 @@ class FdSettings extends HTMLElement {
       const resp = await this._hass.callApi("PUT", `${DOMAIN}/assignments`, body);
       this._error = "";
       this._saving = false;
-      const ownersChanged = (this._data.accounts || []).some((a) => (a.owner || "") !== (this._draft.owners[a.key] || "") || !!a.household !== !!this._draft.households[a.key] || JSON.stringify(a.card_owners || {}) !== JSON.stringify(cardMap(a)));
+      const ownersChanged = (this._data.accounts || []).some((a) => (a.custom_name || "") !== (this._draft.names[a.key] || "").trim() || (a.owner || "") !== (this._draft.owners[a.key] || "") || !!a.household !== !!this._draft.households[a.key] || JSON.stringify(a.card_owners || {}) !== JSON.stringify(cardMap(a)));
       // Adding or removing a person re-derives too (their corrections stop counting).
       const names = (list) => JSON.stringify((list || []).map((p) => p.name).sort());
       const changed = ownersChanged || names(this._data.persons) !== names(body.persons);

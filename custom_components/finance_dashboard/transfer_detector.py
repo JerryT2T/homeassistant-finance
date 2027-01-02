@@ -254,7 +254,7 @@ def transfer_questions(
     overrides: dict[str, bool] | None = None,
     config: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Pairs that match on amount and date only and nobody decided on yet.
+    """Pairs that match on amount (to the cent) and date only and nobody decided on yet.
 
     Each entry: ``{"id", "out", "in", "confidence"}`` with the two bookings.
     """
@@ -447,6 +447,10 @@ def _find_transfer_pairs(
                     decision = True
                 else:
                     decision = decided.get(stable_chain_id([out_txn, in_txn]))
+                    if decision is None and amount_cents(in_txn) != target:
+                        # Nothing but a similar amount: a 2.50 fee and a 2.00
+                        # deposit refund are no transfer worth a question.
+                        continue
                 if decision is False or (decision is True) != want_link:
                     continue
                 best = TransferPair(

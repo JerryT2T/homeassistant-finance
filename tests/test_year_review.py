@@ -22,14 +22,6 @@ NOW = datetime(2026, 11, 8, 12, 0).astimezone()
 TODAY = NOW.date()
 
 
-@pytest.fixture(autouse=True)
-def _clock(monkeypatch):
-    """The bookings here are from 2026: a review in January of a later year would find none."""
-    context = demo._demo_context  # noqa: SLF001
-    monkeypatch.setattr("homeassistant.util.dt.now", lambda *_a: NOW)
-    monkeypatch.setattr(demo, "_demo_context", lambda now=None: context(now or NOW))
-
-
 @pytest.fixture(scope="module")
 def world():
     return demo._demo_context(NOW)  # noqa: SLF001

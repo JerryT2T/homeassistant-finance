@@ -39,6 +39,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from ..account_identity import account_key, normalize_iban
+from ..account_label import MAX_ACCOUNT_NAME
 from ..balances import amount_of, pick_balance
 from ..budget_plan import BudgetPlan, BudgetPlanStore
 from ..const import (
@@ -1190,6 +1191,8 @@ class FinanceDashboardManager(
                 {
                     "key": account_key(acc),
                     "name": str(acc.get("custom_name") or acc.get("name") or institution),
+                    "custom_name": str(acc.get("custom_name") or ""),
+                    "bank_name": str(acc.get("name") or ""),
                     "institution": institution,
                     "iban_last4": iban_last4(iban),
                     "owner": owner_set["owner"],
@@ -1211,7 +1214,9 @@ class FinanceDashboardManager(
         An account's owner set is ``owner`` (person | "shared" | "") plus the
         optional ``household`` flag, which only a person may carry
         ({person}, {person, household}, {household}, nothing -- no other set).
-        Returns True when an owner set or the set of person names changed: the
+        ``custom_name`` is the user's own name for the account ("" = the bank's
+        name again; left out = unchanged).
+        Returns True when an owner set, an account's name or the set of person names changed: the
         caller then re-derives the stored bookings (:meth:`async_apply_owner_change`,
         no bank call), so corrections naming a removed person stop counting even
         when that person owned no account.  A nickname or HA-user change alone
@@ -1267,6 +1272,7 @@ class FinanceDashboardManager(
         base = self._entry.data.get("accounts", []) or []
         keys = {account_key(a) for a in base}
         owners: dict[str, tuple[str, bool]] = {}
+        labels: dict[str, str] = {}
         cards: dict[str, dict[str, str]] = {}
         for item in raw_accounts:
             if not isinstance(item, dict):
@@ -1286,6 +1292,13 @@ class FinanceDashboardManager(
                     "Allowed: one person, one person + household, or household only",
                 )
             owners[key] = (owner, household)
+            if "custom_name" in item:
+                label = " ".join(str(item["custom_name"] or "").split())
+                if len(label) > MAX_ACCOUNT_NAME:
+                    raise AssignmentError(
+                        "invalid_account_name", f"Name must be at most {MAX_ACCOUNT_NAME} characters"
+                    )
+                labels[key] = label
             if "card_owners" in item:
                 try:
                     cards[key] = clean_card_owners(item["card_owners"], set(by_name))
@@ -1304,6 +1317,13 @@ class FinanceDashboardManager(
                 if owner and owner != "shared":
                     acc["ha_users"] = list(by_name[owner]["ha_users"])
                 changed = changed or before != (account_kind(acc), acc.get("person") or "")
+            if key in labels and labels[key] != (acc.get("custom_name") or ""):
+                # bookings are stamped with the account's name, so they re-derive
+                changed = True
+                if labels[key]:
+                    acc["custom_name"] = labels[key]
+                else:
+                    acc.pop("custom_name", None)
             if key in cards or "card_owners" in acc:
                 # only a household-only account carries a card mapping
                 new_cards = cards.get(key, acc.get("card_owners") or {}) if account_kind(acc) == "household" else {}

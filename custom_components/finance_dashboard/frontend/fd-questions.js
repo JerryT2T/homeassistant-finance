@@ -3,8 +3,9 @@
  *
  *   GET  finance_dashboard/questions
  *     {questions:[{id,merchant,count,total,dates:[iso],booking_ids,booking_refs,suggested:[cat],
- *        bookings:[{date,amount,account,counterparty,iban_last4,text}],
+ *        bookings:[{date,amount,account,account_key,counterparty,iban_last4,text}],
  *        history:{count,first,last,months}|null}],
+ *      accounts:{<account_key>:{name,institution,iban_last4,holder,owner_kind,person,person_name,mine}},
  *      questions_open, questions_total, answered_total (the viewer's own),
  *      answered_household, week_answered, points, points_every}
  *     Contract cards (#117) come first and carry `type`:
@@ -71,6 +72,17 @@ const CSS = `
 .bk .l1 b { font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bk .flow { color: var(--fd-t1); overflow-wrap: anywhere; }
 .bk .l2 { color: var(--fd-t2); font-size: var(--fd-fs-cap); overflow-wrap: anywhere; margin-top: 2px; }
+.acct { display: flex; align-items: baseline; gap: 6px; margin-top: 2px; font-size: var(--fd-fs-body); overflow-wrap: anywhere; }
+.acct b { font-weight: 500; }
+.acct .pd { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.trs li { padding: 12px 0; }
+.trs + .hist { margin-top: 10px; }
+.trs .role { color: var(--fd-t2); }
+.trs .l1 b { font-size: var(--fd-fs-title); }
+.trs .an { font-size: var(--fd-fs-title); font-weight: 500; overflow-wrap: anywhere; }
+.trs .acct { margin: 2px 0 6px; }
+.cat small { display: block; margin-top: 2px; color: var(--fd-t2); font-size: var(--fd-fs-cap); }
+.cat.two { padding: 10px 16px; }
 .bk .l2.none { color: var(--fd-t2); font-style: italic; }
 .prompt { margin: 16px 0 8px; font-weight: 500; }
 .cats { display: grid; gap: 8px; }
@@ -151,6 +163,7 @@ class FdQuestions extends HTMLElement {
     this._busy = false;
     this._msg = "";
     this._persons = [];
+    this._accounts = {}; // account_key -> what names it on a card
     this._session = 0;
     this._celebrate = null; // null | "point" | "week"
     this._celebrated = false; // it is on screen already
@@ -203,6 +216,7 @@ class FdQuestions extends HTMLElement {
       const all = d.questions || [];
       same = shown && all.find((q) => q.id === shown.id);
       this._q = same ? [same, ...all.filter((q) => q !== same)] : all;
+      this._accounts = d.accounts || {};
       this._meta = {
         answered_total: d.answered_total || 0,
         week_answered: d.week_answered || 0,
@@ -228,12 +242,47 @@ class FdQuestions extends HTMLElement {
   /** Fresh card; a saved owner rule of the merchant is the active choice, but only a click is ever sent. */
   _resetCard() { this._reach = this._isBooking(this._card) ? "booking" : "merchant"; this._owner = (this._card && this._card.owner) || ""; this._ownerTouched = false; this._more = false; this._msg = ""; this._rfOther = false; this._rfPick = new Set(); this._rfQuery = ""; }
 
+  /**
+   * How a card names one of the household's own accounts: {title, owner, bank, color}.
+   * The bank's holder name is never the title: "Anna Muster" next to a payee
+   * reads like a second person. `bank` is what tells two accounts apart.
+   */
+  _acc(b) {
+    const a = this._accounts[b.account_key];
+    if (!a) return { title: b.account || tr("questions.acc_unnamed"), owner: "", bank: "", color: "" };
+    const digits = a.iban_last4 ? `…${a.iban_last4}` : "";
+    const at = [a.institution, digits].filter(Boolean).join(" ");
+    const title = a.name || (at ? tr(a.institution ? "questions.acc_at" : "questions.acc_plain", { bank: at }) : tr("questions.acc_unnamed"));
+    const both = a.owner_kind === "person_household";
+    const owner = a.owner_kind === "household" ? tr("questions.acc_household")
+      : !a.person ? tr("questions.acc_open")
+        : a.mine ? tr(both ? "questions.acc_mine_hh" : "questions.acc_mine")
+          : tr(both ? "questions.acc_person_hh" : "questions.acc_person", { name: a.person_name || a.person });
+    const idx = this._persons.indexOf(a.person);
+    const color = a.owner_kind === "household" ? "var(--fd-household)" : a.person && idx >= 0 ? PERSON_COLORS[idx % PERSON_COLORS.length] : "";
+    return { title, owner, color, bank: a.name ? at : a.holder ? tr("questions.acc_holder", { name: a.holder }) : "" };
+  }
+
+  /** Dot + text; the dot only repeats what the text says. */
+  _acctLine(color, parts) {
+    const { escHtml } = window._fd;
+    const [lead, ...rest] = parts.filter(Boolean);
+    return lead ? `<div class="acct">${color ? `<span class="pd" style="background:${color}" aria-hidden="true"></span>` : ""}<span><b>${escHtml(lead)}</b>${rest.map((p) => ` · ${escHtml(p)}`).join("")}</span></div>` : "";
+  }
+
+  /** "Later" and its swipe hint; with one card left there is nothing to put it behind. */
+  _footHtml() {
+    if (this._q.length < 2) return "";
+    return `<div class="foot"><span>${tr("questions.skip_hint")}</span><button class="btn text" data-act="skip">${tr("questions.skip")}</button></div>`;
+  }
+
   /** Refund card (#119): "does this refund belong to <expense>?" with confirm / other / no. */
   _refundCardHtml() {
     const { eur, escHtml } = window._fd;
     const c = this._card;
     const day = (d) => escHtml(this._fmtDay(d));
     const line = (b) => this._rfLine(b);
+    const acct = (b) => { const a = this._acc(b); return this._acctLine(a.color, [a.title, a.owner]); };
     const dis = this._busy ? "disabled" : "";
     let body;
     if (this._rfOther) {
@@ -243,7 +292,7 @@ class FdQuestions extends HTMLElement {
   <div class="cats"><button class="cat tap" data-rf="send" ${dis || !this._rfPick.size ? "disabled" : ""}>${tr("questions.rf_send")}</button>
   <button class="cat tap" data-rf="back" ${dis}>${tr("questions.rf_back")}</button></div>`;
     } else {
-      body = `<ul class="bk">${c.proposed.map((b) => `<li>${line(b)}${b.refunded != null ? `<div class="l2">${escHtml(tr("questions.rf_paid", { sum: eur(b.refunded) }))}</div>` : ""}</li>`).join("")}</ul>
+      body = `<ul class="bk">${c.proposed.map((b) => `<li>${line(b)}${acct(b)}${b.refunded != null ? `<div class="l2">${escHtml(tr("questions.rf_paid", { sum: eur(b.refunded) }))}</div>` : ""}</li>`).join("")}</ul>
   <div class="prompt">${tr("questions.rf_prompt")}</div>
   <div class="cats"><button class="cat tap" data-rf="confirm" ${dis}>${tr("questions.rf_confirm")}</button>
   <button class="cat tap" data-rf="other" ${dis}>${tr("questions.rf_other")}</button>
@@ -253,10 +302,11 @@ class FdQuestions extends HTMLElement {
   <div class="cnt">${tr("questions.card_of", { n: this._i + 1, m: this._q.length })}</div>
   <h3 class="merchant">${escHtml(c.merchant)}</h3>
   <div class="facts"><b>${escHtml(eur(c.refund.amount))}</b> · ${day(c.refund.date)}</div>
+  ${acct(c.refund)}
   ${c.refund.description ? `<div class="hist">${escHtml(c.refund.description)}</div>` : ""}
   ${body}
   ${this._msg ? `<div class="msg" role="alert">${escHtml(this._msg)}</div>` : ""}
-  <div class="foot"><span>${tr("questions.skip_hint")}</span><button class="btn text" data-act="skip" ${this._q.length < 2 ? "hidden" : ""}>${tr("questions.skip")}</button></div>
+  ${this._footHtml()}
 </div>`;
   }
 
@@ -336,8 +386,10 @@ class FdQuestions extends HTMLElement {
     if (!rows.length) return hist ? `<div class="hist">${escHtml(hist)}</div>` : "";
     const list = this._details ? `<ul class="bk">${rows.map((b) => {
       const to = b.counterparty || c.merchant;
-      const flow = `${b.account ? `${escHtml(b.account)} → ` : ""}${escHtml(to)}${b.iban_last4 ? ` (…${escHtml(b.iban_last4)})` : ""}`;
+      const a = b.account || b.account_key ? this._acc(b) : null;
+      const flow = `${a ? `${escHtml(a.title)} → ` : ""}${escHtml(to)}${b.iban_last4 ? ` (…${escHtml(b.iban_last4)})` : ""}`;
       return `<li><div class="l1"><span class="flow">${flow}</span><b>${escHtml(eur(b.amount))}</b></div>
+        ${a ? this._acctLine(a.color, [a.owner, a.bank]) : ""}
         <div class="l2${b.text ? "" : " none"}">${escHtml(this._fmtDay(b.date))} · ${escHtml(b.text || tr("questions.no_text"))}</div></li>`;
     }).join("")}</ul>` : "";
     return `${hist ? `<div class="hist">${escHtml(hist)}</div>` : ""}${list}
@@ -387,8 +439,16 @@ class FdQuestions extends HTMLElement {
   <div class="prompt">${escHtml(prompt)}</div>
   <div class="cats">${btns}</div>
   ${this._msg ? `<div class="msg" role="alert">${escHtml(this._msg)}</div>` : ""}
-  <div class="foot"><span>${tr("questions.skip_hint")}</span><button class="btn text" data-act="skip" ${this._q.length < 2 ? "hidden" : ""}>${tr("questions.skip")}</button></div>
+  ${this._footHtml()}
 </div>`;
+  }
+
+  /** Days from the debit to the credit as a sentence, "" on the same day or without a date. */
+  _trGap(c) {
+    const days = Math.round((Date.parse(c.in.date) - Date.parse(c.out.date)) / 864e5);
+    if (!days) return "";
+    const n = Math.abs(days);
+    return tr(`questions.tr_${days > 0 ? "later" : "earlier"}${n === 1 ? "_one" : ""}`, { n });
   }
 
   /** Transfer card (#174): same amount on two accounts, nothing else says they belong together. */
@@ -396,16 +456,26 @@ class FdQuestions extends HTMLElement {
     const { eur, escHtml } = window._fd;
     const c = this._card;
     const dis = this._busy ? "disabled" : "";
-    const line = (b) => `<li><div class="l1"><span class="flow">${escHtml(this._fmtDay(b.date))} · ${escHtml(b.account)}${b.party ? ` · ${escHtml(b.party)}` : ""}</span><b>${escHtml(eur(b.amount))}</b></div>${b.description ? `<div class="l2">${escHtml(b.description)}</div>` : ""}</li>`;
+    const from = this._acc(c.out), to = this._acc(c.in);
+    const side = (b, a, role) => {
+      const party = b.party ? tr(`questions.tr_${b.party_role || "party"}`, { name: b.party }) : "";
+      return `<li><div class="l1"><span class="role">${escHtml([tr(role), b.date && this._fmtDay(b.date)].filter(Boolean).join(" · "))}</span><b>${b.amount > 0 ? "+" : ""}${escHtml(eur(b.amount))}</b></div>
+    <div class="an">${escHtml(a.title)}</div>${this._acctLine(a.color, [a.owner, a.bank])}
+    ${party ? `<div class="l2">${escHtml(party)}</div>` : ""}<div class="l2${b.description ? "" : " none"}">${escHtml(b.description || tr("questions.no_text"))}</div></li>`;
+    };
+    const prompt = from.title === to.title ? tr("questions.tr_prompt_same") : tr("questions.tr_prompt", { from: from.title, to: to.title });
+    const gap = this._trGap(c);
+    const answer = (choice, key) => `<button class="cat two tap" data-rf="${choice}" ${dis}><span>${escHtml(tr(key))}<small>${escHtml(tr(`${key}_sub`))}</small></span></button>`;
     return `<div class="card enter" id="card">
   <div class="cnt">${tr("questions.card_of", { n: this._i + 1, m: this._q.length })}</div>
   <h3 class="merchant">${tr("questions.tr_title")}</h3>
-  <ul class="bk">${line(c.out)}${line(c.in)}</ul>
-  <div class="prompt">${tr("questions.tr_prompt")}</div>
-  <div class="cats"><button class="cat tap" data-rf="confirm" ${dis}>${tr("questions.tr_confirm")}</button>
-  <button class="cat tap" data-rf="no" ${dis}>${tr("questions.tr_no")}</button></div>
+  <ul class="bk trs">${side(c.out, from, "questions.tr_from")}${side(c.in, to, "questions.tr_to")}</ul>
+  ${gap ? `<div class="hist">${escHtml(gap)}</div>` : ""}
+  <div class="prompt" id="trq">${escHtml(prompt)}</div>
+  <div class="cats" role="group" aria-labelledby="trq">${answer("confirm", "questions.tr_confirm")}
+  ${answer("no", "questions.tr_no")}</div>
   ${this._msg ? `<div class="msg" role="alert">${escHtml(this._msg)}</div>` : ""}
-  <div class="foot"><span>${tr("questions.skip_hint")}</span><button class="btn text" data-act="skip" ${this._q.length < 2 ? "hidden" : ""}>${tr("questions.skip")}</button></div>
+  ${this._footHtml()}
 </div>`;
   }
 
@@ -442,7 +512,7 @@ class FdQuestions extends HTMLElement {
     <button class="chip-btn" data-owner="shared" aria-pressed="${this._owner === "shared"}"><span class="pd" style="background:var(--fd-household)"></span>${tr("questions.owner_shared")}</button>
   </div>` : ""}
   ${this._msg ? `<div class="msg" role="alert">${escHtml(this._msg)}</div>` : ""}
-  <div class="foot"><span>${tr("questions.skip_hint")}</span><button class="btn text" data-act="skip" ${this._q.length < 2 ? "hidden" : ""}>${tr("questions.skip")}</button></div>
+  ${this._footHtml()}
 </div>`;
   }
 
