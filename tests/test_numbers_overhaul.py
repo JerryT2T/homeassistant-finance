@@ -44,6 +44,7 @@ from custom_components.finance_dashboard.plan_match import assign_positions, bes
 from custom_components.finance_dashboard.transfer_detector import (
     detect_transfer_chains,
     enrich_transactions,
+    stable_chain_id,
     transfer_questions,
 )
 from custom_components.finance_dashboard.tx_dates import effective_date_str
@@ -963,6 +964,8 @@ def test_answering_a_transfer_question_links_and_keeps_it(monkeypatch):
     mgr._derive_from_ledger({})
     card = mgr.get_transfer_questions()[0]
     assert card["kind"] == "transfer" and card["id"].startswith("transfer:chain:")
+    assert (card["out"]["account_key"], card["out"]["party_role"]) == ("key-a1", "payee")
+    assert (card["in"]["account_key"], card["in"]["party_role"]) == ("key-a2", "payer")
     asyncio.run(mgr.async_answer_question(
         question_id=card["id"], category="", reach="", choice="confirm"))
     assert mgr.get_transfer_questions() == []
@@ -1473,3 +1476,27 @@ def test_counterparty_name_is_sign_aware():
     # the other side only when the counterparty side is empty
     assert counterparty_name({"transactionAmount": {"amount": "5"}, "creditorName": "X"}) == "X"
     assert counterparty_name({}) == ""
+
+
+# ---------------------------------------------------------------------------
+# Transfer cards: when to ask, and whose account it is
+# ---------------------------------------------------------------------------
+
+
+def test_similar_amount_alone_is_no_question():
+    """A bank fee and a deposit refund on two accounts of one bank (live case)."""
+    accounts = [{**ACCOUNTS[0], "institution": "DKB"}, *ACCOUNTS[1:]]
+    fee = tx("a1", -2.5, 4, "DKB AG", remittanceInformationUnstructured="Entgelt Zusatzkonto")
+    deposit = tx("s1", 2, 2, "KANTINE.MESSE/KOELN")
+    assert transfer_questions([fee, deposit], accounts) == []
+    # the better partner behind it is still found
+    exact = tx("s1", 2.5, 4, "Oma Erna")
+    assert [q["in"] for q in transfer_questions([fee, deposit, exact], accounts)] == [exact]
+
+
+def test_a_decided_pair_with_a_fee_stays_linked():
+    out, into = tx("a1", -100.3, 3, "Bank A Service"), tx("a2", 100, 3, "Oma Erna")
+    qid = stable_chain_id([out, into])
+    assert transfer_questions([out, into], ACCOUNTS) == []
+    chains, _ = detect_transfer_chains([out, into], ACCOUNTS, overrides={qid: True})
+    assert [c.chain_id for c in chains] == [qid]

@@ -102,6 +102,9 @@ def find_transfer_pairs(transactions, accounts, config, overrides=None):  # noqa
                 decision = True
             else:
                 decision = decided.get(td.stable_chain_id([out_txn, in_txn]))
+                # rule added later: without evidence only equal cents are a question
+                if decision is None and td.amount_cents(in_txn) != round(out_amount * 100):
+                    continue
             if decision is False or (decision is True) != want_link:
                 continue
             best = td.TransferPair(

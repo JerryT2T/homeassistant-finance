@@ -360,9 +360,13 @@ returns the effective date for every row, `counted` and `movement` (reason) per 
 its expense); `category` is what the booking counts under (a contract's category
 wins, `own_category` keeps its own).
 
-Questions (`api/questions.py`): pairs of a debit and a credit that match on amount and date only
-are never linked but asked (`kind: "transfer"`, `id: "transfer:<chain id>"`, at most 5, newest
-first, `choice: confirm|no`). Answering `category: "transfers"` for a merchant marks the
+Questions (`api/questions.py`): pairs of a debit and a credit that match on amount (to the cent)
+and date only are never linked but asked (`kind: "transfer"`, `id: "transfer:<chain id>"`, at most 5,
+newest first, `choice: confirm|no`). Every booking on a card carries its `account_key`; the payload's
+`accounts` map (`account_label.py`) names each account for the viewer: the user's own name or the
+bank's product name (`name`), `institution`, `iban_last4`, the bank's `holder`, `owner_kind`, `person`,
+`person_name` and `mine`. A card never shows the holder's name as the account's name. The user's own
+name is `accounts[].custom_name` of `PUT /assignments` (Einstellungen → Konten; "" = the bank's name). Answering `category: "transfers"` for a merchant marks the
 counterparty as an own account; it applies retroactively on every derive.
 `GET /questions` puts contract and price-change cards (#117 B/G)
 in front of the merchant cards (shared weekly quota); `POST /questions/answer` takes

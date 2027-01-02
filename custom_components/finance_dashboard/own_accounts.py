@@ -121,6 +121,15 @@ _PRODUCT_WORDS = frozenset(
 )
 
 
+def is_product_name(name: str, institution: str = "") -> bool:
+    """The bank's account name names a product ("Tagesgeld"), not its holder."""
+    words = name.lower().split()
+    bank = set(institution.lower().split())
+    return bool(words) and (
+        len(words) == 1 or any(w in _PRODUCT_WORDS or w in bank for w in words)
+    )
+
+
 def household_name_tokens(
     persons: list[dict[str, Any]] | None, accounts: list[dict[str, Any]] | None
 ) -> frozenset[str]:

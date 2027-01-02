@@ -178,3 +178,25 @@ async def test_view_requires_admin_and_returns_payload() -> None:
         assert resp._status == 200 and len(resp._data["accounts"]) == 2
         resp = await view.put(_req(True, {"persons": [{"name": ""}], "accounts": []}))
         assert resp._status == 400 and resp._data["error"] == "invalid_person_name"
+
+
+def test_an_account_can_be_named_and_the_name_taken_back() -> None:
+    mgr = _mgr()
+    key = account_key(ACCS[0])
+
+    def put(**extra):
+        return FinanceDashboardManager.async_set_assignments(
+            mgr, {"persons": [], "accounts": [{"key": key, "owner": "", **extra}]}, USERS)
+
+    put()  # the owner set is written once, so only the name changes below
+    assert put(custom_name="  Mein  Giro ") is True  # bookings carry the name: re-derive
+    assert mgr._entry.data["accounts"][0]["custom_name"] == "Mein Giro"
+    assert put() is False  # left out: unchanged
+    assert mgr._entry.data["accounts"][0]["custom_name"] == "Mein Giro"
+    shown = FinanceDashboardManager.get_assignments(mgr, USERS)["accounts"][0]
+    assert (shown["name"], shown["custom_name"], shown["bank_name"]) == ("Mein Giro", "Mein Giro", "Giro")
+    assert put(custom_name="") is True
+    assert "custom_name" not in mgr._entry.data["accounts"][0]
+    with pytest.raises(AssignmentError) as exc:
+        put(custom_name="x" * 41)
+    assert exc.value.code == "invalid_account_name"

@@ -177,6 +177,18 @@ async def test_point_goes_to_the_person_with_their_own_seventh_answer() -> None:
     assert viewer["answered_total"] == 6 and viewer["answered_household"] == 13
 
 
+def test_the_cards_say_whose_account_it_is_to_each_viewer() -> None:
+    m = _mgr()
+    m.persons = [{"name": "Anna", "ha_users": ["u1"]}, {"name": "Ben", "ha_users": ["u2"]}]
+    m._accounts = [{"key": "k1", "type": "personal", "person": "Anna", "name": "Anna Muster"},
+                   {"key": "k2", "type": "shared", "name": "Girokonto"}]
+    with patch("custom_components.finance_dashboard.manager._questions.dt_util") as du:
+        du.now.return_value = NOW
+        seen = {u: m.get_questions(u)["accounts"] for u in ("u1", "u2", None)}
+    assert {u: a["k1"]["mine"] for u, a in seen.items()} == {"u1": True, "u2": False, None: False}
+    assert seen["u1"]["k2"]["owner_kind"] == "household" and seen["u1"]["k2"]["mine"] is False
+
+
 @pytest.mark.asyncio
 async def test_stored_counter_without_answered_by_loads_empty() -> None:
     store = FakeStore()
@@ -330,7 +342,7 @@ def test_question_card_carries_bookings_and_history_masked() -> None:
     ]
     q = _home(txs, include_questions=True)["questions"][0]
     first = q["bookings"][0]
-    assert first == {"date": "2026-10-02", "amount": -402.0, "account": "Girokonto",
+    assert first == {"date": "2026-10-02", "amount": -402.0, "account": "Girokonto", "account_key": "",
                      "counterparty": "Treder", "iban_last4": "3000", "text": "Ueberweisung 2"}
     assert len(q["bookings"]) == 2
     assert "DE89" not in str(q)  # IBAN never leaves beyond the last four digits

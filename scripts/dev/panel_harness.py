@@ -58,6 +58,8 @@ def api(method: str, path: str, query: dict[str, list[str]]):
         return _demo_contracts(admin=q.get("admin", "1") == "1")
     if path == "reserves" and method == "GET":
         return _demo_reserves()
+    if path == "questions" and method == "GET":
+        return _demo_questions()
     if path == "balances" and method == "GET":
         return {"a": {"account_key": "demo-joint", "custom_name": "Gemeinschaftskonto",
                       "institution": "Demo Bank", "iban_masked": "****0003", "savings": True}}
@@ -89,6 +91,44 @@ def _demo_assignments() -> dict:
          "card_owners": {"1111": "Anna", "2222": "Ben"}},
     ]
     return {"persons": persons, "ha_users": users, "accounts": accounts, "plan_persons": ["Anna", "Ben"]}
+
+
+def _demo_questions() -> dict:
+    """Fragen: invented transfer, refund and merchant cards over every way an account can be named."""
+    def acc(name, last4, kind, person="", holder="", mine=False):
+        return {"name": name, "institution": "Demo Bank", "iban_last4": last4, "holder": holder,
+                "owner_kind": kind, "person": person, "person_name": person, "mine": mine}
+
+    def row(key, day, amount, party, text):
+        return {"account_key": key, "account": key, "date": f"2026-09-{day:02d}", "amount": amount,
+                "party": party, "party_role": "payee" if amount < 0 else "payer", "description": text}
+
+    def transfer(n, out, into):
+        return {"kind": "transfer", "id": f"transfer:chain:{n}", "merchant": "", "out": out, "in": into}
+
+    accounts = {
+        "anna": acc("", "0001", "person", "Anna", holder="Anna Muster", mine=True),
+        "ben": acc("", "0002", "person_household", "Ben", holder="Ben Beispiel"),
+        "joint": acc("Haushaltskasse", "0003", "household", holder="Anna Muster und Ben Beispiel"),
+        "card": acc("", "", "open") | {"institution": ""},
+    }
+    return {
+        "questions": [
+            transfer(1, row("anna", 2, -250.0, "Elektromarkt", "Rechnung 4711"),
+                     row("joint", 1, 250.0, "Oma Erna", "")),
+            transfer(2, row("ben", 3, -49.99, "", "Ausgleich"), row("card", 3, 49.99, "", "")),
+            {"kind": "refund", "id": "refund:1", "merchant": "Versandhaus", "count": 1, "total": 30.0,
+             "dates": ["2026-09-04"], "refund": row("joint", 4, 30.0, "Versandhaus", "Retoure"),
+             "proposed": [row("anna", 1, -30.0, "Versandhaus", "Bestellung") | {"id": "e1", "refunded": 30.0}],
+             "others": []},
+            {"id": "kiosk", "merchant": "Kiosk", "count": 1, "total": 4.5, "dates": ["2026-09-05"],
+             "booking_ids": ["k"], "booking_refs": ["joint|k"], "suggested": ["groceries"], "history": None,
+             "bookings": [{"date": "2026-09-05", "amount": -4.5, "account": "joint", "account_key": "joint",
+                           "counterparty": "Kiosk", "iban_last4": "", "text": "Kartenzahlung"}]},
+        ],
+        "accounts": accounts, "questions_open": 4, "questions_total": 4, "answered_total": 3,
+        "week_answered": 3, "points": 2, "points_every": 7,
+    }
 
 
 def _demo_contracts(*, admin: bool) -> dict:

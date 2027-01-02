@@ -11,10 +11,12 @@ import logging
 import re
 from collections import Counter
 from datetime import date
+from types import SimpleNamespace
 from typing import Any
 
 from homeassistant.util import dt as dt_util
 
+from ..account_label import account_labels
 from ..const import CATEGORY_OTHER, DEFAULT_CATEGORIES, DOMAIN
 from ..labels import booking_key
 from ..merchants import POINT_EVERY, _counterparty, merchant_key
@@ -174,13 +176,18 @@ class QuestionsMixin:
         """Open questions of the household cycle (cache read, admin only).
 
         ``answered_total`` is the viewer's own count (a point is earned per
-        answerer); ``answered_household`` counts every answer.
+        answerer); ``answered_household`` counts every answer. ``accounts``
+        names every account the cards refer to by ``account_key``.
         """
         data = self.get_home(
             person=None, view="household", horizon="cycle", include_questions=True
         )
+        from ..home import resolve_person
+
         mem = getattr(self, "_memory", None)
         today = dt_util.now().date()
+        accounts = getattr(self, "_accounts", None) or []
+        viewer = SimpleNamespace(id=user_id) if user_id else None
         refunds = self.get_refund_questions()
         transfers = self.get_transfer_questions()
         return {
@@ -188,6 +195,11 @@ class QuestionsMixin:
             "questions": [*refunds, *transfers, *data.get("questions", [])],
             "questions_open": data.get("questions_open", 0) + len(refunds) + len(transfers),
             "questions_total": data.get("questions_total", 0) + len(refunds) + len(transfers),
+            # Built per request, outside the cached cards: whose account it is
+            # depends on who is looking.
+            "accounts": account_labels(
+                accounts, self.persons, resolve_person(viewer, accounts, self.persons)
+            ),
             "answered_total": mem.answered_of(self._answerer(user_id)) if mem else 0,
             "answered_household": mem.answered if mem else 0,
             "week_answered": mem.week_answered(today) if mem else 0,
@@ -496,11 +508,15 @@ class QuestionsMixin:
         from ..tx_dates import effective_date_str
 
         def row(tx: dict[str, Any]) -> dict[str, Any]:
+            amount = float((tx.get("transactionAmount") or {}).get("amount", 0) or 0)
             return {
                 "date": effective_date_str(tx),
-                "amount": float((tx.get("transactionAmount") or {}).get("amount", 0) or 0),
+                "amount": amount,
                 "account": str(tx.get("_account_name") or ""),
+                "account_key": str(tx.get("_account_key") or ""),
                 "party": _counterparty(tx),
+                # a credit may name only its creditor: that one is no sender
+                "party_role": "payee" if amount < 0 else "payer" if tx.get("debtorName") else "",
                 "description": str(tx.get("remittanceInformationUnstructured") or "")[:120],
             }
 
