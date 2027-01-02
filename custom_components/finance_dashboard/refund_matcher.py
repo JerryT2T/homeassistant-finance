@@ -116,6 +116,7 @@ def view_row(txn: dict[str, Any]) -> dict[str, Any]:
         "amount": amount_of(txn),
         "party": counterparty_name(txn),
         "description": remittance_text(txn),
+        "account_key": str(txn.get("_account_key") or ""),
     }
 
 
