@@ -94,13 +94,14 @@ def test_partial_without_date_is_only_a_proposal():
     assert result["proposals"][0]["confidence"] < 0.7
 
 
-def test_two_identical_bills_are_ambiguous():
+@pytest.mark.parametrize("second_payee", ["Apotheke A", "Praxis B"])
+def test_a_full_amount_is_never_a_question_even_with_several_such_bills(second_payee):
     a = row(date(2026, 5, 3), -50, "Apotheke A")
-    b = row(date(2026, 5, 9), -50, "Apotheke A")
+    b = row(date(2026, 5, 9), -50, second_payee)
     refund = row(date(2026, 5, 30), 50, "AOK Krankenkasse")
     result = analyse([a, b, refund])
-    assert result["allocations"] == {}
-    assert len(result["proposals"]) == 1
+    assert result["proposals"] == []
+    assert result["allocations"] == {refund["transactionId"]: {b["transactionId"]: 50.0}}
 
 
 def test_outside_window_and_foreign_payee_do_not_match():
@@ -228,10 +229,12 @@ def test_refund_payer_is_read_sign_aware():
     refund = row(date(2026, 8, 28), 80, "AOK Bayern", "Zahlung 4711", creditorName="Max Mustermann")
     assert is_refund_source(refund)
     assert view_row(refund)["party"] == "AOK Bayern"
-    result = analyse([bill, refund])
-    assert result["allocations"] == {}
-    assert [p["refund"] for p in result["proposals"]] == [refund["transactionId"]]
-    assert result["proposals"][0]["confidence"] <= NAME_ONLY_CAP
+    # a health fund paying back a bill to the cent: nothing to ask
+    assert match_refunds([bill, refund]) == {refund["transactionId"]: {bill["transactionId"]: 80.0}}
+    # the same name with a part of the bill stays a question
+    part = row(date(2026, 8, 28), 50, "AOK Bayern", "Zahlung 4711", creditorName="Max Mustermann")
+    (prop,) = analyse([bill, part])["proposals"]
+    assert prop["refund"] == part["transactionId"] and prop["confidence"] <= NAME_ONLY_CAP
 
 
 def _noted(day: date, amount: float, cited: str) -> dict:
@@ -291,14 +294,56 @@ def test_the_same_bill_every_month_is_matched_once_per_refund():
     assert sorted(e for a in out["allocations"].values() for e in a) == sorted(
         b["transactionId"] for b in bills
     )
-    # one refund for two such bills: which month it belongs to is a question
-    out = analyse([*bills, refunds[0]])
-    assert out["allocations"] == {} and len(out["proposals"]) == 1
+    # one refund for two such bills: the cited day says which, nobody is asked
+    for refund, bill in zip(refunds, bills, strict=True):
+        out = analyse([*bills, refund])
+        assert out["proposals"] == []
+        assert out["allocations"] == {refund["transactionId"]: {bill["transactionId"]: 120.35}}
+
+
+def test_more_equal_bills_than_refunds_take_the_ones_around_the_cited_days():
+    """A course of treatment: five equal bills, two refunds on one day, each citing its own."""
+    days = [(10, 14), (10, 21), (10, 28), (11, 12), (11, 27)]
+    bills = [row(date(2026, m, d), -95.10, "Therapie.Zentrum/Musterstadt") for m, d in days]
+    refunds = [_noted(date(2026, 12, 7), 95.10, f"{d}.11.2026") for d in (26, 20)]
+    out = analyse([*bills, *refunds])
+    assert out["proposals"] == []
+    assert out["allocations"] == {
+        refunds[0]["transactionId"]: {bills[4]["transactionId"]: 95.10},
+        refunds[1]["transactionId"]: {bills[3]["transactionId"]: 95.10},
+    }
+
+
+def test_a_confirmed_payer_and_payee_are_not_asked_about_again():
+    first = row(date(2026, 3, 2), -100, "Praxis Dr. Muster")
+    paid = row(date(2026, 3, 20), 70, "Allianz Versicherung")
+    later = row(date(2026, 7, 1), -200, "Praxis Dr. Muster")
+    part = row(date(2026, 7, 20), 150, "Allianz Versicherung")
+    txns = [first, paid, later, part]
+    assert len(analyse(txns)["proposals"]) == 2
+    out = analyse(txns, manual={paid["transactionId"]: [first["transactionId"]]})
+    assert out["proposals"] == []
+    assert out["allocations"][part["transactionId"]] == {later["transactionId"]: 150.0}
+    # "no refund" teaches nothing, and neither does another insurer or another payee
+    out = analyse(txns, manual={paid["transactionId"]: []})
+    assert [p["refund"] for p in out["proposals"]] == [part["transactionId"]]
+    other = row(date(2026, 7, 20), 150, "Generali Versicherung")
+    out = analyse([first, paid, later, other], manual={paid["transactionId"]: [first["transactionId"]]})
+    assert [p["refund"] for p in out["proposals"]] == [other["transactionId"]]
+
+
+def test_a_confirmed_pair_does_not_settle_a_tiny_part_of_a_bill():
+    first = row(date(2026, 3, 2), -100, "Klinik Muster")
+    paid = row(date(2026, 3, 20), 70, "Kranken AG", "Erstattung")
+    huge = row(date(2026, 9, 10), -3000, "Klinik Muster")
+    out = analyse([first, paid, huge, _noted(date(2026, 9, 17), 12, "10.09.2026")],
+                  manual={paid["transactionId"]: [first["transactionId"]]})
+    assert len(out["proposals"]) == 1
 
 
 def test_two_questions_never_propose_the_same_bill():
     bill = row(date(2026, 9, 1), -100, "Praxis Dr. Muster")
-    refunds = [row(date(2026, 9, d), 100, "AOK Krankenkasse") for d in (10, 12)]
+    refunds = [row(date(2026, 9, d), 100, "Allianz Versicherung") for d in (10, 12)]
     assert len(analyse([bill, *refunds])["proposals"]) == 1
 
 
@@ -362,7 +407,7 @@ class _Mgr(QuestionsMixin):
 def _unsure():
     bill = row(date(2026, 5, 3), -100, "Praxis Dr. Muster")
     other = row(date(2026, 5, 10), -60, "Apotheke A")
-    refund = row(date(2026, 5, 30), 60, "AOK Krankenkasse")
+    refund = row(date(2026, 5, 30), 60, "Allianz Versicherung")
     return _Mgr([bill, other, refund]), bill, other, refund
 
 
@@ -422,7 +467,7 @@ def test_refund_question_offers_only_open_expenses_medical_first():
     paid = row(date(2026, 5, 5), -40, "Zahnarzt Dr. Beispiel")
     paid_back = row(date(2026, 5, 15), 40, "Kranken AG", "KV-LSTG. 05.05.2026")
     shop = row(date(2026, 5, 20), -25, "Supermarkt", "x" * 300)
-    refund = row(date(2026, 5, 30), 60, "AOK Krankenkasse")
+    refund = row(date(2026, 5, 30), 60, "Allianz Versicherung")
     m = _Mgr([bill, other, paid, paid_back, shop, refund])
     (q,) = m.get_refund_questions()
     assert [p["id"] for p in q["proposed"]] == [other["transactionId"]]

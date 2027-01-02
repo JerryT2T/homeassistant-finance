@@ -102,6 +102,12 @@ A refund that lands on another account than the bill it repays is settled by cas
 arrived, for the bill's owner and on the bill's day; on one account the two cancel out. Passing such a
 refund on by own-account transfer is not counted, as for any other repayment.
 
+Which bill a refund repays (`refund_matcher.py`): an amount that equals an open medical bill to the cent is
+applied without a question when a health fund pays it or the text says it settles bills; of several equal
+bills the one booked around the cited day is taken. Partial amounts, ambiguous sums and general insurers
+without such a text are asked. A confirmed insurer/payee pair is not asked about again (derived from the
+stored answers, local, no AI); "no refund" applies to that one booking only.
+
 ## Year, review and settlement
 
 The year view (`year_view.py`) and the review (`review.py`) add no counting of their own: every figure is
