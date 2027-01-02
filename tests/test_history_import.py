@@ -433,6 +433,7 @@ def test_xlsx_zip_bomb_is_too_large():
     import io
     import zipfile
 
+    pytest.importorskip("openpyxl")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("xl/worksheets/sheet1.xml", b"0" * (4 * 1024 * 1024))

@@ -998,13 +998,13 @@ def generate_demo_report() -> dict[str, Any]:
     )
 
 
-def generate_demo_benchmark() -> dict[str, Any]:
+def generate_demo_benchmark(now: datetime | None = None) -> dict[str, Any]:
     """The benchmark payload for ``?demo=1``: demo actuals against the bundled dataset."""
     from .benchmark import BenchmarkProvider, compare_all, teaser
     from .const import BENCHMARK_METRIC_SOURCES
     from .year_view import actual_year
 
-    now, _accounts, _txs, counted, plan, clf = _demo_context()
+    now, _accounts, _txs, counted, plan, clf = _demo_context(now)
     provider = BenchmarkProvider()
     actual = actual_year(counted, clf, [{"name": "Anna"}, {"name": "Max"}], now.date())
     income = plan.income_net_total()

@@ -11,7 +11,8 @@ Signals, strongest first:
   date points at an expense of that day. Some insurers write the day of their
   own settlement there, so a date only counts when the amounts fit too.
 - **Amount**: the refund equals one open expense (full) or the sum of a few
-  (subset sum); a refund below an expense refunds it in part.
+  (subset sum); a refund below an expense refunds it in part. A full match to
+  the cent is never asked about: of several such bills the cited date picks one.
 - **Payee**: the refund comes from an insurer / health fund; the expense goes
   to a medical payee, is in the health category or carries the label
   ``refundable``.
@@ -21,7 +22,9 @@ One refund may cover several expenses and one expense may be refunded in
 parts, so the result is an allocation ``{refund: {expense: amount}}``. Each
 match carries a confidence; only matches at or above ``CONFIDENT`` are applied
 automatically, the rest are proposals the user decides on. A manual choice
-(``manual``: refund -> expense ids) replaces the automatic one for that refund.
+(``manual``: refund -> expense ids) replaces the automatic one for that refund
+and teaches the pair: once an insurer was confirmed for a payee, a plausible
+match between the two (``LEARNABLE_MIN``) is applied without asking again.
 
 Booking ids are ``labels.booking_key`` (``<account>|<ledger id>``); bookings
 without a ledger id fall back to ``transactionId``.
@@ -36,12 +39,15 @@ from typing import Any
 
 from .labels import booking_key
 from .life_areas import INSURER
+from .merchants import merchant_key
 from .text_norm import counterparty_name, remittance_text
 from .tx_dates import cited_days, effective_day
 
 WINDOW_DAYS = 56  # up to 8 weeks between the bill and the refund
 CONFIDENT = 0.7  # at or above: applied without asking
 NAME_ONLY_CAP = 0.6  # payer looks like an insurer but the text does not say "bills"
+LEARNABLE_MIN = 0.55  # at or above: a payer/payee pair the user confirmed before settles it
+CITED_LAG_DAYS = 3  # a card payment is booked up to this long after the day a refund cites
 PROPOSAL_MIN = 0.35  # below: not even worth a question
 COVER_MIN = 0.8  # a cited bill explains a refund only if it accounts for this much of it
 SHARE_MIN = 0.2  # with Beihilfe a tariff pays 20 %; a smaller part of a bill is no match
@@ -65,6 +71,12 @@ _NOT_A_REFUND = re.compile(
 # Wording that makes a payment a settlement of bills rather than just an insurer's name.
 _EVIDENCE = re.compile(r"leistung|erstattung|kostenerstattung|abrechnung", re.IGNORECASE)
 _INSURER_NAME = re.compile(r"kranken|versicher|assekuranz|beihilfe", re.IGNORECASE)
+# A payer whose only business is health: its name is evidence enough for a 1:1 amount.
+_HEALTH_FUND = re.compile(
+    r"krankenkas|krankenvers|beihilfe"
+    r"|(?<![a-z0-9äöüß])(?:aok|tk|barmer|dak|ikk|hkk|bkk\w*)(?![a-z0-9äöüß])",
+    re.IGNORECASE,
+)
 _MEDICAL = re.compile(
     r"(?<![a-zäöüß])((?:dr|prof)(?![a-zäöüß])|professor|arzt|ärzt\w*|praxis|apotheke|klinik\w*|krankenhaus|physio\w*"
     r"|zahn\w*|therap\w*|labor|augen\w*|optik\w*|ortho\w*|radiolog\w*|hausarzt|facharzt"
@@ -244,6 +256,21 @@ def _score_cited(allocated: int, amount_c: int, n_cited: int, n_hit: int) -> flo
     return 0.45
 
 
+def _pick_equal(
+    bills: list[dict[str, Any]], wanted: list[date], twins: int
+) -> dict[str, Any]:
+    """Which of several bills of the refund's very amount it repays (``bills`` newest first).
+
+    The newest one already booked around the cited day, else the nearest after
+    it (the day is no proof, the amount is); without a date the newest, or the
+    oldest when every bill has a refund of its own.
+    """
+    if wanted:
+        latest = max(wanted) + timedelta(days=CITED_LAG_DAYS)
+        return next((t for t in bills if (effective_day(t) or date.max) <= latest), bills[-1])
+    return bills[-1] if twins >= len(bills) else bills[0]
+
+
 def _match_one(
     refund: dict[str, Any],
     pool: list[dict[str, Any]],
@@ -295,13 +322,8 @@ def _match_one(
     by_age = sorted(near, key=lambda t: effective_day(t) or date.min, reverse=True)
     single = [t for t in by_age if open_c[ref_id(t)] == amount_c]
     if single:
-        if len(single) == 1:
-            return {ref_id(single[0]): amount_c}, 0.85, "amount"
-        if twins >= len(single) and len({_payee(t).casefold() for t in single}) == 1:
-            # the same bill again and again, and as many refunds: each has its own
-            return {ref_id(single[-1]): amount_c}, 0.75, "amount"
-        # two bills of the same amount cannot be told apart
-        return {ref_id(single[0]): amount_c}, 0.5, "amount"
+        bill = single[0] if len(single) == 1 else _pick_equal(single, wanted, twins)
+        return {ref_id(bill): amount_c}, 0.85 if len(single) == 1 else 0.75, "amount"
     pool_small = by_age[:MAX_POOL]
     found: list[tuple[str, ...]] = []
     for size in range(2, MAX_SUBSET + 1):
@@ -360,6 +382,13 @@ def analyse(
         for eid, amount in alloc.items():
             open_c[eid] -= _cents(amount)
 
+    # who the user confirmed to pay back whom
+    learned = {
+        (merchant_key(by_id[rid]), merchant_key(by_id[eid]))
+        for rid, eids in manual.items() if rid in by_id
+        for eid in eids if eid in by_id
+    }
+
     pool = [t for t in booked if is_medical_expense(t, labels)]
     refunds = sorted(
         (t for t in booked if is_refund_source(t) and ref_id(t) not in manual),
@@ -376,8 +405,13 @@ def analyse(
     def apply(refund: dict[str, Any], *, propose: bool) -> bool:
         """Match one refund; whether it is settled (an unsure one only with ``propose``)."""
         alloc_c, score, why = _match_one(refund, pool, open_c, _twins(refund))
-        if not has_evidence(refund):
+        sure_payer = why == "amount" and _HEALTH_FUND.search(_payee(refund))
+        if not has_evidence(refund) and not sure_payer:
             score = min(score, NAME_ONLY_CAP)  # an insurer's name alone only proposes
+        if LEARNABLE_MIN <= score < CONFIDENT:
+            payer = merchant_key(refund)
+            if payer and all((payer, merchant_key(by_id[e])) in learned for e in alloc_c):
+                score = CONFIDENT
         if not alloc_c or score < PROPOSAL_MIN or (score < CONFIDENT and not propose):
             return False
         rid, alloc = ref_id(refund), {k: v / 100 for k, v in alloc_c.items()}
